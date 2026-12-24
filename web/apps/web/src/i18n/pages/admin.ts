@@ -77,9 +77,29 @@ export const en = {
   'admin.quotas.sites': 'Sites per account',
   'admin.quotas.sitesText': { one: '{count} site', other: '{count} sites' },
   'admin.quotas.hint':
-    'From 1 to {max}. The names of deleted sites count too for the 90 days they are kept. It applies to every account, also to admins. Nothing is deleted when an account is above the number.',
+    'From 1 to {max}. The names of deleted sites count too for the 90 days they are kept. It applies to every account without a limit of its own, also to admins. Nothing is deleted when an account is above the number.',
   'admin.quotas.invalid': 'Enter a whole number from 1 to {max}.',
-  'admin.quotas.reset': 'Then an account can have 100 sites.',
+  'admin.quotas.reset': 'Then an account without a limit of its own can have 100 sites.',
+  'admin.limits.open': 'Limits',
+  'admin.limits.of': 'Limits of {login}',
+  'admin.limits.now': {
+    one: 'The account uses {used} of {count} site. The names of deleted sites count too for the 90 days they are kept.',
+    other:
+      'The account uses {used} of {count} sites. The names of deleted sites count too for the 90 days they are kept.',
+  },
+  'admin.limits.instance': 'As many as every account',
+  'admin.limits.instanceHint': 'The number is under “Limits for sites”.',
+  'admin.limits.own': 'A number of its own',
+  'admin.limits.sites': 'Number of sites',
+  'admin.limits.hint':
+    'From 0 to {max}. With 0 the account cannot make new sites. Nothing is deleted when the account has more.',
+  'admin.limits.invalid': 'Enter a whole number from 0 to {max}.',
+  'admin.limits.save': 'Save limits',
+  'admin.limits.done': {
+    one: '{login} can have {count} site.',
+    other: '{login} can have {count} sites.',
+  },
+  'admin.limits.doneInstance': '{login} can have as many sites as every account.',
   'admin.tokens.title': 'Limits of API tokens',
   'admin.tokens.about': 'How long an API token with admin rights can live.',
   'admin.tokens.days': 'Longest life in days',
@@ -566,9 +586,29 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.quotas.sites': 'Seiten je Konto',
   'admin.quotas.sitesText': { one: '{count} Seite', other: '{count} Seiten' },
   'admin.quotas.hint':
-    'Von 1 bis {max}. Die Namen gelöschter Seiten zählen die 90 Tage mit, die sie aufgehoben sind. Es gilt für jedes Konto, auch für Admins. Liegt ein Konto über der Zahl, wird nichts gelöscht.',
+    'Von 1 bis {max}. Die Namen gelöschter Seiten zählen die 90 Tage mit, die sie aufgehoben sind. Es gilt für jedes Konto ohne eigene Grenze, auch für Admins. Liegt ein Konto über der Zahl, wird nichts gelöscht.',
   'admin.quotas.invalid': 'Gib eine ganze Zahl von 1 bis {max} ein.',
-  'admin.quotas.reset': 'Dann kann ein Konto 100 Seiten haben.',
+  'admin.quotas.reset': 'Dann kann ein Konto ohne eigene Grenze 100 Seiten haben.',
+  'admin.limits.open': 'Grenzen',
+  'admin.limits.of': 'Grenzen von {login}',
+  'admin.limits.now': {
+    one: 'Das Konto belegt {used} von {count} Seite. Die Namen gelöschter Seiten zählen mit, solange sie 90 Tage aufgehoben werden.',
+    other:
+      'Das Konto belegt {used} von {count} Seiten. Die Namen gelöschter Seiten zählen mit, solange sie 90 Tage aufgehoben werden.',
+  },
+  'admin.limits.instance': 'So viele wie jedes Konto',
+  'admin.limits.instanceHint': 'Die Zahl steht unter „Grenzen für Seiten“.',
+  'admin.limits.own': 'Eine eigene Zahl',
+  'admin.limits.sites': 'Anzahl der Seiten',
+  'admin.limits.hint':
+    'Von 0 bis {max}. Mit 0 kann das Konto keine neuen Seiten anlegen. Hat das Konto mehr, wird nichts gelöscht.',
+  'admin.limits.invalid': 'Gib eine ganze Zahl von 0 bis {max} ein.',
+  'admin.limits.save': 'Grenzen speichern',
+  'admin.limits.done': {
+    one: '{login} kann {count} Seite haben.',
+    other: '{login} kann {count} Seiten haben.',
+  },
+  'admin.limits.doneInstance': '{login} kann so viele Seiten haben wie jedes Konto.',
   'admin.tokens.title': 'Grenzen für API-Tokens',
   'admin.tokens.about': 'Wie lange ein API-Token mit Admin-Rechten leben kann.',
   'admin.tokens.days': 'Längste Lebensdauer in Tagen',

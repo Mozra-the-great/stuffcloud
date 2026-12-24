@@ -269,6 +269,9 @@ export class AccountApi {
   readonly invitedBy = new Map<number, { created_by: string; actor: string }>();
   /** The service accounts: their role, and the version of it. */
   readonly services = new Map<string, { role: Body<'Role'>; version: number }>();
+  /** The accounts with a limit of their own for sites, and how many sites an account has. */
+  readonly siteLimits = new Map<string, number>();
+  readonly sitesUsed = new Map<string, number>();
   /** The accounts of people, and how many of them the server puts on a page. */
   people: MockPerson[] = [
     { login: ALICE.login, role: 'admin', state: 'active', sessions: 1, version: 1 },
@@ -454,6 +457,10 @@ export class AccountApi {
         };
       case 'GET /account':
         return this.#profile();
+      case 'GET /account/limits':
+        return this.signedIn
+          ? { status: 200, body: this.#amounts(ALICE.login) }
+          : problem(401, 'unauthenticated');
       case 'POST /account/export':
       case 'DELETE /account':
         return this.#ownData(operation, request);
@@ -615,6 +622,9 @@ export class AccountApi {
     if (path.endsWith('/password-reset')) {
       return this.#resetLink(first);
     }
+    if (path.endsWith('/limits')) {
+      return this.#limits(method, first, request);
+    }
     if (area === 'users' && !path.includes('/tokens')) {
       return this.#person(method, first, request);
     }
@@ -626,6 +636,42 @@ export class AccountApi {
       return this.#revokeAll(first, request);
     }
     return this.#changeToken(method, first, name, rotate !== undefined, request);
+  }
+
+  /** What applies to an account and what it uses, over the settings group `quotas`. */
+  #amounts(login: string): Body<'OwnLimits'> {
+    const instance = Number(this.setting('quotas')?.['sites_per_account'] ?? 100);
+    return {
+      in_effect: { sites: this.siteLimits.get(login) ?? instance },
+      used: { sites: this.sitesUsed.get(login) ?? 0 },
+    };
+  }
+
+  /** The limits of one account (ADR 0053). */
+  #limits(method: string, login: string, request: Request): Answer {
+    if (!this.services.has(login) && !this.people.some((one) => one.login === login)) {
+      return problem(404, 'not-found');
+    }
+    const view = (): Body<'AccountLimitsDocument'> => {
+      const sites = this.siteLimits.get(login) ?? null;
+      return { sites, meta: { login, etag: `"l${String(sites)}"`, ...this.#amounts(login) } };
+    };
+    if (method === 'GET') {
+      return { status: 200, body: view() };
+    }
+    if (request.headers()['if-match'] !== view().meta.etag) {
+      return problem(412, 'precondition-failed');
+    }
+    const { sites } = request.postDataJSON() as Body<'AccountLimits'>;
+    if (typeof sites === 'number') {
+      this.siteLimits.set(login, sites);
+    } else {
+      this.siteLimits.delete(login);
+    }
+    return {
+      status: 200,
+      body: { result: 'updated', dry_run: false, diff: [], resource: view() },
+    };
   }
 
   #siteBase(domain: string, { sub_level: label }: Body<'Zone'>): string {

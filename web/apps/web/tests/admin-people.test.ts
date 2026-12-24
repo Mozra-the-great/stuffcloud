@@ -431,7 +431,7 @@ describe('the page of the accounts', () => {
       ['alice', 'alice@example.com', 'Admin', 'Active', 'Yes'],
       ['bob', 'None', 'User, was an admin', 'Disabled', 'No'],
     ]);
-    expect(rows()[0]?.at(-1)).toBe('Your account. Another admin can change it.');
+    expect(rows()[0]?.at(-1)).toMatch(/^Your account\. Another admin can change it\.\s+Limits$/);
     expect(screen.queryByRole('button', { name: 'Change role of alice' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Enable bob' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();

@@ -56,3 +56,22 @@ export async function readProfile(session: SessionStore): Promise<Profile | unde
     ? (data as unknown as Profile)
     : undefined;
 }
+
+/** How many sites the account of the session has, and how many it may have (SF53). */
+export interface SiteLimit {
+  /** With the names that are kept for it after it deleted a site. */
+  readonly used: number;
+  readonly most: number;
+}
+
+/** `undefined` when the server gives no usable answer. */
+export async function readSiteLimit(session: SessionStore): Promise<SiteLimit | undefined> {
+  const reply = await session.ask((client) => client.GET('/api/v1/account/limits'));
+  const data: unknown = reply?.data;
+  if (!isRecord(data) || !isRecord(data['in_effect']) || !isRecord(data['used'])) {
+    return undefined;
+  }
+  const { sites: most } = data['in_effect'];
+  const { sites: used } = data['used'];
+  return typeof most === 'number' && typeof used === 'number' ? { used, most } : undefined;
+}

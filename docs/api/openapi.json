@@ -620,6 +620,47 @@
         }
       }
     },
+    "/api/v1/account/limits": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`GET /api/v1/account/limits`.",
+        "operationId": "getOwnLimits",
+        "responses": {
+          "200": {
+            "description": "What applies to the own account and what it uses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnLimits"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the scope account:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/account/passkeys": {
       "get": {
         "tags": [
@@ -3110,6 +3151,230 @@
           },
           "412": {
             "description": "If-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{login}/limits": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "`GET /api/v1/admin/users/{login}/limits`.",
+        "operationId": "getUserLimits",
+        "parameters": [
+          {
+            "name": "login",
+            "in": "path",
+            "description": "The login name of a person or a service account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The limits of the account, what applies to it and what it uses",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag, for If-Match"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountLimitsDocument"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:users:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No account has this login name",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "`PUT /api/v1/admin/users/{login}/limits`.",
+        "operationId": "putUserLimits",
+        "parameters": [
+          {
+            "name": "login",
+            "in": "path",
+            "description": "The login name of a person or a service account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Validate and report the diff, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The full writable shape (null: as the settings group quotas says); a `meta` member is ignored",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountLimits"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated or unchanged (or a dry run). A limit below what the account has takes nothing away; it only refuses new sites",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountLimitsWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:users:write, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No account has this login name (nothing is created)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9785,6 +10050,7 @@
           "invitations",
           "sites",
           "held_site_names",
+          "limits",
           "hosting_zones",
           "audit_log"
         ],
@@ -9849,6 +10115,10 @@
             },
             "description": "The pending invitations the account made; for whom is not said."
           },
+          "limits": {
+            "$ref": "#/components/schemas/ExportedLimits",
+            "description": "The limits an admin set for the account alone."
+          },
           "passkeys": {
             "type": "array",
             "items": {
@@ -9895,6 +10165,111 @@
               "$ref": "#/components/schemas/ExportedSite"
             },
             "description": "The sites."
+          }
+        }
+      },
+      "AccountLimits": {
+        "type": "object",
+        "description": "The own limits of an account.",
+        "properties": {
+          "sites": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many names of sites the account may take up, as `sites_per_account` of the settings group\n`quotas` counts them (0 to 100000). `null`: as many as that group says. 0: the account makes no\nnew site. A number below what it has takes nothing away.",
+            "example": 250,
+            "maximum": 100000,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "AccountLimitsDocument": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AccountLimits",
+            "description": "The writable fields."
+          },
+          {
+            "type": "object",
+            "required": [
+              "meta"
+            ],
+            "properties": {
+              "meta": {
+                "$ref": "#/components/schemas/AccountLimitsMeta",
+                "description": "Read-only facts; ignored when the document is sent back with `PUT`."
+              }
+            }
+          }
+        ],
+        "description": "The limits of an account as an admin reads them."
+      },
+      "AccountLimitsMeta": {
+        "type": "object",
+        "description": "The read-only part of the limits of an account.",
+        "required": [
+          "etag",
+          "login",
+          "in_effect",
+          "used"
+        ],
+        "properties": {
+          "etag": {
+            "type": "string",
+            "description": "The strong entity tag, exactly as in the `ETag` header (with quotes). It changes with the limits of the\naccount, not with what is used or with the settings of the instance."
+          },
+          "in_effect": {
+            "$ref": "#/components/schemas/LimitedAmounts",
+            "description": "What applies to the account now."
+          },
+          "login": {
+            "type": "string",
+            "description": "The login name."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the limits of the account were changed last (RFC 3339, UTC); absent while it has none of its own."
+          },
+          "used": {
+            "$ref": "#/components/schemas/LimitedAmounts",
+            "description": "What it uses of that. It can be more, when the limit became lower: then nothing new is possible."
+          }
+        }
+      },
+      "AccountLimitsWritten": {
+        "type": "object",
+        "description": "The answer to a write of the limits of an account.",
+        "required": [
+          "result",
+          "dry_run",
+          "diff",
+          "resource"
+        ],
+        "properties": {
+          "diff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            },
+            "description": "Every field that changed (or would change)."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "resource": {
+            "$ref": "#/components/schemas/AccountLimitsDocument",
+            "description": "The limits after the write."
+          },
+          "result": {
+            "$ref": "#/components/schemas/WriteChange",
+            "description": "What happened: `updated` or `unchanged`."
           }
         }
       },
@@ -11168,6 +11543,28 @@
           }
         }
       },
+      "ExportedLimits": {
+        "type": "object",
+        "description": "The limits an admin set for the account alone; without a value the instance decides.",
+        "properties": {
+          "sites": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many sites it may have.",
+            "minimum": 0
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When that was set last."
+          }
+        }
+      },
       "ExportedLink": {
         "type": "object",
         "description": "A link that works until it ends.",
@@ -11876,6 +12273,22 @@
         },
         "additionalProperties": false
       },
+      "LimitedAmounts": {
+        "type": "object",
+        "description": "A number for each thing that is limited.",
+        "required": [
+          "sites"
+        ],
+        "properties": {
+          "sites": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Names of sites: the sites, and the names that are held for the account after it deleted one.",
+            "example": 100,
+            "minimum": 0
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "description": "`POST /api/v1/auth/login`.",
@@ -12017,6 +12430,24 @@
           }
         },
         "additionalProperties": false
+      },
+      "OwnLimits": {
+        "type": "object",
+        "description": "The limits of the own account.",
+        "required": [
+          "in_effect",
+          "used"
+        ],
+        "properties": {
+          "in_effect": {
+            "$ref": "#/components/schemas/LimitedAmounts",
+            "description": "What applies to the account now."
+          },
+          "used": {
+            "$ref": "#/components/schemas/LimitedAmounts",
+            "description": "What it uses of that."
+          }
+        }
       },
       "PasskeyAdded": {
         "type": "object",

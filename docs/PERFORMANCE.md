@@ -68,7 +68,7 @@ rounded up to a whole KiB (a budget of 0 stays 0: a tool without a worker that g
 | Page                                                   | Measured (KiB gzip) | Budget (KiB) |
 | ------------------------------------------------------ | ------------------- | ------------ |
 | `/account/tokens` (`src/account/tokens/Tokens.svelte`) | 53.26               | 64           |
-| `/account/data` (`src/account/data/Data.svelte`)       | 52.07               | 60           |
+| `/account/data` (`src/account/data/Data.svelte`)       | 52.07               | 61           |
 
 The page of the own API tokens (#418) is the first page with a budget of its own, set by the same rule. Most of it is shared with the
 other account pages and the admin area (kern's table and form parts, the API client). A new page may get an entry in `pages`; a page
@@ -90,6 +90,11 @@ are its texts in both languages: 41886 B before and 44866 B after in the unit-te
 tokens page grows by 125 B to 64489 B in the unit-test build, 23 B under the old budget, less than the 140 B that the rule keeps for the
 Linux CI build. The shell script gets smaller: 78769 to 77552 B, 68924 to 67496 B in `pnpm perf:build` (kern#257). `color` grows by
 1.4 KiB (`ColorPicker`) and stays within its 34 KiB.
+
+Raised with the limits of one account ([ADR 0053](adr/0053-limits-of-one-account.md)), by the same rule: `/account/data` from 60 to 61 KiB.
+The page itself did not change. It shares the texts and the readers of the account page, which now says how many sites the account may
+have: 57084 B before and 57647 B after in `pnpm perf:build`. The unit-test build on the Linux CI measures 61484 B, 44 B over the old
+budget; with the 140 B of the rule that gives 61.
 
 Raised with the language of the number fields (#474), by the same rule: `image-edit` from 44 to 45 KiB. The editor names the language of
 the page for kern's `NumberInput`: 44913 B before and 44926 B after in the unit-test build, 40132 and 40167 B in `pnpm perf:build`. That

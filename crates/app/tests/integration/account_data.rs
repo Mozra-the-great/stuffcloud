@@ -151,10 +151,12 @@ fn fill(app: &TestApp, name: &str, n: i64) {
          INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at)
          VALUES (1, '{name}-site', 0, {id}, 'public', {}, {});
          INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
-         VALUES ('sites.example.org', 'held-{n}', {id}, {});",
+         VALUES ('sites.example.org', 'held-{n}', {id}, {});
+         INSERT INTO account_limits (user_id, sites, updated_at) VALUES ({id}, 4711, {});",
         at(26),
         at(27),
         live(28),
+        at(29),
     )
     .unwrap();
     app.sql(&sql);
@@ -283,6 +285,7 @@ async fn the_copy_holds_all_that_is_stored_and_no_secret() {
     assert_eq!(
         unchecked,
         [
+            "account_limits.sites",
             "audit_log.actor",
             "credentials.failed_attempts",
             "passkeys.backed_up",
@@ -306,6 +309,7 @@ async fn the_copy_holds_all_that_is_stored_and_no_secret() {
         "held-1.sites.example.org"
     );
     assert_eq!(document["hosting_zones"], json!(["sites.example.org"]));
+    assert_eq!(document["limits"]["sites"], 4711);
     let events = document["audit_log"].as_array().unwrap();
     assert_eq!(events[0]["action"], "user.exported");
     assert_eq!(events[0]["by"], "account");

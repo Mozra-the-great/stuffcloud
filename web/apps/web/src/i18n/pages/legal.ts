@@ -96,6 +96,8 @@ const en = {
     'If your account has sites here, stored are for each its address, that it belongs to your account, whether it is internal or public, whether you picked its name, and when it was made and changed. Kept until the site is deleted. If the operator lets only certain accounts have sites in a domain, it is stored that yours is one of them.',
   'privacy.sites.held':
     'A name you picked is held for {time} after its site was deleted, so that nobody else can take over the address. In that time only your account can use it again. An admin sees the name with the login name of your account and can release it earlier.',
+  'privacy.sites.limit':
+    'If an admin gives your account its own limit for sites, that number and when it was set are stored, until the admin takes it away or the account is deleted.',
 
   'privacy.audit.title': 'The audit log',
   'privacy.audit.text':
@@ -245,6 +247,8 @@ const de: Readonly<Record<keyof typeof en, string>> = {
     'Hat dein Konto hier Seiten, wird zu jeder gespeichert: ihre Adresse, dass sie zu deinem Konto gehört, ob sie intern oder öffentlich ist, ob du ihren Namen gewählt hast und wann sie angelegt und geändert wurde. Bleibt, bis die Seite gelöscht wird. Lässt der Betreiber in einer Domain nur bestimmte Konten Seiten haben, ist gespeichert, dass deines dazugehört.',
   'privacy.sites.held':
     'Ein Name, den du gewählt hast, bleibt nach dem Löschen der Seite für {time} reserviert, damit niemand anderes die Adresse übernimmt. In dieser Zeit kann nur dein Konto ihn wieder benutzen. Ein Admin sieht den Namen mit dem Anmeldenamen deines Kontos und kann ihn früher freigeben.',
+  'privacy.sites.limit':
+    'Gibt ein Admin deinem Konto eine eigene Grenze für Seiten, wird gespeichert, welche Zahl das ist und wann sie gesetzt wurde, bis der Admin sie wegnimmt oder das Konto gelöscht wird.',
 
   'privacy.audit.title': 'Das Audit-Log',
   'privacy.audit.text':

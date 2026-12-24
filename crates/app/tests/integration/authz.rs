@@ -335,7 +335,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 104] = [
+const REQUIREMENTS: [(&str, &str, &str); 107] = [
     // A copy of the account, and its end: never for a token (ADR 0045).
     ("/api/v1/account", "DELETE", "account:write (step-up)"),
     ("/api/v1/account/identities", "GET", "account:read"),
@@ -367,6 +367,18 @@ const REQUIREMENTS: [(&str, &str, &str); 104] = [
         "admin:settings:write (step-up)",
     ),
     ("/api/v1/account", "GET", "account:read"),
+    ("/api/v1/account/limits", "GET", "account:read"),
+    (
+        "/api/v1/admin/users/{login}/limits",
+        "GET",
+        "admin:users:read",
+    ),
+    // A number and no right: a token may set it like every configuration (SF53).
+    (
+        "/api/v1/admin/users/{login}/limits",
+        "PUT",
+        "admin:users:write",
+    ),
     ("/api/v1/account/export", "POST", "account:write (step-up)"),
     (
         "/api/v1/account/password",

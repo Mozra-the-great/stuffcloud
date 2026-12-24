@@ -53,6 +53,7 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | POST | `/api/v1/account/identities` | session |
 | POST | `/api/v1/account/identities/options` | `account:write` with step-up |
 | DELETE | `/api/v1/account/identities/{id}` | `account:write` with step-up |
+| GET | `/api/v1/account/limits` | `account:read` |
 | GET | `/api/v1/account/passkeys` | `account:read` |
 | POST | `/api/v1/account/passkeys` | session |
 | POST | `/api/v1/account/passkeys/options` | `account:write` with step-up |
@@ -81,6 +82,8 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | DELETE | `/api/v1/admin/users/{login}` | `admin:users:write` with step-up |
 | GET | `/api/v1/admin/users/{login}` | `admin:users:read` |
 | PUT | `/api/v1/admin/users/{login}` | `admin:users:write` with step-up |
+| GET | `/api/v1/admin/users/{login}/limits` | `admin:users:read` |
+| PUT | `/api/v1/admin/users/{login}/limits` | `admin:users:write` |
 | POST | `/api/v1/admin/users/{login}/password-reset` | `admin:users:write` with step-up |
 | DELETE | `/api/v1/admin/users/{login}/tokens` | `admin:tokens:write` |
 | GET | `/api/v1/admin/users/{login}/tokens` | `admin:tokens:read` |

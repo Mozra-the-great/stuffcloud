@@ -67,14 +67,16 @@ export function applySeason(choice: SeasonChoice, date?: Date): SeasonDay | unde
 /**
  * The season button's texts in the app's language: kern's German names, switch label and theme
  * texts for `de`, kern's English defaults for `en`. Only the season button's part of kern's strings
- * is set; the app passes its other kern labels itself.
+ * is set; the app passes its other kern labels itself. The language is named for both, so that numbers and
+ * dates of kern do not follow the browser. A component must not count on it, this layer loads late: a
+ * number field gets its `locale` from the page (#474).
  */
 export function applyLanguage(locale: Locale): void {
   if (locale === 'de') {
-    setStrings({ lang: 'de', themeToggle: kernDe.themeToggle });
+    setStrings({ lang: locale, themeToggle: kernDe.themeToggle });
     setThemeTexts(deThemeTexts);
   } else {
-    setStrings();
+    setStrings({ lang: locale });
     setThemeTexts();
   }
 }

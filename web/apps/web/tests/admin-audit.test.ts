@@ -15,6 +15,7 @@ import {
   KIND_TEXTS,
   kindText,
   lookFor,
+  namedFilters,
   NO_AUDIT_FILTER,
   NO_TRAIL,
   objectText,
@@ -23,7 +24,8 @@ import {
   type AuditRow,
   type Trail,
 } from '../src/admin/audit.ts';
-import { AREAS } from '../src/admin/tokens.ts';
+import { filtersText } from '../src/admin/filters.ts';
+import { AREAS } from '../src/account/tokens/tokens.ts';
 import { i18n } from '../src/i18n/index.ts';
 import {
   fakeServer,
@@ -268,6 +270,33 @@ describe('the number of an account', () => {
   });
 });
 
+describe('the filter in words', () => {
+  it('is nothing while everything is shown', () => {
+    expect(filtersText(namedFilters(NO_AUDIT_FILTER, 'bob'))).toBeUndefined();
+    expect(filtersText([])).toBeUndefined();
+  });
+
+  it('names each part that is set, the account as it was typed', () => {
+    const at = (day: number): Date => new Date(2026, 11, day, 12, 0);
+    const filter = {
+      actor: 'user:9',
+      action: 'login.failed',
+      kind: 'settings',
+      key: 'smtp',
+      category: 'security',
+      from: at(1),
+      until: at(2),
+    };
+    expect(filtersText(namedFilters(filter, 'bob'))?.replaceAll('\u202f', ' ')).toBe(
+      'Filtered by Who: bob, What happened: Login failed, About: Setting, Number or name: smtp, ' +
+        'Area: Accounts and security, From: Dec 1, 2026, 12:00 PM, Before: Dec 2, 2026, 12:00 PM',
+    );
+    expect(filtersText(namedFilters({ ...NO_AUDIT_FILTER, actor: 'none' }, 'bob'))).toBe(
+      'Filtered by Who: Nobody signed in',
+    );
+  });
+});
+
 describe('the fields of the filter', () => {
   it('take 256 bytes of text', () => {
     expect(isFilterText('')).toBe(true);
@@ -495,6 +524,13 @@ describe('the page of the audit log', () => {
     expect(asked(server).at(-1)).toBe(
       `?actor=user:9&action=updated&kind=settings&key=smtp&category=resource&from=${iso(1)}&until=${iso(2)}`,
     );
+    const finder = (): HTMLElement => screen.getByRole('button', { name: /^Find entries/ });
+    await waitFor(() => {
+      expect(finder().getAttribute('aria-expanded')).toBe('false');
+    });
+    expect(finder().textContent).toMatch(/Filtered by Who: bob, What happened: Changed, /);
+    expect(document.activeElement).toBe(await heading('Entries'));
+    await user.click(finder());
     await user.selectOptions(select('Who'), 'none');
     await press(user, 'Show');
     await waitFor(() => {
@@ -507,6 +543,7 @@ describe('the page of the audit log', () => {
       fake.on('GET /admin/users/bob', GONE, 'lost');
       fake.on('GET /admin/service-accounts/bob', GONE);
     }, log([]));
+    await user.click(screen.getByRole('button', { name: 'Find entries' }));
     await user.selectOptions(select('Who'), 'one');
     await press(user, 'Show');
     await screen.findByText('Enter a login name, or user: and the number of an account.');
@@ -521,6 +558,8 @@ describe('the page of the audit log', () => {
       expect(alertText()).not.toBe('');
     });
     expect(asked(server)).toHaveLength(1);
+    // The form stays where something is wrong.
+    expect(button('Find entries')?.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('says what is wrong with an object or a time', async () => {

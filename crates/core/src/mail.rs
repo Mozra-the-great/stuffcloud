@@ -415,10 +415,12 @@ impl ChangeMail<'_> {
                      - unlink an account of the sign-in provider that is not yours,\n\
                      - turn off an authenticator app that is not yours,\n\
                      - renew the recovery codes,\n\
+                     - revoke every API token you do not know (\"Manage API tokens\" on the\n\
+                       account page),\n\
                      - change your password and sign out everywhere.\n\
-                     API tokens stay. A new password set with a reset link revokes all tokens of\n\
-                     your account. If you cannot sign in, or are not sure, ask the operator of\n\
-                     this instance.\n\
+                     A changed password leaves the API tokens as they are; one set with a reset\n\
+                     link revokes them all. If you cannot sign in, or are not sure, ask the\n\
+                     operator of this instance.\n\
                      \n\
                      {last}-- \n\
                      stuffcloud on {app}\n"
@@ -446,10 +448,12 @@ impl ChangeMail<'_> {
                      - entferne eine Verkn\u{fc}pfung mit dem Anmeldeanbieter, die nicht deine ist,\n\
                      - schalte eine Authenticator-App ab, die nicht deine ist,\n\
                      - erneuere die Wiederherstellungscodes,\n\
+                     - widerrufe jeden API-Token, den du nicht kennst (\"API-Tokens verwalten\"\n\
+                       auf der Kontoseite),\n\
                      - \u{e4}ndere dein Passwort und melde dich \u{fc}berall ab.\n\
-                     API-Token bleiben. Ein neues Passwort \u{fc}ber einen Link zum Zur\u{fc}cksetzen\n\
-                     widerruft alle Token deines Kontos. Kannst du dich nicht anmelden oder bist\n\
-                     du unsicher, frage den Betreiber dieser Instanz.\n\
+                     Ein ge\u{e4}ndertes Passwort l\u{e4}sst die API-Tokens, wie sie sind; eines \u{fc}ber\n\
+                     einen Link zum Zur\u{fc}cksetzen widerruft alle. Kannst du dich nicht anmelden\n\
+                     oder bist du unsicher, frage den Betreiber dieser Instanz.\n\
                      \n\
                      {last}-- \n\
                      stuffcloud auf {app}\n"
@@ -672,10 +676,12 @@ mod tests {
              - unlink an account of the sign-in provider that is not yours,\n\
              - turn off an authenticator app that is not yours,\n\
              - renew the recovery codes,\n\
+             - revoke every API token you do not know (\"Manage API tokens\" on the\n\
+               account page),\n\
              - change your password and sign out everywhere.\n\
-             API tokens stay. A new password set with a reset link revokes all tokens of\n\
-             your account. If you cannot sign in, or are not sure, ask the operator of\n\
-             this instance.\n\
+             A changed password leaves the API tokens as they are; one set with a reset\n\
+             link revokes them all. If you cannot sign in, or are not sure, ask the\n\
+             operator of this instance.\n\
              \n\
              -- \n\
              stuffcloud on https://app.example.com\n"
@@ -706,10 +712,12 @@ mod tests {
              - entferne eine Verkn\u{fc}pfung mit dem Anmeldeanbieter, die nicht deine ist,\n\
              - schalte eine Authenticator-App ab, die nicht deine ist,\n\
              - erneuere die Wiederherstellungscodes,\n\
+             - widerrufe jeden API-Token, den du nicht kennst (\"API-Tokens verwalten\"\n\
+               auf der Kontoseite),\n\
              - \u{e4}ndere dein Passwort und melde dich \u{fc}berall ab.\n\
-             API-Token bleiben. Ein neues Passwort \u{fc}ber einen Link zum Zur\u{fc}cksetzen\n\
-             widerruft alle Token deines Kontos. Kannst du dich nicht anmelden oder bist\n\
-             du unsicher, frage den Betreiber dieser Instanz.\n\
+             Ein ge\u{e4}ndertes Passwort l\u{e4}sst die API-Tokens, wie sie sind; eines \u{fc}ber\n\
+             einen Link zum Zur\u{fc}cksetzen widerruft alle. Kannst du dich nicht anmelden\n\
+             oder bist du unsicher, frage den Betreiber dieser Instanz.\n\
              \n\
              Das ist f\u{fc}r eine Stunde die letzte Mail \u{fc}ber eine \u{c4}nderung dieser Art. Weitere\n\
              stehen auf deiner Kontoseite.\n\

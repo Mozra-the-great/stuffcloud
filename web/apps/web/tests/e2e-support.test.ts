@@ -614,6 +614,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/account/password',
       '/account/second-factor',
       '/account/passkeys',
+      '/account/tokens',
       '/admin',
       '/admin/users',
       '/admin/sign-up',
@@ -719,6 +720,42 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/account/password?dry_run=true',
     ]) {
       expect(check(call({ page, url: `${ORIGIN}/api/v1${path}` })), path).toEqual(strict);
+    }
+  });
+
+  it('lets the page of the own tokens ask for a dry run of those, and nothing wider', () => {
+    const strict = ['method', 'body', 'path'];
+    const page = `${ORIGIN}/account/tokens`;
+    const own = `${ORIGIN}/api/v1/tokens`;
+    for (const [method, path] of [
+      ['DELETE', ''],
+      ['DELETE', '/nightly.1'],
+      ['PUT', '/nightly.1'],
+      ['POST', '/nightly.1/rotate'],
+    ] as const) {
+      const url = `${own}${path}?dry_run=true`;
+      expect(check(call({ page, url, method })), path).toEqual([]);
+      expect(check(call({ page, url, method }), false), path).toEqual(strict);
+      expect(check(call({ page, url: `${url}&x=1`, method })), path).toEqual(strict);
+      expect(check(call({ page, url, method: 'GET', body: null })), path).toEqual(['path']);
+      for (const other of ['/account', '/account/tokens/x', '/admin/tokens', '/tools/base64']) {
+        expect(check(call({ page: `${ORIGIN}${other}`, url, method })), other).toEqual(strict);
+      }
+    }
+    for (const path of [
+      '/tokens/',
+      '/tokens/a/rotate/x',
+      '/tokens/a/other',
+      '/tokens/A',
+      '/tokens/a%20b',
+      '/x/tokens',
+      '/tokensx',
+      '/settings/signup',
+      '/admin/users/a/tokens/b',
+      '/account/password',
+    ]) {
+      const url = `${ORIGIN}/api/v1${path}?dry_run=true`;
+      expect(check(call({ page, url, method: 'DELETE' })), path).toEqual(strict);
     }
   });
 

@@ -12,6 +12,7 @@ import { gzipSync } from 'node:zlib';
 //   font files that CSS names), against `perf-budgets.json`;
 // - every tool's own lazy code (`scriptKb`): the chunk of its page and the chunks only tools share,
 //   plus their CSS;
+// - a page outside the tools that has a budget of its own (`pages` in `perf-budgets.json`): the same;
 // - everything else a tool can download (`assetsKb`): Web Worker scripts and what they load (the pdf.js
 //   engine), WASM and models. Reachability is static, so it is the upper bound of what the tool fetches.
 //
@@ -46,6 +47,8 @@ export type LighthouseCategory = (typeof LIGHTHOUSE_CATEGORIES)[number];
 
 export interface Budgets {
   readonly shell: ShellBudget;
+  /** Pages that are no tool: the source of the page, and gzip KiB of what it brings on top of the shell. */
+  readonly pages: Readonly<Record<string, number>>;
   readonly lighthouse: LighthouseBudget;
 }
 
@@ -131,9 +134,15 @@ export function parseBudgets(input: unknown): Budgets {
   if (!isRecord(input)) {
     return failure(`${BUDGETS_FILE}: must be a JSON object`);
   }
-  onlyKeys(input, ['shell', 'lighthouse'], '$');
+  onlyKeys(input, ['shell', 'pages', 'lighthouse'], '$');
   const shell = section(input, 'shell');
   onlyKeys(shell, ['scriptKb', 'styleKb', 'fontsKb'], 'shell');
+  const pages = Object.fromEntries(
+    Object.entries(section(input, 'pages')).map(([page, kb]) => [
+      page,
+      wholeKb(kb, `pages["${page}"]`, 1),
+    ]),
+  );
   const lighthouse = section(input, 'lighthouse');
   onlyKeys(lighthouse, ['runs', 'minScores'], 'lighthouse');
   const runs = wholeKb(lighthouse['runs'], 'lighthouse.runs', 1);
@@ -158,6 +167,7 @@ export function parseBudgets(input: unknown): Budgets {
       styleKb: wholeKb(shell['styleKb'], 'shell.styleKb', 1),
       fontsKb: wholeKb(shell['fontsKb'], 'shell.fontsKb', 1),
     },
+    pages,
     lighthouse: { runs, minScores },
   };
 }
@@ -293,12 +303,23 @@ export interface ToolSizes {
  */
 export function measureTool(build: BuildOutput, shell: Shell, id: string): ToolSizes {
   const entryKey = `src/tools/${id}/Tool.svelte`;
-  const entry = build.chunks[entryKey];
-  if (entry === undefined) {
+  if (build.chunks[entryKey] === undefined) {
     return failure(
       `tool ${id}: the build has no chunk for ${entryKey}; the manifest must load ./Tool.svelte`,
     );
   }
+  return measureEntry(build, shell, entryKey);
+}
+
+/** What the page of the source file `page` brings on top of the shell. */
+export function measurePage(build: BuildOutput, shell: Shell, page: string): readonly Sized[] {
+  if (build.chunks[page] === undefined) {
+    return failure(`${BUDGETS_FILE}: the build has no chunk for the page ${page}`);
+  }
+  return measureEntry(build, shell, page).script;
+}
+
+function measureEntry(build: BuildOutput, shell: Shell, entryKey: string): ToolSizes {
   const initial = new Set([...shell.script, ...shell.style].map((item) => item.file));
   // Since Vite 8.4 the manifest lists Web Worker scripts too (`isWorker`); they are assets of the tool, not chunks.
   const chunkFiles = new Set(
@@ -385,6 +406,9 @@ export function check(
     measurement('shell', 'style', shell.style, budgets.shell.styleKb),
     measurement('shell', 'fonts', shell.fonts, budgets.shell.fontsKb),
   ];
+  for (const [page, kb] of Object.entries(budgets.pages)) {
+    measurements.push(measurement(`page ${page}`, 'script', measurePage(build, shell, page), kb));
+  }
   for (const [id, toolLimits] of [...limits].toSorted(([a], [b]) => a.localeCompare(b))) {
     const sizes = measureTool(build, shell, id);
     measurements.push(
@@ -420,7 +444,7 @@ export function formatFailures(findings: readonly Finding[]): string {
   return [
     `${String(over.length)} performance budget${over.length === 1 ? '' : 's'} exceeded:`,
     ...lines,
-    'Make the code smaller or load it later. A bigger budget is a reviewed change: the `budget` of the tool manifest (tools) or perf-budgets.json (shell), with the reason in the PR (docs/PERFORMANCE.md).',
+    'Make the code smaller or load it later. A bigger budget is a reviewed change: the `budget` of the tool manifest (tools) or perf-budgets.json (shell, pages), with the reason in the PR (docs/PERFORMANCE.md).',
   ].join('\n');
 }
 

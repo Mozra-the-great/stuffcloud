@@ -3,14 +3,13 @@ import type { SessionStore } from '../account/session.ts';
 import {
   every,
   readList,
-  ROLES,
   stopOf,
   timeOf,
   type ListResult,
-  type Role,
   type Stop,
-} from './resources.ts';
-import { tokenOf, type ApiToken } from './tokens.ts';
+} from '../account/desk/lists.ts';
+import { tokenOf, type ApiToken } from '../account/tokens/tokens.ts';
+import { ROLES, type Role } from './resources.ts';
 
 /** Service accounts (#39, SPEC 10.4): accounts of programs, with tokens and without a password. */
 
@@ -55,6 +54,8 @@ export interface RoleGiven {
   readonly kind: 'done';
   /** Tokens that a token of the account made, beyond the new role. Its own stay and are not named. */
   readonly tokens: readonly ApiToken[];
+  /** Tokens that a lower role had put to sleep and that work again. */
+  readonly woken: readonly ApiToken[];
 }
 
 /** Creates the account, or gives it another role (`base`: the version the visitor has seen; `dryRun`: only asks). */
@@ -74,8 +75,13 @@ export async function putServiceAccount(
   );
   const data = reply?.data;
   // Missing when there are none.
-  const tokens = isRecord(data) ? every(data['affected_tokens'] ?? [], tokenOf) : undefined;
-  return tokens === undefined ? stopOf(reply) : { kind: 'done', tokens };
+  const listOf = (name: string): readonly ApiToken[] | undefined =>
+    isRecord(data) ? every(data[name] ?? [], tokenOf) : undefined;
+  const tokens = listOf('affected_tokens');
+  const woken = listOf('woken_tokens');
+  return tokens === undefined || woken === undefined
+    ? stopOf(reply)
+    : { kind: 'done', tokens, woken };
 }
 
 /** Deletes the account and with it every token it has. */

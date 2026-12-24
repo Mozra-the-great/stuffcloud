@@ -1,11 +1,14 @@
 <script lang="ts">
   import { Input, RadioGroup, Select } from '@mozra-the-great/kern';
-  import AccountForm from '../account/pages/AccountForm.svelte';
-  import { i18n } from '../i18n/index.ts';
-  import { t } from '../i18n/pages/admin.ts';
-  import type { FieldErrors } from './groups.ts';
-  import { AREA_TEXTS, checkForm, type TokenFields } from './token-form.ts';
+  import type { components } from '@stuffcloud/api-client';
+  import AccountForm from '../pages/AccountForm.svelte';
+  import { i18n } from '../../i18n/index.ts';
+  import { t } from '../../i18n/pages/tokens.ts';
+  import type { FieldErrors } from '../desk/lists.ts';
+  import { AREA_HINTS, AREA_TEXTS, areasOf, checkForm, type TokenFields } from './token-form.ts';
   import { AREAS, type ApiToken } from './tokens.ts';
+
+  type Role = components['schemas']['Role'];
 
   /** A new token: its name, how long it lives, and what it may do. Or a token that is there (`token`), to change it. */
   interface Props {
@@ -13,10 +16,19 @@
     fields: TokenFields;
     errors: FieldErrors;
     token?: ApiToken;
+    /** The role of the account, where it is known: what that does not allow is not offered. */
+    role?: Role | undefined;
     send: () => Promise<string | undefined>;
   }
 
-  let { labelledby, fields = $bindable(), errors = $bindable(), token, send }: Props = $props();
+  let {
+    labelledby,
+    fields = $bindable(),
+    errors = $bindable(),
+    token,
+    role,
+    send,
+  }: Props = $props();
 
   const edited = (name: string): void => {
     errors = { ...errors, [name]: undefined };
@@ -25,7 +37,7 @@
 
 <AccountForm
   {labelledby}
-  submit={t(token === undefined ? 'admin.token.create' : 'admin.people.continue')}
+  submit={t(token === undefined ? 'token.create' : 'token.continue')}
   working={t('factor.working')}
   check={() => {
     errors = checkForm(fields, token);
@@ -36,8 +48,8 @@
   {#if token === undefined}
     <Input
       keepHint
-      label={t('admin.token.name')}
-      hint={t('admin.token.nameHint')}
+      label={t('token.name')}
+      hint={t('token.nameHint')}
       name="name"
       autocomplete="off"
       autocapitalize="none"
@@ -50,18 +62,18 @@
     />
   {:else}
     <RadioGroup
-      label={t('admin.token.expiry')}
+      label={t('token.expiry')}
       name="expiry"
       options={[
         {
           value: 'keep',
-          label: t('admin.token.keepExpiry'),
+          label: t('token.keepExpiry'),
           hint:
             token.expires === undefined
-              ? t('admin.token.never')
+              ? t('token.never')
               : i18n.date(token.expires, { dateStyle: 'medium', timeStyle: 'short' }),
         },
-        { value: 'new', label: t('admin.token.newExpiry') },
+        { value: 'new', label: t('token.newExpiry') },
       ]}
       error={fields.expiry === 'keep' ? (errors['expires_at']?.() ?? '') : ''}
       onchange={() => {
@@ -73,8 +85,8 @@
   {#if fields.expiry === 'new'}
     <Input
       keepHint
-      label={t('admin.token.days')}
-      hint={t('admin.token.daysHint')}
+      label={t('token.days')}
+      hint={t('token.daysHint')}
       name="expires_at"
       inputmode="numeric"
       autocomplete="off"
@@ -86,11 +98,14 @@
     />
   {/if}
   <fieldset>
-    <legend>{t('admin.token.scopes')}</legend>
-    <p>{t('admin.token.scopesHint')}</p>
-    {#each AREAS as area (area)}
+    <legend>{t('token.scopes')}</legend>
+    <p>{t('token.scopesHint')}</p>
+    {#each areasOf(role, token) as area (area)}
+      {@const hint = AREA_HINTS[area]}
       <Select
+        keepHint
         label={t(AREA_TEXTS[area])}
+        hint={hint === undefined ? '' : t(hint)}
         name={area}
         error={errors[area]?.() ?? ''}
         onchange={() => {
@@ -98,15 +113,15 @@
           errors = { ...errors, [area]: undefined, [AREAS[0]]: undefined };
         }}
         options={[
-          { value: '', label: t('admin.token.noAccess') },
-          { value: 'read', label: t('admin.token.read') },
-          { value: 'write', label: t('admin.token.write') },
+          { value: '', label: t('token.noAccess') },
+          { value: 'read', label: t('token.read') },
+          { value: 'write', label: t('token.write') },
         ]}
         bind:value={fields.levels[area]}
       />
     {/each}
     {#if fields.unknown.length > 0}
-      <p>{t('admin.token.unknownScopes', { scopes: fields.unknown.join(', ') })}</p>
+      <p>{t('token.unknownScopes', { scopes: fields.unknown.join(', ') })}</p>
     {/if}
   </fieldset>
 </AccountForm>

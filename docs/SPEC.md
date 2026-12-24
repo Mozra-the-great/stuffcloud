@@ -430,6 +430,11 @@ Authentication
   second one after the password; `/account/passkeys` lists, adds, renames and removes them; every confirmation of a session takes
   one in place of the password. The browser is asked only after a press of a button (no autofill). Without WebAuthn a text says
   so and the password with a code does everything. The recovery codes of the first passkey are shown once.
+- Web page of the own API tokens (#418): `/account/tokens`, linked from the account page, lists them with name, first characters,
+  rights in words, when they were made and last used, and their end. It makes, changes, rotates and revokes one, and revokes all. It
+  offers only the rights the role can give; the server decides. Before something is taken away a dry run says which tokens go
+  with it, also those of other accounts. A secret is shown once, in the step that made it, and leaves with it. The admin area
+  uses the same parts for the tokens of others, on the routes below `/api/v1/admin`.
 - Admin area, part 1 (#39, #152): `/admin` leads to a page per settings group (`/admin/sign-up`, `/admin/mail`,
   `/admin/reserved-names`, `/admin/token-limits`, `/admin/season`) and to the stored secrets (`/admin/secrets`). Every write
   names the version the visitor has seen (`If-Match`, or `If-None-Match: *` for a group that was never written). When
@@ -455,7 +460,8 @@ Authentication
   does not know is shown as the server writes it, and a test compares the names with the actions in the server's sources. An account is
   found by its login name; the rows hold only its number, which the lists of accounts show too. A token of a service account can get other scopes or
   another expiry, and all tokens of any account can be revoked at once, after a dry run that names what goes. A new role, of a
-  person or a service account, names the tokens it revokes (`affected_tokens`). A settings group that is managed as code says
+  person or a service account, names the tokens it revokes (`affected_tokens`), and one of a service account those that work again
+  (`woken_tokens`). The filters of the audit log and of the accounts are closed at first and named while they are set, so the list comes first. A settings group that is managed as code says
   so before it is edited. The list of invitations says who made each one.
 - A request writes only while its session or API token still holds: the write transaction looks it
   up again, and one that was ended, revoked, rotated or expired while the request ran (its body

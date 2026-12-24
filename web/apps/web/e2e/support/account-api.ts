@@ -37,6 +37,7 @@ export interface MockToken {
   /** The login name of the other account whose credential made it. */
   readonly maker?: string;
   readonly prefix?: string;
+  readonly created?: string;
   readonly version?: number;
 }
 
@@ -309,6 +310,9 @@ export class AccountApi {
     if (/^[A-Z]+ \/admin\/(?:audit|invitations|service-accounts|tokens|users)\b/.test(operation)) {
       return this.#administer(operation, request);
     }
+    if (/^[A-Z]+ \/tokens(?:\/|$)/.test(operation)) {
+      return this.#ownTokens(operation, request);
+    }
     switch (operation) {
       case 'GET /auth/session':
         return { status: 200, body: this.#state() };
@@ -362,6 +366,29 @@ export class AccountApi {
         this.unknown.push(operation);
         return problem(404, 'not-found');
     }
+  }
+
+  /** The API tokens of the account that is signed in (SPEC 10.4). */
+  #ownTokens(operation: string, request: Request): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    const [method = '', path = ''] = operation.split(' ');
+    const [, , name, rotate] = path.split('/');
+    const { login } = ALICE;
+    if (name !== undefined) {
+      return this.#changeToken(method, login, name, rotate !== undefined, request);
+    }
+    return method === 'DELETE'
+      ? this.#revokeAll(login, request)
+      : {
+          status: 200,
+          body: {
+            tokens: this.tokens
+              .filter(({ owner }) => owner === login)
+              .map((token) => this.#token(token)),
+          },
+        };
   }
 
   /** Invitations, reset links, service accounts and API tokens (SPEC 6 and 10.4). */
@@ -647,6 +674,16 @@ export class AccountApi {
       stored !== undefined && role !== 'admin' && role !== stored.role
         ? this.#affected(login, dry)
         : {};
+    const woken =
+      stored !== undefined && stored.role !== 'admin' && role === 'admin'
+        ? this.tokens.filter(
+            ({ owner, scopes }) =>
+              owner === login && scopes.some((scope) => scope.startsWith('admin:')),
+          )
+        : [];
+    if (woken.length > 0) {
+      Object.assign(affected, { woken_tokens: woken.map((one) => this.#token(one)) });
+    }
     if (dry) {
       return {
         status: 200,
@@ -666,7 +703,7 @@ export class AccountApi {
     };
   }
 
-  #token({ owner, name, scopes, expires, prefix, version = 1 }: MockToken): object {
+  #token({ owner, name, scopes, expires, prefix, version = 1, created }: MockToken): object {
     return {
       scopes,
       expires_at: expires,
@@ -676,7 +713,7 @@ export class AccountApi {
         name,
         prefix: prefix ?? API_SECRET.slice(0, 12),
         etag: `"v${String(version)}"`,
-        created_at: '2026-12-20T12:00:00Z',
+        created_at: created ?? '2026-12-20T12:00:00Z',
         updated_at: '2026-12-20T12:00:00Z',
         last_used_at: null,
       },
@@ -703,7 +740,8 @@ export class AccountApi {
     }
     if (method === 'PUT') {
       const { scopes, expires_at: expires } = request.postDataJSON() as Body<'TokenSpec'>;
-      const allowed = this.services.get(owner)?.role === 'admin';
+      const role = owner === ALICE.login ? this.role : this.services.get(owner)?.role;
+      const allowed = role === 'admin';
       const beyond = scopes.findIndex((scope) => scope.startsWith('admin:') && !allowed);
       if (beyond >= 0) {
         return wrongField(`scopes/${String(beyond)}`);

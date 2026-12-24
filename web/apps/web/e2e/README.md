@@ -75,7 +75,7 @@ Their texts are in `e2e/app/messages.ts`.
 
 ## Account pages and the mocked API
 
-The account pages (`/login`, `/register`, `/password-reset`, `/account`, `/account/password`, `/account/second-factor`, `/account/passkeys`) and the admin area (`/admin` and the pages below it) sign in,
+The account pages (`/login`, `/register`, `/password-reset`, `/account`, `/account/password`, `/account/second-factor`, `/account/passkeys`, `/account/tokens`) and the admin area (`/admin` and the pages below it) sign in,
 sign out, register, change a password, manage the second factor and read the session, so they send what a tool never
 may. A spec for them asks for the fixture `api` (`support/account-api.ts`): a mock of the API with one account
 (`ALICE`) that checks the CSRF token of every write. `api.plan('POST /auth/login', problem(429, ...))` puts an answer in
@@ -94,7 +94,7 @@ For the admin area the mock has a role (`api.role`), the settings groups (`api.s
 as somebody else would, with a new version) and the keys for secrets (`api.keys`, `api.smtpKey`). A write must name the version
 it is based on, in exactly one way, or the mock throws; another version is answered with `412`, a dry run changes nothing, and
 `signup` and `smtp` want a step-up (`api.fresh`). It also has pending invitations (`api.invitations`), service accounts
-(`api.services`) and API tokens (`api.tokens`; `madeBy` names the token that made one, which goes with it, `maker` the other account whose rights it needs), and one other person, `bob`. The list of accounts is
+(`api.services`) and API tokens (`api.tokens`; `madeBy` names the token that made one, which goes with it, `maker` the other account whose rights it needs; those of `ALICE` are also the own tokens of `/account/tokens`), and one other person, `bob`. The list of accounts is
 `api.people`, on pages of `api.peoplePerPage`, with the rules of the last admin and of the own account. The audit log is
 `api.audit`, newest first; an answer looks at `api.auditScan` rows, so a filter makes it short or empty. `api.managed` has the groups
 that are managed as code.

@@ -97,6 +97,7 @@ Decision 7 left no query but a dry run. The admin area has two lists that the se
   `action`, `kind`, `key`, `category`, `from`, `until` and `after` from `/admin/audit`; each once, with a value of the right form.
 - `?dry_run=true` is also possible from `/account/tokens` for a write of the own API tokens (`/api/v1/tokens`, one of them, its rotation; #418), and
   from there for nothing else.
-- `?dry_run=true` is also possible for a change of one account or service account, of one API token, and for revoking all tokens of an account.
+- `?dry_run=true` is also possible from `/account/data` for `DELETE /api/v1/account` (#41), and from there for nothing else.
+- `?dry_run=true` is also possible for a change or the deletion of one account or service account, of one API token, and for revoking all tokens of an account.
 
 What an admin types into such a search is about accounts and the log of the instance, never a file; the content rule holds there too.

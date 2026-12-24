@@ -2,6 +2,8 @@
   import { Button, Input, Select, Table } from '@mozra-the-great/kern';
   import AccountForm from '../../account/pages/AccountForm.svelte';
   import { ADMIN_PATH } from '../../account/paths.ts';
+  import type { Goes } from '../../account/data/data.ts';
+  import Deletion from '../../account/data/Deletion.svelte';
   import StepUp from '../../account/second-factor/StepUp.svelte';
   import Ask from '../../account/desk/Ask.svelte';
   import { Desk, type Text } from '../../account/desk/desk.svelte.ts';
@@ -14,9 +16,11 @@
   import type { AdminPageProps } from '../pages.ts';
   import {
     changePerson,
+    deletePerson,
     endedText,
     isDemotion,
     isSearch,
+    isThere,
     NO_FILTER,
     readPeople,
     readPerson,
@@ -37,8 +41,10 @@
   type Phase =
     | 'list'
     | { readonly kind: 'role'; readonly person: Person }
-    | { readonly kind: 'step-up'; readonly change: Change }
-    | { readonly kind: 'confirm'; readonly change: Change; readonly outcome: Outcome };
+    /** `again` asks anew what the write would do, with the confirmed session. */
+    | { readonly kind: 'step-up'; readonly again: () => Promise<undefined> }
+    | { readonly kind: 'confirm'; readonly change: Change; readonly outcome: Outcome }
+    | { readonly kind: 'delete'; readonly person: Person; readonly goes: Goes };
 
   const STATE_TEXTS: Readonly<Record<State, AdminKey>> = {
     active: 'admin.people.active',
@@ -100,13 +106,14 @@
 
   /** Goes back to the list and says there why nothing was changed. */
   async function refuse(
-    { person }: Change,
+    person: Person,
     answer: Exclude<ChangeResult, { kind: 'done' }>,
+    own: Text = () => t('admin.people.ownAccount'),
   ): Promise<void> {
     if (answer.kind === 'last-admin') {
       desk.notice = () => t('admin.people.lastAdmin', { login: person.login });
     } else if (answer.kind === 'own-account') {
-      desk.notice = () => t('admin.people.ownAccount');
+      desk.notice = own;
     } else {
       await desk.stop(answer, {});
     }
@@ -123,9 +130,9 @@
     if (answer.kind === 'done') {
       await show({ kind: 'confirm', change, outcome: answer });
     } else if (answer.kind === 'step-up-needed') {
-      phase = { kind: 'step-up', change };
+      phase = { kind: 'step-up', again: () => review(change) };
     } else {
-      await refuse(change, answer);
+      await refuse(change.person, answer);
     }
   }
 
@@ -157,11 +164,11 @@
       await show('list');
     } else if (answer.kind === 'step-up-needed') {
       // The confirmation has run out meanwhile; what would end is asked again after the new one.
-      phase = { kind: 'step-up', change };
+      phase = { kind: 'step-up', again: () => review(change) };
     } else if (answer.kind === 'unreachable') {
       await settle(change);
     } else {
-      await refuse(change, answer);
+      await refuse(change.person, answer);
     }
   }
 
@@ -178,6 +185,56 @@
       desk.result = doneText(change);
     } else {
       desk.notice = () => t('list.notDone');
+    }
+    await show('list');
+  }
+
+  /** Asks the server what goes with the account, and then the visitor whether to delete it. */
+  async function reviewDeletion(person: Person): Promise<undefined> {
+    desk.clear();
+    const answer = await deletePerson(session, person, true);
+    if (desk.closed()) {
+      return;
+    }
+    if (answer.kind === 'done') {
+      await show({ kind: 'delete', person, goes: answer });
+    } else {
+      await refuseDeletion(person, answer);
+    }
+  }
+
+  async function refuseDeletion(
+    person: Person,
+    answer: Exclude<ChangeResult, { kind: 'done' }>,
+  ): Promise<void> {
+    if (answer.kind === 'step-up-needed') {
+      phase = { kind: 'step-up', again: () => reviewDeletion(person) };
+    } else {
+      await refuse(person, answer, () => t('admin.people.deleteOwn'));
+    }
+  }
+
+  async function remove(person: Person): Promise<void> {
+    const answer = await deletePerson(session, person, false);
+    if (desk.closed()) {
+      return;
+    }
+    if (answer.kind !== 'done' && answer.kind !== 'unreachable') {
+      await refuseDeletion(person, answer);
+      return;
+    }
+    // Without an answer the account itself says whether it is gone.
+    const there = answer.kind === 'done' ? false : await isThere(session, person);
+    await desk.load();
+    if (desk.closed()) {
+      return;
+    }
+    if (there === undefined) {
+      desk.notice = () => t('list.lost');
+    } else if (there) {
+      desk.notice = () => t('list.notDone');
+    } else {
+      desk.result = () => t('admin.people.deleteDone', { login: person.login });
     }
     await show('list');
   }
@@ -327,6 +384,14 @@
                 >
                   {t(active ? 'admin.people.disable' : 'admin.people.enable')}
                 </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label={t('admin.people.deleteOne', { login: person.login })}
+                  onclick={() => void desk.run(() => reviewDeletion(person))}
+                >
+                  {t('admin.people.delete')}
+                </Button>
               </div>
             {/if}
           {/snippet}
@@ -387,18 +452,30 @@
         </div>
       </Step>
     {:else if phase.kind === 'step-up'}
-      {@const { change } = phase}
+      {@const { again } = phase}
       <StepUp
         {session}
         {login}
         notify={(text: Text | undefined) => {
           desk.notice = text;
         }}
-        onconfirmed={() => review(change)}
+        onconfirmed={again}
         onsignedout={async () => {
           onsignedout();
           await Promise.resolve();
         }}
+        oncancel={back}
+      />
+    {:else if phase.kind === 'delete'}
+      {@const { person, goes } = phase}
+      <Deletion
+        {desk}
+        {goes}
+        warning={t('admin.people.deleteWhat')}
+        mail={goes.email === undefined
+          ? undefined
+          : t('admin.people.deleteMail', { email: goes.email })}
+        onconfirm={() => remove(person)}
         oncancel={back}
       />
     {:else}

@@ -146,7 +146,7 @@ use crate::problem::Problem;
 use crate::secrets::{KEY_FILE_VARIABLE, Stored, Vault, log_problems, protect_totp};
 use crate::site_routes::{CHECK_EVERY, SiteRoutes, TICK, spawn_keeper};
 use crate::state::{AppState, Clock, SystemClock};
-use crate::stranded::{AffectedSites, claim_app_address, report_site_settings};
+use crate::stranded::{AffectedSites, check_app_address, report_site_settings};
 use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
 use crate::{
@@ -1069,8 +1069,8 @@ pub fn start(config: &Config) -> Result<(), String> {
         clock.now_millis(),
     )
     .map_err(|error| error.to_string())?;
-    claim_app_address(&db, config.app_url.origin().host(), clock.now_millis())?;
-    let _readable = report_site_settings(&db);
+    check_app_address(&db, config.app_url.origin().host())?;
+    let _lines = report_site_settings(&db);
     let purged = db
         .purge_expired_sessions(&config.session, clock.now_millis())
         .map_err(|error| format!("cannot purge expired sessions: {error}"))?;
@@ -1112,6 +1112,13 @@ pub fn start(config: &Config) -> Result<(), String> {
                 Ok((listener, address))
             })
             .map_err(|error| format!("cannot listen on {listen}: {error}"))?;
+        // Only now: a start that fails, for example with a mistyped address, must not hold that address (#477).
+        let app_host = state.auth().app_origin.host().to_owned();
+        let now = state.now_millis();
+        state
+            .db(move |db| db.hold_app_address(&app_host, now))
+            .await
+            .map_err(|_logged| "cannot note the address of the app".to_owned())?;
         tracing::info!(target: "stuffcloud::server", listen = %address, "listening");
         let _purger = spawn_purger(state.clone(), PURGE_INTERVAL);
         let _keeper = spawn_keeper(state.clone(), TICK, CHECK_EVERY);

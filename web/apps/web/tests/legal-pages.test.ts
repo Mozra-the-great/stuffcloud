@@ -106,8 +106,12 @@ describe('the privacy page', () => {
     );
     expect(text()).toContain('wait only in the memory of the server, for at most 10 minutes');
     expect(text()).toContain('It lasts at most 10 minutes, and as long again');
-    expect(text()).toContain('is held for 90 days after its site was deleted');
-    expect(text()).toContain('stay held until 90 days after their site was deleted');
+    expect(text()).toContain(
+      'is held for 90 days after its site was deleted, if the site was first published at least 24 hours before that',
+    );
+    expect(text()).toContain(
+      'stay held until 90 days after their site was deleted, if the site was first published at least 24 hours before that',
+    );
     expect(text()).toContain('for at most 1 hour after the last one');
     expect(text()).toContain('delivered or given up, about 22 minutes at most');
     expect(text()).toContain('A hash of the address stays there for 24 hours');

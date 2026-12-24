@@ -38,6 +38,7 @@
 - Positive: no page goes offline because a program was tidied up. A mistaken or no longer needed hold does not last 90 days.
 - Negative: deleting a service account takes two steps when it has sites.
 - `admin:users:write` shows up to 100 addresses of sites of a service account through a refusal (known and accepted).
+- The list of held names shows the login names of the last owners to `admin:zones:read` (known and accepted).
 - With two instances at different addresses on one database, a released address of the other one is held again within ten minutes, as long
   as that one runs.
 

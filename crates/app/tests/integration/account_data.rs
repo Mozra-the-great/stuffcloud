@@ -148,13 +148,17 @@ fn fill(app: &TestApp, name: &str, n: i64) {
                                       public_sites, interstitial, managed, created_at, updated_at)
          VALUES (1, 'sites.example.org', 1, 'user', 1, 0, 1, 1, 0, 1, 1);
          INSERT INTO zone_hosters (zone_id, user_id) VALUES (1, {id});
-         INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at)
-         VALUES (1, '{name}-site', 0, {id}, 'public', {}, {});
+         INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at,
+                            first_published_at, name_held_until)
+         VALUES (1, '{name}-site', 0, {id}, 'public', {}, {}, {}, {});
          INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
          VALUES ('sites.example.org', 'held-{n}', {id}, {});
          INSERT INTO account_limits (user_id, sites, updated_at) VALUES ({id}, 4711, {});",
         at(26),
         at(27),
+        at(30),
+        // Over, so that the deletion of the account leaves only the name below.
+        EPOCH - n * 1000,
         live(28),
         at(29),
     )

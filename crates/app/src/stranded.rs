@@ -160,32 +160,21 @@ pub fn check_app_address(db: &Database, app_host: &str) -> Result<(), String> {
     ))
 }
 
-/// What the start does about its own address: [`check_app_address`], and then the hold of the address, so that no
-/// site can take it for a while when the app moves away (#457).
-///
-/// # Errors
-///
-/// A text for the operator.
-pub fn claim_app_address(db: &Database, app_host: &str, now: i64) -> Result<(), String> {
-    check_app_address(db, app_host)?;
-    db.hold_app_address(app_host, now)
-        .map_err(|error| format!("cannot note the address of the app: {error}"))
-}
-
-/// Says in the log when a stored settings group about new sites cannot be read. The app starts all the same: an
-/// admin has to be able to replace it. Returns whether all is well.
-pub fn report_site_settings(db: &Database) -> bool {
-    match db.check_site_settings() {
-        Ok(()) => true,
-        Err(error) => {
-            tracing::error!(
-                target: "stuffcloud::error",
-                error = %error,
-                "nobody can create a site until this settings group is replaced (PUT /api/v1/settings/<group>, or stuffcloud-app settings put <group>)"
-            );
-            false
-        }
+/// Says in the log which stored settings groups about new sites cannot be read, a line for each. The app starts all
+/// the same: an admin has to be able to replace them. Returns how many lines it wrote.
+pub fn report_site_settings(db: &Database) -> usize {
+    let broken: Vec<String> = match db.broken_site_settings() {
+        Ok(broken) => broken.into_iter().map(str::to_owned).collect(),
+        Err(error) => vec![error.to_string()],
+    };
+    for error in &broken {
+        tracing::error!(
+            target: "stuffcloud::error",
+            error = %error,
+            "nobody can create a site until this settings group is replaced (PUT /api/v1/settings/<group>, or stuffcloud-app settings put <group>)"
+        );
     }
+    broken.len()
 }
 
 #[cfg(test)]

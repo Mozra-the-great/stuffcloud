@@ -243,6 +243,24 @@ impl<'de> Deserialize<'de> for SecretField {
     }
 }
 
+/// What may be shown of a secret field that was read from the store: `null`, `{"stored": true}` or a valid
+/// reference. The app stores nothing else; a document that was changed outside it may hold the value
+/// itself, and anything else shows as [`REDACTED`].
+#[must_use]
+pub fn shown(stored: &Value) -> Value {
+    let nothing_secret = match SecretField::deserialize(stored) {
+        Ok(SecretField::Ref(reference)) => reference.check().is_ok(),
+        Ok(SecretField::Stored) => true,
+        Ok(SecretField::Value(_)) => false,
+        Err(_no_secret_field) => stored.is_null(),
+    };
+    if nothing_secret {
+        stored.clone()
+    } else {
+        Value::String(REDACTED.to_owned())
+    }
+}
+
 /// One secret field of a resource.
 #[derive(Debug, Clone, Copy)]
 pub struct SecretSlot<T> {
@@ -423,6 +441,30 @@ mod tests {
 
     fn parse(value: Value) -> Result<SecretField, String> {
         serde_json::from_value(value).map_err(|error| error.to_string())
+    }
+
+    /// #477: what somebody wrote into the database by hand may be the secret itself.
+    #[test]
+    fn only_what_the_app_stores_is_shown() {
+        for safe in [
+            json!(null),
+            json!({"stored": true}),
+            json!({"ref": "STUFFCLOUD_SECRET_SMTP"}),
+        ] {
+            assert_eq!(shown(&safe), safe);
+        }
+        for foreign in [
+            json!("canary"),
+            json!(1),
+            json!({"value": "canary"}),
+            json!({"ref": "canary"}),
+            json!({"stored": "canary"}),
+            json!({"stored": true, "value": "canary"}),
+            json!(["canary"]),
+            json!({}),
+        ] {
+            assert_eq!(shown(&foreign), json!("[redacted]"), "{foreign}");
+        }
     }
 
     /// A resource with a secret field.

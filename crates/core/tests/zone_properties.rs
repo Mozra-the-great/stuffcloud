@@ -9,7 +9,7 @@ use stuffcloud_core::session::Role;
 use stuffcloud_core::settings::ReservedNames;
 use stuffcloud_core::zone::{
     Domain, MAX_DOMAIN_LEN, MAX_SITE_BASE_LEN, ReservedBy, Zone, derived_names, held_until,
-    label_towards, reserved_by, site_address, site_base,
+    label_towards, name_hold, reserved_by, site_address, site_base,
 };
 
 fn label() -> impl Strategy<Value = String> {
@@ -174,5 +174,20 @@ proptest! {
     #[test]
     fn a_hold_never_ends_before_it_began(deleted_at in any::<i64>()) {
         prop_assert!(held_until(deleted_at) >= deleted_at);
+    }
+
+    /// A name is free at once exactly when its site was never published, or for less than a day.
+    #[test]
+    fn a_name_is_held_unless_it_was_hardly_used(
+        first in any::<i64>(),
+        near in -200_000_000_i64..200_000_000,
+        far in any::<i64>(),
+    ) {
+        prop_assert_eq!(name_hold(None, far), None);
+        for deleted_at in [first.saturating_add(near), far] {
+            let used = i128::from(deleted_at).saturating_sub(i128::from(first));
+            let expected = (!(0..86_400_000).contains(&used)).then(|| held_until(deleted_at));
+            prop_assert_eq!(name_hold(Some(first), deleted_at), expected);
+        }
     }
 }

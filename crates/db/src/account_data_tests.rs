@@ -187,9 +187,18 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
     );
     // Not a chosen name: the hold that a deletion leaves of one is looked at in `sites_tests.rs`.
     run(
-        "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at)
-         VALUES (1, ?1, 0, ?2, 'public', ?3, ?4)",
-        &[&format!("{name}-site"), &id, &(NOW + 27), &(NOW + 28)],
+        "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at,
+                            first_published_at, name_held_until)
+         VALUES (1, ?1, 0, ?2, 'public', ?3, ?4, ?5, ?6)",
+        &[
+            &format!("{name}-site"),
+            &id,
+            &(NOW + 27),
+            &(NOW + 28),
+            &(NOW + 31),
+            // Over, so that a deletion leaves no name behind.
+            &(NOW - 32),
+        ],
     );
     run(
         "INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
@@ -397,6 +406,10 @@ fn an_account_is_read_with_all_that_is_stored_about_it() {
     assert_eq!(data.sites.len(), 1);
     assert_eq!(site.address, "personal-wanda-site.example.org");
     assert_eq!((site.created_at, site.updated_at), (NOW + 27, NOW + 28));
+    assert_eq!(
+        (site.first_published_at, site.name_held_until),
+        (Some(NOW + 31), Some(NOW - 32))
+    );
     assert_eq!(
         data.held_names,
         [HeldName {

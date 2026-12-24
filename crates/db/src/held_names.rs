@@ -138,7 +138,7 @@ impl Database {
     /// The names held at `now` in a zone, a page of them by name; `None` when there is no such zone:
     /// those of deleted sites, and those of former addresses of the app, which is at `app_host` now.
     /// Holds below a site base that no zone has any more are kept, but nobody could take those names
-    /// anyway.
+    /// anyway, and they do not count for the limit of their account (#477).
     ///
     /// # Errors
     ///

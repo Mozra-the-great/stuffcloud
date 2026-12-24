@@ -469,9 +469,23 @@ impl Scene {
             .collect()
     }
 
-    /// Makes the site `name` of `alice` in the zone `domain` and deletes it.
+    /// Notes that the site was published a day ago, so its name is held when it is deleted.
+    fn publish(&self, domain: &str, name: &str) {
+        let (domain, name) = (
+            Domain::parse(domain).unwrap(),
+            Subdomain::parse(name).unwrap(),
+        );
+        let day_before = EPOCH - 86_400_000;
+        self.app
+            .db
+            .note_published(&domain, &name, day_before)
+            .unwrap();
+    }
+
+    /// Makes the site `name` of `alice` in the zone `domain`, in use for a day, and deletes it.
     fn held(&self, domain: &str, name: &str) {
         self.site(domain, name, Visibility::Internal);
+        self.publish(domain, name);
         let deleted = self
             .app
             .db
@@ -642,7 +656,13 @@ async fn an_unreadable_list_of_names_can_be_replaced() {
     // What is lost is in the answer to a dry run, which only an admin gets.
     let dry = send(Method::PUT, "?dry_run=true", Some(&names)).await;
     assert_eq!(dry.status, 200, "{}", dry.text());
-    assert_eq!(dry.json()["diff"][0]["before"], json!(["intranet"]));
+    assert_eq!(
+        dry.json()["diff"],
+        json!([
+            {"pointer": "/names", "before": ["intranet"], "after": ["wiki"]},
+            {"pointer": "/more", "before": 1},
+        ])
+    );
     let put = send(Method::PUT, "", Some(&names)).await;
     assert_eq!(put.status, 200, "{}", put.text());
     assert_eq!(scene.get(path).await.json()["names"], json!(["wiki"]));
@@ -662,9 +682,13 @@ async fn an_admin_releases_the_name_of_a_deleted_account() {
     let scene = Scene::new();
     let _zone = scene.put_ok(ORG, &json!({})).await;
     scene.site("example.org", "garden", Visibility::Internal);
+    scene.publish("example.org", "garden");
+    // Never published: its name is free at once.
+    scene.site("example.org", "shed", Visibility::Internal);
     let gone = scene.delete("/api/v1/admin/users/alice").await;
     assert_eq!(gone.status, 200, "{}", gone.text());
     let held = scene.get(&format!("{ORG}/held-names")).await.json();
+    assert_eq!(held["held_names"].as_array().unwrap().len(), 1);
     let entry = &held["held_names"][0];
     assert_eq!(entry["address"], "garden.example.org");
     assert_eq!(entry.get("owner"), None);

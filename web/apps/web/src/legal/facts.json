@@ -31,6 +31,7 @@
   "deletedAddressHours": 24,
   "lastMailMinutes": 22,
   "nameHoldDays": 90,
+  "nameHoldAfterHours": 24,
   "providerLoginMinutes": 10,
   "rebuildPauseMinutes": 60
 }

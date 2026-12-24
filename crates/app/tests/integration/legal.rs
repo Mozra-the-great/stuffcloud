@@ -163,6 +163,7 @@ fn the_facts_of_the_privacy_page_are_those_of_the_code() {
             "deletedAddressHours": FAREWELL_RULE.window_ms / HOUR_MS,
             "lastMailMinutes": stuffcloud_core::mail::RETRY_DELAYS_SECS.iter().sum::<u64>().div_ceil(60),
             "nameHoldDays": stuffcloud_core::zone::NAME_HOLD_DAYS,
+            "nameHoldAfterHours": stuffcloud_core::zone::NAME_HOLD_AFTER_HOURS,
             "providerLoginMinutes": stuffcloud_core::oidc_login::FLOW_TTL_MS / MINUTE_MS,
             "rebuildPauseMinutes": stuffcloud_db::REBUILD_PAUSE_MS / MINUTE_MS,
             "changesKept": stuffcloud_core::sign_in_change::KEPT_PER_KIND,

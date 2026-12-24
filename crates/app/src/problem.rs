@@ -86,6 +86,8 @@ pub enum ProblemKind {
     MethodNotAllowed,
     /// 412: an `If-Match` / `If-None-Match` precondition failed.
     PreconditionFailed,
+    /// 428: the request has to say with `If-Match` what it is about.
+    PreconditionRequired,
     /// 413: the body is larger than the limit.
     PayloadTooLarge,
     /// 415: the body is not `application/json`.
@@ -132,6 +134,7 @@ impl ProblemKind {
             Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
+            Self::PreconditionRequired => StatusCode::PRECONDITION_REQUIRED,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::ValidationFailed => StatusCode::UNPROCESSABLE_ENTITY,
@@ -176,6 +179,7 @@ impl ProblemKind {
             Self::NotFound => Some("not-found"),
             Self::MethodNotAllowed => Some("method-not-allowed"),
             Self::PreconditionFailed => Some("precondition-failed"),
+            Self::PreconditionRequired => Some("precondition-required"),
             Self::PayloadTooLarge => Some("payload-too-large"),
             Self::UnsupportedMediaType => Some("unsupported-media-type"),
             Self::ValidationFailed => Some("validation-failed"),
@@ -226,6 +230,7 @@ impl ProblemKind {
             Self::NotFound => "Not found",
             Self::MethodNotAllowed => "Method not allowed",
             Self::PreconditionFailed => "Precondition failed",
+            Self::PreconditionRequired => "Precondition required",
             Self::PayloadTooLarge => "Payload too large",
             Self::UnsupportedMediaType => "Unsupported media type",
             Self::ValidationFailed => "Validation failed",
@@ -524,7 +529,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 34] = [
+    const ALL: [ProblemKind; 35] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -551,6 +556,7 @@ mod tests {
         ProblemKind::StrandedSites,
         ProblemKind::MethodNotAllowed,
         ProblemKind::PreconditionFailed,
+        ProblemKind::PreconditionRequired,
         ProblemKind::PayloadTooLarge,
         ProblemKind::UnsupportedMediaType,
         ProblemKind::ValidationFailed,
@@ -628,6 +634,7 @@ mod tests {
                 (409, "Sites in the way", t("stranded-sites")),
                 (405, "Method not allowed", t("method-not-allowed")),
                 (412, "Precondition failed", t("precondition-failed")),
+                (428, "Precondition required", t("precondition-required")),
                 (413, "Payload too large", t("payload-too-large")),
                 (415, "Unsupported media type", t("unsupported-media-type")),
                 (422, "Validation failed", t("validation-failed")),

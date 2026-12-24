@@ -67,6 +67,18 @@
             }
           },
           {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The etag of the dry run: which account to delete. Required unless this is a dry run; * is refused",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
             "name": "X-CSRF-Token",
             "in": "header",
             "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
@@ -82,6 +94,14 @@
         "responses": {
           "200": {
             "description": "The account and everything stored about it is gone, for good (or a dry run); both cookies are deleted. A last mail says so when the instance sends mail. Copies in backups are the operator's",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Only for a dry run: the strong entity tag of the account, for If-Match; the same as etag in the body"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -91,7 +111,7 @@
             }
           },
           "400": {
-            "description": "Malformed query",
+            "description": "Malformed header or query",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -122,6 +142,26 @@
           },
           "409": {
             "description": "The account is the last usable admin (last-admin)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match is about another account, or this one has another role or state now; nothing was deleted",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Not a dry run, and If-Match does not say which account (precondition-required); nothing was deleted",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9178,6 +9218,13 @@
             "type": "boolean",
             "description": "Whether this was a dry run (then nothing was deleted)."
           },
+          "etag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entity tag of the account, for `If-Match` of the deletion that this dry run was for. Only in a dry\nrun."
+          },
           "login": {
             "type": "string",
             "description": "The login name of the account. It is free again."
@@ -9911,7 +9958,8 @@
           "invitations",
           "reset_links",
           "sign_in_changes",
-          "sites"
+          "sites",
+          "held_names"
         ],
         "properties": {
           "authenticator_app": {
@@ -9924,6 +9972,12 @@
               "null"
             ],
             "description": "The e-mail address of the account, when it had one."
+          },
+          "held_names": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Names the account chose for sites, also for those it deleted before. They do not go: nobody can take\nthem until 90 days after their site was deleted.",
+            "minimum": 0
           },
           "identities": {
             "type": "integer",
@@ -9974,7 +10028,7 @@
           "sites": {
             "type": "integer",
             "format": "int64",
-            "description": "Sites. The names the account chose stay held for 90 days, for nobody.",
+            "description": "Sites.",
             "minimum": 0
           },
           "tokens": {

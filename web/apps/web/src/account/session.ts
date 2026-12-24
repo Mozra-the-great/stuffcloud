@@ -3,6 +3,8 @@ import {
   type components,
   type StuffcloudClient,
 } from '@stuffcloud/api-client';
+import { toast } from '@mozra-the-great/kern';
+import { t } from '../i18n/pages/account.ts';
 import {
   isProblem,
   isRotation,
@@ -20,6 +22,11 @@ import {
  *
  * The CSRF token is held in memory, never in a storage. A password, a code or a challenge passes through
  * and is not kept; no error carries one.
+ *
+ * All tabs of a browser share one session, so another tab can sign in as somebody else while a page shows an
+ * account. What the visitor confirms there is meant for the account on the page: a write is never sent for
+ * another one (#453). It comes back as if the session had ended, which for that account it has; every page
+ * then asks anew who is signed in, and `read` says that it is somebody else.
  */
 
 /** Who is signed in, as far as the server has said. */
@@ -64,6 +71,8 @@ export type SignOutResult =
   | { readonly kind: 'signed-out'; readonly ended: number | undefined }
   /** "Everywhere" found that this browser had no session any more: the others were not ended. */
   | { readonly kind: 'no-session' }
+  /** The session is one of another account by now, which was not signed out. */
+  | { readonly kind: 'replaced' }
   | { readonly kind: 'unreachable' }
   | { readonly kind: 'refused' };
 
@@ -95,6 +104,20 @@ export function failureOf({ error, response }: Reply): Failure {
 // Stryker disable next-line all: the client's middleware sets this header from the same store on every write, so nothing changes without it
 export const tokenParams = (token: string) => ({ header: { 'X-CSRF-Token': token } }) as const;
 
+/** What a write gets when the session is one of another account: the server has not done it. */
+const REPLACED: Reply = { response: { status: 401, headers: new Headers() } };
+
+function loginOf(view: SessionView): string | undefined {
+  // Only a session that is signed in has a login name.
+  const { login }: { readonly kind: string; readonly login?: string } = view;
+  return login;
+}
+
+/** Whether somebody else is signed in than before; signing in or out is no such change. */
+function isAnother(before: string | undefined, now: string | undefined): boolean {
+  return before !== undefined && now !== undefined && before !== now;
+}
+
 function viewOf(state: SessionAnswer): SessionView {
   if (!state.authenticated) {
     return { kind: 'signed-out' };
@@ -111,6 +134,10 @@ export class SessionStore {
   readonly #client: StuffcloudClient;
   #view: SessionView = { kind: 'unknown' };
   #csrfToken: string | undefined;
+  /** Whose token each one was that this page has had: a write is meant for the account of its token. */
+  readonly #owners = new Map<string, string | undefined>();
+  /** A write was refused because the session is one of another account. */
+  #replaced = false;
   /** Reads sent so far; a read is known by its number. */
   #reads = 0;
   /** Answers to reads up to this number are out of date: a later answer has been taken over. */
@@ -121,9 +148,59 @@ export class SessionStore {
       baseUrl: origin,
       ...options,
       csrfToken: () => this.#csrfToken,
-      refreshCsrfToken: async () =>
-        (await this.read()) === undefined ? undefined : this.#csrfToken,
+      refreshCsrfToken: (refused) => this.#refresh(refused),
     });
+  }
+
+  /** Takes over a token, and with it the account it is for. */
+  #keep(token: string, view: SessionView): void {
+    this.#csrfToken = token;
+    this.#view = view;
+    this.#owners.set(token, loginOf(view));
+    this.#replaced = false;
+  }
+
+  /** Asks the server; `latest` when nothing that is known was asked or changed later. */
+  async #ask(): Promise<{ readonly state: SessionAnswer; readonly latest: boolean } | undefined> {
+    this.#reads += 1;
+    const read = this.#reads;
+    const answer = await this.#client.GET('/api/v1/auth/session').catch(() => undefined);
+    const state: unknown = answer?.data;
+    if (!isSessionState(state)) {
+      return undefined;
+    }
+    const latest = read > this.#outdated;
+    if (latest) {
+      this.#outdated = read;
+    }
+    return { state, latest };
+  }
+
+  /**
+   * A token to repeat a write with that was refused with the token `refused`. None when the session is one of
+   * another account than the write was for. The page still shows the old one, so nothing is taken over then:
+   * its next write must not go to the new account either.
+   */
+  async #refresh(refused: string | undefined): Promise<string | undefined> {
+    const answer = await this.#ask();
+    if (answer === undefined) {
+      return undefined;
+    }
+    const owner = this.#owners.get(String(refused));
+    const { state, latest } = answer;
+    const view = latest ? viewOf(state) : this.#view;
+    if (isAnother(owner, loginOf(view))) {
+      this.#replaced = true;
+      return undefined;
+    }
+    if (!latest) {
+      return this.#csrfToken;
+    }
+    // Without a session the repeated write is refused as one of nobody, and the page hears that.
+    if (owner === undefined || view.kind === 'signed-in') {
+      this.#keep(state.csrf_token, view);
+    }
+    return state.csrf_token;
   }
 
   /** What is known right now, without asking. */
@@ -136,19 +213,26 @@ export class SessionStore {
    * usable answer. An answer to a question that was sent before the latest login, rotation or sign-out
    * came back is thrown away: it describes the session before, and its CSRF token no longer works. So
    * is one that a later question has overtaken.
+   *
+   * Only for a page that then shows the account of the answer: its writes go to that one from now on. When it
+   * is another account than before, the visitor is told.
    */
   async read(): Promise<SessionView | undefined> {
-    this.#reads += 1;
-    const read = this.#reads;
-    const answer = await this.#client.GET('/api/v1/auth/session').catch(() => undefined);
-    const state: unknown = answer?.data;
-    if (!isSessionState(state)) {
+    const answer = await this.#ask();
+    if (answer === undefined) {
       return undefined;
     }
-    if (read > this.#outdated) {
-      this.#outdated = read;
-      this.#csrfToken = state.csrf_token;
-      this.#view = viewOf(state);
+    if (answer.latest) {
+      const before = loginOf(this.#view);
+      const refused = this.#replaced;
+      this.#keep(answer.state.csrf_token, viewOf(answer.state));
+      const login = loginOf(this.#view);
+      if (isAnother(before, login)) {
+        const names = { login: String(login), before: String(before) };
+        toast.warn(t(refused ? 'account.replacedNothing' : 'account.replaced', names), {
+          duration: 0,
+        });
+      }
     }
     return this.#view;
   }
@@ -189,7 +273,7 @@ export class SessionStore {
       return undefined;
     }
     this.#outdated = this.#reads;
-    this.#csrfToken = data.csrf_token;
+    this.#keep(data.csrf_token, this.#view);
     return { recoveryCodesLeft: data.recovery_codes_remaining ?? undefined };
   }
 
@@ -197,9 +281,10 @@ export class SessionStore {
    * Ends this session, or every session of the account. A `401` says that the session of the request is
    * gone, which is not the same as being signed out: another tab may have signed in again or rotated the
    * session while the request was under way. So the server is asked, and the request repeated while there
-   * is a session.
+   * is a session of the same account.
    */
   async signOut(scope: 'here' | 'everywhere'): Promise<SignOutResult> {
+    const mine = loginOf(this.#view);
     for (let attempt = 0; attempt < SIGN_OUT_ATTEMPTS; attempt += 1) {
       let answer: { readonly status: number; readonly ended: number | undefined };
       try {
@@ -211,6 +296,9 @@ export class SessionStore {
         this.left();
         return { kind: 'signed-out', ended: answer.ended };
       }
+      if (answer.status === 403 && this.#replaced) {
+        return { kind: 'replaced' };
+      }
       if (answer.status !== 401) {
         return { kind: answer.status >= 500 ? 'unreachable' : 'refused' };
       }
@@ -220,6 +308,9 @@ export class SessionStore {
       }
       if (view.kind !== 'signed-in') {
         return scope === 'here' ? { kind: 'signed-out', ended: undefined } : { kind: 'no-session' };
+      }
+      if (isAnother(mine, view.login)) {
+        return { kind: 'replaced' };
       }
     }
     return { kind: 'refused' };
@@ -243,7 +334,8 @@ export class SessionStore {
 
   /**
    * Sends a write with the CSRF token, which it fetches when there is none yet. `undefined` when no answer
-   * came: then the server may or may not have done it.
+   * came: then the server may or may not have done it. When the session is one of another account than the
+   * page knows, nothing is done, and the answer is that of a session that has ended (`401`).
    */
   async write(
     send: (client: StuffcloudClient, token: string) => Promise<Reply>,
@@ -252,7 +344,23 @@ export class SessionStore {
       await this.read();
     }
     const token = this.#csrfToken;
-    return token === undefined ? undefined : this.ask((client) => send(client, token));
+    if (token === undefined) {
+      return undefined;
+    }
+    const reply = await this.ask((client) => send(client, token));
+    return this.#replaced && isProblem(reply?.error, 'csrf-rejected') ? REPLACED : reply;
+  }
+
+  /** As `write`, for what is about no account that is signed in, such as a login: it goes with any session. */
+  async writeAsAnybody(
+    send: (client: StuffcloudClient, token: string) => Promise<Reply>,
+  ): Promise<Reply | undefined> {
+    const reply = await this.write(send);
+    if (reply !== REPLACED) {
+      return reply;
+    }
+    this.left();
+    return this.write(send);
   }
 
   /** Takes over the session an answer has started (a login, a registration); `false` when it has none. */
@@ -261,8 +369,7 @@ export class SessionStore {
       return false;
     }
     this.#outdated = this.#reads;
-    this.#csrfToken = data.csrf_token;
-    this.#view = viewOf(data);
+    this.#keep(data.csrf_token, viewOf(data));
     return true;
   }
 
@@ -270,7 +377,7 @@ export class SessionStore {
   async #enter(
     send: (client: StuffcloudClient, token: string) => Promise<Reply>,
   ): Promise<SignInResult> {
-    const reply = await this.write(send);
+    const reply = await this.writeAsAnybody(send);
     if (reply === undefined) {
       return { kind: 'unreachable' };
     }
@@ -291,7 +398,7 @@ export class SessionStore {
     return challenge === undefined ? { kind: 'unreachable' } : { kind: 'second-step', challenge };
   }
 
-  /** Takes over that the session has ended: by a sign-out, or with its account. */
+  /** Takes over that the session has ended: by a sign-out, or with its account. The next write asks anew. */
   left(): void {
     this.#outdated = this.#reads;
     // Both cookies are gone, so the token is of no use: the next write asks for a new one.

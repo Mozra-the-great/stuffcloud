@@ -1,3 +1,4 @@
+import { toast } from '@mozra-the-great/kern';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SessionStore, sharedSession, SIGN_OUT_ATTEMPTS } from '../src/account/session.ts';
 import {
@@ -140,6 +141,20 @@ describe('an answer that is out of date', () => {
     expect(server.seen.at(-1)).toMatchObject({ operation: LEAVE, token: TOKENS.second });
   });
 
+  it('does not let one through that was asked before the latest answer', async () => {
+    const { server, session } = setup();
+    const [first, second] = [later(), later()];
+    server.on(READ, first.answer, second.answer, signedIn(TOKENS.third));
+    const old = [session.read(), session.read()];
+    await expect(session.read()).resolves.toEqual(ALICE);
+    // The first question is answered late and must not make the second one the latest.
+    first.send(signedOut(TOKENS.first));
+    await old[0];
+    second.send(signedOut(TOKENS.second));
+    await old[1];
+    expect(session.view).toEqual(ALICE);
+  });
+
   it('counts again once it was asked after the change', async () => {
     const { server, session } = await inside();
     session.renew({ csrf_token: TOKENS.second });
@@ -279,7 +294,205 @@ describe('signing in', () => {
   });
 });
 
+/** Somebody else signed in in another tab: the token of alice is refused, and the session is one of bob. */
+const BOB = (token: string = TOKENS.second): Response =>
+  signedIn(token, { user: { login: 'bob', role: 'user', kind: 'person' } });
+const REFUSED = problem(403, 'csrf-rejected', {}, 'the CSRF token does not match');
+const PASSWORD_CHANGE = 'POST /account/password';
+
+describe('a session that is one of another account now', () => {
+  const change = (session: SessionStore): ReturnType<SessionStore['write']> =>
+    session.write((client, token) =>
+      client.POST('/api/v1/account/password', {
+        params: { header: { 'X-CSRF-Token': token } },
+        body: { current_password: PASSWORD, new_password: PASSWORD },
+      }),
+    );
+  const sent = (server: FakeServer): (string | null)[] =>
+    server.seen.filter(({ operation }) => operation === PASSWORD_CHANGE).map(({ token }) => token);
+
+  it('gets no write that was meant for the account before, however often it is tried', async () => {
+    const warned = vi.spyOn(toast, 'warn');
+    const { server, session } = await inside();
+    server.on(READ, BOB());
+    server.on(PASSWORD_CHANGE, REFUSED);
+    for (let tries = 1; tries <= 2; tries += 1) {
+      const reply = await change(session);
+      expect(reply?.response.status).toBe(401);
+      expect(reply?.error).toBeUndefined();
+      expect(sent(server)).toEqual(Array.from({ length: tries }, () => TOKENS.first));
+      // The page still shows alice.
+      expect(session.view).toEqual(ALICE);
+    }
+    expect(warned).not.toHaveBeenCalled();
+
+    await expect(session.read()).resolves.toMatchObject({ login: 'bob' });
+    expect(warned.mock.calls).toEqual([
+      [
+        'Nothing was changed: somebody signed in as bob in another tab. This browser is signed in as bob now, no longer as alice.',
+        { duration: 0 },
+      ],
+    ]);
+    // A page that has asked anew shows bob, and writes for him.
+    server.on(PASSWORD_CHANGE, new Response(null, { status: 204 }));
+    expect((await change(session))?.response.status).toBe(204);
+    expect(sent(server).at(-1)).toBe(TOKENS.second);
+  });
+
+  it('is said when a page asks, and not for the same account, a sign-in or a sign-out', async () => {
+    const warned = vi.spyOn(toast, 'warn');
+    const { server, session } = setup();
+    server.on(
+      READ,
+      signedOut(),
+      signedIn(),
+      signedIn(TOKENS.third),
+      signedOut(),
+      signedIn(),
+      BOB(),
+    );
+    for (let read = 0; read < 5; read += 1) {
+      await session.read();
+    }
+    expect(warned).not.toHaveBeenCalled();
+    await session.read();
+    expect(warned.mock.calls.map(([text]) => text)).toEqual([
+      'Somebody signed in as bob in another tab. This browser is signed in as bob now, no longer as alice.',
+    ]);
+  });
+
+  it('is told from a session of the same account, whose token is new', async () => {
+    const { server, session } = await inside();
+    server.on(READ, signedIn(TOKENS.second));
+    server.on(PASSWORD_CHANGE, REFUSED, new Response(null, { status: 204 }));
+    expect((await change(session))?.response.status).toBe(204);
+    expect(sent(server)).toEqual([TOKENS.first, TOKENS.second]);
+    await change(session);
+    expect(sent(server).at(-1)).toBe(TOKENS.second);
+  });
+
+  it('is found after a rotation too', async () => {
+    const { server, session } = await inside();
+    session.renew({ csrf_token: TOKENS.third });
+    server.on(READ, BOB());
+    server.on(PASSWORD_CHANGE, REFUSED);
+    expect((await change(session))?.response.status).toBe(401);
+    expect(sent(server)).toEqual([TOKENS.third]);
+  });
+
+  it('gets no write either when a page asked while the write was on its way', async () => {
+    const { server, session } = await inside();
+    const slow = later();
+    server.on(PASSWORD_CHANGE, slow.answer);
+    server.on(READ, BOB());
+    const changing = change(session);
+    await session.read();
+    slow.send(REFUSED);
+    expect((await changing)?.response.status).toBe(401);
+    expect(sent(server)).toEqual([TOKENS.first]);
+  });
+
+  it('is looked for in what is known when a late answer to the question comes back', async () => {
+    const { server, session } = await inside();
+    const slow = later();
+    server.on(PASSWORD_CHANGE, REFUSED, new Response(null, { status: 204 }));
+    server.on(READ, slow.answer);
+    const changing = change(session);
+    await vi.waitFor(() => {
+      expect(server.operations().at(-1)).toBe(READ);
+    });
+    // Meanwhile a step-up gave the session of alice a new token.
+    session.renew({ csrf_token: TOKENS.third });
+    slow.send(BOB());
+    expect((await changing)?.response.status).toBe(204);
+    expect(sent(server)).toEqual([TOKENS.first, TOKENS.third]);
+    expect(session.view).toEqual(ALICE);
+  });
+
+  it('comes after one that has ended: the write is one of nobody, and the page is not taken over', async () => {
+    const { server, session } = await inside();
+    server.on(READ, signedOut(TOKENS.second), BOB(TOKENS.third));
+    server.on(PASSWORD_CHANGE, REFUSED, problem(401, 'unauthenticated'), REFUSED);
+    expect((await change(session))?.response.status).toBe(401);
+    expect(sent(server)).toEqual([TOKENS.first, TOKENS.second]);
+    expect(session.view).toEqual(ALICE);
+    // Bob signs in only now. The page still shows alice.
+    expect((await change(session))?.response.status).toBe(401);
+    expect(sent(server)).toEqual([TOKENS.first, TOKENS.second, TOKENS.first]);
+  });
+
+  it('leaves other refusals as they are', async () => {
+    const { server, session } = await inside();
+    server.on(READ, BOB());
+    server.on(PASSWORD_CHANGE, REFUSED, problem(500, 'internal'));
+    await change(session);
+    expect((await change(session))?.response.status).toBe(500);
+    server.on(PASSWORD_CHANGE, 'lost');
+    await expect(change(session)).resolves.toBeUndefined();
+  });
+
+  it('does not keep anybody from signing in', async () => {
+    const warned = vi.spyOn(toast, 'warn');
+    const { server, session } = await inside();
+    server.on(READ, BOB(TOKENS.second));
+    server.on(LOGIN, REFUSED, signedIn(TOKENS.third));
+    await expect(session.signIn('alice', PASSWORD)).resolves.toMatchObject({ kind: 'signed-in' });
+    expect(server.operations()).toEqual([LOGIN, READ, READ, LOGIN]);
+    expect(server.seen.at(-1)?.token).toBe(TOKENS.second);
+    expect(session.view).toEqual(ALICE);
+    expect(warned).not.toHaveBeenCalled();
+  });
+
+  it('does not keep anybody from signing in on a page that showed nobody', async () => {
+    const { server, session } = setup();
+    server.on(READ, signedOut(TOKENS.first), BOB(TOKENS.second));
+    server.on(LOGIN, REFUSED, signedIn(TOKENS.third));
+    await expect(session.signIn('alice', PASSWORD)).resolves.toMatchObject({ kind: 'signed-in' });
+    expect(server.operations()).toEqual([READ, LOGIN, READ, LOGIN]);
+  });
+
+  it('is not confused with a server that fails later', async () => {
+    const { server, session } = await inside();
+    server.on(READ, BOB());
+    server.on(PASSWORD_CHANGE, REFUSED);
+    await change(session);
+    server.on(LEAVE, problem(500, 'internal'));
+    await expect(session.signOut('here')).resolves.toEqual({ kind: 'unreachable' });
+  });
+
+  it('does not matter to a page of nobody: its next write has the token of the last answer', async () => {
+    const { server, session } = setup();
+    server.on(READ, signedOut(TOKENS.first), signedOut(TOKENS.second));
+    server.on(LOGIN, REFUSED, problem(401, 'invalid-credentials'));
+    await session.signIn('alice', PASSWORD);
+    await session.signIn('alice', PASSWORD);
+    expect(server.operations()).toEqual([READ, LOGIN, READ, LOGIN, LOGIN]);
+    expect(server.seen.at(-1)?.token).toBe(TOKENS.second);
+  });
+
+  it.each([
+    ['here', LEAVE],
+    ['everywhere', LEAVE_ALL],
+  ] as const)('is not signed out: %s', async (scope, operation) => {
+    for (const refusal of [REFUSED, problem(401, 'unauthenticated')]) {
+      const { server, session } = await inside();
+      server.on(READ, BOB());
+      server.on(operation, refusal);
+      await expect(session.signOut(scope)).resolves.toEqual({ kind: 'replaced' });
+      expect(server.operations()).toEqual([operation, READ]);
+    }
+  });
+});
+
 describe('signing out', () => {
+  it('says nothing about another account when it knows of none', async () => {
+    const { server, session } = setup();
+    server.on(LEAVE, problem(403, 'csrf-rejected', {}, 'the CSRF token is missing'));
+    server.on(READ, 'lost');
+    await expect(session.signOut('here')).resolves.toEqual({ kind: 'refused' });
+    expect(server.operations()).toEqual([LEAVE, READ]);
+  });
+
   it('ends this session and forgets the token', async () => {
     const { server, session } = await inside();
     server.on(LEAVE, new Response(null, { status: 204 }));

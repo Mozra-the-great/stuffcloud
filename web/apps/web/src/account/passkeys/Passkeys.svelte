@@ -171,13 +171,15 @@
         say('factor.lastFactor');
         await backToOverview();
         return;
-      case 'signed-out':
+      case 'signed-out': {
+        const before = login;
         // Another tab may have renewed the session: then the list is back, and the visitor can try again.
         await backToOverview('passkeys.signedOut');
-        if (!unreachable) {
+        if (!unreachable && login === before) {
           say('factor.again');
         }
         return;
+      }
       case 'unreachable':
         say(lost);
         await backToOverview(

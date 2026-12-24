@@ -5,6 +5,7 @@
 //! - both ask for a session that just proved who it is, never a token; the copy has a limit per account;
 //! - a deletion ends the session, sends one last mail and leaves nothing of the person: not in a table, not in
 //!   the database files after the clean-up, not in the memory of the process for whoever takes the name next;
+//! - the owner deletes the account that was confirmed, whoever's session the browser has by then (#453);
 //! - an admin deletes with the rules of the accounts (own account, last admin, `If-Match`).
 
 use std::collections::BTreeSet;
@@ -18,6 +19,7 @@ use serde_json::{Value, json};
 use stuffcloud_app::config::{LogFormat, LogLevel};
 use stuffcloud_app::maintenance::clean_file;
 use stuffcloud_app::telemetry;
+use stuffcloud_core::account::Login;
 use stuffcloud_core::session::{HOUR_MS, MINUTE_MS, Role};
 use stuffcloud_db::{Column, TABLES, Traces, User};
 use tower::ServiceExt as _;
@@ -43,6 +45,31 @@ async fn export(app: &TestApp, browser: &Browser) -> Reply {
 
 async fn delete(app: &TestApp, browser: &Browser, path: &str) -> Reply {
     app.call(Method::DELETE, path, &browser.write_headers(), None)
+        .await
+}
+
+/// The headers of a write that names the version it is about.
+fn based_on(browser: &Browser, tag: &str) -> Vec<(String, String)> {
+    let mut headers = browser.write_headers();
+    headers.push(("if-match".to_owned(), tag.to_owned()));
+    headers
+}
+
+/// What the owner is told before the deletion, and the tag of the account.
+async fn ask_own(app: &TestApp, browser: &Browser) -> (Value, String) {
+    let dry = delete(app, browser, "/api/v1/account?dry_run=true").await;
+    assert_eq!(dry.status, 200, "{}", dry.text());
+    assert_eq!(dry.set_cookies(), Vec::<String>::new());
+    let tag = dry.header("etag").unwrap().to_owned();
+    let told = dry.json();
+    assert_eq!(told["etag"], tag);
+    (told, tag)
+}
+
+/// Asks what would go, as the page does, and deletes that account.
+async fn delete_own(app: &TestApp, browser: &Browser) -> Reply {
+    let (_told, tag) = ask_own(app, browser).await;
+    app.call(Method::DELETE, ACCOUNT, &based_on(browser, &tag), None)
         .await
 }
 
@@ -425,15 +452,17 @@ async fn a_deleted_account_leaves_nothing() {
     fill(&app, "zora-quill", 3);
     assert!(files_hold(&app, "zora-quill"));
 
-    let dry = delete(&app, &browser, "/api/v1/account?dry_run=true").await;
-    assert_eq!(dry.status, 200, "{}", dry.text());
-    assert_eq!(dry.set_cookies(), Vec::<String>::new());
+    let (mut foretold, tag) = ask_own(&app, &browser).await;
     assert_eq!(app.db.user(alice.id).unwrap(), Some(alice.clone()));
 
-    let gone = delete(&app, &browser, ACCOUNT).await;
+    let gone = app
+        .call(Method::DELETE, ACCOUNT, &based_on(&browser, &tag), None)
+        .await;
     assert_eq!(gone.status, 200, "{}", gone.text());
-    let (mut foretold, told) = (dry.json(), gone.json());
+    assert_eq!(gone.header("etag"), None);
+    let told = gone.json();
     foretold["dry_run"] = json!(false);
+    let _tag = foretold.as_object_mut().unwrap().remove("etag");
     assert_eq!(foretold, told);
     assert_eq!(told["login"], "zora-quill");
     assert_eq!(told["deleted"]["email"], "zora-quill@example.org");
@@ -447,6 +476,7 @@ async fn a_deleted_account_leaves_nothing() {
     assert_eq!(told["deleted"]["reset_links"], 1);
     assert_eq!(told["deleted"]["sign_in_changes"], 1);
     assert_eq!(told["deleted"]["sites"], 1);
+    assert_eq!(told["deleted"]["held_names"], 1);
     assert_eq!(
         told["affected_tokens"][0]["meta"]["name"],
         "zora-quill-laptop"
@@ -476,6 +506,94 @@ async fn a_deleted_account_leaves_nothing() {
     }
 }
 
+/// #453: the browser had the session of alice when she was asked, and has the one of bob when the answer is sent. The
+/// path names nobody, so the tag has to.
+#[tokio::test]
+async fn a_deletion_hits_only_the_account_that_was_confirmed() {
+    let app = TestApp::new(Policy::Production);
+    let _admin = person(&app, "root", Role::Admin).await;
+    let alice = person(&app, "alice", Role::User).await;
+    let bob = person(&app, "bob", Role::User).await;
+    let (first, second) = (app.session_for(alice.id), app.session_for(bob.id));
+    let (_told, tag) = ask_own(&app, &first).await;
+    let (_told, tag_of_bob) = ask_own(&app, &second).await;
+    assert_ne!(tag, tag_of_bob);
+
+    let audited = app.audit_actions().len();
+    let detail =
+        "send the etag of the dry run (?dry_run=true) as If-Match: it says which account you mean";
+    let without = delete(&app, &second, ACCOUNT).await;
+    assert_eq!(
+        without.problem(428, "precondition-required")["detail"],
+        detail
+    );
+    assert_eq!(without.set_cookies(), Vec::<String>::new());
+    let mut only_new = second.write_headers();
+    only_new.push(("if-none-match".to_owned(), "\"x\"".to_owned()));
+    for headers in [based_on(&second, "*"), only_new] {
+        app.call(Method::DELETE, ACCOUNT, &headers, None)
+            .await
+            .assert_problem(428, "precondition-required");
+    }
+    for (wrong, status, slug) in [
+        (tag.clone(), 412, "precondition-failed"),
+        (format!("W/{tag_of_bob}"), 412, "precondition-failed"),
+        ("bob".to_owned(), 400, "bad-request"),
+    ] {
+        let headers = based_on(&second, &wrong);
+        for path in [ACCOUNT, "/api/v1/account?dry_run=true"] {
+            let refused = app.call(Method::DELETE, path, &headers, None).await;
+            refused.assert_problem(status, slug);
+            assert_eq!(refused.set_cookies(), Vec::<String>::new());
+        }
+    }
+    // Nobody was deleted, and both are still signed in.
+    assert_eq!(app.audit_actions().len(), audited);
+    for (user, browser) in [(&alice, &first), (&bob, &second)] {
+        assert_eq!(app.db.user(user.id).unwrap().as_ref(), Some(user));
+        let read = app
+            .call(Method::GET, ACCOUNT, &browser.read_headers(), None)
+            .await;
+        assert_eq!(read.status, 200);
+    }
+
+    let gone = app
+        .call(
+            Method::DELETE,
+            ACCOUNT,
+            &based_on(&second, &tag_of_bob),
+            None,
+        )
+        .await;
+    assert_eq!(gone.json()["login"], "bob");
+    // The name is taken again: what was confirmed for the old account says nothing about the new one.
+    let newcomer = person(&app, "bob", Role::User).await;
+    let headers = based_on(&app.session_for(newcomer.id), &tag_of_bob);
+    app.call(Method::DELETE, ACCOUNT, &headers, None)
+        .await
+        .assert_problem(412, "precondition-failed");
+    assert_eq!(app.db.user(newcomer.id).unwrap(), Some(newcomer));
+}
+
+/// The tag names the account and not what goes with it, which changes by itself; another role does change it, because
+/// then others are concerned too (ADR 0045).
+#[tokio::test]
+async fn what_goes_may_change_after_the_question_but_not_the_role() {
+    let app = TestApp::new(Policy::Production);
+    let _admin = person(&app, "root", Role::Admin).await;
+    let alice = person(&app, "alice", Role::User).await;
+    let browser = app.session_for(alice.id);
+    let (_told, tag) = ask_own(&app, &browser).await;
+    let _another = app.session_for(alice.id);
+    fill(&app, "alice", 1);
+    assert_eq!(ask_own(&app, &browser).await.1, tag);
+    app.sql("UPDATE users SET role = 'admin' WHERE login = 'alice'");
+    app.call(Method::DELETE, ACCOUNT, &based_on(&browser, &tag), None)
+        .await
+        .assert_problem(412, "precondition-failed");
+    assert_eq!(delete_own(&app, &browser).await.status, 200);
+}
+
 /// Whether the text is in the database file or its write-ahead log.
 fn files_hold(app: &TestApp, text: &str) -> bool {
     ["test.sqlite3", "test.sqlite3-wal"].iter().any(|name| {
@@ -494,9 +612,7 @@ async fn one_last_mail_says_that_it_is_done() {
     configure(&app, &admin).await;
     let alice = person(&app, "alice", Role::User).await;
     let browser = app.session_for(alice.id);
-    let dry = delete(&app, &browser, "/api/v1/account?dry_run=true").await;
-    assert_eq!(dry.status, 200);
-    assert_eq!(delete(&app, &browser, ACCOUNT).await.status, 200);
+    assert_eq!(delete_own(&app, &browser).await.status, 200);
     until(|| app.mail.sent().len() == 1).await;
     let mail = app.mail.sent().remove(0);
     assert_eq!(mail.to.as_str(), "alice@example.org");
@@ -573,7 +689,7 @@ async fn the_last_mail_says_that_service_accounts_stay() {
         let gone = if by_admin {
             delete(&app, &admin, &format!("{USERS}/{name}")).await
         } else {
-            delete(&app, &browser, ACCOUNT).await
+            delete_own(&app, &browser).await
         };
         assert_eq!(gone.status, 200, "{}", gone.text());
         assert!(gone.json().get("service_accounts_to_check").is_none());
@@ -614,11 +730,7 @@ async fn an_admin_deletes_with_the_rules_of_the_accounts() {
         .call(Method::GET, &path, &admin.read_headers(), None)
         .await;
     let etag = read.header("etag").unwrap().to_owned();
-    let with_tag = |tag: &str| {
-        let mut headers = admin.write_headers();
-        headers.push(("if-match".to_owned(), tag.to_owned()));
-        headers
-    };
+    let with_tag = |tag: &str| based_on(&admin, tag);
     app.call(Method::DELETE, &path, &with_tag("\"other\""), None)
         .await
         .assert_problem(412, "precondition-failed");
@@ -638,7 +750,9 @@ async fn an_admin_deletes_with_the_rules_of_the_accounts() {
     assert_eq!(delete(&app, &admin, &path).await.status, 200);
 
     // The last admin stays, whoever asks, and the refusal is in the audit log.
-    let refused = delete(&app, &admin, ACCOUNT).await;
+    let own = app.db.person(&Login::parse("root").unwrap()).unwrap();
+    let own = based_on(&admin, &format!("\"{}\"", own.unwrap().etag()));
+    let refused = app.call(Method::DELETE, ACCOUNT, &own, None).await;
     let problem = refused.problem(409, "last-admin");
     assert_eq!(
         problem["detail"],
@@ -668,7 +782,7 @@ async fn a_newcomer_with_the_name_starts_from_nothing() {
     let browser = app.session_for(alice.id);
     let _copy = export(&app, &browser).await;
     assert!(app.state.accounts().throttles().sizes()[3] > 0);
-    assert_eq!(delete(&app, &browser, ACCOUNT).await.status, 200);
+    assert_eq!(delete_own(&app, &browser).await.status, 200);
     assert_eq!(app.state.accounts().throttles().sizes()[3], 0);
     let newcomer = person(&app, "alice", Role::User).await;
     let copy = export(&app, &app.session_for(newcomer.id)).await.json();
@@ -691,7 +805,7 @@ async fn an_owner_does_not_learn_of_invitations_for_the_address() {
         app.sql(&format!(
             "INSERT INTO invitations (token_hash, email, created_by, created_at, expires_at)
              VALUES (randomblob(32), '{address}', {}, {EPOCH}, {});",
-            root.id,
+            id_of("root"),
             EPOCH + 24 * HOUR_MS
         ));
     };
@@ -702,12 +816,12 @@ async fn an_owner_does_not_learn_of_invitations_for_the_address() {
     let browser = app.session_for(alice.id);
     let seen = delete(&app, &admin, &format!("{USERS}/alice?dry_run=true")).await;
     assert_eq!(seen.json()["deleted"]["invitations"], 1);
-    for path in ["/api/v1/account?dry_run=true", ACCOUNT] {
-        assert_eq!(pending().len(), 2);
-        let answer = delete(&app, &browser, path).await;
-        assert_eq!(answer.status, 200, "{}", answer.text());
-        assert_eq!(answer.json()["deleted"]["invitations"], 0);
-    }
+    let (told, _tag) = ask_own(&app, &browser).await;
+    assert_eq!(told["deleted"]["invitations"], 0);
+    assert_eq!(pending().len(), 2);
+    let gone = delete_own(&app, &browser).await;
+    assert_eq!(gone.status, 200, "{}", gone.text());
+    assert_eq!(gone.json()["deleted"]["invitations"], 0);
     assert_eq!(pending(), [Cell::Text("bob@example.org".to_owned())]);
 }
 
@@ -754,7 +868,7 @@ async fn traces_that_another_program_holds_are_in_the_log() {
     let app = TestApp::new(Policy::Production);
     let alice = person(&app, "alice", Role::User).await;
     let browser = app.session_for(alice.id);
-    assert_eq!(delete(&app, &browser, ACCOUNT).await.status, 200);
+    assert_eq!(delete_own(&app, &browser).await.status, 200);
     let mut reader = connection(&app);
     {
         let tx = reader.transaction().unwrap();

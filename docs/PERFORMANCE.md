@@ -67,12 +67,29 @@ rounded up to a whole KiB (a budget of 0 stays 0: a tool without a worker that g
 
 | Page                                                   | Measured (KiB gzip) | Budget (KiB) |
 | ------------------------------------------------------ | ------------------- | ------------ |
-| `/account/tokens` (`src/account/tokens/Tokens.svelte`) | 53.26               | 62           |
+| `/account/tokens` (`src/account/tokens/Tokens.svelte`) | 53.26               | 64           |
 | `/account/data` (`src/account/data/Data.svelte`)       | 52.07               | 60           |
 
 The page of the own API tokens (#418) is the first page with a budget of its own, set by the same rule. Most of it is shared with the
 other account pages and the admin area (kern's table and form parts, the API client). A new page may get an entry in `pages`; a page
 that is named there and not in the build fails the check.
+
+Raised with the step-up through the provider (#36): `/account/tokens` from 62 to 63 KiB. The step-up is part of the page, and its offer
+of the provider adds 2.3 KiB to it: the unit-test build measures 61259 B before and 63660 B after, 172 B over the old budget. The
+rule for a raise (the larger build plus 140 B, rounded up to a whole KiB) gives 63.
+
+Raised with the same change, by the same rule: `image-edit` from 41 to 42 KiB and the shell script from 77 to 78 KiB. No code of the
+editor changed. The new pages share parts with it, so the build cuts the common chunks a little differently: 41795 B without them and
+41892 B with them in the unit-test build, 41993 B on the Linux CI build, 9 B over the old budget. The shell measures 78777 B (two routes
+and the title of the page), which leaves 71 B of the old budget, less than the 140 B that the rule keeps for the Linux CI build.
+
+Raised with kern 0.20.0 ([ADR 0014](adr/0014-frontend-components-from-shared-design-kit.md)), by the same rule: `image-edit` from 42 to 44 KiB
+and `/account/tokens` from 63 to 64 KiB. kern's `NumberInput` reads numbers in every notation of a language, says what is wrong with a
+typed text and works as part of a form (kern#252, kern#260). That is 2.8 KiB for the editor, the only page with that field, and 0.2 KiB
+are its texts in both languages: 41886 B before and 44866 B after in the unit-test build, 37278 and 40103 B in `pnpm perf:build`. The
+tokens page grows by 125 B to 64489 B in the unit-test build, 23 B under the old budget, less than the 140 B that the rule keeps for the
+Linux CI build. The shell script gets smaller: 78769 to 77552 B, 68924 to 67496 B in `pnpm perf:build` (kern#257). `color` grows by
+1.4 KiB (`ColorPicker`) and stays within its 34 KiB.
 
 Before T-25 the manifests carried budgets in minified, uncompressed KiB that nobody checked (for example
 `qr` 160, `json-yaml-xml` 150, 50 for most tools); the gzip numbers above replace them. Most tools were
@@ -487,6 +504,12 @@ Deterministic by construction:
   moves it little. Only the three categories above run. Chrome gets a fresh profile for each run and a
   `--host-resolver-rules` that makes everything but `localhost` unreachable, so the run never depends on the
   network (or on software that injects scripts into pages).
+- **A run starts on a page of the app's origin, not on `about:blank`.** The page has the header set of the app, and
+  `Cross-Origin-Opener-Policy: same-origin` makes Chrome swap the renderer process on the way from `about:blank`. The new
+  process sometimes starts to record too late, the trace has no start of the navigation (`NO_NAVSTART`), and the run has no
+  performance score. So a run starts on a missing asset: `404`, a line of text, the same headers, nothing loaded. The page is
+  measured with every header, and the scores are the same: median 98 either way in 30 runs each, of which 4 had no score from
+  `about:blank` and none from the page of the origin.
 - **Median of five runs per category**, never one run: a single run varies by a few points with the speed of
   the machine. If a run is flaky, the answer is more runs or fixing the cause, **never a lower minimum**; the
   numbers of every run are in the job summary and the HTML report of each run is the artifact `lighthouse-reports`.

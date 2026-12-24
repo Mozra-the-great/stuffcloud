@@ -2,6 +2,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from '../support/fixtures.ts';
 import { sampleFile, type Sample } from '../support/files.ts';
 import type { NetworkRecorder, Rule } from '../support/network.ts';
+import { withoutPolicy } from '../support/policy.ts';
 import { waitForServiceWorker } from '../support/service-worker.ts';
 
 // SPEC 14: "no tool sends file content". Every test of the suite already fails when the page
@@ -79,16 +80,26 @@ test.describe('the check can fail', () => {
   // run and assert that they would have fired: a check that cannot fail proves nothing.
   test.use({ enforcePrivacy: false });
 
-  const leaks: readonly {
+  interface Leak {
     readonly button: string;
     readonly done: string;
     readonly rules: readonly Rule[];
-  }[] = [
+  }
+
+  const leaks: readonly Leak[] = [
     { button: 'Leak by POST', done: 'sent post', rules: ['method', 'body', 'path', 'content'] },
     { button: 'Leak in a URL', done: 'sent query', rules: ['query', 'content'] },
     { button: 'Leak by beacon', done: 'sent beacon', rules: ['method', 'body', 'path', 'content'] },
-    { button: 'Leak from a worker', done: 'sent worker', rules: ['origin', 'content'] },
   ];
+
+  const workerLeak: Leak = {
+    button: 'Leak from a worker',
+    done: 'sent worker',
+    rules: ['origin', 'content'],
+  };
+
+  /** The script of the worker that leaks. */
+  const WORKER_SCRIPT = /^\/assets\/leak-worker-[\w-]+\.js$/;
 
   async function blockLeaks(context: BrowserContext, origin: string): Promise<void> {
     // Nothing really leaves the machine: own assets pass, everything else is cut off.
@@ -99,11 +110,7 @@ test.describe('the check can fail', () => {
     );
   }
 
-  async function runLeak(
-    page: Page,
-    net: NetworkRecorder,
-    leak: (typeof leaks)[number],
-  ): Promise<void> {
+  async function runLeak(page: Page, net: NetworkRecorder, leak: Leak): Promise<void> {
     const file = sampleFile('secret.bin', 3_000, 0x44444444);
     net.watch(file.buffer);
     await page.goto('/tools/leaky-tool');
@@ -113,33 +120,76 @@ test.describe('the check can fail', () => {
     await expect(page.getByTestId('leak-status')).toHaveText(leak.done);
   }
 
+  async function expectCaught(net: NetworkRecorder, leak: Leak): Promise<void> {
+    await expect
+      .poll(() => new Set(net.violations().map((violation) => violation.rule)).has('content'))
+      .toBe(true);
+    const rules = new Set(net.violations().map((violation) => violation.rule));
+    for (const rule of leak.rules) {
+      expect(rules, `rule ${rule}`).toContain(rule);
+    }
+    // The same call the suite makes at the end of every test would fail it here.
+    expect(() => {
+      net.assertClean();
+    }).toThrow(/the page sent something it must not/);
+    expect(() => {
+      net.assertClean();
+    }).toThrow(/file content found/);
+  }
+
   for (const leak of leaks) {
     test(`${leak.button.toLowerCase()} is caught`, async ({ page, context, baseURL, net }) => {
       await blockLeaks(context, new URL(baseURL ?? '').origin);
       await runLeak(page, net, leak);
-
-      await expect
-        .poll(() => new Set(net.violations().map((violation) => violation.rule)).has('content'))
-        .toBe(true);
-      const rules = new Set(net.violations().map((violation) => violation.rule));
-      for (const rule of leak.rules) {
-        expect(rules, `rule ${rule}`).toContain(rule);
-      }
-      // The same call the suite makes at the end of every test would fail it here.
-      expect(() => {
-        net.assertClean();
-      }).toThrow(/the page sent something it must not/);
-      expect(() => {
-        net.assertClean();
-      }).toThrow(/file content found/);
+      await expectCaught(net, leak);
     });
   }
+
+  test.describe('from a worker to another origin', () => {
+    test.use({ serviceWorkers: 'block' });
+
+    test('is caught when the policy does not stop it', async ({ page, context, baseURL, net }) => {
+      await blockLeaks(context, new URL(baseURL ?? '').origin);
+      await withoutPolicy(context, WORKER_SCRIPT);
+      await runLeak(page, net, workerLeak);
+      await expectCaught(net, workerLeak);
+    });
+
+    test('is stopped by the policy of the app', async ({ page, context, baseURL, net }) => {
+      await blockLeaks(context, new URL(baseURL ?? '').origin);
+      await runLeak(page, net, workerLeak);
+      expect(net.requests.map((request) => new URL(request.url).pathname)).toEqual(
+        expect.arrayContaining([expect.stringMatching(WORKER_SCRIPT)]),
+      );
+      net.assertClean();
+    });
+  });
 
   test.describe('in the address of a frame', () => {
     // Without the offline worker: once it controls the page it passes the frame's navigation on
     // with a request of its own, which breaks the `path` rule as well and would make the set of
     // rules depend on when the worker took over. Here the page's own request is what is checked.
     test.use({ serviceWorkers: 'block' });
+
+    const frameLeak: Leak = {
+      button: 'Leak in a page address',
+      done: 'sent frame',
+      rules: ['query'],
+    };
+
+    test('is stopped by the policy of the app', async ({
+      page,
+      context,
+      baseURL,
+      net,
+      refused,
+    }) => {
+      await blockLeaks(context, new URL(baseURL ?? '').origin);
+      await runLeak(page, net, frameLeak);
+      await expect.poll(() => refused.map((entry) => entry.split(' ')[0])).toEqual(['frame-src']);
+      refused.length = 0;
+      net.assertClean();
+    });
 
     test('data in the query string of a page address is caught without any file content', async ({
       page,
@@ -148,11 +198,8 @@ test.describe('the check can fail', () => {
       net,
     }) => {
       await blockLeaks(context, new URL(baseURL ?? '').origin);
-      await runLeak(page, net, {
-        button: 'Leak in a page address',
-        done: 'sent frame',
-        rules: ['query'],
-      });
+      await withoutPolicy(context, /^\/tools\/leaky-tool$/);
+      await runLeak(page, net, frameLeak);
 
       // The frame is a document request; the data is disguised, so only the `query` rule can see it.
       await expect

@@ -485,7 +485,7 @@ test.describe('image-edit', () => {
     );
   });
 
-  test('works in German', async ({ page, net }) => {
+  test('works in German', async ({ page, net, a11y }) => {
     await page.addInitScript(() => {
       window.localStorage.setItem('stuffcloud.locale', 'de');
     });
@@ -497,6 +497,16 @@ test.describe('image-edit', () => {
     net.watch(picture);
     await upload(page, imageSample('foto.png', 'image/png', picture));
     await expect(page.getByText(/^40 × 30 px · /).first()).toBeVisible();
+    // What the browser says about a typed number comes from kern and is in German too.
+    await page.getByLabel('Größe ändern', { exact: true }).selectOption('pixels');
+    const width = page.getByLabel('Breite (px)', { exact: true });
+    await width.fill('abc');
+    await expect(width).toHaveJSProperty('validationMessage', 'Gib eine Zahl ein.');
+    await a11y.check(page, 'image-edit German, text that is no number');
+    // Leaving the field puts the last number back (none here).
+    await page.keyboard.press('Tab');
+    await expect(width).toHaveValue('');
+    await expect(width).toHaveJSProperty('validationMessage', '');
   });
 });
 

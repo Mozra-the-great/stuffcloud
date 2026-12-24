@@ -99,12 +99,14 @@ proptest! {
     }
 
     #[test]
-    fn a_changed_key_line_is_refused_or_another_key(id in "[a-z]{1,4}", bytes in key_bytes(), at in 0_usize..44, to in "[ -~]") {
+    fn a_changed_key_line_is_refused_or_another_key(id in "[a-z]{1,4}", bytes in key_bytes(), at in 0_usize..44, step in 1_u8..95) {
         let line = key_line(&id, &bytes).unwrap();
         let (_, encoded) = line.split_once(':').unwrap();
         let mut changed = encoded.to_owned();
-        changed.replace_range(at..=at, &to);
-        prop_assume!(changed != encoded);
+        // Any other printable character, never the same one: a test that rejects some of its cases gives up
+        // when there are many of them, as in the nightly run (#372).
+        let to = (encoded.as_bytes()[at].wrapping_sub(b' ').wrapping_add(step) % 95).wrapping_add(b' ');
+        changed.replace_range(at..=at, char::from(to).encode_utf8(&mut [0; 4]));
         let both = format!("{}\nother:{changed}", *line);
         // Either no key at all or a different one: two texts never mean the same key.
         match Keyring::parse(&both) {

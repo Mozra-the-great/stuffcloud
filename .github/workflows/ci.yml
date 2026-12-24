@@ -146,9 +146,11 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
   # ── Rust: unit, property, regression and doc tests ─────────────────────────
-  # Four legs side by side, per profile the tests of `db` (they open a database for every case and take
-  # most of the time) and all others: together they no longer fit into the time of the job. The
-  # aggregate `build` needs all four; scripts/ci/test_rust_test_legs.py checks that no crate is left out.
+  # Six legs side by side, per profile the tests of `db` in two halves (they open a database for every case
+  # and take most of the time) and all others: together they do not fit into the time of the job. `db-1` runs
+  # the tests whose name contains an entry of DB_FIRST, `db-2` skips exactly those, so a new test is always in
+  # one of the two; the list only decides how long each takes. The aggregate `build` needs all six;
+  # scripts/ci/test_rust_test_legs.py checks that nothing is left out.
   test:
     name: test (${{ matrix.profile }}, ${{ matrix.part }})
     runs-on: ubuntu-latest
@@ -157,7 +159,7 @@ jobs:
       fail-fast: false
       matrix:
         profile: [debug, release]
-        part: [db, others]
+        part: [db-1, db-2, others]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -166,7 +168,8 @@ jobs:
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.profile }}-${{ matrix.part }}
+          # Both halves of `db` build the same.
+          key: ${{ matrix.profile }}-${{ startsWith(matrix.part, 'db') && 'db' || matrix.part }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # --locked everywhere: a Cargo.lock that does not match Cargo.toml fails.
       # The release profile too: other optimisations, same overflow checks.
@@ -175,10 +178,13 @@ jobs:
           PROPTEST_CASES: '4096'
           PROFILE: ${{ matrix.profile }}
           PART: ${{ matrix.part }}
+          DB_FIRST: 'account_deletion:: second_factor:: sign_in_changes:: tokens::'
         run: |
+          read -ra first <<< "$DB_FIRST"
           case "$PART" in
-            db) scope=(--package stuffcloud-db) ;;
-            others) scope=(--workspace --exclude stuffcloud-db) ;;
+            db-1) scope=(--package stuffcloud-db); names=("${first[@]}") ;;
+            db-2) scope=(--package stuffcloud-db); names=("${first[@]/#/--skip=}") ;;
+            others) scope=(--workspace --exclude stuffcloud-db); names=() ;;
             *) exit 1 ;;
           esac
           case "$PROFILE" in
@@ -186,7 +192,7 @@ jobs:
             release) scope+=(--release) ;;
             *) exit 1 ;;
           esac
-          cargo test "${scope[@]}" --all-targets --all-features --locked
+          cargo test "${scope[@]}" --all-targets --all-features --locked -- "${names[@]}"
       - name: Doc tests
         if: ${{ matrix.profile == 'debug' && matrix.part == 'others' }}
         run: cargo test --workspace --doc --locked
@@ -309,7 +315,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [safe_rel_path, subdomain, entity_tags, write_query, writable_body, cookie_header, origin, csrf_check, authorization, scope, account, forwarded_for, smtp_settings, second_factor, api_token, passkey, secrets_key_file, user_query, audit_query, oidc, zone]
+        target: [safe_rel_path, subdomain, entity_tags, write_query, writable_body, cookie_header, origin, csrf_check, authorization, scope, account, forwarded_for, smtp_settings, second_factor, api_token, passkey, secrets_key_file, user_query, audit_query, oidc, zone, legal_settings]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -706,7 +712,7 @@ jobs:
   # no-new-privileges, health check, images pinned by digest, loopback-only ports), so a new
   # service or image is covered without touching this job. Then the stack is built and started,
   # the hardening is asserted again on the running containers, and a smoke test drives it
-  # (web app with index fallback, placeholder site, cookie isolation, tunnel listener, Mailpit).
+  # (web app with index fallback, made-up sites, cookie isolation, tunnel listener, Mailpit).
   dev-stack:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -723,10 +729,17 @@ jobs:
         run: python3 scripts/ci/check_container_hardening.py static
       - name: Build the images
         run: docker compose build
-      - name: Caddyfile is valid and formatted
+      - name: Caddyfile and generated snippets are valid and formatted
         run: |
           docker compose run --rm --no-deps --entrypoint caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
           docker compose run --rm --no-deps --entrypoint caddy caddy fmt --diff /etc/caddy/Caddyfile
+          docker compose run --rm --no-deps --entrypoint caddy caddy fmt --diff /etc/caddy/serving.caddy
+      # Headers, content types and isolation on both listeners (docs/security/hosting.md) against the Caddy of the
+      # image, with made-up sites and stubs for `edge` and `app` (about 20 seconds).
+      - name: Serving layer
+        env:
+          STUFFCLOUD_CADDY_IMAGE: stuffcloud-dev-caddy:local
+        run: python3 -m unittest discover -s tests/serving
       - name: Start the stack
         run: docker compose up --wait --wait-timeout 180
       - name: Hardening gate (running containers)
@@ -737,6 +750,43 @@ jobs:
       # README, "Local development stack").
       - name: Resource baseline
         run: docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.PIDs}}'
+      - name: Container logs
+        if: ${{ failure() }}
+        run: docker compose logs --no-color --tail 200
+      - name: Stop the stack
+        if: ${{ always() }}
+        run: docker compose down --volumes --remove-orphans
+
+  # ── Login through a real authentik (compose.authentik.yml, #36) ────────────────────────────
+  # The app, authentik and its database in containers without a way out; scripts/ci/authentik_login.py
+  # sets authentik up from blueprints and logs people in. The static hardening gate of `dev-stack` covers
+  # the file too; here the running containers are checked. The secrets are made for the run.
+  authentik:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: compose.authentik.yml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Secrets and certificate of this run
+        run: python3 scripts/ci/authentik_login.py prepare
+      - name: Pull the images
+        run: docker compose pull --ignore-buildable
+      - name: Build the images
+        run: docker compose build
+      - name: Start the stack
+        run: docker compose up --wait --wait-timeout 420
+      - name: Hardening gate (running containers)
+        run: python3 scripts/ci/check_container_hardening.py runtime --compose-file compose.authentik.yml --project stuffcloud-authentik
+      - name: Log in through authentik
+        run: python3 scripts/ci/authentik_login.py check
+      - name: Sizes and memory
+        if: ${{ always() }}
+        run: |
+          docker image ls --format 'table {{.Repository}}\t{{.Tag}}\t{{.Size}}'
+          docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.PIDs}}'
       - name: Container logs
         if: ${{ failure() }}
         run: docker compose logs --no-color --tail 200
@@ -965,7 +1015,7 @@ jobs:
   # ── Required check: everything above passed ────────────────────────────────
   build:
     if: ${{ always() }}
-    needs: [repo-checks, fmt, clippy, test, docs, coverage, mutants, mutation-python, web-mutants, fuzz, web, e2e, perf-budgets, lighthouse, openapi, licenses, dev-stack, supply-chain, codeql]
+    needs: [repo-checks, fmt, clippy, test, docs, coverage, mutants, mutation-python, web-mutants, fuzz, web, e2e, perf-budgets, lighthouse, openapi, licenses, dev-stack, authentik, supply-chain, codeql]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

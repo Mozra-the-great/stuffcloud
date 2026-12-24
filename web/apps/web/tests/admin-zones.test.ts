@@ -290,8 +290,13 @@ describe('the kept names', () => {
     const [session, server] = store((fake) => {
       fake.on(
         HELD,
+        // An account that is deleted is absent or `null`.
         heldNames(
-          [held('garden'), held('shed', { owner: undefined, former_app: ['shed.example.org'] })],
+          [
+            held('garden'),
+            held('pond', { owner: null }),
+            held('shed', { owner: undefined, former_app: ['shed.example.org'] }),
+          ],
           'shed',
         ),
         heldNames([], 7),
@@ -301,6 +306,7 @@ describe('the kept names', () => {
       kind: 'read',
       items: [
         GARDEN,
+        { ...GARDEN, name: 'pond', address: 'pond.example.org', owner: undefined },
         {
           ...GARDEN,
           name: 'shed',

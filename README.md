@@ -23,6 +23,11 @@ and the frontend workspace scaffold in `web/` (Svelte + Vite, TypeScript strict)
   Nothing in the Rust workspace or its CI jobs depends on Node or pnpm.
 - See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md).
 
+## Running it for others
+
+What an operator has to do for the privacy page and the imprint, and which cookies exist:
+[`docs/PRIVACY-AND-LEGAL.md`](docs/PRIVACY-AND-LEGAL.md).
+
 ## Local development stack
 
 One command starts the stack with the zone layout of production, on plain HTTP and only
@@ -36,7 +41,7 @@ docker compose -f compose.dev.yml up --build     # or: export COMPOSE_FILE=compo
 | URL | What |
 |---|---|
 | <http://stuff.localhost:8080> | the web app (static build; every path that is not an asset falls back to `index.html`, so deep links such as `/tools/<id>` work); `/api/*` goes to the API (`app`), for example <http://stuff.localhost:8080/api/v1/openapi.json> |
-| `http://<any name>.sites.localhost:8080` | a placeholder site; any random name works, the site base `sites.localhost` itself and unknown names are `404` |
+| <http://internal.sites.localhost:8080>, <http://public.sites.localhost:8080>, <http://anonymous.sites.localhost:8080> | three made-up sites (`docker/caddy/sites`), one of each kind, until sites can be created; the site base itself and every other name are `404`. `public` shows the warning page first |
 | <http://mail.localhost:8080> | Mailpit web UI; SMTP is `mailpit:1025` inside the stack and `127.0.0.1:1025` on the host; the app sends its mail there (the `smtp` group of the dev bootstrap file) |
 
 The app address and the site base are different registrable names, so app and sites are
@@ -57,14 +62,21 @@ origin:
 Caddyfile. The real session cookies use the `__Host-` prefix (ADR 0009).
 
 **Tunnel listener.** Caddy has two listeners (ADR 0009 decision 5). The tunnel listener (port
-8090) is not published; try it from inside the container. `public.sites.localhost` stands in for
-a public site until zones and per-site visibility exist, every other name gets the same `404` as
-a name that does not exist:
+8090) is not published; try it from inside the container. It serves public sites; every other name gets the
+same `404` as a name that does not exist:
 
 ```sh
 docker compose -f compose.dev.yml exec caddy curl -si -H 'Host: public.sites.localhost' http://127.0.0.1:8090/
 docker compose -f compose.dev.yml exec caddy curl -si -H 'Host: stuff.localhost' http://127.0.0.1:8090/
 ```
+
+**How a site is switched on.** Caddy's rules (headers, content types, listeners) are generated and the same for every
+instance (`docker/caddy/serving.caddy`). It serves the files of `<name>` only while there is an empty file
+`<name>.<kind>` in the routes directory, and it looks for that file at every request
+([ADR 0049](docs/adr/0049-how-caddy-learns-which-sites-exist.md)). Rename
+`docker/caddy/sites/routes/public.public-account` to `public.internal-account` and the tunnel listener stops serving the site at
+once. `tests/serving` checks all of this against a real Caddy without Docker:
+`STUFFCLOUD_CADDY=/path/to/caddy python3 -m unittest discover -s tests/serving` (Linux, about 20 seconds).
 
 **The API.** `app` (`crates/app`, image from `docker/app/Dockerfile`) serves `/api/v1` behind
 Caddy; it is not published on the host. On its first start it applies
@@ -218,6 +230,9 @@ and the services around it.
 deletes its named volumes: the database of `app` (volume `app-data`, so the bootstrap file is
 applied again on the next start). Caddy's state and Mailpit's messages live on tmpfs mounts and
 are gone whenever a container is recreated.
+
+**Login through authentik.** `compose.authentik.yml` is a stack of its own that tests the login against a real authentik;
+[`docs/OIDC.md`](docs/OIDC.md#test-against-a-real-authentik) says how to run it.
 
 **Hardening is enforced.** Every service runs as an unprivileged user with a read-only root
 filesystem, all capabilities dropped and `no-new-privileges`, has a health check, and every image

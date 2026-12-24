@@ -8,7 +8,8 @@ Checks, against the published LAN port (names are resolved to the loopback addre
 script, no DNS or hosts entry needed):
 
 - the web app answers on the app address, a deep link gets the index fallback, a missing
-  asset is a 404 and a real asset is cached for good (ADR 0011, decision 3)
+  asset is a 404 and a real asset is cached for good (ADR 0011, decision 3); each of them, the
+  service worker and that 404 carry exactly the header set `app` of docs/security/hosting.md
 - the API (`app`) answers through Caddy: the settings group the dev bootstrap file created,
   with an ETag and the security headers; the OpenAPI document; a write without `Origin` or
   from a site origin is refused as cross-site (403), the session endpoint hands out a
@@ -16,8 +17,7 @@ script, no DNS or hosts entry needed):
   with a 401 problem document (nobody can log in yet); an unknown API path is a 404 problem
   document;
   the probes of `app` are not reachable from outside
-- a placeholder site answers on a random name below the site base, the site base itself and
-  an unknown name do not
+- the three made-up sites answer, the site base itself and other names do not
 - a cookie set on the app origin is not sent to a site origin (acceptance criterion of F-04)
 - the tunnel listener (inside the container, it is not published) serves `public.<site base>`
   and answers every other name exactly like a name that does not exist (ADR 0009)
@@ -41,6 +41,7 @@ from __future__ import annotations
 import http.cookiejar
 import json
 import os
+import pathlib
 import re
 import secrets
 import smtplib
@@ -116,23 +117,42 @@ def tunnel(host: str, path: str = "/") -> str:
     return "\n".join(line for line in done.stdout.replace("\r", "").split("\n") if not line.lower().startswith("date:"))
 
 
+def app_header_set() -> dict[str, str]:
+    """The set `app` of docs/security/hosting.md, section 6.5, names in lower case."""
+    document = (pathlib.Path(__file__).resolve().parents[2] / "docs/security/hosting.md").read_text(encoding="utf-8")
+    block = document.split("\n```http headers:app\n")[1].split("\n```")[0]
+    return {name.lower(): value for name, value in (line.split(": ", 1) for line in block.splitlines())}
+
+
+def check_app_headers(name: str, reply: Response) -> None:
+    """Exactly the set of the app, next to headers that say nothing about security."""
+    # `connection`: urllib asks for `close`, and Caddy repeats it.
+    neutral = {"connection", "content-type", "content-length", "date", "etag", "last-modified", "accept-ranges", "vary", "cache-control"}
+    found = {header: value for header, value in reply.headers.items() if header not in neutral}
+    check(f"{name} has the header set of the app", found == app_header_set(), str(found))
+
+
 def web_app() -> None:
     home = get(url(APP_HOST))
     check("app address serves the index", home.status == 200 and '<div id="app">' in home.body, str(home.status))
     check("index is not cached", "no-cache" in home.headers.get("cache-control", ""))
-    check("nosniff on the app", home.headers.get("x-content-type-options") == "nosniff")
+    check_app_headers("the page", home)
+    check_app_headers("the service worker", get(url(APP_HOST, "/sw.js")))
 
     deep = get(url(APP_HOST, "/tools/does-not-exist-" + secrets.token_hex(4)))
     check("deep link gets the index fallback", deep.status == 200 and deep.body == home.body, str(deep.status))
 
     missing = get(url(APP_HOST, "/assets/missing.js"))
     check("missing asset is a 404, not the index", missing.status == 404 and '<div id="app">' not in missing.body, str(missing.status))
+    check("a missing asset is not cached", missing.headers.get("cache-control") == "no-store")
+    check_app_headers("a missing asset", missing)
 
     script = re.search(r'src="(/assets/[^"]+\.js)"', home.body)
     check("index references a script", script is not None)
     if script:
         asset = get(url(APP_HOST, script.group(1)))
         check("hashed asset is served", asset.status == 200 and "javascript" in asset.headers.get("content-type", ""), str(asset.status))
+        check_app_headers("a hashed asset", asset)
         check("hashed asset is cached for good", "immutable" in asset.headers.get("cache-control", ""))
 
 
@@ -168,6 +188,8 @@ def api() -> None:
     etag = names.headers.get("etag", "")
     check("API answers with a strong ETag", etag.startswith('"') and etag == document.get("meta", {}).get("etag"), etag)
     check("API responses are not cached", names.headers.get("cache-control") == "no-store")
+    check("API responses get HSTS from Caddy", names.headers.get("strict-transport-security") == "max-age=31536000")
+    check("API responses do not name the server", "server" not in names.headers and "via" not in names.headers)
     check("API responses forbid framing", "frame-ancestors 'none'" in names.headers.get("content-security-policy", ""))
 
     spec = get(url(APP_HOST, "/api/v1/openapi.json"))
@@ -247,14 +269,17 @@ def api() -> None:
 
 
 def sites() -> None:
-    name = "s" + secrets.token_hex(6)
-    site = get(url(f"{name}.{SITES_BASE}"))
-    check("random site name serves the placeholder", site.status == 200 and "Placeholder site" in site.body, str(site.status))
-    csp = site.headers.get("content-security-policy", "")
-    check("site has a strict CSP and noindex", "default-src 'none'" in csp and site.headers.get("x-robots-tag") == "noindex")
-    check("site base itself is not a site", get(url(SITES_BASE)).status == 404)
-    check("unknown name is a 404", get(url("unknown.invalid")).status == 404)
-    check("site does not serve the app", get(url(f"{name}.{SITES_BASE}", "/assets/missing.js")).status == 404)
+    # The rules are tested in tests/serving; here only that the stack uses them.
+    for name, title in (("internal", "Internal site"), ("public", "Public site"), ("anonymous", "Anonymous site")):
+        site = get(url(f"{name}.{SITES_BASE}"))
+        check(f"the {name} site is served", site.status == 200 and title in site.body, str(site.status))
+        csp = site.headers.get("content-security-policy", "")
+        check(f"the app may frame the {name} site", csp.endswith(f"frame-ancestors 'self' http://{APP_HOST}:{HTTP_PORT}"), csp)
+    unknown = get(url("unknown.invalid"))
+    check("unknown name is a 404", unknown.status == 404 and "Nothing here" in unknown.body, str(unknown.status))
+    for host in (SITES_BASE, f"s{secrets.token_hex(6)}.{SITES_BASE}"):
+        check(f"{'the site base' if host == SITES_BASE else 'a random name'} is no site", get(url(host)).body == unknown.body)
+    check("site does not serve the app", get(url(f"internal.{SITES_BASE}", "/assets/missing.js")).status == 404)
 
 
 def cookies() -> None:
@@ -273,7 +298,7 @@ def cookies() -> None:
 
 def tunnel_listener() -> None:
     public = tunnel(f"public.{SITES_BASE}")
-    check("tunnel serves the public site", "200 OK" in public.split("\n", 1)[0] and "Placeholder site" in public)
+    check("tunnel serves the public site", "200 OK" in public.split("\n", 1)[0] and "Public site" in public)
     unknown = tunnel("nonexistent.invalid")
     check("tunnel answers an unknown name with 404", "404" in unknown.split("\n", 1)[0])
     for label, host in (

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { Locator, Page } from '@playwright/test';
-import { ACCOUNT_COPY, ALICE, problem } from '../support/account-api.ts';
+import { ACCOUNT_COPY, ALICE, BOB, problem } from '../support/account-api.ts';
 import { attachScreenshot, expect, test } from '../support/fixtures.ts';
 import { expectKeyboardOnly } from '../support/keyboard.ts';
 import { expectNoHorizontalScroll } from '../support/reflow.ts';
@@ -176,6 +176,56 @@ test('a lost answer does not leave the person guessing', async ({ page, api, a11
   await expect(step(page, 'Your account is probably deleted')).toBeFocused();
   await a11y.check(page, 'probably deleted');
   await expect(page.getByRole('link', { name: 'To the sign-in' })).toBeVisible();
+});
+
+test('a deletion that was confirmed for alice does not hit bob, who signed in in another tab', async ({
+  page,
+  context,
+  api,
+  a11y,
+}) => {
+  api.fresh = true;
+  await ask(page);
+
+  const other = await context.newPage();
+  await other.goto('/account');
+  await button(other, 'Sign out').click();
+  await other.getByLabel('Login name').fill(BOB.login);
+  await other.getByLabel('Password', { exact: true }).fill(BOB.password);
+  await button(other, 'Sign in').click();
+  await expect(other.getByRole('definition').filter({ hasText: BOB.email })).toBeVisible();
+  // As after every login, the session of bob is fresh.
+  api.fresh = true;
+
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Nothing was changed: somebody signed in as bob')).toBeVisible();
+  await expect(step(page, 'A copy of your data')).toBeVisible();
+  expect(api.deleted).toEqual([]);
+  expect(api.signedIn).toBe(true);
+  await a11y.check(page, 'somebody else is signed in');
+
+  // The page is one of bob now, and asks for his name.
+  await hit(page, START);
+  await expect(step(page, 'Delete the account bob for good?')).toBeFocused();
+  await page.getByLabel('To confirm, enter the login name bob').fill(BOB.login);
+  await hit(page, NOW);
+  await expect(step(page, 'Your account is deleted')).toBeFocused();
+  expect(api.deleted).toEqual([BOB.login]);
+});
+
+test('an account that changed after the question is asked about again', async ({
+  page,
+  api,
+  a11y,
+}) => {
+  api.fresh = true;
+  await ask(page);
+  api.plan('DELETE /account', problem(412, 'precondition-failed'));
+  await page.keyboard.press('Enter');
+  await expect(alert(page)).toContainText('Nothing was deleted: the account has changed');
+  await expect(step(page, ASK)).toBeFocused();
+  await a11y.check(page, 'asked about again');
+  expect(api.deleted).toEqual([]);
 });
 
 test('in German on a narrow screen', async ({ page, api, a11y }, testInfo) => {

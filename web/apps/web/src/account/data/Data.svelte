@@ -14,7 +14,15 @@
   import { ACCOUNT_PATH, ADMIN_PATH, DATA_PATH, LOGIN_PATH, loginPath } from '../paths.ts';
   import StepUp from '../second-factor/StepUp.svelte';
   import { sharedSession, type SessionStore } from '../session.ts';
-  import { copyName, deleteAccount, fateOf, fetchCopy, type Goes } from './data.ts';
+  import {
+    askDeletion,
+    copyName,
+    deleteAccount,
+    fateOf,
+    fetchCopy,
+    signedInAsAnother,
+    type Goes,
+  } from './data.ts';
   import Deletion from './Deletion.svelte';
 
   /** A copy of the own account, and its deletion (#41, ADR 0045). */
@@ -63,7 +71,9 @@
 
   /** The session is gone: by a deletion without an answer, or for another reason. */
   async function signedOut(): Promise<void> {
-    if (lost === undefined) {
+    // Somebody else is signed in by now: that ended the session, not the deletion, and the account was still there.
+    const switched = lost !== undefined && (await signedInAsAnother(session, lost.login));
+    if (lost === undefined || switched) {
       navigate(loginPath(DATA_PATH), { replace: true });
     } else {
       desk.clear();
@@ -123,7 +133,7 @@
   async function review(): Promise<void> {
     desk.clear();
     task = 'delete';
-    const answer = await deleteAccount(session, true);
+    const answer = await askDeletion(session);
     if (desk.closed()) {
       return;
     }
@@ -148,7 +158,7 @@
   }
 
   async function apply(goes: Goes): Promise<void> {
-    const answer = await deleteAccount(session, false);
+    const answer = await deleteAccount(session, goes);
     if (desk.closed()) {
       // They asked for it, so it is said wherever they are now.
       if (answer.kind === 'done') {
@@ -161,6 +171,12 @@
     } else if (answer.kind === 'unreachable') {
       lost = goes;
       await settle(goes);
+    } else if (answer.kind === 'changed') {
+      // It is not the account that was asked about, or no longer as it was: the question is asked anew.
+      await review();
+      if (typeof phase === 'object' && phase.kind === 'confirm') {
+        desk.notice = () => t('data.delete.changed');
+      }
     } else {
       // The confirmation can have run out meanwhile; what would go is asked again after the new one.
       await refuse(answer);
@@ -203,6 +219,7 @@
               <li>{t('data.copy.profile')}</li>
               <li>{t('data.copy.factors')}</li>
               <li>{t('data.copy.access')}</li>
+              <li>{t('data.copy.sites')}</li>
               <li>{t('data.copy.log')}</li>
             </ul>
             <p>{t('data.copy.not')}</p>
@@ -269,19 +286,22 @@
           />
         {:else if phase.kind === 'confirm'}
           {@const { goes } = phase}
-          <Deletion
-            {desk}
-            {goes}
-            warning={t('data.delete.final')}
-            mail={mail && goes.email !== undefined
-              ? t('data.delete.mail', { email: goes.email })
-              : undefined}
-            onconfirm={() => apply(goes)}
-            oncancel={() => {
-              desk.clear();
-              void back('delete');
-            }}
-          />
+          <!-- What was typed for one question does not answer the next one. -->
+          {#key goes}
+            <Deletion
+              {desk}
+              {goes}
+              warning={t('data.delete.final')}
+              mail={mail && goes.email !== undefined
+                ? t('data.delete.mail', { email: goes.email })
+                : undefined}
+              onconfirm={() => apply(goes)}
+              oncancel={() => {
+                desk.clear();
+                void back('delete');
+              }}
+            />
+          {/key}
         {:else if phase.kind === 'unknown'}
           {@const { goes } = phase}
           <Step {desk} title={t('data.end.unknown')}>

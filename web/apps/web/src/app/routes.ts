@@ -2,6 +2,7 @@ import {
   ACCOUNT_PATH,
   ADMIN_PATH,
   DATA_PATH,
+  LINKS_PATH,
   LOGIN_PATH,
   PASSKEYS_PATH,
   PASSWORD_PATH,
@@ -11,6 +12,7 @@ import {
   SECOND_FACTOR_PATH,
   TOKENS_PATH,
 } from '../account/paths.ts';
+import { IMPRINT_PATH, PRIVACY_PATH } from '../legal/paths.ts';
 import type { RouteDefinition, RouteModule } from './router/router.svelte.ts';
 import { toolPath, type ToolEntry } from './tools.ts';
 
@@ -38,6 +40,8 @@ export function buildRoutes(
     routes: [
       { id: 'home', path: HOME_PATH, load: () => import('./pages/Home.svelte') },
       { id: 'tools', path: TOOLS_PATH, load: () => import('./pages/Tools.svelte') },
+      { id: 'privacy', path: PRIVACY_PATH, load: () => import('./pages/Privacy.svelte') },
+      { id: 'imprint', path: IMPRINT_PATH, load: () => import('./pages/Imprint.svelte') },
       { id: 'login', path: LOGIN_PATH, load: () => import('../account/pages/Login.svelte') },
       {
         id: 'provider',
@@ -59,6 +63,11 @@ export function buildRoutes(
         id: 'passkeys',
         path: PASSKEYS_PATH,
         load: () => import('../account/passkeys/Passkeys.svelte'),
+      },
+      {
+        id: 'account-provider',
+        path: LINKS_PATH,
+        load: () => import('../account/provider/Links.svelte'),
       },
       {
         id: 'account-tokens',

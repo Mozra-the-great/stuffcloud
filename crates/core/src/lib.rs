@@ -13,7 +13,7 @@
 //! fuzz targets reach them without a database: entity tags and preconditions
 //! ([`etag`]), the write query string ([`query`]), writable resource documents with
 //! field errors ([`body`], [`field`]) and the settings groups ([`settings`], and which tools are
-//! switched off: [`tool_switches`]).
+//! switched off: [`tool_switches`]; what the operator says about themselves: [`legal`]).
 //!
 //! The auth building blocks of A-02 (ADR 0005 addendum) are pure as well: secret tokens
 //! ([`token`]), the `Authorization` header ([`authorization`]), the `__Host-` cookies and the `Cookie` header ([`cookie`]), the `Origin` and
@@ -52,6 +52,10 @@
 //! Secrets in settings (#152) are a field type of their own: a reference, a write-only value or
 //! the stored value ([`secret`]); the key file and the encryption of stored values are in
 //! [`keyring`].
+//!
+//! The serving layer (H-03, ADR 0049) has the response headers ([`headers`]), the content types
+//! ([`content_type`]), the files that tell Caddy which sites there are ([`site_route`]) and the part of the Caddy
+//! configuration made from all of them ([`caddy`]).
 
 pub mod account;
 pub mod account_limits;
@@ -61,14 +65,18 @@ pub mod audit;
 pub mod authorization;
 pub mod base32;
 pub mod body;
+pub mod caddy;
 pub mod client_ip;
+pub mod content_type;
 pub mod cookie;
 pub mod csrf;
 pub mod etag;
 pub mod field;
+pub mod headers;
 pub mod held_name;
 pub mod hosting;
 pub mod keyring;
+pub mod legal;
 pub mod list_query;
 pub mod mail;
 pub mod oidc;
@@ -84,6 +92,7 @@ pub mod secret;
 pub mod session;
 pub mod settings;
 pub mod sign_in_change;
+pub mod site_route;
 pub mod smtp;
 pub mod subdomain;
 pub mod throttle;

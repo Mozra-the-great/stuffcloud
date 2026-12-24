@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Button, Input, toast } from '@mozra-the-great/kern';
   import { onMount, tick } from 'svelte';
+  import { getNavigate } from '../../app/context.ts';
   import { t } from '../../i18n/pages/second-factor.ts';
   import type { StepMethod } from '../answers.ts';
   import { failureText } from '../failure.ts';
@@ -15,12 +16,17 @@
   import PasskeyOffer from '../PasskeyOffer.svelte';
   import AccountForm from '../pages/AccountForm.svelte';
   import CodeStep from '../pages/CodeStep.svelte';
+  import { confirmingProvider } from '../provider/links.ts';
+  import { beginStepUp, type BeginStepUpResult } from '../provider/provider.ts';
+  import ProviderOffer from '../provider/ProviderOffer.svelte';
+  import { keepTrip } from '../provider/trip.ts';
   import type { SessionStore } from '../session.ts';
   import { stepUp, type StepUpResult } from '../step-up.ts';
 
   /**
    * Asks for the password again, and for a code when the account has a second factor, before a change the
-   * server takes only from a session that has just confirmed them. A passkey does it alone.
+   * server takes only from a session that has just confirmed them. A passkey does it alone,
+   * and so does a new login at the provider, which leaves the page: the visitor then starts the change again.
    */
   interface Props {
     session: SessionStore;
@@ -36,6 +42,7 @@
 
   let { session, login, notify, onconfirmed, onsignedout, oncancel }: Props = $props();
 
+  const navigate = getNavigate();
   const uid = $props.id();
   const headingId = `${uid}-heading`;
   let box: HTMLElement | undefined = $state();
@@ -46,6 +53,10 @@
   let ways = $state.raw(UNKNOWN_WAYS);
   /** The passkey prompt that is waited for: whatever else the visitor does closes it. */
   let prompt = $state.raw<AbortController | undefined>();
+  /** What the provider that can confirm the session is called. */
+  let provider = $state<string | undefined>();
+  /** The address at the provider is waited for; whatever else the visitor does keeps them here. */
+  let leaving = $state(false);
   let open = true;
 
   // The passkey is offered next to the password already.
@@ -60,6 +71,9 @@
     focusPassword();
     void readWays(session).then((found) => {
       ways = found;
+    });
+    void confirmingProvider(session).then((name) => {
+      provider = name;
     });
     return (): void => {
       open = false;
@@ -81,6 +95,7 @@
   /** Sends what was typed; `true` when the code was wrong. */
   async function confirm(code?: string): Promise<boolean> {
     closePrompt();
+    leaving = false;
     notify(undefined);
     return show(await stepUp(session, password, code));
   }
@@ -88,6 +103,7 @@
   async function askPasskey(): Promise<void> {
     const mine = new AbortController();
     prompt = mine;
+    leaving = false;
     notify(undefined);
     error = undefined;
     let replaced = false;
@@ -107,7 +123,30 @@
     );
   }
 
-  async function show(result: StepUpResult | PasskeyStepUpResult): Promise<boolean> {
+  async function askProvider(): Promise<void> {
+    closePrompt();
+    notify(undefined);
+    error = undefined;
+    leaving = true;
+    await keepingFocus(async () => {
+      const result = await beginStepUp(session);
+      if (!open || !leaving) {
+        return;
+      }
+      if (result.kind === 'leave') {
+        keepTrip({ purpose: 'step-up', next: window.location.pathname });
+        navigate(result.address);
+        return;
+      }
+      leaving = false;
+      await show(result);
+      await tick();
+    });
+  }
+
+  async function show(
+    result: StepUpResult | PasskeyStepUpResult | Exclude<BeginStepUpResult, { kind: 'leave' }>,
+  ): Promise<boolean> {
     if (result.kind === 'confirmed' && result.recoveryCodesLeft !== undefined) {
       toast.warn(t('login.codesLeft', { count: result.recoveryCodesLeft }), { duration: 0 });
     }
@@ -149,6 +188,14 @@
       case 'passkeys-off':
         notify(() => passkeyText(result, 'confirm'));
         return false;
+      case 'provider-silent':
+        notify(() => t('factor.providerSilent'));
+        return false;
+      case 'provider-off':
+      case 'not-linked':
+        provider = undefined;
+        notify(() => t('factor.providerOff'));
+        return false;
       case 'locked':
       case 'app-unavailable':
       case 'unreachable':
@@ -158,6 +205,13 @@
     }
   }
 </script>
+
+<!-- Back from the provider without an answer, out of the back/forward cache. -->
+<svelte:window
+  onpageshow={() => {
+    leaving = false;
+  }}
+/>
 
 <div bind:this={box}>
   {#if step === 'password'}
@@ -198,6 +252,15 @@
         label={t('login.usePasskey')}
         waiting={prompt !== undefined}
         onclick={() => void askPasskey()}
+      />
+    {/if}
+    {#if provider !== undefined}
+      <ProviderOffer
+        or={t('factor.confirmProvider')}
+        label={provider}
+        waiting={leaving}
+        waitingLabel={t('login.toProvider')}
+        onclick={() => void askProvider()}
       />
     {/if}
   {:else}

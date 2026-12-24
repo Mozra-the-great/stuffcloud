@@ -23,6 +23,44 @@ export const en = {
   'provider.refused': 'The server refused the request. Start again.',
   'provider.lost':
     'The server does not answer, so it is not certain that you are signed in. Try again.',
+  'provider.back': 'Back',
+  'provider.confirmTitle': 'Confirm that it is you',
+  'provider.confirmed': 'Confirmed. Start the change again within the next five minutes.',
+  'provider.invalidHere':
+    'The answer of the sign-in provider was not accepted. Nothing was changed. It may have taken more than ten minutes, been used already or belong to somebody else, or somebody else has signed in here in the meantime. Go back and start again.',
+  'provider.offHere': 'This server does not use a sign-in provider now.',
+  'provider.silentHere': 'The sign-in provider does not answer this server. Try again in a moment.',
+  'provider.lostHere':
+    'The server does not answer, so it is not certain that it worked. Go back and look.',
+  'provider.linkConflict':
+    'Nothing was linked: that account of the sign-in provider belongs to another account here, or yours is linked already.',
+  'provider.signedOut':
+    'Your session here has ended, and nothing was changed. Sign in and start again.',
+  'link.title': 'Sign-in provider',
+  'link.checking': 'Loading your account',
+  'link.about':
+    'When your account is linked with one at the sign-in provider of this server, you can sign in through the provider. Your other ways to sign in stay.',
+  'link.list': 'Linked accounts',
+  'link.none': 'Your account is not linked.',
+  'link.usable': 'Signs you in.',
+  'link.unusable': 'Does not sign you in: this server does not use this provider now.',
+  'link.added': 'Linked {date},',
+  'link.used': 'last used {date}.',
+  'link.notUsed': 'not used yet.',
+  'link.remove': 'Unlink',
+  'link.removeOne': 'Unlink {issuer}',
+  'link.addWhat':
+    'You sign in at the provider and come back here. Your sessions in other browsers and on other devices end. API tokens stay valid.',
+  'link.add': 'Link with {name}',
+  'link.done': 'Your account is linked. Your other sessions have ended.',
+  'link.already': 'Your account is linked already. Unlink that first.',
+  'link.ask': 'Unlink {issuer}?',
+  'link.askWhat':
+    'You cannot sign in through it any more, and your sessions in other browsers and on other devices end. API tokens stay valid. Your account at the provider stays as it is.',
+  'link.removed': 'Unlinked. Your other sessions have ended.',
+  'link.notRemoved': 'The server did not answer, and your account is still linked. Try again.',
+  'link.lastWay':
+    'This is the only way to sign in to your account, so it was not unlinked. Add a passkey first, or ask the administrator for a link to set a password.',
   'provider.nameTitle': 'Choose a login name',
   'provider.nameTaken':
     'You are new here, and somebody has the login name “{name}” already. If that account is yours, do not create a second one: sign in to it as you did before.',
@@ -57,6 +95,46 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'provider.refused': 'Der Server hat die Anfrage abgelehnt. Beginne von vorn.',
   'provider.lost':
     'Der Server antwortet nicht, es ist also nicht sicher, ob du angemeldet bist. Versuch es noch einmal.',
+  'provider.back': 'Zurück',
+  'provider.confirmTitle': 'Bestätige, dass du es bist',
+  'provider.confirmed': 'Bestätigt. Beginne die Änderung in den nächsten fünf Minuten noch einmal.',
+  'provider.invalidHere':
+    'Die Antwort des Anmeldeanbieters wurde nicht angenommen. Es wurde nichts geändert. Vielleicht hat es länger als zehn Minuten gedauert, sie wurde schon benutzt, sie gehört zu jemand anderem, oder hier hat sich inzwischen jemand anderes angemeldet. Geh zurück und beginne von vorn.',
+  'provider.offHere': 'Dieser Server benutzt zurzeit keinen Anmeldeanbieter.',
+  'provider.silentHere':
+    'Der Anmeldeanbieter antwortet diesem Server nicht. Versuch es gleich noch einmal.',
+  'provider.lostHere':
+    'Der Server antwortet nicht, es ist also nicht sicher, ob es geklappt hat. Geh zurück und sieh nach.',
+  'provider.linkConflict':
+    'Es wurde nichts verknüpft: Dieses Konto des Anmeldeanbieters gehört hier zu einem anderen Konto, oder deines ist schon verknüpft.',
+  'provider.signedOut':
+    'Deine Sitzung hier ist beendet, und es wurde nichts geändert. Melde dich an und beginne von vorn.',
+  'link.title': 'Anmeldeanbieter',
+  'link.checking': 'Dein Konto wird geladen',
+  'link.about':
+    'Ist dein Konto mit einem beim Anmeldeanbieter dieses Servers verknüpft, kannst du dich über den Anbieter anmelden. Deine anderen Wege, dich anzumelden, bleiben.',
+  'link.list': 'Verknüpfte Konten',
+  'link.none': 'Dein Konto ist nicht verknüpft.',
+  'link.usable': 'Meldet dich an.',
+  'link.unusable': 'Meldet dich nicht an: Dieser Server benutzt diesen Anbieter zurzeit nicht.',
+  'link.added': 'Verknüpft am {date},',
+  'link.used': 'zuletzt benutzt am {date}.',
+  'link.notUsed': 'noch nicht benutzt.',
+  'link.remove': 'Verknüpfung lösen',
+  'link.removeOne': 'Verknüpfung mit {issuer} lösen',
+  'link.addWhat':
+    'Du meldest dich beim Anbieter an und kommst hierher zurück. Deine Sitzungen in anderen Browsern und auf anderen Geräten enden. API-Tokens bleiben gültig.',
+  'link.add': 'Mit {name} verknüpfen',
+  'link.done': 'Dein Konto ist verknüpft. Deine anderen Sitzungen sind beendet.',
+  'link.already': 'Dein Konto ist schon verknüpft. Löse das zuerst.',
+  'link.ask': 'Verknüpfung mit {issuer} lösen?',
+  'link.askWhat':
+    'Du kannst dich darüber nicht mehr anmelden, und deine Sitzungen in anderen Browsern und auf anderen Geräten enden. API-Tokens bleiben gültig. Dein Konto beim Anbieter bleibt, wie es ist.',
+  'link.removed': 'Die Verknüpfung ist gelöst. Deine anderen Sitzungen sind beendet.',
+  'link.notRemoved':
+    'Der Server hat nicht geantwortet, und dein Konto ist noch verknüpft. Versuch es noch einmal.',
+  'link.lastWay':
+    'Das ist der einzige Weg, dich bei deinem Konto anzumelden, deshalb wurde die Verknüpfung nicht gelöst. Füge zuerst einen Passkey hinzu, oder bitte die Administration um einen Link, mit dem du ein Passwort setzt.',
   'provider.nameTitle': 'Wähle einen Anmeldenamen',
   'provider.nameTaken':
     'Du bist neu hier, und den Anmeldenamen „{name}“ hat schon jemand. Ist das dein Konto, dann erstelle kein zweites: Melde dich dort so an wie bisher.',

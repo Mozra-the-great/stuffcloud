@@ -1,0 +1,658 @@
+# Generated from crates/core/src/caddy.rs, do not edit:
+#   cargo run -q -p stuffcloud-app -- caddyfile > docker/caddy/serving.caddy
+# The header sets are those of docs/security/hosting.md, section 6. ADR 0049 says how it fits together.
+
+# The app address: `import stuffcloud_app <directory of the web build> <address of app>`. LAN listener only.
+(stuffcloud_app) {
+	header {
+		-Server
+		-Via
+		defer
+	}
+
+	# The API sets its own, stricter headers (crates/app/src/middleware.rs).
+	handle /api/* {
+		header Strict-Transport-Security "max-age=31536000"
+		reverse_proxy {args[1]}
+	}
+
+	handle {
+		header {
+			Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob:; worker-src 'self'; manifest-src 'self'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+			Cross-Origin-Opener-Policy "same-origin"
+			Cross-Origin-Resource-Policy "same-origin"
+			Origin-Agent-Cluster "?1"
+			Permissions-Policy "bluetooth=(), camera=(), display-capture=(), geolocation=(), hid=(), identity-credentials-get=(), local-network-access=(), microphone=(), midi=(), otp-credentials=(), payment=(), publickey-credentials-create=(self), publickey-credentials-get=(self), serial=(), usb=()"
+			Referrer-Policy "no-referrer"
+			Strict-Transport-Security "max-age=31536000"
+			X-Content-Type-Options "nosniff"
+			X-Frame-Options "DENY"
+		}
+		root * {args[0]}
+		encode zstd gzip
+
+		# Hashed build output: cached for good, and never the index page (a missing asset is a 404).
+		@assets path /assets/*
+		handle @assets {
+			header Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+
+		# The offline service worker (ADR 0017): its fixed name at the root makes the whole app its scope.
+		# Asked for again each time, and never the index page: a missing worker is a 404, which the app ignores.
+		@worker path /sw.js
+		handle @worker {
+			header Cache-Control no-cache
+			file_server
+		}
+
+		# Everything else is a route of the single-page app (ADR 0011).
+		handle {
+			header Cache-Control no-cache
+			try_files {path} /index.html
+			file_server
+		}
+	}
+
+	# Caddy's own answers (a missing asset, `app` not running). Never kept: the address of an asset is right
+	# again after the next deployment.
+	handle_errors {
+		header {
+			Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob:; worker-src 'self'; manifest-src 'self'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+			Cross-Origin-Opener-Policy "same-origin"
+			Cross-Origin-Resource-Policy "same-origin"
+			Origin-Agent-Cluster "?1"
+			Permissions-Policy "bluetooth=(), camera=(), display-capture=(), geolocation=(), hid=(), identity-credentials-get=(), local-network-access=(), microphone=(), midi=(), otp-credentials=(), payment=(), publickey-credentials-create=(self), publickey-credentials-get=(self), serial=(), usb=()"
+			Referrer-Policy "no-referrer"
+			Strict-Transport-Security "max-age=31536000"
+			X-Content-Type-Options "nosniff"
+			X-Frame-Options "DENY"
+		}
+		header {
+			Cache-Control no-store
+			-Server
+		}
+		respond "" {err.status_code}
+	}
+}
+
+# The pages of stuffcloud on a site address. They hold nothing of the request.
+(stuffcloud_page) {
+	header {
+		Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		Origin-Agent-Cluster "?1"
+		Permissions-Policy "bluetooth=(), camera=(), display-capture=(), geolocation=(), hid=(), identity-credentials-get=(), local-network-access=(), microphone=(), midi=(), otp-credentials=(), payment=(), publickey-credentials-create=(), publickey-credentials-get=(), serial=(), usb=()"
+		Referrer-Policy "no-referrer"
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		X-Robots-Tag "noindex"
+		Cache-Control "no-store"
+	}
+	header {
+		Content-Type "text/html; charset=utf-8"
+		-Server
+		-Content-Disposition
+		-Etag
+		-Last-Modified
+	}
+}
+
+(stuffcloud_page_unknown) {
+	import stuffcloud_page
+	respond <<HTML
+		<!DOCTYPE html>
+		<html lang="en">
+		<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<meta name="color-scheme" content="light dark">
+		<title>Nothing here</title>
+		</head>
+		<body style="font: 1.125rem/1.6 system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; padding: 0 1.5rem">
+		<main>
+		<section>
+		<h1>Nothing here</h1>
+		<p>There is no site at this address.</p>
+		</section>
+		<section lang="de">
+		<h2>Hier ist nichts</h2>
+		<p>Unter dieser Adresse gibt es keine Seite.</p>
+		</section>
+		</main>
+		</body>
+		</html>
+		HTML 404
+}
+
+(stuffcloud_page_missing) {
+	import stuffcloud_page
+	respond <<HTML
+		<!DOCTYPE html>
+		<html lang="en">
+		<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<meta name="color-scheme" content="light dark">
+		<title>Not found</title>
+		</head>
+		<body style="font: 1.125rem/1.6 system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; padding: 0 1.5rem">
+		<main>
+		<section>
+		<h1>Not found</h1>
+		<p>This site has no such page.</p>
+		<p><a href="/">Start page</a></p>
+		<p><a href="/.stuffcloud/report">Report this site</a></p>
+		</section>
+		<section lang="de">
+		<h2>Nicht gefunden</h2>
+		<p>Diese Seite gibt es hier nicht.</p>
+		<p><a href="/">Startseite</a></p>
+		<p><a href="/.stuffcloud/report">Diese Seite melden</a></p>
+		</section>
+		</main>
+		</body>
+		</html>
+		HTML 404
+}
+
+(stuffcloud_page_worker) {
+	import stuffcloud_page
+	respond <<HTML
+		<!DOCTYPE html>
+		<html lang="en">
+		<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<meta name="color-scheme" content="light dark">
+		<title>Not allowed</title>
+		</head>
+		<body style="font: 1.125rem/1.6 system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; padding: 0 1.5rem">
+		<main>
+		<section>
+		<h1>Not allowed</h1>
+		<p>Sites here cannot install a service worker.</p>
+		</section>
+		<section lang="de">
+		<h2>Nicht erlaubt</h2>
+		<p>Seiten können hier keinen Service Worker einrichten.</p>
+		</section>
+		</main>
+		</body>
+		</html>
+		HTML 403
+}
+
+(stuffcloud_page_error) {
+	import stuffcloud_page
+	respond <<HTML
+		<!DOCTYPE html>
+		<html lang="en">
+		<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<meta name="color-scheme" content="light dark">
+		<title>That did not work</title>
+		</head>
+		<body style="font: 1.125rem/1.6 system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; padding: 0 1.5rem">
+		<main>
+		<section>
+		<h1>That did not work</h1>
+		<p>Please try again later.</p>
+		</section>
+		<section lang="de">
+		<h2>Das hat nicht geklappt</h2>
+		<p>Bitte später noch einmal versuchen.</p>
+		</section>
+		</main>
+		</body>
+		</html>
+		HTML {err.status_code}
+}
+
+(stuffcloud_page_interstitial) {
+	import stuffcloud_page
+	respond <<HTML
+		<!DOCTYPE html>
+		<html lang="en">
+		<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<meta name="color-scheme" content="light dark">
+		<title>This site was made by a user</title>
+		</head>
+		<body style="font: 1.125rem/1.6 system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; padding: 0 1.5rem">
+		<main>
+		<section>
+		<h1>This site was made by a user</h1>
+		<p>It does not belong to the operator of this server, and nobody has checked it. Do not enter passwords or payment details here.</p>
+		<p><a href="">Continue to the site</a></p>
+		<p><a href="/.stuffcloud/report">Report this site</a></p>
+		</section>
+		<section lang="de">
+		<h2>Diese Seite stammt von einem Nutzer</h2>
+		<p>Sie gehört nicht zum Betreiber dieses Servers, und niemand hat sie geprüft. Gib hier keine Passwörter oder Zahlungsdaten ein.</p>
+		<p><a href="">Weiter zur Seite</a></p>
+		<p><a href="/.stuffcloud/report">Diese Seite melden</a></p>
+		</section>
+		</main>
+		</body>
+		</html>
+		HTML 200
+}
+
+# The files of a site of class `anonymous`: <directory of the sites> <who may frame it> <Cache-Control>.
+(stuffcloud_files_anonymous) {
+	root {args[0]}/{http.regexp.site.2}/{http.regexp.site.1}
+
+	# An address with a slash at the end is the index.html there; without the slash it is sent on to it.
+	@folder path */
+	uri @folder path_regexp /$ /index.html
+	@nothing not file {path} {path}/index.html
+	handle @nothing {
+		import stuffcloud_page_missing
+	}
+
+	map {http.request.uri.path} {stuffcloud.type} {stuffcloud.how} {
+		~\.([hH][tT][mM][lL]|[hH][tT][mM])$ "text/html; charset=utf-8" inline
+		~\.([xX][hH][tT][mM][lL]|[xX][hH][tT])$ "application/xhtml+xml; charset=utf-8" inline
+		~\.([cC][sS][sS])$ "text/css; charset=utf-8" inline
+		~\.([jJ][sS]|[mM][jJ][sS])$ "text/plain; charset=utf-8" inline
+		~\.([jJ][sS][oO][nN]|[mM][aA][pP]|[gG][eE][oO][jJ][sS][oO][nN])$ "application/json; charset=utf-8" inline
+		~\.([wW][eE][bB][mM][aA][nN][iI][fF][eE][sS][tT])$ "application/manifest+json; charset=utf-8" inline
+		~\.([wW][aA][sS][mM])$ "application/wasm" download
+		~\.([xX][mM][lL]|[rR][sS][sS]|[aA][tT][oO][mM]|[xX][sS][lL]|[xX][sS][lL][tT])$ "application/xml; charset=utf-8" inline
+		~\.([sS][vV][gG])$ "image/svg+xml; charset=utf-8" inline
+		~\.([tT][xX][tT]|[mM][dD]|[cC][sS][vV]|[tT][sS][vV]|[lL][oO][gG]|[yY][aA][mM][lL]|[yY][mM][lL]|[tT][oO][mM][lL]|[iI][nN][iI])$ "text/plain; charset=utf-8" inline
+		~\.([tT][sS]|[tT][sS][xX]|[jJ][sS][xX]|[vV][uU][eE]|[sS][vV][eE][lL][tT][eE]|[rR][sS]|[pP][yY]|[gG][oO]|[cC]|[hH]|[cC][pP][pP]|[hH][pP][pP]|[jJ][aA][vV][aA]|[kK][tT]|[sS][wW][iI][fF][tT]|[rR][bB]|[lL][uU][aA]|[sS][qQ][lL]|[sS][hH]|[tT][eE][xX]|[dD][iI][fF][fF]|[pP][aA][tT][cC][hH])$ "text/plain; charset=utf-8" inline
+		~\.([vV][tT][tT])$ "text/vtt; charset=utf-8" inline
+		~\.([pP][nN][gG])$ "image/png" inline
+		~\.([jJ][pP][gG]|[jJ][pP][eE][gG])$ "image/jpeg" inline
+		~\.([gG][iI][fF])$ "image/gif" inline
+		~\.([wW][eE][bB][pP])$ "image/webp" inline
+		~\.([aA][vV][iI][fF])$ "image/avif" inline
+		~\.([bB][mM][pP])$ "image/bmp" inline
+		~\.([iI][cC][oO])$ "image/x-icon" inline
+		~\.([wW][oO][fF][fF]2)$ "font/woff2" inline
+		~\.([wW][oO][fF][fF])$ "font/woff" inline
+		~\.([tT][tT][fF])$ "font/ttf" inline
+		~\.([oO][tT][fF])$ "font/otf" inline
+		~\.([mM][pP]3)$ "audio/mpeg" inline
+		~\.([mM]4[aA])$ "audio/mp4" inline
+		~\.([oO][gG][gG]|[oO][gG][aA]|[oO][pP][uU][sS])$ "audio/ogg" inline
+		~\.([wW][aA][vV])$ "audio/wav" inline
+		~\.([fF][lL][aA][cC])$ "audio/flac" inline
+		~\.([mM][pP]4|[mM]4[vV])$ "video/mp4" inline
+		~\.([wW][eE][bB][mM])$ "video/webm" inline
+		~\.([oO][gG][vV])$ "video/ogg" inline
+		~\.([pP][dD][fF])$ "application/pdf" download
+		~\.([zZ][iI][pP])$ "application/zip" download
+		~\.([gG][zZ]|[tT][gG][zZ]|[sS][vV][gG][zZ])$ "application/gzip" download
+		~\.([tT][aA][rR]|7[zZ]|[rR][aA][rR]|[xX][zZ]|[bB][zZ]2|[zZ][sS][tT])$ "application/octet-stream" download
+		~\.([dD][oO][cC]|[dD][oO][cC][xX]|[xX][lL][sS]|[xX][lL][sS][xX]|[pP][pP][tT]|[pP][pP][tT][xX]|[oO][dD][tT]|[oO][dD][sS]|[oO][dD][pP]|[rR][tT][fF]|[eE][pP][uU][bB])$ "application/octet-stream" download
+		~\.([eE][xX][eE]|[mM][sS][iI]|[mM][sS][iI][xX]|[aA][pP][pP][xX]|[dD][lL][lL]|[cC][oO][mM]|[sS][cC][rR]|[cC][pP][lL]|[bB][aA][tT]|[cC][mM][dD]|[pP][sS]1|[vV][bB][sS]|[vV][bB][eE]|[wW][sS][fF]|[wW][sS][hH]|[hH][tT][aA]|[lL][nN][kK]|[uU][rR][lL]|[sS][cC][fF]|[rR][eE][gG]|[cC][hH][mM]|[xX][lL][lL]|[jJ][aA][rR]|[aA][pP][kK]|[dD][eE][bB]|[rR][pP][mM]|[dD][mM][gG]|[pP][kK][gG]|[aA][pP][pP][iI][mM][aA][gG][eE]|[iI][sS][oO]|[iI][mM][gG]|[dD][oO][cC][mM]|[xX][lL][sS][mM]|[pP][pP][tT][mM])$ "application/octet-stream" refuse
+		~\.([pP][hH][pP]|[pP][hH][tT][mM][lL]|[pP][hH][pP]5|[pP][hH][aA][rR]|[aA][sS][pP]|[aA][sS][pP][xX]|[jJ][sS][pP]|[jJ][sS][pP][xX]|[cC][gG][iI]|[sS][hH][tT][mM][lL]|[sS][hH][tT][mM]|[sS][tT][mM])$ "application/octet-stream" refuse
+		~\.([mM][hH][tT]|[mM][hH][tT][mM][lL]|[sS][wW][fF]|[hH][tT][cC]|[xX][aA][pP])$ "application/octet-stream" refuse
+		default "application/octet-stream" download
+	}
+	@refused {
+		file {path}
+		vars {stuffcloud.how} refuse
+	}
+	handle @refused {
+		import stuffcloud_page_missing
+	}
+
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self'; frame-src 'self'; connect-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors {args[1]}"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		Origin-Agent-Cluster "?1"
+		Permissions-Policy "bluetooth=(), camera=(), display-capture=(), geolocation=(), hid=(), identity-credentials-get=(), local-network-access=(), microphone=(), midi=(), otp-credentials=(), payment=(), publickey-credentials-create=(), publickey-credentials-get=(), serial=(), usb=()"
+		Referrer-Policy "no-referrer"
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Robots-Tag "noindex"
+		Cache-Control "private, no-cache"
+	}
+	# Set at the end: the file server takes it off the answer to an impossible range.
+	header {
+		Cache-Control "{args[2]}"
+		defer
+	}
+	@redirect not file {path}
+	handle @redirect {
+		route {
+			uri path_regexp ^/+ /
+			uri path_regexp $ /
+			redir {http.request.uri} 308
+		}
+	}
+	header Content-Type {stuffcloud.type}
+	@download vars {stuffcloud.how} download
+	header @download Content-Disposition attachment
+	encode zstd gzip
+	file_server
+}
+
+# The files of a site of class `account`: <directory of the sites> <who may frame it> <Cache-Control>.
+(stuffcloud_files_account) {
+	root {args[0]}/{http.regexp.site.2}/{http.regexp.site.1}
+
+	# An address with a slash at the end is the index.html there; without the slash it is sent on to it.
+	@folder path */
+	uri @folder path_regexp /$ /index.html
+	@nothing not file {path} {path}/index.html
+	handle @nothing {
+		import stuffcloud_page_missing
+	}
+
+	map {http.request.uri.path} {stuffcloud.type} {stuffcloud.how} {
+		~\.([hH][tT][mM][lL]|[hH][tT][mM])$ "text/html; charset=utf-8" inline
+		~\.([xX][hH][tT][mM][lL]|[xX][hH][tT])$ "application/xhtml+xml; charset=utf-8" inline
+		~\.([cC][sS][sS])$ "text/css; charset=utf-8" inline
+		~\.([jJ][sS]|[mM][jJ][sS])$ "text/javascript; charset=utf-8" inline
+		~\.([jJ][sS][oO][nN]|[mM][aA][pP]|[gG][eE][oO][jJ][sS][oO][nN])$ "application/json; charset=utf-8" inline
+		~\.([wW][eE][bB][mM][aA][nN][iI][fF][eE][sS][tT])$ "application/manifest+json; charset=utf-8" inline
+		~\.([wW][aA][sS][mM])$ "application/wasm" inline
+		~\.([xX][mM][lL]|[rR][sS][sS]|[aA][tT][oO][mM]|[xX][sS][lL]|[xX][sS][lL][tT])$ "application/xml; charset=utf-8" inline
+		~\.([sS][vV][gG])$ "image/svg+xml; charset=utf-8" inline
+		~\.([tT][xX][tT]|[mM][dD]|[cC][sS][vV]|[tT][sS][vV]|[lL][oO][gG]|[yY][aA][mM][lL]|[yY][mM][lL]|[tT][oO][mM][lL]|[iI][nN][iI])$ "text/plain; charset=utf-8" inline
+		~\.([tT][sS]|[tT][sS][xX]|[jJ][sS][xX]|[vV][uU][eE]|[sS][vV][eE][lL][tT][eE]|[rR][sS]|[pP][yY]|[gG][oO]|[cC]|[hH]|[cC][pP][pP]|[hH][pP][pP]|[jJ][aA][vV][aA]|[kK][tT]|[sS][wW][iI][fF][tT]|[rR][bB]|[lL][uU][aA]|[sS][qQ][lL]|[sS][hH]|[tT][eE][xX]|[dD][iI][fF][fF]|[pP][aA][tT][cC][hH])$ "text/plain; charset=utf-8" inline
+		~\.([vV][tT][tT])$ "text/vtt; charset=utf-8" inline
+		~\.([pP][nN][gG])$ "image/png" inline
+		~\.([jJ][pP][gG]|[jJ][pP][eE][gG])$ "image/jpeg" inline
+		~\.([gG][iI][fF])$ "image/gif" inline
+		~\.([wW][eE][bB][pP])$ "image/webp" inline
+		~\.([aA][vV][iI][fF])$ "image/avif" inline
+		~\.([bB][mM][pP])$ "image/bmp" inline
+		~\.([iI][cC][oO])$ "image/x-icon" inline
+		~\.([wW][oO][fF][fF]2)$ "font/woff2" inline
+		~\.([wW][oO][fF][fF])$ "font/woff" inline
+		~\.([tT][tT][fF])$ "font/ttf" inline
+		~\.([oO][tT][fF])$ "font/otf" inline
+		~\.([mM][pP]3)$ "audio/mpeg" inline
+		~\.([mM]4[aA])$ "audio/mp4" inline
+		~\.([oO][gG][gG]|[oO][gG][aA]|[oO][pP][uU][sS])$ "audio/ogg" inline
+		~\.([wW][aA][vV])$ "audio/wav" inline
+		~\.([fF][lL][aA][cC])$ "audio/flac" inline
+		~\.([mM][pP]4|[mM]4[vV])$ "video/mp4" inline
+		~\.([wW][eE][bB][mM])$ "video/webm" inline
+		~\.([oO][gG][vV])$ "video/ogg" inline
+		~\.([pP][dD][fF])$ "application/pdf" inline
+		~\.([zZ][iI][pP])$ "application/zip" download
+		~\.([gG][zZ]|[tT][gG][zZ]|[sS][vV][gG][zZ])$ "application/gzip" download
+		~\.([tT][aA][rR]|7[zZ]|[rR][aA][rR]|[xX][zZ]|[bB][zZ]2|[zZ][sS][tT])$ "application/octet-stream" download
+		~\.([dD][oO][cC]|[dD][oO][cC][xX]|[xX][lL][sS]|[xX][lL][sS][xX]|[pP][pP][tT]|[pP][pP][tT][xX]|[oO][dD][tT]|[oO][dD][sS]|[oO][dD][pP]|[rR][tT][fF]|[eE][pP][uU][bB])$ "application/octet-stream" download
+		~\.([eE][xX][eE]|[mM][sS][iI]|[mM][sS][iI][xX]|[aA][pP][pP][xX]|[dD][lL][lL]|[cC][oO][mM]|[sS][cC][rR]|[cC][pP][lL]|[bB][aA][tT]|[cC][mM][dD]|[pP][sS]1|[vV][bB][sS]|[vV][bB][eE]|[wW][sS][fF]|[wW][sS][hH]|[hH][tT][aA]|[lL][nN][kK]|[uU][rR][lL]|[sS][cC][fF]|[rR][eE][gG]|[cC][hH][mM]|[xX][lL][lL]|[jJ][aA][rR]|[aA][pP][kK]|[dD][eE][bB]|[rR][pP][mM]|[dD][mM][gG]|[pP][kK][gG]|[aA][pP][pP][iI][mM][aA][gG][eE]|[iI][sS][oO]|[iI][mM][gG]|[dD][oO][cC][mM]|[xX][lL][sS][mM]|[pP][pP][tT][mM])$ "application/octet-stream" download
+		~\.([pP][hH][pP]|[pP][hH][tT][mM][lL]|[pP][hH][pP]5|[pP][hH][aA][rR]|[aA][sS][pP]|[aA][sS][pP][xX]|[jJ][sS][pP]|[jJ][sS][pP][xX]|[cC][gG][iI]|[sS][hH][tT][mM][lL]|[sS][hH][tT][mM]|[sS][tT][mM])$ "application/octet-stream" refuse
+		~\.([mM][hH][tT]|[mM][hH][tT][mM][lL]|[sS][wW][fF]|[hH][tT][cC]|[xX][aA][pP])$ "application/octet-stream" refuse
+		default "application/octet-stream" download
+	}
+	@refused {
+		file {path}
+		vars {stuffcloud.how} refuse
+	}
+	handle @refused {
+		import stuffcloud_page_missing
+	}
+
+	header {
+		Content-Security-Policy "default-src 'self' https: data: blob:; script-src 'self' https: blob: 'unsafe-inline' 'unsafe-eval'; style-src 'self' https: data: blob: 'unsafe-inline'; connect-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors {args[1]}"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		Origin-Agent-Cluster "?1"
+		Permissions-Policy "bluetooth=(), camera=(), display-capture=(), geolocation=(), hid=(), identity-credentials-get=(), local-network-access=(), microphone=(), midi=(), otp-credentials=(), payment=(), publickey-credentials-create=(), publickey-credentials-get=(), serial=(), usb=()"
+		Referrer-Policy "no-referrer"
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Robots-Tag "noindex"
+		Cache-Control "private, no-cache"
+	}
+	# Set at the end: the file server takes it off the answer to an impossible range.
+	header {
+		Cache-Control "{args[2]}"
+		defer
+	}
+	@redirect not file {path}
+	handle @redirect {
+		route {
+			uri path_regexp ^/+ /
+			uri path_regexp $ /
+			redir {http.request.uri} 308
+		}
+	}
+	header Content-Type {stuffcloud.type}
+	@download vars {stuffcloud.how} download
+	header @download Content-Disposition attachment
+	encode zstd gzip
+	file_server
+}
+
+# To `edge`: <its address for this listener>. It learns the listener from that port and the client from the one
+# address in X-Forwarded-For; every such header of the client is gone by then.
+(stuffcloud_edge) {
+	request_body {
+		max_size 64KB
+	}
+	reverse_proxy {args[0]} {
+		header_up X-Forwarded-For {client_ip}
+	}
+}
+
+# What comes first on every site: <address of edge>.
+(stuffcloud_site_first) {
+	# ADR 0032. The browser sends this header for the script of a service worker, and pages cannot set it.
+	@worker header Service-Worker *
+	handle @worker {
+		import stuffcloud_page_worker
+	}
+
+	# The routes of `edge`, and nothing else below /.stuffcloud/.
+	@report {
+		method GET POST
+		path /.stuffcloud/report
+	}
+	handle @report {
+		import stuffcloud_edge {args[0]}
+	}
+	@form {
+		method POST
+		path /.stuffcloud/unlock /.stuffcloud/view
+	}
+	handle @form {
+		import stuffcloud_edge {args[0]}
+	}
+
+	# No upload can have such a name.
+	@hidden path_regexp (^|/)\.
+	handle @hidden {
+		import stuffcloud_page_missing
+	}
+}
+
+# The warning before a public site: <directory of the routes>. Shown on every entry from outside, without a cookie.
+(stuffcloud_site_interstitial) {
+	header +Vary "Sec-Fetch-Dest, Sec-Fetch-Site"
+	@entry {
+		header Sec-Fetch-Dest document
+		header Sec-Fetch-Site *
+		not header Sec-Fetch-Site same-origin
+		not file {
+			root {args[0]}
+			try_files /{http.regexp.site.2}/.no-interstitial
+		}
+	}
+	handle @entry {
+		import stuffcloud_page_interstitial
+	}
+}
+
+# `edge` decides about each request: <its address>. It answers 2xx to let the visitor pass, everything else is the
+# answer. Not running, it lets nobody pass.
+(stuffcloud_site_protected) {
+	forward_auth {args[0]} {
+		uri /authorize?
+		header_up X-Forwarded-For {client_ip}
+	}
+}
+
+# The sites on the lan listener (every site; the app may frame it for its preview):
+#   import stuffcloud_sites_lan <directory of the sites> <directory of the routes> <address of edge> <origin of the app>
+(stuffcloud_sites_lan) {
+	route {
+		header {
+			-Server
+			-Via
+			defer
+		}
+		request_header -X-Forwarded-*
+		request_header -Forwarded
+		request_header -X-Real-Ip
+		request_header -True-Client-Ip
+		request_header -Cf-*
+
+		@site vars_regexp site {http.request.host} ^([a-z0-9-]+)\.([a-z0-9-]+(?:\.[a-z0-9-]+)*)$
+		handle @site {
+			route {
+				@internal-anonymous-protected file {
+					root {args[1]}
+					try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected
+				}
+				handle @internal-anonymous-protected {
+					route {
+						import stuffcloud_site_first {args[2]}
+						import stuffcloud_site_protected {args[2]}
+						import stuffcloud_files_anonymous {args[0]} "'self' {args[3]}" "no-store"
+					}
+				}
+				@internal-account-protected file {
+					root {args[1]}
+					try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected
+				}
+				handle @internal-account-protected {
+					route {
+						import stuffcloud_site_first {args[2]}
+						import stuffcloud_site_protected {args[2]}
+						import stuffcloud_files_account {args[0]} "'self' {args[3]}" "no-store"
+					}
+				}
+				@public-account-protected file {
+					root {args[1]}
+					try_files /{http.regexp.site.2}/{http.regexp.site.1}.public-account-protected
+				}
+				handle @public-account-protected {
+					route {
+						import stuffcloud_site_first {args[2]}
+						import stuffcloud_site_interstitial {args[1]}
+						import stuffcloud_site_protected {args[2]}
+						import stuffcloud_files_account {args[0]} "'self' {args[3]}" "no-store"
+					}
+				}
+				@internal-anonymous file {
+					root {args[1]}
+					try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous
+				}
+				handle @internal-anonymous {
+					route {
+						import stuffcloud_site_first {args[2]}
+						import stuffcloud_files_anonymous {args[0]} "'self' {args[3]}" "private, no-cache"
+					}
+				}
+				@internal-account file {
+					root {args[1]}
+					try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
+				}
+				handle @internal-account {
+					route {
+						import stuffcloud_site_first {args[2]}
+						import stuffcloud_files_account {args[0]} "'self' {args[3]}" "private, no-cache"
+					}
+				}
+				@public-account file {
+					root {args[1]}
+					try_files /{http.regexp.site.2}/{http.regexp.site.1}.public-account
+				}
+				handle @public-account {
+					route {
+						import stuffcloud_site_first {args[2]}
+						import stuffcloud_site_interstitial {args[1]}
+						import stuffcloud_files_account {args[0]} "'self' {args[3]}" "private, no-cache"
+					}
+				}
+			}
+		}
+		import stuffcloud_page_unknown
+	}
+	handle_errors {
+		import stuffcloud_page_error
+	}
+}
+
+# The sites on the tunnel listener (public sites only; every other name gets the same answer):
+#   import stuffcloud_sites_tunnel <directory of the sites> <directory of the routes> <address of edge>
+(stuffcloud_sites_tunnel) {
+	route {
+		header {
+			-Server
+			-Via
+			defer
+		}
+		request_header -X-Forwarded-*
+		request_header -Forwarded
+		request_header -X-Real-Ip
+		request_header -True-Client-Ip
+		request_header -Cf-*
+
+		@site vars_regexp site {http.request.host} ^([a-z0-9-]+)\.([a-z0-9-]+(?:\.[a-z0-9-]+)*)$
+		handle @site {
+			route {
+				@public-account-protected file {
+					root {args[1]}
+					try_files /{http.regexp.site.2}/{http.regexp.site.1}.public-account-protected
+				}
+				handle @public-account-protected {
+					route {
+						# Two files for one site, one of them internal: the internet gets nothing.
+						@contradiction file {
+							root {args[1]}
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
+						}
+						handle @contradiction {
+							import stuffcloud_page_unknown
+						}
+						import stuffcloud_site_first {args[2]}
+						import stuffcloud_site_interstitial {args[1]}
+						import stuffcloud_site_protected {args[2]}
+						import stuffcloud_files_account {args[0]} "'self'" "no-store"
+					}
+				}
+				@public-account file {
+					root {args[1]}
+					try_files /{http.regexp.site.2}/{http.regexp.site.1}.public-account
+				}
+				handle @public-account {
+					route {
+						# Two files for one site, one of them internal: the internet gets nothing.
+						@contradiction file {
+							root {args[1]}
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
+						}
+						handle @contradiction {
+							import stuffcloud_page_unknown
+						}
+						import stuffcloud_site_first {args[2]}
+						import stuffcloud_site_interstitial {args[1]}
+						import stuffcloud_files_account {args[0]} "'self'" "private, no-cache"
+					}
+				}
+			}
+		}
+		import stuffcloud_page_unknown
+	}
+	handle_errors {
+		import stuffcloud_page_error
+	}
+}

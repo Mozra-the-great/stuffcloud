@@ -255,8 +255,8 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
-proptest! {
-    #![proptest_config(crate::tests::database_cases(24))]
+crate::tests::database_proptest! {
+    #![cases(24)]
 
     /// #307: whatever the order of changes and logins, a login starts a session exactly when it
     /// checked the hash that is stored when it writes, and the stored hash is only ever one a

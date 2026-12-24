@@ -44,7 +44,7 @@ change for that.
 
 ## Open points
 
-- The exact trait signature is fixed in H-04 (#48); this ADR records the decision to have it.
+- The exact trait signature is fixed in H-04 (#48); this ADR records the decision to have it. (Done: [ADR 0048](0048-filesystem-storage.md).)
 - How sites stored in a non-filesystem backend would be served (the SPEC has Caddy reading
   from disk) is not decided. It is out of scope until an S3 backend is built; that work gets
   its own ADR.

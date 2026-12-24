@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [safe_rel_path, subdomain, entity_tags, write_query, writable_body, cookie_header, origin, csrf_check, authorization, scope, account, forwarded_for, smtp_settings, second_factor, api_token, passkey, secrets_key_file, user_query, audit_query, oidc, zone]
+        target: [safe_rel_path, subdomain, entity_tags, write_query, writable_body, cookie_header, origin, csrf_check, authorization, scope, account, forwarded_for, smtp_settings, second_factor, api_token, passkey, secrets_key_file, user_query, audit_query, oidc, zone, legal_settings]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -289,10 +289,10 @@ jobs:
       - name: Property tests, 500 000 cases each
         env:
           PROPTEST_CASES: '500000'
-        run: cargo test --workspace --all-features --locked --release --test properties --test api_properties
-      # The ones of `db` are unit tests and open a database for every case: about 1 000 cases each
-      # (`database_cases` in crates/db/src/lib.rs scales the variable down). The other unit tests
-      # of the crate run along.
+        run: cargo test -p stuffcloud-core --all-features --locked --release --test '*properties'
+      # The ones of `db` are unit tests and open a database for every case: 44 times the cases that
+      # each of them names, about 1 000 for most (`database_proptest` in crates/db/src/lib.rs scales the
+      # variable down). The other unit tests of the crate run along.
       - name: Property tests of the store, about 1 000 databases each
         env:
           PROPTEST_CASES: '500000'

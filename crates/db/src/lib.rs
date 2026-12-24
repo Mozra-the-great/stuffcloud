@@ -343,28 +343,32 @@ pub(crate) mod tests {
         }
     }
 
-    /// `proptest!` for one test that opens a database for every case, with the number of cases of
+    /// `proptest!` for tests that open a database for every case, with the number of cases of
     /// [`database_cases`]. `proptest!` itself puts `PROPTEST_CASES` over whatever its configuration
     /// says, so such a test ran 4096 cases on every pull request and 500 000 at night (#372).
     macro_rules! database_proptest {
         (
             #![cases($cases:expr)]
-            $(#[$meta:meta])*
-            fn $name:ident($($parm:pat in $strategy:expr),+ $(,)?) $body:block
+            $(
+                $(#[$meta:meta])*
+                fn $name:ident($($parm:pat in $strategy:expr),+ $(,)?) $body:block
+            )+
         ) => {
-            $(#[$meta])*
-            fn $name() {
-                $crate::tests::run_database_cases(
-                    $cases,
-                    concat!(module_path!(), "::", stringify!($name)),
-                    file!(),
-                    &($($strategy,)+),
-                    |($($parm,)+)| {
-                        $body
-                        Ok(())
-                    },
-                );
-            }
+            $(
+                $(#[$meta])*
+                fn $name() {
+                    $crate::tests::run_database_cases(
+                        $cases,
+                        concat!(module_path!(), "::", stringify!($name)),
+                        file!(),
+                        &($($strategy,)+),
+                        |($($parm,)+)| {
+                            $body
+                            Ok(())
+                        },
+                    );
+                }
+            )+
         };
     }
     pub(crate) use database_proptest;
@@ -445,7 +449,10 @@ pub(crate) mod tests {
         for entry in fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).unwrap() {
             let entry = entry.unwrap();
             let text = fs::read_to_string(entry.path()).unwrap();
-            assert!(!text.contains(concat!("#![proptest", "_config(")), "{entry:?}");
+            assert!(
+                !text.contains(concat!("#![proptest", "_config(")),
+                "{entry:?}"
+            );
             for line in text.lines().map(str::trim) {
                 if line.ends_with("database_proptest! {") {
                     limited.push(entry.file_name());

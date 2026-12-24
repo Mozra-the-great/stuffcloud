@@ -5,8 +5,8 @@ use axum::http::Method;
 use serde_json::{Value, json};
 use stuffcloud_app::auth::{CSRF_COOKIE, SESSION_COOKIE};
 use stuffcloud_app::throttle::{
-    ACCOUNT_RULE, CLIENT_RULE, EXPORT_RULE, FAREWELL_RULE, KNOWN_FOR_MS, KNOWN_PER_ACCOUNT, REGISTER_RULE, RESET_REQUEST_RULE,
-    TOKEN_GUESS_RULE,
+    ACCOUNT_RULE, CLIENT_RULE, EXPORT_RULE, FAREWELL_RULE, KNOWN_FOR_MS, KNOWN_PER_ACCOUNT,
+    REGISTER_RULE, RESET_REQUEST_RULE, TOKEN_GUESS_RULE,
 };
 use stuffcloud_core::session::{HOUR_MS, MINUTE_MS, Role, Timeouts};
 

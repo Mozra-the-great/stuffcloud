@@ -85,13 +85,13 @@ fn kept_cookie(reply: &Reply) -> String {
         .find(|set| set.starts_with("__Host-stuffcloud-oidc="))
         .unwrap();
     for part in [
-        "; Secure",
-        "; HttpOnly",
-        "; Path=/",
-        "; SameSite=Strict",
-        "; Max-Age=600",
+        "Secure",
+        "HttpOnly",
+        "Path=/",
+        "SameSite=Strict",
+        "Max-Age=600",
     ] {
-        assert!(set.contains(part), "{part}");
+        assert!(set.split("; ").any(|has| has == part), "{part}");
     }
     set.split(';').next().unwrap().to_owned()
 }
@@ -621,6 +621,29 @@ async fn a_token_endpoint_that_fails_is_no_refusal() {
         "a redirect was followed"
     );
     assert!(sso.is_empty());
+}
+
+/// The provider goes away between the start and the end of a login: no refusal, and it is counted.
+#[tokio::test]
+async fn a_provider_that_is_gone_when_the_answer_comes_is_no_refusal() {
+    let sso = Sso::new().await;
+    let _begun = sso.begin().await;
+    sso.app.clock.advance(KNOWN_FOR_MS - 1000);
+    let begun = sso.begin().await;
+    let answer = sso.provider.log_in(&begun.address, &json!({}));
+    sso.app.clock.advance(1000);
+    let down = Instead::Status(500, String::new());
+    let _before = sso
+        .provider
+        .script()
+        .instead
+        .insert("openid-configuration", down);
+    let reply = post(&sso.app, LOGIN, &begun.headers, Some(&answer)).await;
+    reply.assert_problem(503, "provider-unavailable");
+    assert_eq!(sso.provider.asked("token/"), 0);
+    let metrics = sso.app.get(METRICS).await.text();
+    let line = "stuffcloud_auth_rejections_total{reason=\"provider_unavailable\"} 1";
+    assert!(metrics.contains(line));
 }
 
 /// Whoever sends wrong answers has to wait, and the provider hears no more of them.

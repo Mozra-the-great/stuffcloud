@@ -355,7 +355,6 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         return Err(refused_login());
     };
     let person = single_sign_on::person(state, &setup, &flow, &answer, false).await;
-    let (reservation, person) = or_refund(reservation, person)?;
     let now = state.now_millis();
     let person = match person {
         Ok(person) => person,
@@ -628,13 +627,12 @@ async fn confirm<'a>(
     };
     let flows = state.single_sign_on().flows();
     let checked = match flows.take_in_session(&given, kind, starter, state.now_millis()) {
-        None => Ok(Err(Failure::Refused)),
+        None => Err(Failure::Refused),
         Some(flow) => {
             let anew = kind == InSession::StepUp;
             single_sign_on::person(state, &setup, &flow, &answer, anew).await
         }
     };
-    let (reservation, checked) = or_refund(reservation, checked)?;
     let now = state.now_millis();
     match checked {
         Ok(person) => Ok(Confirmed {

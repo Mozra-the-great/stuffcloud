@@ -543,14 +543,14 @@ pub(crate) fn unavailable() -> Problem {
     )
 }
 
-/// The provider of `issuer`. The question goes on when whoever asked hangs up, so nobody can keep the
-/// answer from the others, or have it asked again and again.
-async fn known(state: &AppState, issuer: &ProviderUrl, now: i64) -> Result<Known, Problem> {
+/// The provider of `issuer`; `None` when it does not work, which is in the log. The question goes on when
+/// whoever asked hangs up, so nobody can keep the answer from the others, or have it asked again and again.
+async fn known(state: &AppState, issuer: &ProviderUrl, now: i64) -> Option<Known> {
     let (state, issuer) = (state.clone(), issuer.clone());
     tokio::spawn(async move { state.single_sign_on().known(&issuer, now).await })
         .await
-        .map_err(|error| Problem::internal(&error))?
-        .map_err(|_logged| unavailable())
+        .ok()?
+        .ok()
 }
 
 /// Begins a login: the address the browser goes to, and what is kept until it comes back.
@@ -564,7 +564,9 @@ pub async fn begin(
     reauthenticate: bool,
 ) -> Result<(String, Begun), Problem> {
     let now = state.now_millis();
-    let known = known(state, &setup.issuer, now).await?;
+    let known = known(state, &setup.issuer, now)
+        .await
+        .ok_or_else(unavailable)?;
     let begun = Begun {
         state: new_token()?,
         flow: Flow {
@@ -608,35 +610,31 @@ fn refused(reason: &'static str) -> Failure {
 ///
 /// # Errors
 ///
-/// A [`Failure`]; why is in the log. An outer problem only for a failure of this server.
+/// A [`Failure`]; why is in the log.
 pub async fn person(
     state: &AppState,
     setup: &Setup,
     flow: &Flow,
     answer: &ProviderAnswer,
     reauthenticate: bool,
-) -> Result<Result<Person, Failure>, Problem> {
+) -> Result<Person, Failure> {
     if flow.etag != setup.etag {
-        return Ok(Err(refused("settings_changed")));
+        return Err(refused("settings_changed"));
     }
     let sso = state.single_sign_on();
-    let known = match known(state, &setup.issuer, state.now_millis()).await {
-        Ok(known) => known,
-        Err(problem) if problem.kind() == ProblemKind::ProviderUnavailable => {
-            return Ok(Err(Failure::Unavailable));
-        }
-        Err(problem) => return Err(problem),
+    let Some(known) = known(state, &setup.issuer, state.now_millis()).await else {
+        return Err(Failure::Unavailable);
     };
     match &answer.iss {
-        Some(named) if named != setup.issuer.as_str() => return Ok(Err(refused("answer_issuer"))),
-        None if known.provider.names_issuer => return Ok(Err(refused("answer_issuer"))),
+        Some(named) if named != setup.issuer.as_str() => return Err(refused("answer_issuer")),
+        None if known.provider.names_issuer => return Err(refused("answer_issuer")),
         _ => {}
     }
     let secret = match setup.client_secret(state.vault(), &*sso.env) {
         Ok(secret) => secret,
         Err(error) => {
             sso.log_trouble(&error);
-            return Ok(Err(Failure::Unavailable));
+            return Err(Failure::Unavailable);
         }
     };
     let request = token_request(
@@ -656,20 +654,20 @@ pub async fn person(
         .await;
     let answered = match answered {
         Ok(answered) if answered.status.is_client_error() => {
-            return Ok(Err(refused(token_error(&answered.body))));
+            return Err(refused(token_error(&answered.body)));
         }
         Ok(answered) if answered.status.as_u16() != 200 => {
             sso.log_trouble(&CallError::Status(answered.status.as_u16()));
-            return Ok(Err(Failure::Unavailable));
+            return Err(Failure::Unavailable);
         }
         Ok(answered) => answered,
         Err(error) => {
             sso.log_trouble(&error);
-            return Ok(Err(Failure::Unavailable));
+            return Err(Failure::Unavailable);
         }
     };
     let Some(token) = id_token(&answered.body) else {
-        return Ok(Err(refused("no_id_token")));
+        return Err(refused("no_id_token"));
     };
     let now = state.now_millis();
     let expected = Expected {
@@ -691,7 +689,7 @@ pub async fn person(
     {
         checked = verify(token.expose(), &keys, &expected);
     }
-    Ok(match checked {
+    match checked {
         Ok(identity) => Ok(Person {
             role: setup.oidc.role_of(&identity.groups),
             subject: identity.subject,
@@ -700,7 +698,7 @@ pub async fn person(
             email: identity.email,
         }),
         Err(refusal) => Err(refused(refusal.code())),
-    })
+    }
 }
 
 #[cfg(test)]

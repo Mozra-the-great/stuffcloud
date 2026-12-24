@@ -254,6 +254,15 @@ describe('deleting the account', () => {
     expect(session.view.kind).toBe('signed-in');
   });
 
+  it('is over when a site may still be up', async () => {
+    const [session] = store((server) => {
+      server.on(DELETE, problem(503, 'still-served'));
+    });
+    await session.read();
+    expect(await deleteAccount(session, ASKED)).toEqual({ kind: 'still-served' });
+    expect(session.view).toEqual({ kind: 'signed-out' });
+  });
+
   it('says what goes, and nothing about what there is none of', async () => {
     expect(goesLines(await goesOf(gone()))).toEqual([
       'The account alice, with its role and settings',
@@ -545,6 +554,19 @@ describe('the page', () => {
     expect(main()).not.toContain('last e-mail');
   });
 
+  it('says that the account is deleted and a site may still be up', async () => {
+    const opened = await page((server) => {
+      server.on(DELETE, gone(ALL), problem(503, 'still-served'));
+    });
+    await ask(opened);
+    await press(opened.user, NOW);
+    expect(document.activeElement).toBe(await heading('Your account is deleted'));
+    expect(main()).toContain('You are signed out everywhere.');
+    expect(main()).toContain('one of yours may still be up');
+    expect(main()).toContain('A last e-mail to alice@example.com should confirm it');
+    expect(screen.getByRole('link', { name: 'To the start page' })).toBeTruthy();
+  });
+
   it('gives the question up without deleting', async () => {
     const opened = await page((server) => {
       server.on(DELETE, gone());
@@ -692,6 +714,11 @@ describe('the page', () => {
 
   it.each([
     ['is done', gone(), 'Your account is deleted'],
+    [
+      'leaves a site up',
+      problem(503, 'still-served'),
+      /^Your account is deleted\. The server could not take every site off/,
+    ],
     ['is lost', problem(500, 'internal'), /^You left the page before the server answered/],
   ])('says it also to somebody who has left when the deletion %s', async (_name, answer, text) => {
     const waiting = later();

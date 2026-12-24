@@ -1,5 +1,5 @@
 import { isProblem, isRecord } from '../answers.ts';
-import { every, stopOf, type Stop } from '../desk/lists.ts';
+import { every, stillServedOf, stopOf, type StillServed, type Stop } from '../desk/lists.ts';
 import type { Reply, SessionStore } from '../session.ts';
 import { tokenOf, type ApiToken } from '../tokens/tokens.ts';
 import { i18n } from '../../i18n/index.ts';
@@ -131,14 +131,19 @@ export async function askDeletion(session: SessionStore): Promise<DeletionResult
   );
 }
 
-/** Deletes the account that `asked` is about; the server refuses it for any other (`changed`). */
-export async function deleteAccount(session: SessionStore, asked: Goes): Promise<DeletionResult> {
-  const result = deletionOf(
-    await session.write((client) =>
-      client.DELETE('/api/v1/account', { params: { header: { 'If-Match': asked.etag } } }),
-    ),
+/**
+ * Deletes the account that `asked` is about; the server refuses it for any other (`changed`). `still-served`: the
+ * account is deleted, and one of its sites may still be up.
+ */
+export async function deleteAccount(
+  session: SessionStore,
+  asked: Goes,
+): Promise<DeletionResult | StillServed> {
+  const reply = await session.write((client) =>
+    client.DELETE('/api/v1/account', { params: { header: { 'If-Match': asked.etag } } }),
   );
-  if (result.kind === 'done') {
+  const result = stillServedOf(reply) ?? deletionOf(reply);
+  if (result.kind === 'done' || result.kind === 'still-served') {
     session.left();
   }
   return result;

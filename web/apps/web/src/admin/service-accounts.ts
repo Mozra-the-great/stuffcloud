@@ -10,7 +10,7 @@ import {
 } from '../account/desk/lists.ts';
 import { tokenOf, type ApiToken } from '../account/tokens/tokens.ts';
 import { ROLES, type Role } from './resources.ts';
-import { refusedOf, type Stranded } from './zones.ts';
+import { strandedOf, type Stranded } from './zones.ts';
 
 /** Service accounts (#39, SPEC 10.4): accounts of programs, with tokens and without a password. */
 
@@ -98,5 +98,5 @@ export async function deleteServiceAccount(
       },
     }),
   );
-  return isRecord(reply?.data) ? { kind: 'done' } : refusedOf(reply);
+  return isRecord(reply?.data) ? { kind: 'done' } : (strandedOf(reply) ?? stopOf(reply));
 }

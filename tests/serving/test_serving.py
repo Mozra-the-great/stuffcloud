@@ -390,12 +390,27 @@ class RouteTest(ServingTest):
         self.stack.file("filesonly", "index.html")
         self.stack.site("odd", "public-anonymous")
         self.stack.site("odd2", "public")
-        (self.stack.routes / BASE / "routeonly.public-account").touch()
         for port in (self.stack.lan, self.stack.tunnel):
             unknown = ask(port, host("nobody")).comparable()
             for name in ("filesonly", "odd", "odd2"):
                 self.assertEqual(ask(port, host(name)).comparable(), unknown, name)
-            self.assert_page(ask(port, host("routeonly")), 404)
+
+    def test_a_site_without_files_is_an_unknown_name(self) -> None:
+        kinds = ("public-account", "public-account-protected", "internal-account", "internal-anonymous-protected")
+        for kind in kinds:
+            (self.stack.routes / BASE / f"empty-{kind}.{kind}").touch()
+        # A file where the directory should be is no site either.
+        (self.stack.files / BASE).mkdir(exist_ok=True)
+        (self.stack.files / BASE / "empty-public-account").write_text("no directory", encoding="utf-8")
+        for port, kind, headers in itertools.product(
+            (self.stack.lan, self.stack.tunnel), kinds, ({}, ENTRY, {"Service-Worker": "script"})
+        ):
+            for target in ("/", "/index.html", "/.stuffcloud/report"):
+                with self.subTest(port=port, kind=kind, headers=headers, target=target):
+                    answer = ask(port, host(f"empty-{kind}"), target, headers=headers).comparable()
+                    self.assertEqual(answer, ask(port, host("nobody"), target, headers=headers).comparable())
+        self.stack.file("empty-internal-account", "index.html", b"<title>here now</title>")
+        self.assertIn(b"here now", ask(self.stack.lan, host("empty-internal-account")).body)
 
     def test_a_site_belongs_to_its_base(self) -> None:
         self.stack.site("shared", "public-account", "web.example.net")

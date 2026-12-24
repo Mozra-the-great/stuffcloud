@@ -107,6 +107,8 @@ pub enum ProblemKind {
     Internal,
     /// 503: the service is not ready (database unavailable or not migrated).
     NotReady,
+    /// 503: the change is saved, but the web server may still serve a site that it took away (ADR 0050).
+    StillServed,
     /// 503: the request took longer than the time limit.
     Timeout,
     /// Any other status, for responses produced outside the handlers.
@@ -149,6 +151,7 @@ impl ProblemKind {
             Self::ValidationFailed => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Internal | Self::UnreadableDocument => StatusCode::INTERNAL_SERVER_ERROR,
             Self::NotReady
+            | Self::StillServed
             | Self::Timeout
             | Self::SecondFactorUnavailable
             | Self::ProviderUnavailable => StatusCode::SERVICE_UNAVAILABLE,
@@ -197,6 +200,7 @@ impl ProblemKind {
             Self::UnreadableDocument => Some("unreadable-document"),
             Self::Internal => Some("internal"),
             Self::NotReady => Some("not-ready"),
+            Self::StillServed => Some("still-served"),
             Self::Timeout => Some("timeout"),
             Self::Other(_) => None,
         }
@@ -251,6 +255,7 @@ impl ProblemKind {
             Self::UnreadableDocument => "Unreadable document",
             Self::Internal => "Internal error",
             Self::NotReady => "Not ready",
+            Self::StillServed => "Saved, but maybe still served",
             Self::Timeout => "Request timed out",
             Self::Other(status) => status.canonical_reason().unwrap_or("Error"),
         }
@@ -593,6 +598,7 @@ mod tests {
         ProblemKind::UnreadableDocument,
         ProblemKind::Internal,
         ProblemKind::NotReady,
+        ProblemKind::StillServed,
         ProblemKind::Timeout,
         ProblemKind::Other(StatusCode::IM_A_TEAPOT),
     ];
@@ -678,6 +684,7 @@ mod tests {
                 (500, "Unreadable document", t("unreadable-document")),
                 (500, "Internal error", t("internal")),
                 (503, "Not ready", t("not-ready")),
+                (503, "Saved, but maybe still served", t("still-served")),
                 (503, "Request timed out", t("timeout")),
                 (418, "I'm a teapot", "about:blank".to_owned()),
             ]

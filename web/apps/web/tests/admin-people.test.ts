@@ -224,12 +224,14 @@ describe('changing an account', () => {
       kind: 'done',
       ended,
       toCheck: [],
+      sites: { offline: 0, online: 0 },
       tokens: [],
     });
     await expect(changePerson(session, wanted, false)).resolves.toEqual({
       kind: 'done',
       ended,
       toCheck: ['backup-bot'],
+      sites: { offline: 0, online: 0 },
       tokens: [],
     });
     await expect(changePerson(session, wanted, true)).resolves.toMatchObject({ toCheck: [] });
@@ -272,6 +274,7 @@ describe('changing an account', () => {
   it.each([
     ['the last admin', problem(409, 'last-admin'), 'last-admin'],
     ['the own account', problem(409, 'own-account'), 'own-account'],
+    ['a site that stays', problem(503, 'still-served'), 'still-served'],
     ['an old step-up', STEP_UP, 'step-up-needed'],
     ['another version', problem(412, 'precondition-failed'), 'changed'],
     ['no such account', problem(404, 'not-found'), 'gone'],
@@ -286,6 +289,21 @@ describe('changing an account', () => {
       server.on(PUT, answer);
     });
     await expect(changePerson(session, change({}, {}), false)).resolves.toEqual({ kind });
+  });
+
+  it.each([
+    [{}, { offline: 0, online: 0 }],
+    [{ sites_offline: 2 }, { offline: 2, online: 0 }],
+    [{ sites_online: 1 }, { offline: 0, online: 1 }],
+    [
+      { sites_offline: '2', sites_online: null },
+      { offline: 0, online: 0 },
+    ],
+  ])('counts the sites that go or come back (%#)', async (more, sites) => {
+    const [session] = store((server) => {
+      server.on(PUT, json({ ended: NOTHING, ...more }));
+    });
+    await expect(changePerson(session, change({}, {}), true)).resolves.toMatchObject({ sites });
   });
 
   it('says what ends in words, and nothing about nothing', () => {
@@ -329,6 +347,15 @@ describe('deleting an account', () => {
       ['?dry_run=true', '"user-active"'],
       ['', '"user-active"'],
     ]);
+  });
+
+  it('says when the sites of a deleted account may stay', async () => {
+    const [session] = store((fake) => {
+      fake.on('DELETE /admin/users/bob', problem(503, 'still-served'), problem(503, 'not-ready'));
+    });
+    const remove = (): Promise<unknown> => deletePerson(session, PERSON, false);
+    await expect(remove()).resolves.toEqual({ kind: 'still-served' });
+    await expect(remove()).resolves.toEqual({ kind: 'unreachable' });
   });
 
   it.each([
@@ -743,6 +770,83 @@ describe('changing an account on the page', () => {
     });
     await said(text);
     expect(document.activeElement).toBe(await heading('Accounts'));
+  });
+
+  it('says before the change what happens to the sites', async () => {
+    const off = json({ ended: NOTHING, sites_offline: 2 });
+    const on = json({ ended: NOTHING, sites_online: 1 });
+    for (const [state, action, answer, text] of [
+      ['active', 'Disable bob', off, '2 sites of this account go offline. They come back when'],
+      ['disabled', 'Enable bob', on, '1 site of this account comes back online.'],
+      ['active', 'Disable bob', written(), undefined],
+    ] as const) {
+      const opened = await page(
+        (server) => {
+          server.on(PUT, answer);
+        },
+        people([account('bob', 'user', state)]),
+      );
+      await press(opened.user, action);
+      await heading(`${action}?`);
+      if (text === undefined) {
+        expect(texts()).not.toMatch(/sites? of this account/);
+      } else {
+        expect(texts()).toContain(text);
+      }
+      opened.unmount();
+    }
+  });
+
+  it('does not call an account disabled while one of its sites stays', async () => {
+    const opened = await page(
+      (server) => {
+        server.on(PUT, written(), problem(503, 'still-served'));
+      },
+      people([account('bob')]),
+      people([account('bob', 'user', 'disabled')]),
+    );
+    await press(opened.user, 'Disable bob');
+    await heading('Disable bob?');
+    await press(opened.user, 'Disable');
+    await said(/^The change is saved, but the server could not take every site/);
+    expect(status()).toBe('');
+    expect(document.activeElement).toBe(await heading('Accounts'));
+    expect(screen.getByRole('button', { name: 'Enable bob' })).toBeTruthy();
+  });
+
+  it('does not call a deletion done while a site of the account stays', async () => {
+    const deleted = {
+      password: true,
+      authenticator_app: false,
+      recovery_codes: 0,
+      passkeys: 0,
+      identities: 0,
+      sessions: 0,
+      tokens: 0,
+      invitations: 0,
+      reset_links: 0,
+      sign_in_changes: 0,
+      sites: 1,
+      held_names: 0,
+    };
+    const opened = await page(
+      (server) => {
+        server.on(
+          'DELETE /admin/users/bob',
+          json({ dry_run: true, login: 'bob', deleted }),
+          problem(503, 'still-served'),
+        );
+      },
+      people([account('bob')]),
+      people([]),
+    );
+    await press(opened.user, 'Delete bob');
+    await opened.user.type(await screen.findByLabelText(/enter the login name bob/), 'bob');
+    await press(opened.user, 'Delete the account for good');
+    await said(/^The change is saved, but the server could not take every site/);
+    expect(status()).toBe('');
+    expect(document.activeElement).toBe(await heading('Accounts'));
+    expect(screen.queryByText('bob')).toBeNull();
   });
 
   it.each([

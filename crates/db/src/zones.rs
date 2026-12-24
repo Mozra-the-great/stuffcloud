@@ -17,6 +17,7 @@ use stuffcloud_core::session::Role;
 use stuffcloud_core::settings::ReservedNames;
 use stuffcloud_core::zone::{Domain, Zone, site_base};
 
+use crate::routes::answers_for_routes;
 use crate::sites::{StrandedSites, Stranding, add_named, add_towards};
 use crate::store::{
     Change, Preconditions, Stored, WriteContext, Written, audit, audit_managed, etag_for, finish,
@@ -389,6 +390,7 @@ impl Database {
             .ok_or(DbError::Corrupt("a zone is gone right after its write"))?
             .stored;
         finish(tx, ctx.dry_run)?;
+        answers_for_routes(ctx);
         Ok(ZoneWrite::Written(Box::new(Written {
             change,
             previous,
@@ -414,6 +416,7 @@ impl Database {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let Some(StoredZone { stored, .. }) = read_zone(&tx, domain)? else {
+            answers_for_routes(ctx);
             return Ok(ZoneDelete::NotFound);
         };
         if !preconditions.allow(stored.entity_tag().as_ref()) {
@@ -429,6 +432,7 @@ impl Database {
         audit(&tx, ctx, Change::Deleted.as_str(), ZONE_KIND, key)?;
         audit_managed(&tx, ctx, stored.managed, false, (ZONE_KIND, key))?;
         finish(tx, ctx.dry_run)?;
+        answers_for_routes(ctx);
         Ok(ZoneDelete::Deleted(Box::new(stored)))
     }
 }

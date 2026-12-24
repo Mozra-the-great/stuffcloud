@@ -364,7 +364,7 @@ describe('image-convert', () => {
     expect(screen.getByRole('img', { name: /^Result for a\.png/ })).toBeDefined();
   });
 
-  it('shows the PSNR when the result differs, and warns when the result is larger than the original', async () => {
+  it('shows the PSNR in the language of the page when the result differs, and warns when the result is larger than the original', async () => {
     const runner = runners.pool as Runner;
     const run = runner.run.bind(runner);
     vi.spyOn(runner, 'run').mockImplementation(async (job, options) => {
@@ -375,13 +375,18 @@ describe('image-convert', () => {
           output.comparison.result.height,
           [14, 20, 30, 255],
         );
-        return { ...output, comparison: { ...output.comparison, result: noisy, psnr: 41.5 } };
+        return { ...output, comparison: { ...output.comparison, result: noisy, psnr: 41.96 } };
       }
       return output;
     });
     await open();
     await converted('a_compressed.png');
-    expect(screen.getByText(/^Similarity \(PSNR\): 41\.5 dB/)).toBeDefined();
+    expect(screen.getByText(/^Similarity \(PSNR\): 42\.0 dB/)).toBeDefined();
+    const { i18n } = await import('../../src/i18n/index.ts');
+    i18n.setLocale('de');
+    expect(await screen.findByText(/\(PSNR\): 42,0 dB/)).toBeDefined();
+    i18n.setLocale('en');
+    expect(await screen.findByText(/^Similarity \(PSNR\): 42\.0 dB/)).toBeDefined();
     // The fake PNG of a flat picture is larger than the 33-byte header the test uses as the original.
     expect(screen.getByText(/The result is larger than the original/)).toBeDefined();
     expect(screen.getByText(/% larger\.$/, { selector: 'p.hint' })).toBeDefined();

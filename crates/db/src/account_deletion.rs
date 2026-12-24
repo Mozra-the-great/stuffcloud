@@ -23,6 +23,7 @@ use crate::account_data::identities;
 use crate::accounts::{INVITATION_KIND, read_record};
 use crate::admin_accounts::{another_usable_admin, close, live_links, read_details};
 use crate::auth::{USER_KIND, audit};
+use crate::routes::answers_for_routes;
 use crate::sign_in_changes::service_token_untold;
 use crate::sites::{delete_sites_of, names_held_for};
 use crate::store::{Preconditions, WriteContext, finish};
@@ -243,6 +244,9 @@ fn delete(
     }
     let deleted = erase(&tx, account, ctx)?;
     finish(tx, ctx.dry_run)?;
+    if deleted.sites > 0 {
+        answers_for_routes(ctx);
+    }
     Ok(PersonDeletion::Deleted(Box::new(deleted)))
 }
 
@@ -292,6 +296,8 @@ impl Database {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let Some(record) = read_record(&tx, &Identifier::Login(login.clone()))? else {
+            // Perhaps deleted a moment ago, with its sites.
+            answers_for_routes(ctx);
             return Ok(PersonDeletion::NotFound);
         };
         if record.user.kind != UserKind::Person {

@@ -104,7 +104,9 @@ Components
   certificates per site base via DNS-01. Caddy, not stuffcloud, is the hot path for
   site traffic. Its rules are generated and the same for every instance; an empty file per
   site, written by `app`, says whether, to whom and how it is served
-  ([ADR 0049](adr/0049-how-caddy-learns-which-sites-exist.md)).
+  ([ADR 0049](adr/0049-how-caddy-learns-which-sites-exist.md)). `app` keeps these files as the database says: after every
+  change before it answers, at its start and every minute; a site that it cannot take down is an error for whoever asked and makes
+  the instance not ready ([ADR 0050](adr/0050-routes-follow-the-database.md)).
 - **cloudflared**: connects **only** to the tunnel listener, so only public sites are
   reachable through it. The app address is never routed through the tunnel.
 - **Jobs**: in-process scheduler in `app` for expiry cleanup, reminders, reports.
@@ -293,7 +295,8 @@ Authorisation (A-07, ADR 0005 addendum "Authorisation")
 - **Account administration** (A-09, ADR 0033): an admin lists the accounts of persons (search in the login
   name and the address, role, state, pages by login name) and sets the role and the state of one,
   `active` or `disabled`. Disabling ends its sessions, API tokens with what they made, sign-in
-  challenges, reset link and invitations in the same transaction; enabling gives none of them back. A
+  challenges, reset link and invitations in the same transaction; enabling gives none of them back. Its
+  sites are offline while it is disabled, and come back as they were (ADR 0050). A
   disabled account answers a login exactly like a wrong password, and no reset link, passkey or
   second factor lets it in. The last usable admin (a person, active, with a password) can neither be
   demoted nor disabled, by nobody and in no order of parallel requests; nobody changes their own role
@@ -471,7 +474,7 @@ Authentication
   which others go with it. After a lost answer the list says what became of it, and when a link or secret was made that
   nobody has, the page says so.
 - Admin area, part 3 (#39): `/admin/users` lists the accounts of persons (search, role, state, page by page), gives a role,
-  disables and enables. Every change is a dry run first, after the step-up: the page says what ends, that the reset links of a
+  disables and enables. Every change is a dry run first, after the step-up: the page says what ends, how many sites go offline or come back, that the reset links of a
   former admin come only from the host (ADR 0037) and which service accounts stay and should be looked at
   (`service_accounts_to_check`, #399). The own account has no buttons, and the refusal for the last admin is explained. After
   a lost answer the account itself is read. `/admin/tools` has a switch per tool of the build (settings group `tools`, ADR 0038), and
@@ -911,7 +914,14 @@ zones:
   (the account data as one JSON document; a ZIP with the sites when they exist) and account deletion
   ([ADR 0045](adr/0045-export-and-deletion-of-an-account.md)); a deletion does not reach backups. What is stored about an account and for
   how long: [ACCOUNT-DATA.md](ACCOUNT-DATA.md).
-- Observability: `/healthz` (liveness), `/readyz` (database ready), Prometheus metrics
+- Files of the sites ([ADR 0048](adr/0048-filesystem-storage.md)): only `app` writes below the root of the store. Never delete
+  anything in `.work` by hand: drafts are there, and where the file system cannot swap two directories, also the version of a site
+  that has to go back after a publish that was cut off. If something else stands in its place by then, that site stays offline and cannot be changed;
+  all others work. To repair it: `ls -d .work/moved/*/*/*` in the root of the store shows the waiting versions as
+  `<draft>/<site base>/<name>`; `ls -ld <site base> <site base>/<name>` shows what is in the way: anything at the second path, or a
+  first path that is no directory. Move that out of the store (`mv`; look at it before you delete it). The next
+  clean-up, or a restart, brings the site back.
+- Observability: `/healthz` (liveness), `/readyz` (database ready, and no site served that should not be), Prometheus metrics
   (`/metrics`, OpenMetrics), structured logs **without IP
   addresses**, optional OpenTelemetry tracing, **Wazuh integration** via log
   decoders/rules for auth failures, takedowns and rate-limit hits.

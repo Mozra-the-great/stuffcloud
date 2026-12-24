@@ -3,9 +3,11 @@ import { isProblem, isRecord } from '../account/answers.ts';
 import {
   every,
   readList,
+  stillServedOf,
   stopOf,
   timeOf,
   type ListResult,
+  type StillServed,
   type Stop,
 } from '../account/desk/lists.ts';
 import type { Reply, SessionStore } from '../account/session.ts';
@@ -143,10 +145,11 @@ export type ZoneWrite =
     }
   /** The server does not take the domain. */
   | { readonly kind: 'domain' }
+  | StillServed
   | Stranded
   | Stop;
 
-export type ZoneDelete = { readonly kind: 'done' } | Stranded | Stop;
+export type ZoneDelete = { readonly kind: 'done' } | StillServed | Stranded | Stop;
 
 const REASON_TEXTS: Readonly<Record<StrandingReason, readonly [why: ZonesKey, way: ZonesKey]>> = {
   sub_level: ['zones.why.subLevel', 'zones.way.subLevel'],
@@ -181,8 +184,8 @@ function siteOf({
     : undefined;
 }
 
-/** Why a write changed nothing; a list of sites that is not understood is no list. */
-export function refusedOf(reply: Reply | undefined): Stranded | Stop {
+/** The sites in the way of a write; a list that is not understood is no list. */
+export function strandedOf(reply: Reply | undefined): Stranded | undefined {
   const error = reply?.error;
   const affected =
     isProblem(error, 'stranded-sites') && isRecord(error) ? error['affected_sites'] : undefined;
@@ -193,7 +196,12 @@ export function refusedOf(reply: Reply | undefined): Stranded | Stop {
       return { kind: 'stranded', total, sites };
     }
   }
-  return stopOf(reply);
+  return undefined;
+}
+
+/** Why a write did not simply succeed. */
+function refusedOf(reply: Reply | undefined): StillServed | Stranded | Stop {
+  return strandedOf(reply) ?? stillServedOf(reply) ?? stopOf(reply);
 }
 
 /** Creates the zone, or replaces the settings of `base`, the version the visitor has seen. `dryRun` only asks. */

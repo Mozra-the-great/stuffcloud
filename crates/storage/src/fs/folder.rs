@@ -152,6 +152,14 @@ impl Folder {
         }
     }
 
+    /// Like [`folder`](Self::folder), but everything that is no directory counts as not there, a link too.
+    pub(crate) fn directory(&self, name: impl AsRef<OsStr>) -> Result<Option<Self>, StorageError> {
+        match self.folder(name) {
+            Err(StorageError::Foreign { .. }) => Ok(None),
+            other => other,
+        }
+    }
+
     /// Opens the directory `name`, creates it when there is nothing, and gives it `mode`.
     pub(crate) fn ensure(&self, name: impl AsRef<OsStr>, mode: u32) -> Result<Self, StorageError> {
         let name = name.as_ref();

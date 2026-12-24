@@ -523,6 +523,14 @@
 				}
 				handle @internal-anonymous-protected {
 					route {
+						# The slash asks for a directory. A site without files is the same as no site.
+						@empty not file {
+							root {args[0]}
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}/
+						}
+						handle @empty {
+							import stuffcloud_page_unknown
+						}
 						import stuffcloud_site_first {args[2]}
 						import stuffcloud_site_protected {args[2]}
 						import stuffcloud_files_anonymous {args[0]} "'self' {args[3]}" "no-store"
@@ -534,6 +542,14 @@
 				}
 				handle @internal-account-protected {
 					route {
+						# The slash asks for a directory. A site without files is the same as no site.
+						@empty not file {
+							root {args[0]}
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}/
+						}
+						handle @empty {
+							import stuffcloud_page_unknown
+						}
 						import stuffcloud_site_first {args[2]}
 						import stuffcloud_site_protected {args[2]}
 						import stuffcloud_files_account {args[0]} "'self' {args[3]}" "no-store"
@@ -545,6 +561,14 @@
 				}
 				handle @public-account-protected {
 					route {
+						# The slash asks for a directory. A site without files is the same as no site.
+						@empty not file {
+							root {args[0]}
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}/
+						}
+						handle @empty {
+							import stuffcloud_page_unknown
+						}
 						import stuffcloud_site_first {args[2]}
 						import stuffcloud_site_interstitial {args[1]}
 						import stuffcloud_site_protected {args[2]}
@@ -557,6 +581,14 @@
 				}
 				handle @internal-anonymous {
 					route {
+						# The slash asks for a directory. A site without files is the same as no site.
+						@empty not file {
+							root {args[0]}
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}/
+						}
+						handle @empty {
+							import stuffcloud_page_unknown
+						}
 						import stuffcloud_site_first {args[2]}
 						import stuffcloud_files_anonymous {args[0]} "'self' {args[3]}" "private, no-cache"
 					}
@@ -567,6 +599,14 @@
 				}
 				handle @internal-account {
 					route {
+						# The slash asks for a directory. A site without files is the same as no site.
+						@empty not file {
+							root {args[0]}
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}/
+						}
+						handle @empty {
+							import stuffcloud_page_unknown
+						}
 						import stuffcloud_site_first {args[2]}
 						import stuffcloud_files_account {args[0]} "'self' {args[3]}" "private, no-cache"
 					}
@@ -577,6 +617,14 @@
 				}
 				handle @public-account {
 					route {
+						# The slash asks for a directory. A site without files is the same as no site.
+						@empty not file {
+							root {args[0]}
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}/
+						}
+						handle @empty {
+							import stuffcloud_page_unknown
+						}
 						import stuffcloud_site_first {args[2]}
 						import stuffcloud_site_interstitial {args[1]}
 						import stuffcloud_files_account {args[0]} "'self' {args[3]}" "private, no-cache"
@@ -615,6 +663,14 @@
 				}
 				handle @public-account-protected {
 					route {
+						# The slash asks for a directory. A site without files is the same as no site.
+						@empty not file {
+							root {args[0]}
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}/
+						}
+						handle @empty {
+							import stuffcloud_page_unknown
+						}
 						# Two files for one site, one of them internal: the internet gets nothing.
 						@contradiction file {
 							root {args[1]}
@@ -635,6 +691,14 @@
 				}
 				handle @public-account {
 					route {
+						# The slash asks for a directory. A site without files is the same as no site.
+						@empty not file {
+							root {args[0]}
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}/
+						}
+						handle @empty {
+							import stuffcloud_page_unknown
+						}
 						# Two files for one site, one of them internal: the internet gets nothing.
 						@contradiction file {
 							root {args[1]}

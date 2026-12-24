@@ -146,16 +146,18 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
   # ── Rust: unit, property, regression and doc tests ─────────────────────────
-  # Two legs side by side, one per profile: one after the other they no longer fit into the time of
-  # the job. The aggregate `build` needs both.
+  # Four legs side by side, per profile the tests of `db` (they open a database for every case and take
+  # most of the time) and all others: together they no longer fit into the time of the job. The
+  # aggregate `build` needs all four; scripts/ci/test_rust_test_legs.py checks that no crate is left out.
   test:
-    name: test (${{ matrix.profile }})
+    name: test (${{ matrix.profile }}, ${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         profile: [debug, release]
+        part: [db, others]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -164,23 +166,30 @@ jobs:
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.profile }}
+          key: ${{ matrix.profile }}-${{ matrix.part }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # --locked everywhere: a Cargo.lock that does not match Cargo.toml fails.
-      - name: Tests (debug)
-        if: ${{ matrix.profile == 'debug' }}
+      # The release profile too: other optimisations, same overflow checks.
+      - name: Tests
         env:
           PROPTEST_CASES: '4096'
-        run: cargo test --workspace --all-targets --all-features --locked
+          PROFILE: ${{ matrix.profile }}
+          PART: ${{ matrix.part }}
+        run: |
+          case "$PART" in
+            db) scope=(--package stuffcloud-db) ;;
+            others) scope=(--workspace --exclude stuffcloud-db) ;;
+            *) exit 1 ;;
+          esac
+          case "$PROFILE" in
+            debug) ;;
+            release) scope+=(--release) ;;
+            *) exit 1 ;;
+          esac
+          cargo test "${scope[@]}" --all-targets --all-features --locked
       - name: Doc tests
-        if: ${{ matrix.profile == 'debug' }}
+        if: ${{ matrix.profile == 'debug' && matrix.part == 'others' }}
         run: cargo test --workspace --doc --locked
-      # Release profile too: other optimisations, same overflow checks.
-      - name: Tests (release)
-        if: ${{ matrix.profile == 'release' }}
-        env:
-          PROPTEST_CASES: '4096'
-        run: cargo test --workspace --all-targets --all-features --locked --release
 
   # ── Rust: API docs build without broken links or warnings ──────────────────
   docs:

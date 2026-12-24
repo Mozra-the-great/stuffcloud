@@ -712,7 +712,7 @@ jobs:
   # no-new-privileges, health check, images pinned by digest, loopback-only ports), so a new
   # service or image is covered without touching this job. Then the stack is built and started,
   # the hardening is asserted again on the running containers, and a smoke test drives it
-  # (web app with index fallback, placeholder site, cookie isolation, tunnel listener, Mailpit).
+  # (web app with index fallback, made-up sites, cookie isolation, tunnel listener, Mailpit).
   dev-stack:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -734,6 +734,12 @@ jobs:
           docker compose run --rm --no-deps --entrypoint caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
           docker compose run --rm --no-deps --entrypoint caddy caddy fmt --diff /etc/caddy/Caddyfile
           docker compose run --rm --no-deps --entrypoint caddy caddy fmt --diff /etc/caddy/serving.caddy
+      # Headers, content types and isolation on both listeners (docs/security/hosting.md) against the Caddy of the
+      # image, with made-up sites and stubs for `edge` and `app` (about 20 seconds).
+      - name: Serving layer
+        env:
+          STUFFCLOUD_CADDY_IMAGE: stuffcloud-dev-caddy:local
+        run: python3 -m unittest discover -s tests/serving
       - name: Start the stack
         run: docker compose up --wait --wait-timeout 180
       - name: Hardening gate (running containers)

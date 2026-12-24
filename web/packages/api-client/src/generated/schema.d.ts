@@ -1106,6 +1106,11 @@ export interface components {
             readonly deleted: components["schemas"]["DeletedData"];
             /** @description Whether this was a dry run (then nothing was deleted). */
             readonly dry_run: boolean;
+            /**
+             * @description The entity tag of the account, for `If-Match` of the deletion that this dry run was for. Only in a dry
+             *     run.
+             */
+            readonly etag?: string | null;
             /** @description The login name of the account. It is free again. */
             readonly login: string;
             /**
@@ -1432,6 +1437,12 @@ export interface components {
             readonly email?: string | null;
             /**
              * Format: int64
+             * @description Names the account chose for sites, also for those it deleted before. They do not go: nobody can take
+             *     them until 90 days after their site was deleted.
+             */
+            readonly held_names: number;
+            /**
+             * Format: int64
              * @description Links to identity providers.
              */
             readonly identities: number;
@@ -1470,7 +1481,7 @@ export interface components {
             readonly sign_in_changes: number;
             /**
              * Format: int64
-             * @description Sites. The names the account chose stay held for 90 days, for nobody.
+             * @description Sites.
              */
             readonly sites: number;
             /**
@@ -3303,6 +3314,8 @@ export interface operations {
                 readonly dry_run?: boolean;
             };
             readonly header?: {
+                /** @description The etag of the dry run: which account to delete. Required unless this is a dry run; * is refused */
+                readonly "If-Match"?: string | null;
                 /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
                 readonly "X-CSRF-Token"?: string | null;
             };
@@ -3314,13 +3327,15 @@ export interface operations {
             /** @description The account and everything stored about it is gone, for good (or a dry run); both cookies are deleted. A last mail says so when the instance sends mail. Copies in backups are the operator's */
             readonly 200: {
                 headers: {
+                    /** @description Only for a dry run: the strong entity tag of the account, for If-Match; the same as etag in the body */
+                    readonly ETag?: string;
                     readonly [name: string]: unknown;
                 };
                 content: {
                     readonly "application/json": components["schemas"]["AccountDeleted"];
                 };
             };
-            /** @description Malformed query */
+            /** @description Malformed header or query */
             readonly 400: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -3349,6 +3364,24 @@ export interface operations {
             };
             /** @description The account is the last usable admin (last-admin) */
             readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is about another account, or this one has another role or state now; nothing was deleted */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a dry run, and If-Match does not say which account (precondition-required); nothing was deleted */
+            readonly 428: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

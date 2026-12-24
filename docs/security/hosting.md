@@ -7,8 +7,9 @@ Basis: [SPEC](../SPEC.md) 4, 5, 8, 11; ADR [0002](../adr/0002-static-hosting-and
 [0017](../adr/0017-offline-service-worker.md),
 [0032](../adr/0032-account-sites-load-anywhere-send-home.md).
 
-This document sets the rules that the hosting issues build and test. The header sets are data in `crates/core/src/headers.rs`; Caddy's
-configuration is generated from them ([ADR 0049](../adr/0049-how-caddy-learns-which-sites-exist.md)).
+This document sets the rules that the hosting issues build and test. The header sets and the content types are data in `crates/core/src`
+(`headers.rs`, `content_type.rs`); Caddy's configuration is generated from them ([ADR 0049](../adr/0049-how-caddy-learns-which-sites-exist.md)), and
+`tests/serving` checks a real Caddy against the tables below.
 Short on time? Read sections 4.3 (accepted risks), 6 (headers) and 9 (decisions).
 
 Names used in examples: app `https://stuff.example.org`, sites `https://<name>.example.org`, another service of the
@@ -88,7 +89,7 @@ flowchart LR
 | HT-04 Leak of an unguessable name | A site links to another page, which sees the address of the unlisted site. | `Referrer-Policy: no-referrer`, wildcard certificates (no site name in certificate logs), `noindex`. | #46, #47 | Header test; certificate names checked in the test-CA run |
 | HT-05 Phishing | A public site imitates a login page on the operator's domain. | Interstitial (section 6.4), `form-action 'self'` and `connect-src 'self'` (no easy way to post the catch elsewhere), report path, blocklist, takedown, name rules without Punycode. This slows phishing down; it does not stop it. | #47, #55 | Browser tests of interstitial and blocked posts; takedown test |
 | HT-06 Resource exhaustion | Huge uploads, many small files, slow requests, password guessing that burns CPU, report floods. | Quotas counted while streaming, a **file-count limit** (D8), rate limits per address (memory only) and per account, body and time limits in Caddy and `edge`, a cap on parallel Argon2id checks in `edge`. On-demand TLS stays off, so a made-up name never causes a certificate order. | #46, #50, #104 | Limit tests at and one past each limit; flood tests; `edge` answers a public site's report while password checks are saturated |
-| HT-07 Zip-slip, links, devices | An archive entry escapes the site directory or points to a file of the host. | Every entry passes `SafeRelPath`. Links, devices, duplicates and names that differ only in case are refused. Caddy follows symlinks ([docs](https://caddyserver.com/docs/caddyfile/directives/file_server)), so the storage never creates one and publishing refuses a tree that holds one. | #48, #52 | Crafted archive corpus and fuzz target; a symlink planted in the store is not served |
+| HT-07 Zip-slip, links, devices | An archive entry escapes the site directory or points to a file of the host. | Every entry passes `SafeRelPath`. Links, devices, duplicates and names that differ only in case are refused. Caddy follows symlinks ([docs](https://caddyserver.com/docs/caddyfile/directives/file_server)), so the storage never creates one, publishing refuses a tree that holds one, and nobody but `app` can write there. | #48, #52 | Crafted archive corpus and fuzz target; a tree with a planted link is not published (Caddy itself would follow it: `tests/serving`) |
 | HT-08 Archive bombs, half-published sites | Extraction fills the disk, or a crash leaves half a site online. | Limits apply while extracting; nested archives are not unpacked. Extract to a temporary directory, then rename. | #48, #52 | Bomb fixtures; crash during publish |
 | HT-09 Password bypass or guessing | A visitor reads files without the password, replays a cookie on another site, or guesses. | `forward_auth` covers **every** path of the site, assets included, and fails closed when `edge` is down. The cookie is `__Host-`, signed, short-lived and bound to site id **and password version**, so a new password ends old access. Attempts are slowed, never locked for good (a lock would let anybody shut the owner's visitors out). | #53, #104 | Every path without a cookie; cookie of site A on site B; old cookie after a password change; `edge` stopped |
 | HT-10 Burn race and accidental burn | Two people open the link at once; a link preview consumes the text. | Only a `POST` from the confirm page consumes, in one database transaction. `GET` and `HEAD` never do. `no-store`. The row is burnt before the text is sent: a broken connection loses the text, it never shows it twice. | #53, #104 | Two parallel `POST`s give one success; bot-like `GET`s change nothing |
@@ -319,7 +320,7 @@ Cache-Control: no-store
   `Sec-Fetch-Dest: document` and a `Sec-Fetch-Site` other than `same-origin` gets the interstitial, status `200`. Its
   "Continue" is `<a href="">`, a same-origin navigation, and that passes. Requests without these headers (old browsers,
   bots) pass. The site content sends `Vary: Sec-Fetch-Dest, Sec-Fetch-Site`. It works alike on both listeners. A `#fragment`
-  in the address is lost.
+  in the address is lost. The routes below `/.stuffcloud/` have none: the report page has to be reachable.
 - **#111** needs a script to decrypt. It adds its own class there, within these bounds: scripts and WebAssembly only from
   files below `/.stuffcloud/`, `connect-src 'self'`, no `'unsafe-inline'` script, `no-store`, never on the origin of user content.
 
@@ -432,7 +433,8 @@ applies to every row.
 
 Rules next to the table:
 
-- **Service workers:** any request with `Service-Worker: script` gets `403` with the set `page`, on every site address.
+- **Refused files that are there after all** (planted, or from before a change of the table) are answered like missing ones.
+- **Service workers:** any request with `Service-Worker: script` (Caddy looks at the name of the header only) gets `403` with the set `page`, on every site address.
 - **Raw links of pastes** (#51) are always `text/plain; charset=utf-8`, whatever the file is called. The refusals do not apply to pastes.
 - Caddy must not fall back to its own type list. A missing `Content-Type` is a bug: browsers then
   [still guess](https://mimesniff.spec.whatwg.org/#mime-type-sniffing-algorithm) some types in spite of `nosniff`.

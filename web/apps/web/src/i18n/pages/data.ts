@@ -18,6 +18,8 @@ export const en = {
     'Your passkeys, whether an authenticator app is set up, and how many recovery codes are left',
   'data.copy.access':
     'Your sessions, API tokens, pending invitations and the accounts at login providers that are linked',
+  'data.copy.sites':
+    'Your sites, the names of deleted sites that are kept for you, and the zones that name you as somebody who may host there',
   'data.copy.log': 'The log: what you did, and what was done to your account',
   'data.copy.not':
     'Not in it: your password, codes and other secrets, and what is about somebody else, such as whom an invitation is for. What you open in the tools never leaves your browser, so there is nothing of it to copy.',
@@ -46,6 +48,8 @@ export const en = {
   'data.delete.type': 'To confirm, enter the login name {login}',
   'data.delete.wrong': 'This is not the login name. Enter {login}.',
   'data.delete.now': 'Delete the account for good',
+  'data.delete.changed':
+    'Nothing was deleted: the account has changed since you were asked. Look at the list again before you confirm.',
   'data.delete.still': 'The server did not answer, and the account is still there. Try again.',
   'data.goes.account': 'The account {login}, with its role and settings',
   'data.goes.email': 'The e-mail address {email}',
@@ -88,7 +92,7 @@ export const en = {
   'data.stays.file':
     'Remains in the free space of the database file. The server overwrites them, usually after about 10 minutes, sometimes after a good hour.',
   'data.stays.siteNames':
-    'Names that were chosen for sites: nobody can take them for 90 days. They lead to nobody then.',
+    'Names that were chosen for sites, also for sites that are deleted already: nobody can take them for up to 90 days. They lead to nobody then.',
   'data.stays.services':
     'These service accounts and their API tokens, even if this account made them: {logins}',
   'data.last.title': 'Not possible yet: you are the last admin',
@@ -130,6 +134,8 @@ export const de: Record<keyof typeof en, Message> = {
     'Deine Passkeys, ob eine Authenticator-App eingerichtet ist und wie viele Wiederherstellungscodes übrig sind',
   'data.copy.access':
     'Deine Sitzungen, API-Tokens, offenen Einladungen und die verknüpften Konten bei Anmeldeanbietern',
+  'data.copy.sites':
+    'Deine gehosteten Seiten, die Namen gelöschter Seiten, die für dich freigehalten werden, und die Zonen, die dich als berechtigt zum Hosten nennen',
   'data.copy.log': 'Das Protokoll: was du getan hast und was mit deinem Konto getan wurde',
   'data.copy.not':
     'Nicht darin: dein Passwort, Codes und andere Geheimnisse, und was jemand anderen betrifft, zum Beispiel für wen eine Einladung ist. Was du in den Werkzeugen öffnest, verlässt deinen Browser nie, also gibt es davon nichts zu kopieren.',
@@ -158,6 +164,8 @@ export const de: Record<keyof typeof en, Message> = {
   'data.delete.type': 'Gib zur Bestätigung den Anmeldenamen {login} ein',
   'data.delete.wrong': 'Das ist nicht der Anmeldename. Gib {login} ein.',
   'data.delete.now': 'Konto endgültig löschen',
+  'data.delete.changed':
+    'Es wurde nichts gelöscht: Das Konto hat sich geändert, seit du gefragt wurdest. Sieh dir die Liste noch einmal an, bevor du bestätigst.',
   'data.delete.still':
     'Der Server hat nicht geantwortet, und das Konto ist noch da. Versuche es noch einmal.',
   'data.goes.account': 'Das Konto {login} mit Rolle und Einstellungen',
@@ -204,7 +212,7 @@ export const de: Record<keyof typeof en, Message> = {
   'data.stays.file':
     'Reste im freien Platz der Datenbankdatei. Der Server überschreibt sie, meist nach etwa 10 Minuten, manchmal erst nach gut einer Stunde.',
   'data.stays.siteNames':
-    'Selbst gewählte Namen von Seiten: 90 Tage lang kann sie niemand nehmen. Sie führen dann zu niemandem mehr.',
+    'Selbst gewählte Namen von Seiten, auch von schon gelöschten: Bis zu 90 Tage lang kann sie niemand nehmen. Sie führen dann zu niemandem mehr.',
   'data.stays.services':
     'Diese Dienstkonten und ihre API-Tokens, auch wenn dieses Konto sie erstellt hat: {logins}',
   'data.last.title': 'Das geht noch nicht: Du bist der letzte Admin',

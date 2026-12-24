@@ -326,10 +326,15 @@ async fn ask(
     dry_run: bool,
 ) -> (u16, String) {
     let query = if dry_run { "?dry_run=true" } else { "" };
-    let request = Request::builder()
+    let mut request = Request::builder()
         .method(method.clone())
         .uri(format!("{path}{query}"))
-        .header("content-type", "application/json")
+        .header("content-type", "application/json");
+    if path == "/api/v1/account" {
+        // Its deletion says which account it means; whether the session is there is asked before that is compared.
+        request = request.header("if-match", "\"some-account\"");
+    }
+    let request = request
         .body(body.map_or_else(Body::empty, |json| Body::from(json.to_string())))
         .unwrap();
     let reply = router_for(app, caller.clone())

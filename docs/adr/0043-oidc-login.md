@@ -160,9 +160,8 @@ This replaces the last of the "Open points" above: a login can now be finished i
 - Whoever has to confirm the session can do it at the provider, when their account is linked with the one of the settings. That leaves the
   page, so the change is not kept: the visitor starts it again, within the five minutes of the step-up. Keeping it would mean to write
   what somebody was about to do, a new password among it, into the storage of the browser.
-<<<<<<< HEAD
-- The settings page is `/admin/single-sign-on`. The groups of each role are a field of their own, one group per line, so the order of
-  `roles` is always admin, moderator, user after a change there; it has no meaning.
-- The test against authentik follows.
-=======
->>>>>>> feat/oidc-account-ui
+
+## Addendum: the settings page (2026-12-24, #36)
+
+The settings page is `/admin/single-sign-on`. The groups of each role are a field of their own, one group per line, so the order of `roles`
+is always admin, moderator, user after a change there; it has no meaning.

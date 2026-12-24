@@ -42,6 +42,8 @@ const ALL_BITS: u32 = 0o7777;
 pub(crate) enum Step {
     Make,
     Open,
+    /// Reading which publishes in two steps are not settled.
+    List,
     CreateFile,
     Write,
     Rename,

@@ -111,3 +111,21 @@ draft either, and nothing was published. So the database has two states before "
   3 and 4 follow. If the draft is there, it has not, and the publish is done again, or the state goes back to "draft".
 
 A version that is to replace a site has these states of its own; the site stays "published" meanwhile.
+
+## Addendum: who may leave the state "publishing", and when (2026-12-24, #486)
+
+The states of the addendum before stay. Two of its rules were incomplete: that a missing draft in "publishing" means that the publish has
+happened, and that a draft that is there means that it has not. Both hold only when no publish is running, and the first one only after
+the disk knows it.
+
+- **A publish outlives its request.** The store works on a blocking thread and goes on when the request is dropped. A second request would still
+  see the draft and set the state back to "draft", and then the first one publishes. So "publishing", the publish in the store and the
+  change of state after it run in one task of their own, which no request can end; a request only waits for its result.
+- **Nobody else changes the state while that task runs**, and nobody discards the draft in "publishing" before the result is known. At
+  the start of the process no such task runs, so what is found in "publishing" then is taken over by a new one.
+- **After an error and after a restart the task repeats the publish** instead of looking for the draft. `DraftNotFound` then means "done", and the
+  store answers that only after it has written the directories to the disk. Looking alone is not enough: after a crash the
+  rename can be visible and still get lost in a power failure, and nothing writes it at `open`.
+- **Back to "draft"** only after a publish that returned an error other than `DraftNotFound`, while the task still holds the state. When the
+  storage itself has failed (`Io`, `Full`), the state stays "publishing" and the publish is repeated later: the error may have come after the
+  swap.

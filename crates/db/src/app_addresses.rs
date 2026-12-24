@@ -10,9 +10,13 @@
 //!   moves back just goes on with the row it has. Two instances with different addresses on one
 //!   database hold both.
 //! - An address outside every zone is stored too: a zone around it may come later.
+//! - An admin can release a former address like the name of a deleted site ([`crate::held_names`]), after
+//!   a confirmation of its own (SF53). The address the app has now is never released.
+
+use std::collections::BTreeMap;
 
 use rusqlite::{Connection, params};
-use stuffcloud_core::zone::held_until;
+use stuffcloud_core::zone::{held_until, label_towards};
 
 use crate::{Database, DbError};
 
@@ -27,6 +31,65 @@ pub(crate) fn former_hosts(
     )?;
     let rows = statement.query_map(params![current, now], |row| row.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// The addresses of the app that count for the names below one site base.
+pub(crate) struct AppHosts {
+    /// Where the app is: the address of the caller, and the one that was in use last. They differ when
+    /// a host command runs with a configuration that the app was not started with yet.
+    used: Vec<String>,
+    /// Where it was, with the end of the hold.
+    former: Vec<(String, i64)>,
+}
+
+impl AppHosts {
+    /// Reads them as they are at `now`; the caller takes the app to be at `current`.
+    pub(crate) fn read(conn: &Connection, current: &str, now: i64) -> Result<Self, DbError> {
+        let mut found = Self {
+            used: vec![current.to_owned()],
+            former: Vec::new(),
+        };
+        let mut statement = conn.prepare(
+            "SELECT host, held_until, last_used FROM app_addresses
+             WHERE host <> ?1 AND (held_until > ?2 OR last_used = 1) ORDER BY host",
+        )?;
+        let rows = statement.query_map(params![current, now], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+        for row in rows {
+            let (host, until, last_used): (String, i64, bool) = row?;
+            if last_used {
+                found.used.push(host);
+            } else {
+                found.former.push((host, until));
+            }
+        }
+        Ok(found)
+    }
+
+    /// The address of the app that needs `name` below `base` now.
+    pub(crate) fn using(&self, base: &str, name: &str) -> Option<&str> {
+        self.used
+            .iter()
+            .map(String::as_str)
+            .find(|host| label_towards(base, host) == Some(name))
+    }
+
+    /// The names below `base` that former addresses hold, each with its addresses and the end of the
+    /// last hold. A name that the app needs now is not one of them.
+    pub(crate) fn former_below(&self, base: &str) -> BTreeMap<String, (Vec<String>, i64)> {
+        let mut names: BTreeMap<String, (Vec<String>, i64)> = BTreeMap::new();
+        for (host, until) in &self.former {
+            if let Some(label) = label_towards(base, host)
+                && self.using(base, label).is_none()
+            {
+                let (hosts, end) = names.entry(label.to_owned()).or_default();
+                hosts.push(host.clone());
+                *end = (*end).max(*until);
+            }
+        }
+        names
+    }
 }
 
 impl Database {

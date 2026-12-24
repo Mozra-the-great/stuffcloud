@@ -240,11 +240,18 @@ again as a `value`, or use a `ref`: a stored secret is never sent to another ser
 <a id="stranded-sites"></a>
 ## stranded-sites (409)
 
-Sites are in the way of the change, and nothing was written: a name is to be reserved that a site has, or a zone is to
-change or go under its sites. `affected_sites` has the `total` and lists the first 100 with their address, zone,
+Sites are in the way of the change, and nothing was written: a name is to be reserved that a site has, a zone is to
+change or go under its sites, or a service account that has sites is to be deleted. `affected_sites` has the `total` and lists the first 100 with their address, zone,
 name, visibility and the `reason`: `sub_level` (the address of the site would change), `public_sites` (it is public, and the
-zone would allow none), `reserved_name`, `nested_zone` (a zone would take its address or lie below it), `zone_deleted`.
+zone would allow none), `reserved_name`, `nested_zone` (a zone would take its address or lie below it), `zone_deleted`, `account_deleted`.
 Delete those sites or make them internal first. A dry run gives the same answer.
+
+<a id="former-app-address"></a>
+## former-app-address (409)
+
+The app was at this address until a short time ago, so its name is held for 90 days. Whoever gets the name inherits the
+bookmarks and the saved passwords of the old app, and what browsers stored for it. An admin who releases it all the same confirms
+that with `former_app=true`, or with `--former-app` on the host; a dry run needs it too. Nothing was changed.
 
 <a id="method-not-allowed"></a>
 ## method-not-allowed (405)

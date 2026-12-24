@@ -8,6 +8,7 @@ use stuffcloud_core::zone::{NAME_HOLD_DAYS, Zone};
 
 use super::*;
 use crate::store::Preconditions;
+use crate::tokens::ServiceDelete;
 use crate::zones::ZoneWrite;
 
 const NOW: i64 = 1_800_000_000_000;
@@ -706,42 +707,134 @@ fn a_hold_outlives_its_zone() {
     let _ = created(choose(&db, "garden", &alice, NOW));
 }
 
-/// The sites of an account go with it; its names then stop everybody, also a new account with the login.
+/// The service account `deploy`, and the scope its tokens need to host.
+fn deploy(db: &Database) -> (Login, i64, Scopes) {
+    let login = Login::parse("deploy").unwrap();
+    let _ = db
+        .put_service_account(&login, Role::User, &Preconditions::default(), &ctx(NOW))
+        .unwrap();
+    let id = db.service_account(&login).unwrap().unwrap().id;
+    (login, id, Scopes::parse(["sites:write"]).unwrap())
+}
+
+/// SF50: a service account is not deleted while it has sites; nothing of it changes, and the answer
+/// lists them.
 #[test]
-fn the_sites_of_a_deleted_account_go() {
+fn a_service_account_with_sites_stays() {
     let (_dir, db) = db();
     let bob = user(&db, "bob", Role::User);
     put(&db, "example.org", &Zone::default());
-    let login = Login::parse("deploy").unwrap();
-    let write = Scopes::parse(["sites:write"]).unwrap();
-    let account = || {
-        let _ = db
-            .put_service_account(&login, Role::User, &Preconditions::default(), &ctx(NOW))
-            .unwrap();
-        db.service_account(&login).unwrap().unwrap().id
+    let (login, id, scopes) = deploy(&db);
+    let host = SiteHost::Token {
+        user_id: id,
+        scopes: &scopes,
     };
-    let host = |user_id| SiteHost::Token {
-        user_id,
-        scopes: &write,
-    };
-    let first = account();
-    let site = created(choose(&db, "garden", &host(first), NOW));
+    let _ = created(choose(&db, "garden", &host, NOW));
+    let _ = created(choose(&db, "attic", &host, NOW));
     let kept = created(choose(&db, "shed", &bob, NOW));
-    let _ = db
-        .delete_service_account(&login, &Preconditions::default(), &ctx(NOW))
-        .unwrap();
-    assert_eq!(db.site(&org(), &label("garden")).unwrap(), None);
+    let rows = db.audit_log().unwrap().len();
+    let delete = |dry_run| {
+        db.delete_service_account(
+            &login,
+            &Preconditions::default(),
+            &WriteContext {
+                dry_run,
+                ..ctx(NOW)
+            },
+        )
+        .unwrap()
+    };
+    for dry_run in [true, false] {
+        let ServiceDelete::Stranded(found) = delete(dry_run) else {
+            panic!("the account went with its sites");
+        };
+        assert_eq!(found.total, 2);
+        let listed: Vec<_> = found
+            .sites
+            .iter()
+            .map(|entry| (entry.site.address.as_str(), entry.reason))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("attic.example.org", Stranding::AccountDeleted),
+                ("garden.example.org", Stranding::AccountDeleted)
+            ]
+        );
+    }
+    assert!(db.service_account(&login).unwrap().is_some());
+    assert_eq!(db.audit_log().unwrap().len(), rows);
+    // One site is enough.
+    let _ = db.delete_site(&org(), &label("attic"), &ctx(NOW)).unwrap();
+    assert!(matches!(delete(false), ServiceDelete::Stranded(found) if found.total == 1));
+
+    // Without sites it goes. The names are held for nobody then, also not for a new account with the login.
+    let _ = db.delete_site(&org(), &label("garden"), &ctx(NOW)).unwrap();
+    assert!(matches!(delete(true), ServiceDelete::Deleted(_)));
+    assert!(matches!(delete(false), ServiceDelete::Deleted(_)));
+    assert_eq!(db.service_account(&login).unwrap(), None);
     assert_eq!(db.site(&org(), &label("shed")).unwrap(), Some(kept));
-    assert!(db.audit_log().unwrap().iter().any(|row| {
-        row.kind == SITE_KIND && row.action == "deleted" && row.key == site.id.to_string()
-    }));
-    let again = account();
-    for host in [&bob, &host(again)] {
+    let (_, again, _) = deploy(&db);
+    let again = SiteHost::Token {
+        user_id: again,
+        scopes: &scopes,
+    };
+    for host in [&bob, &again] {
         assert_eq!(choose(&db, "garden", host, NOW), SiteCreation::NameTaken);
     }
 }
 
-/// The same for a person: the site goes, its chosen name is held for nobody until the end of the hold.
+/// A site made while its account is deleted: one of the two is refused, whoever is first.
+#[test]
+fn a_site_and_the_deletion_of_its_account_do_not_pass_each_other() {
+    let dir = tempfile::tempdir().unwrap();
+    // Handles of their own, as two processes have them.
+    let open = || Database::open(&dir.path().join("race.sqlite3")).unwrap();
+    let (db, first, second) = (open(), open(), open());
+    let _ = db.migrate().unwrap();
+    put(&db, "example.org", &Zone::default());
+    for round in 0..20 {
+        let (login, id, scopes) = deploy(&db);
+        let name = label(&format!("site{round:03}"));
+        let start = std::sync::Barrier::new(2);
+        let (made, deleted) = std::thread::scope(|scope| {
+            let made = scope.spawn(|| {
+                let _ = start.wait();
+                first.create_site(
+                    &NewSite {
+                        zone: &org(),
+                        name: SiteName::Chosen(&name),
+                        visibility: Visibility::Internal,
+                        app_host: "app.example.net",
+                    },
+                    &SiteHost::Token {
+                        user_id: id,
+                        scopes: &scopes,
+                    },
+                    &ctx(NOW),
+                )
+            });
+            let deleted = scope.spawn(|| {
+                let _ = start.wait();
+                second.delete_service_account(&login, &Preconditions::default(), &ctx(NOW))
+            });
+            (made.join().unwrap(), deleted.join().unwrap().unwrap())
+        });
+        let there = db.site(&org(), &name).unwrap().is_some();
+        let account = db.service_account(&login).unwrap().is_some();
+        assert_eq!(there, account, "round {round}");
+        if there {
+            assert!(matches!(made, Ok(SiteCreation::Created { .. })));
+            assert!(matches!(deleted, ServiceDelete::Stranded(found) if found.total == 1));
+            let _ = db.delete_site(&org(), &name, &ctx(NOW)).unwrap();
+        } else {
+            assert!(matches!(made, Err(DbError::UnknownUser(user)) if user == id));
+            assert!(matches!(deleted, ServiceDelete::Deleted(_)));
+        }
+    }
+}
+
+/// A person is deleted with the sites: the site goes, its chosen name is held for nobody until the end of the hold.
 #[test]
 fn the_sites_of_a_deleted_person_go() {
     let (_dir, db) = db();

@@ -2560,6 +2560,16 @@
               }
             }
           },
+          "409": {
+            "description": "The account still has sites (stranded-sites, with the list of them); delete them first",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "412": {
             "description": "If-Match failed",
             "content": {
@@ -9139,7 +9149,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A page of the names of deleted sites that are held for their last owner, by name",
+            "description": "A page of the names of deleted sites that are held for their last owner, and of former addresses of this app, by name",
             "content": {
               "application/json": {
                 "schema": {
@@ -9229,6 +9239,15 @@
             }
           },
           {
+            "name": "former_app",
+            "in": "query",
+            "description": "Confirms that a former address of this app goes. Whoever gets the name inherits the bookmarks and the saved passwords of the old app, and what browsers stored for it; without this such a name is not released, also not in a dry run",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "X-CSRF-Token",
             "in": "header",
             "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
@@ -9284,6 +9303,16 @@
           },
           "404": {
             "description": "No such zone, or the name is not held there",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name is a former address of this app and former_app=true is missing (former-app-address), or it is needed for the address the app has now, which is never released (conflict)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11060,7 +11089,7 @@
       },
       "HeldNameDocument": {
         "type": "object",
-        "description": "The name of a deleted site that only its last owner can take for now.",
+        "description": "The name of a deleted site that only its last owner can take for now, or of a former address of the app that nobody\ncan.",
         "required": [
           "name",
           "address",
@@ -11071,6 +11100,13 @@
             "type": "string",
             "description": "Where the site was.",
             "example": "garden.example.org"
+          },
+          "former_app": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The addresses this app had until a short time ago that hold the name; absent when there is none. To release\nsuch a name takes `former_app=true`: whoever gets it inherits the bookmarks and the saved passwords of the old app."
           },
           "held_until": {
             "type": "string",
@@ -11086,7 +11122,7 @@
               "string",
               "null"
             ],
-            "description": "The login name of the account that can take it; absent when that account is deleted, then nobody can.",
+            "description": "The login name of the account that can take it; absent when that account is deleted or there was no site, then\nnobody can.",
             "example": "alice"
           }
         }
@@ -13075,7 +13111,8 @@
           "reserved_name",
           "nested_zone",
           "zone_deleted",
-          "app_address"
+          "app_address",
+          "account_deleted"
         ]
       },
       "TokenDocument": {

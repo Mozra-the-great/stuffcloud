@@ -114,6 +114,29 @@ fn the_operator_manages_service_accounts() {
 
 /// #357: the command that the log names after the example secret was revoked works as it stands,
 /// also for an admin scope, which needs `--expires`.
+/// SF50: a service account with sites is not deleted, and the operator reads which they are.
+#[test]
+fn a_service_account_with_sites_is_not_deleted() {
+    let (_dir, env, db) = instance();
+    let _ = ok(&["service-account", "put", "deploy", "user"], &env);
+    crate::stranded::tests::with_a_site_of_a_program(&db, "deploy", "garden");
+    let delete = ["service-account", "delete", "deploy"];
+    for args in [&delete[..], &[&delete[..], &["--dry-run"]].concat()] {
+        assert!(
+            failed(args, &env).contains(
+                "Sites in the way (409): 1 site is in the way of this change; nothing was written\n  \
+                 garden.example.org (internal): its account would be gone"
+            ),
+            "{args:?}"
+        );
+    }
+    let ctx = operator_context(false);
+    let zone = stuffcloud_core::zone::Domain::parse("example.org").unwrap();
+    let name = stuffcloud_core::Subdomain::parse("garden").unwrap();
+    let _ = db.delete_site(&zone, &name, &ctx).unwrap().unwrap();
+    assert_eq!(ok(&delete, &env)["result"], "deleted");
+}
+
 #[test]
 fn the_command_named_for_a_new_token_works() {
     let (_dir, env, db) = instance();

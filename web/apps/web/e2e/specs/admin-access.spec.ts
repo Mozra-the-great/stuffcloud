@@ -354,6 +354,21 @@ test('the role of a service account and its end, with the keyboard alone', async
   await a11y.check(page, 'service accounts, higher role');
   await hit(page, 'Cancel');
 
+  // With sites it stays, and the page says which they are.
+  api.sites = [
+    { zone: 'example.org', name: 'garden', visibility: 'internal', owner: 'backup-bot' },
+  ];
+  await hit(page, 'Delete backup-bot');
+  await expect(step(page, 'Sites are in the way')).toBeFocused();
+  await expect(page.getByText('backup-bot still has 1 site')).toBeVisible();
+  await expect(page.getByRole('row', { name: /garden\.example\.org/ })).toContainText(
+    'Its account would be gone',
+  );
+  await a11y.check(page, 'service accounts, sites in the way');
+  await hit(page, 'Back to the list');
+  expect(api.services.size).toBe(1);
+  api.sites = [];
+
   await hit(page, 'Delete backup-bot');
   await expect(step(page, 'Delete backup-bot?')).toBeFocused();
   await a11y.check(page, 'service accounts, question');

@@ -748,6 +748,23 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
     ]) {
       expect(check(call({ page: zones, url: other, method: 'PUT' })), other).toEqual(strict);
     }
+    // The release of a former address of the server says that it is meant.
+    const release = `${ORIGIN}/api/v1/zones/web-1.example.org/held-names/old-1?former_app=true`;
+    const remove = (url: string, from = zones, method = 'DELETE'): string[] =>
+      check(call({ page: from, url, method }));
+    expect(remove(release)).toEqual([]);
+    expect(remove(release, page)).toEqual(strict);
+    expect(remove(release, zones, 'PUT')).toEqual(strict);
+    for (const other of [
+      `${release}&x=1`,
+      release.replace('true', 'x'),
+      release.replace('old-1', ''),
+      release.replace('old-1', 'old-1/x'),
+      release.replace('zones/', 'x/zones/'),
+      release.replace('held-names', 'x'),
+    ]) {
+      expect(remove(other), other).toEqual(strict);
+    }
     for (const path of ['/rotate/x', '/other', '%20x', '/']) {
       expect(check(call({ page: tokens, url: `${token}${path}?dry_run=true` })), path).toEqual(
         strict,

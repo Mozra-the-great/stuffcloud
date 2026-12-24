@@ -100,3 +100,26 @@ consequences had left open.
 Known and accepted: a dry run of a zone write names up to 100 sites that are in the way, so `admin:zones:write` shows addresses of sites
 without another permission. The host commands `zone put` and `zone delete` send no `If-Match`: they replace what is there, also what an
 admin wrote a moment ago.
+
+## Addendum 2026-12-24: deleting a service account, and releasing a former address of the app (SF50, SF53)
+
+Decisions of the owner. The first changes point 10 for service accounts, the second changes point 2 of the addendum above.
+
+1. **A service account is not deleted while it has sites.** Programs often publish sites that are meant to go on without them. The answer is
+   the one of every write that sites are in the way of (`stranded-sites`, 409, reason `account_deleted`, the first 100 and how many there are),
+   also for a dry run and on the host. Nothing is revoked then. Whoever wants to stop the program at once revokes its tokens; the account and its
+   sites stay. A person is still deleted with the sites.
+   - The check is in the transaction of the deletion. A site that is made at the same moment is found, or refused because its
+     account is gone.
+   - `admin:users:write` shows up to 100 addresses of sites of a service account this way (known and accepted).
+2. **An admin can release the names a deleted account left**, like all others: they are in the same list, without an owner.
+3. **An admin can release a former address of the app before its time, on purpose only.** It is in the list of the held names of a zone
+   (`former_app`), with the same route and command. Without `former_app=true` (`--former-app`) the answer is `former-app-address` (409), also
+   for a dry run, and says what follows: whoever gets the name inherits the bookmarks and the saved passwords of the old app, and what browsers
+   stored for it. The page has a question of its own for it. The audit row has the kind `app-address` and the host as key.
+   - A name can lead to several former addresses (`old.example.org` and `a.old.example.org`): they go together, in every zone around them.
+     When a deleted site had the name too, its hold goes with them.
+   - **The address the app has is never released** (409 `conflict`), nor a name on the way to it: neither the configured one nor the one
+     the running app has, which differ when the host command runs with a new configuration before the app does.
+   - With two instances at different addresses on one database, a released address of the other one is held again within ten minutes,
+     as long as that one runs.

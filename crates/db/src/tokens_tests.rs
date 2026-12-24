@@ -2736,14 +2736,14 @@ crate::tests::database_proptest! {
             .unwrap();
         let was_revoked = matches!(revoked, TokenRevoke::Revoked { .. });
         proptest::prop_assert!(was_revoked);
-        let alive: Vec<ApiToken> = db.tokens_of(alice.id, NOW + 1).unwrap();
+        let live_tokens: Vec<ApiToken> = db.tokens_of(alice.id, NOW + 1).unwrap();
         for (index, id) in ids.iter().enumerate() {
-            let present = alive.iter().any(|token| token.id == *id);
+            let present = live_tokens.iter().any(|token| token.id == *id);
             proptest::prop_assert_eq!(present, survives.get(index).copied().unwrap_or(false), "t{}", index);
         }
-        for token in &alive {
+        for token in &live_tokens {
             if let Some(issuer) = token.issued_by {
-                proptest::prop_assert!(alive.iter().any(|other| other.id == issuer));
+                proptest::prop_assert!(live_tokens.iter().any(|other| other.id == issuer));
             }
         }
     }

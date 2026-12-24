@@ -130,6 +130,8 @@ Measured on 2026-12-23 against our `deny.toml`:
 
 ## Addendum: the web pages of the login (2026-12-24, #36)
 
+This replaces the last of the "Open points" above: a login can now be finished in the browser, not only by a client of the API.
+
 - The login page shows the button only when `GET /features` has a name for it. `/login/oidc` finishes the login and asks for a
   login name; what stays in the browser is in the addendum of [ADR 0028](0028-session-in-the-browser.md).
 - When the answer to the finishing request is lost, the page asks for the session before it says anything: the login may have worked.

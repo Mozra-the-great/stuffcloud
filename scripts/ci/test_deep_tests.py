@@ -82,6 +82,18 @@ class DeepTestsWorkflow(unittest.TestCase):
         self.assertIn("if: ${{ matrix.doc }}", miri)
         self.assertIn("--locked --doc", miri)
 
+    def test_the_long_property_run_takes_every_property_test_of_core(self) -> None:
+        """Cargo reads the name as a pattern, so a new file runs at night as soon as it is there."""
+        self.assertIn("run: cargo test -p stuffcloud-core --all-features --locked --release --test '*properties'\n",
+                      self.jobs["proptest-deep"])
+        with_cases = [
+            path.stem for path in sorted((CORE / "tests").rglob("*.rs"))
+            if "proptest! {" in path.read_text(encoding="utf-8")
+        ]
+        self.assertIn("api_properties", with_cases)
+        self.assertEqual([name for name in with_cases if not name.endswith("properties")], [])
+        self.assertLessEqual(set(with_cases), set(integration_tests(CORE)))
+
     def test_the_report_needs_every_other_job(self) -> None:
         self.assertEqual(needs(self.jobs["report"]), sorted(self.jobs.keys() - {"report"}))
 

@@ -561,8 +561,8 @@ fn a_rebuild_that_failed_waits_too() {
     assert!(db.remove_traces(NOW + REBUILD_PAUSE_MS).is_err());
 }
 
-proptest! {
-    #![proptest_config(crate::tests::database_cases(24))]
+crate::tests::database_proptest! {
+    #![cases(24)]
 
     /// Whoever deletes whom, as the operator, an admin or oneself, in any order: a usable admin is left, and a
     /// refusal or a dry run deletes nobody.

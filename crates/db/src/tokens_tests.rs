@@ -2688,8 +2688,8 @@ fn survivors_after_revoking(issuers: &[Option<usize>], target: usize) -> Vec<boo
         .collect()
 }
 
-proptest::proptest! {
-    #![proptest_config(crate::tests::database_cases(24))]
+crate::tests::database_proptest! {
+    #![cases(24)]
 
     /// Whatever the shape of the forest and whichever token is revoked, exactly the token and
     /// its descendants go: no live token has a revoked ancestor, and every live token's issuer
@@ -3226,8 +3226,8 @@ fn a_token_rotates_only_what_lies_within_it_now() {
     assert!(live(&db, 4, NOW + 5) && !live(&db, 3, NOW + 5));
 }
 
-proptest::proptest! {
-    #![proptest_config(crate::tests::database_cases(24))]
+crate::tests::database_proptest! {
+    #![cases(24)]
 
     /// Whatever the shape of the forest, a token gets the secret of (rotates) or changes another
     /// token exactly when that token is itself or descends from it (#317); otherwise nothing
@@ -3631,8 +3631,8 @@ fn a_promotion_wakes_no_token() {
     assert_eq!(token_names(&db, &alice, NOW + 1), ["within"]);
 }
 
-proptest::proptest! {
-    #![proptest_config(crate::tests::database_cases(24))]
+crate::tests::database_proptest! {
+    #![cases(24)]
 
     /// Whatever the shape of the forest across two accounts and whatever lower role the
     /// service account gets, a token survives exactly when no token on its chain of issuers

@@ -149,3 +149,22 @@ No decision changes. This is about a site that is replaced in two steps (decisio
 - **The directory of a site base is noted before its first site is moved in**, also when an earlier attempt had made it.
 
 What an operator does about it: [SPEC 11](../SPEC.md#11-operations).
+
+## Addendum: a site that was taken away by hand (2026-12-24, #486)
+
+No decision changes. Again about a site that is replaced in two steps (decision 3):
+
+- **An old version is not thrown away while the new one is missing.** After a publish that succeeded, the old version can still lie in
+  `.work/moved` for a while, next to a healthy site. The steps for the operator called the new version "in the way" there; whoever followed them
+  took the site offline, and the next `sweep` deleted the old version as replaced. Now the store throws it away only when the new one is in
+  its place. Otherwise it keeps it and reports the site in `unsettled()` as `missing`, and changes of that site are refused with `Missing`. It does not
+  put the old version back by itself: it cannot know whether somebody wanted the site gone.
+- **`remove` ends that state** and deletes the version that was kept, because it says that the site is to go. Putting the new version back
+  ends it as well.
+- **The disk knows that the old version is gone before the site can be taken away.** Otherwise a removed site could seem to be missing
+  after a crash. One more `fsync` for each publish in two steps.
+- **`unsettled()` also says when it cannot be read what was moved away**, with an entry without a draft. Until now the list was empty
+  after such an `open`, although every change of a site was refused.
+- **The root is noted before an old version goes back**, as before a publish.
+- **Nothing else belongs in the root of the store.** After a swap whose end failed every site base is written to the disk, and a
+  directory that cannot be read there stops that. Skipping it would be wrong: it may be the base that matters.

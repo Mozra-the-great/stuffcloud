@@ -1395,6 +1395,55 @@ async fn a_role_change_of_a_service_account_names_the_tokens() {
     assert!(lower("").await.get("affected_tokens").is_none());
 }
 
+/// A higher role of a service account names the tokens that get scopes back, in the dry run too: a leaked
+/// one that slept would work again without anybody noticing.
+#[tokio::test]
+async fn raising_a_service_account_names_the_tokens_that_wake_up() {
+    let app = TestApp::frozen(Policy::Production);
+    let admin = app.login("root", Role::Admin);
+    let robot = app.service_token("robot", Role::User, &["sites:read"]);
+    let login = stuffcloud_core::account::Login::parse("robot").unwrap();
+    let owner = app.db.user_by_login(&login).unwrap().unwrap().id;
+    let now = app.state.now_millis();
+    let _asleep = app.token_for(owner, "asleep", &["sites:read", "admin:users:write"], None);
+    let _writes = app.token_for(owner, "mod", &["moderation:write"], None);
+    let _last = app.token_for(owner, "last", &["admin:audit:read"], Some(now + 1));
+    let _over = app.token_for(owner, "over", &["admin:audit:read"], Some(now));
+    let put = async |role: &str, query: &str| {
+        app.call(
+            Method::PUT,
+            &format!("/api/v1/admin/service-accounts/robot{query}"),
+            &admin.write_headers(),
+            Some(&json!({"role": role})),
+        )
+        .await
+        .json()
+    };
+    let names = |answer: &Value| -> Vec<String> {
+        answer["woken_tokens"]
+            .as_array()
+            .map_or_else(Vec::new, |tokens| {
+                tokens
+                    .iter()
+                    .map(|token| token["meta"]["name"].as_str().unwrap().to_owned())
+                    .collect()
+            })
+    };
+    for query in ["?dry_run=true", ""] {
+        assert_eq!(names(&put("moderator", query).await), ["mod"], "{query:?}");
+    }
+    for query in ["?dry_run=true", ""] {
+        let raised = put("admin", query).await;
+        assert_eq!(names(&raised), ["asleep", "last"], "{query:?}");
+        assert!(raised.get("affected_tokens").is_none());
+    }
+    // Nothing wakes up with the same or a lower role, and then the member is absent.
+    for role in ["admin", "user"] {
+        assert!(put(role, "").await.get("woken_tokens").is_none(), "{role}");
+    }
+    assert!(alive(&app, &robot).await);
+}
+
 /// Regression of #317, the admin route: a token with `admin:tokens:write` rotated and changed a
 /// service account's token that it did not make.
 #[tokio::test]

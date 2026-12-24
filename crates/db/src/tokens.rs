@@ -295,6 +295,9 @@ pub enum ServiceWrite {
         /// The live tokens that a lower role revoked: made by a token of the account beyond
         /// what that token may do now, and everything they made (#320).
         revoked: Vec<ApiToken>,
+        /// The live tokens of the account that may do more with the new role than before: the role held
+        /// back some of their scopes.
+        woken: Vec<ApiToken>,
     },
     /// A precondition failed; nothing was written.
     PreconditionFailed,
@@ -648,6 +651,22 @@ pub(crate) fn narrow_account_tokens(
 fn reaches_beyond(owner: &User, token: &ApiToken) -> bool {
     let may = effective_scopes(owner, &token.scopes);
     token.unknown_scopes || !within_issuer(&may, None, &token.scopes, None)
+}
+
+/// The live tokens of `before` that may do more with the role of `after`, the same account: a higher role
+/// gives them back the scopes the lower one held back.
+fn woken_tokens(
+    conn: &Connection,
+    before: &User,
+    after: &User,
+    now: i64,
+) -> Result<Vec<ApiToken>, DbError> {
+    let mut tokens = read_live_tokens(conn, "t.user_id = ?1", [before.id])?;
+    tokens.retain(|token| {
+        let [had, has] = [before, after].map(|owner| effective_scopes(owner, &token.scopes));
+        !token.is_expired(now) && !within_issuer(&had, None, &has, None)
+    });
+    Ok(tokens)
 }
 
 /// The login names of the service accounts to look at when an admin may have leaked: those with more
@@ -1456,8 +1475,8 @@ impl Database {
     /// token never exceeds its owner's role), and in the same transaction every token one of
     /// them made beyond what it may do now is revoked, with what that made, also for other
     /// accounts (listed in `revoked` of [`ServiceWrite::Written`], #320). With a role below admin
-    /// the invitations it made go (#388). A person's login name
-    /// is refused.
+    /// the invitations it made go (#388). A higher role gives its tokens back the scopes the lower one
+    /// held back (listed in `woken`). A person's login name is refused.
     ///
     /// # Errors
     ///
@@ -1486,7 +1505,7 @@ impl Database {
             return Ok(ServiceWrite::PreconditionFailed);
         }
         let actor = ctx.actor.as_deref();
-        let mut revoked = Vec::new();
+        let (mut revoked, mut woken) = (Vec::new(), Vec::new());
         let (change, current) = match &existing {
             Some(old) if old.role == role => (Change::Unchanged, old.clone()),
             Some(old) => {
@@ -1499,13 +1518,12 @@ impl Database {
                     revoke_own_invitations(&tx, old.id, actor, ctx.now)?;
                 }
                 revoked = narrow_account_tokens(&tx, old.id, actor, ctx.now)?;
-                (
-                    Change::Updated,
-                    User {
-                        role,
-                        ..old.clone()
-                    },
-                )
+                let current = User {
+                    role,
+                    ..old.clone()
+                };
+                woken = woken_tokens(&tx, old, &current, ctx.now)?;
+                (Change::Updated, current)
             }
             None => (
                 Change::Created,
@@ -1518,6 +1536,7 @@ impl Database {
             previous: existing,
             current,
             revoked,
+            woken,
         })
     }
 

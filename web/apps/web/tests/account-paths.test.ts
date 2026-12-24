@@ -22,6 +22,7 @@ describe('the addresses of the account pages', () => {
   it('mark the header entry on the login page and on everything of the account', () => {
     for (const path of [
       '/login',
+      '/login/oidc',
       '/register',
       '/password-reset',
       '/account',
@@ -41,6 +42,7 @@ describe('the addresses of the account pages', () => {
       '/accounts',
       '/administration',
       '/login/x',
+      '/login/oidc/x',
       '/register/x',
       '/password-resets',
       '/tools/account',
@@ -104,7 +106,14 @@ describe('returnPath', () => {
   });
 
   it('never leads back to the login page itself', () => {
-    for (const next of ['/login', '/login/', '/login?next=/login', '/x/../login']) {
+    for (const next of [
+      '/login',
+      '/login/',
+      '/login?next=/login',
+      '/x/../login',
+      '/login/oidc',
+      '/login/oidc/?code=x',
+    ]) {
       expect(target(next), next).toBe('/account');
     }
   });

@@ -22,6 +22,12 @@ export const ALICE = {
 export const INVITATION = 'ab'.repeat(32);
 export const RESET_LINK = 'cd'.repeat(32);
 
+/** What the provider of single sign-on sends back: the state of the mock's one open sign-in, and a code. */
+export const PROVIDER_STATE = '5a'.repeat(32);
+export const PROVIDER_CODE = 'c0de_from-the-provider';
+/** The ticket of somebody who has to choose a login name. */
+export const NAME_TICKET = '6b'.repeat(32);
+
 /** The secrets of an API token: the first one, and the one a rotation makes. */
 export const API_SECRET = `sct_${'ef'.repeat(32)}`;
 export const NEXT_API_SECRET = `sct_${'9a'.repeat(32)}`;
@@ -239,6 +245,13 @@ export class AccountApi {
   changes: Body<'SignInChanges'>['changes'] = [];
   /** Whether the instance has passkeys at its address. */
   passkeysOffered = true;
+  /** What the sign-in through a provider is called; `undefined`: there is none. */
+  provider: string | undefined = undefined;
+  /** Whether the person at the provider is new here and their name, here `alice`, is taken. */
+  newcomer = false;
+  /** Whether a sign-in through the provider is open; an answer uses it up. */
+  providerOpen = false;
+  #nameTries = 0;
   /** Whether the account can sign in without its passkeys. */
   hasPassword = true;
   /** The ceremonies that were started, with the challenge of those that are still open. */
@@ -372,6 +385,7 @@ export class AccountApi {
             mail: this.mail,
             password_min_length: 12,
             passkeys: this.passkeysOffered,
+            ...(this.provider === undefined ? {} : { oidc: this.provider }),
           } satisfies Body<'Features'>,
         };
       case 'GET /account':
@@ -401,6 +415,10 @@ export class AccountApi {
         return this.#change(
           request.postDataJSON() as { current_password: string; new_password: string },
         );
+      case 'POST /auth/oidc/options':
+      case 'POST /auth/oidc':
+      case 'POST /auth/oidc/account':
+        return this.#throughProvider(operation, request);
       case 'POST /auth/login':
         return this.#login(request.postDataJSON() as components['schemas']['LoginRequest']);
       case 'POST /auth/login/second-factor':
@@ -1245,6 +1263,57 @@ export class AccountApi {
       };
     }
     return this.#enter({});
+  }
+
+  /** The sign-in through a provider (ADR 0043). The address it names is the way back, as if the provider had answered at once. */
+  #throughProvider(operation: string, request: Request): Answer {
+    if (this.provider === undefined) {
+      return problem(409, 'oidc-not-configured');
+    }
+    if (operation === 'POST /auth/oidc/options') {
+      this.providerOpen = true;
+      const query = new URLSearchParams({
+        state: PROVIDER_STATE,
+        code: PROVIDER_CODE,
+        iss: 'https://id.example.com/',
+      });
+      return {
+        status: 200,
+        body: {
+          authorization_url: `${this.#origin}/login/oidc?${query.toString()}`,
+          expires_at: '2026-12-22T12:10:00Z',
+        } satisfies Body<'ProviderRedirect'>,
+      };
+    }
+    if (operation === 'POST /auth/oidc/account') {
+      const { ticket, login } = request.postDataJSON() as Body<'ProviderAccountRequest'>;
+      if (ticket !== NAME_TICKET || this.#nameTries === 0) {
+        return problem(401, 'invalid-credentials');
+      }
+      if (!/^[a-z0-9][a-z0-9._-]{1,30}[a-z0-9]$/.test(login)) {
+        return wrongField('login');
+      }
+      this.#nameTries -= 1;
+      return login === ALICE.login ? wrongField('login', 'taken') : this.#enter({});
+    }
+    const { state, code } = request.postDataJSON() as Body<'ProviderAnswer'>;
+    const open = this.providerOpen;
+    this.providerOpen = false;
+    if (!open || state !== PROVIDER_STATE || code !== PROVIDER_CODE) {
+      return problem(401, 'invalid-credentials');
+    }
+    if (!this.newcomer) {
+      return this.#enter({});
+    }
+    this.#nameTries = 5;
+    return {
+      status: 202,
+      body: {
+        ticket: NAME_TICKET,
+        taken: ALICE.login,
+        expires_at: '2026-12-22T12:10:00Z',
+      } satisfies Body<'NameRequired'>,
+    };
   }
 
   #profile(): Answer {

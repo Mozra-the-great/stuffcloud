@@ -194,6 +194,12 @@ export const en = {
   'changes.providerUnlinked': 'Account of the sign-in provider unlinked',
   'login.orPasskey': 'Or without a password:',
   'login.passkey': 'Sign in with a passkey',
+  'login.orProvider': 'Or through the sign-in provider of this server:',
+  'login.toProvider': 'Going to the sign-in provider',
+  'login.providerOff':
+    'This server does not use a sign-in provider any more. Sign in with your password.',
+  'login.providerSilent':
+    'The sign-in provider does not answer. Try again in a moment, or sign in with your password.',
   'login.usePasskey': 'Use a passkey',
   'login.passkeyHint':
     'Confirm with the passkey on this device, on your phone or on a security key.',
@@ -418,6 +424,12 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'changes.providerUnlinked': 'Verknüpfung mit dem Anmeldeanbieter entfernt',
   'login.orPasskey': 'Oder ohne Passwort:',
   'login.passkey': 'Mit einem Passkey anmelden',
+  'login.orProvider': 'Oder über den Anmeldeanbieter dieses Servers:',
+  'login.toProvider': 'Weiter zum Anmeldeanbieter',
+  'login.providerOff':
+    'Dieser Server benutzt keinen Anmeldeanbieter mehr. Melde dich mit deinem Passwort an.',
+  'login.providerSilent':
+    'Der Anmeldeanbieter antwortet nicht. Versuch es gleich noch einmal, oder melde dich mit deinem Passwort an.',
   'login.usePasskey': 'Einen Passkey verwenden',
   'login.passkeyHint':
     'Bestätige mit dem Passkey auf diesem Gerät, auf deinem Handy oder auf einem Sicherheitsschlüssel.',

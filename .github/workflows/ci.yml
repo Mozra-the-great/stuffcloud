@@ -581,12 +581,10 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ hashFiles('web/pnpm-lock.yaml') }}
-      - name: Install Chromium and its system libraries
+      # Without `--with-deps`, for the reason given in the job `e2e` (#381).
+      - name: Install Chromium
         if: ${{ steps.browsers.outputs.cache-hit != 'true' }}
-        run: pnpm --filter @stuffcloud/web exec playwright install --with-deps chromium
-      - name: Install the system libraries of the cached Chromium
-        if: ${{ steps.browsers.outputs.cache-hit == 'true' }}
-        run: pnpm --filter @stuffcloud/web exec playwright install-deps chromium
+        run: pnpm --filter @stuffcloud/web exec playwright install chromium
       - name: Where is Chromium?
         working-directory: web/apps/web
         run: |
@@ -594,6 +592,9 @@ jobs:
           path="$(node --input-type=module -e "import { chromium } from '@playwright/test'; process.stdout.write(chromium.executablePath());")"
           test -x "$path"
           echo "CHROME_PATH=$path" >> "$GITHUB_ENV"
+      - name: This Chromium starts on this runner image
+        timeout-minutes: 2
+        run: pnpm --filter @stuffcloud/web exec node e2e/check-browser.ts chromium
       - name: Production build with the Vite manifest
         run: pnpm --filter @stuffcloud/web perf:build
       - name: Lighthouse (median of 5 runs)

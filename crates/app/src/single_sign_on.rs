@@ -11,6 +11,9 @@
 //! - An open login is in memory ([`Flows`]), found by the hash of its `state`, and works once.
 //! - The client secret is opened only for the exchange. Why something failed is one of our own words, in
 //!   the log only.
+//! - Only `invalid_grant` and `invalid_request` of the token endpoint are about the code a browser brought.
+//!   Every other refusal is about us, a client secret that was changed at the provider above all: nobody
+//!   guessed anything, and the operator has to act (#448).
 
 use std::fmt;
 use std::sync::Arc;
@@ -618,6 +621,18 @@ fn refused(reason: &'static str) -> Failure {
     Failure::Refused
 }
 
+/// What a refusal of the token endpoint is about: `Ok` for the code of the browser, `Err` for the provider or
+/// our set-up. The names are ours.
+fn token_refusal(status: u16, body: &[u8]) -> Result<&'static str, &'static str> {
+    match token_error(body) {
+        about_the_code @ ("invalid_grant" | "invalid_request") => Ok(about_the_code),
+        // Without a name we know: 401 is for a client that is not let in (RFC 6749, section 5.2).
+        "other" if status == 401 => Err("invalid_client"),
+        "other" => Err(CallError::Status(status).code()),
+        about_us => Err(about_us),
+    }
+}
+
 /// Exchanges the answer the browser brought back for the person who logged in.
 ///
 /// # Errors
@@ -666,7 +681,15 @@ pub async fn person(
         .await;
     let answered = match answered {
         Ok(answered) if answered.status.is_client_error() => {
-            return Err(refused(token_error(&answered.body)));
+            return Err(
+                match token_refusal(answered.status.as_u16(), &answered.body) {
+                    Ok(reason) => refused(reason),
+                    Err(reason) => {
+                        sso.log_trouble(&reason);
+                        Failure::Unavailable
+                    }
+                },
+            );
         }
         Ok(answered) if answered.status.as_u16() != 200 => {
             sso.log_trouble(&CallError::Status(answered.status.as_u16()));

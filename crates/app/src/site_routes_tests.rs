@@ -784,7 +784,13 @@ fn the_lock_is_waited_for_but_not_for_ever() {
     let long = Duration::from_mins(1);
     let held = locked(&path, long).unwrap();
     let start = Instant::now();
-    assert!(locked(&path, Duration::from_millis(50)).is_none());
+    // On a thread of its own, so that a lock that is waited for without an end fails this test and does not hang it.
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let contested = path.clone();
+    let _waiter = std::thread::spawn(move || {
+        sender.send(locked(&contested, Duration::from_millis(50)).is_none())
+    });
+    assert_eq!(receiver.recv_timeout(Duration::from_secs(10)), Ok(true));
     assert!(start.elapsed() >= Duration::from_millis(50));
     std::thread::scope(|scope| {
         let waiting = scope.spawn(|| locked(&path, long).is_some());

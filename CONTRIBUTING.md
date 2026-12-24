@@ -164,6 +164,9 @@ reruns the Vitest tests that cover that line; a mutant that no test notices fail
   writes the limit as `timeBudget(ms)` (`tests/time-budget.ts`); `vitest.stryker.config.ts` multiplies it
   under Stryker and leaves it alone everywhere else. A mutant that makes a run endless ends at the time
   limit of Stryker (`timeoutMS`) and counts as caught, like with `cargo mutants`.
+- **Code that runs while a file loads:** a mutant in it is *static*. Stryker then runs the whole suite for it,
+  with the time limit of the whole suite. So call the code under test inside `it`, not in the body of `describe` or
+  at the top of a test file: one such call made `json.ts` take 53 minutes (#381).
 - **Stryker itself** is a `devDependency` of both packages (`@stryker-mutator/core`, `vitest-runner`),
   in the lockfile and the npm license gate like every other dev tool. It brings in `caniuse-lite`
   (CC-BY-4.0, browser support data, never shipped), which is in `[dev_only]` of

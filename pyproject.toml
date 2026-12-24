@@ -3,7 +3,7 @@
 # standard-library only. Run from the repository root (CLAUDE.md, "Commands").
 [tool.mutmut]
 source_paths = ["scripts/ci"]
-do_not_mutate = ["scripts/ci/test_*.py", "scripts/ci/conftest.py", "scripts/ci/dev_stack_smoke.py"]
+do_not_mutate = ["scripts/ci/test_*.py", "scripts/ci/conftest.py", "scripts/ci/dev_stack_smoke.py", "scripts/ci/authentik_login.py"]
 pytest_add_cli_args_test_selection = ["scripts/ci"]
 # The two scans of the whole repository take seconds each and grow with it. mutmut's time limit is 15 times
 # the time of the tests that reach a mutant, so with them every endless loop runs for over a minute (46
@@ -36,7 +36,7 @@ also_copy = [
 [tool.coverage.run]
 branch = true
 source = ["scripts/ci"]
-omit = ["scripts/ci/test_*.py", "scripts/ci/conftest.py", "scripts/ci/dev_stack_smoke.py"]
+omit = ["scripts/ci/test_*.py", "scripts/ci/conftest.py", "scripts/ci/dev_stack_smoke.py", "scripts/ci/authentik_login.py"]
 
 [tool.coverage.report]
 exclude_also = ['if __name__ == "__main__":']

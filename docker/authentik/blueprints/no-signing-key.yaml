@@ -1,0 +1,13 @@
+# Without a signing key authentik signs with the client secret (HS256).
+# Applied by scripts/ci/authentik_login.py, never by authentik itself (the label).
+version: 1
+metadata:
+  name: stuffcloud test - no signing key
+  labels:
+    blueprints.goauthentik.io/instantiate: "false"
+entries:
+  - model: authentik_providers_oauth2.oauth2provider
+    identifiers:
+      name: stuffcloud
+    attrs:
+      signing_key: null

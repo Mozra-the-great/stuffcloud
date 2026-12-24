@@ -1,0 +1,15 @@
+# Alice has another name and has left the group.
+# Applied by scripts/ci/authentik_login.py, never by authentik itself (the label).
+version: 1
+metadata:
+  name: stuffcloud test - alice changed
+  labels:
+    blueprints.goauthentik.io/instantiate: "false"
+entries:
+  - model: authentik_core.user
+    identifiers:
+      email: alice@example.com
+    attrs:
+      username: alicia
+      name: Alicia
+      groups: []

@@ -114,6 +114,7 @@ export const en = {
   'audit.action.tokenRevoked': 'API token revoked',
   'audit.action.tokenRotated': 'API token got a new secret',
   'audit.action.tokenUpdated': 'API token changed',
+  'audit.action.tokenWoken': 'API token works again: its service account has a higher role',
   'audit.action.totpDisabled': 'Authenticator app removed',
   'audit.action.totpEnabled': 'Authenticator app set up',
   'audit.action.totpStarted': 'Set-up of an authenticator app started',
@@ -244,6 +245,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'audit.action.tokenRevoked': 'API-Token widerrufen',
   'audit.action.tokenRotated': 'API-Token hat ein neues Geheimnis',
   'audit.action.tokenUpdated': 'API-Token geändert',
+  'audit.action.tokenWoken':
+    'API-Token funktioniert wieder: Sein Dienstkonto hat eine höhere Rolle',
   'audit.action.totpDisabled': 'Authenticator-App entfernt',
   'audit.action.totpEnabled': 'Authenticator-App eingerichtet',
   'audit.action.totpStarted': 'Einrichtung einer Authenticator-App begonnen',

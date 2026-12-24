@@ -1595,6 +1595,10 @@ impl Database {
                     ..old.clone()
                 };
                 woken = woken_tokens(&tx, old, &current, ctx.now)?;
+                for token in &woken {
+                    let id = token.id.to_string();
+                    audit(&tx, ctx.now, actor, "token.woken", TOKEN_KIND, &id)?;
+                }
                 if !woken.is_empty()
                     && let Some(person) = self.person_acting(&tx)?
                 {

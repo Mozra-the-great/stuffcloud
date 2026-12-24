@@ -164,7 +164,9 @@ fn a_deletion_says_what_went() {
         identities: 1,
         sign_in_changes: 1,
         service_accounts_to_check: Vec::new(),
+        service_token_untold: false,
     };
+    assert!(!expected.leaves_service_accounts());
     // A dry run says the same and changes nothing.
     assert_eq!(gone(delete(&db, WANDA, true)), expected);
     assert_eq!(db.audit_log().unwrap().len(), skip);
@@ -282,8 +284,33 @@ fn the_last_usable_admin_stays_and_no_admin_deletes_the_own_account_as_one() {
     // As its owner it goes, now that there is another one; its service accounts are named, and stay.
     let deleted = gone(db.delete_own_account(wanda.id, &ctx(false)).unwrap());
     assert_eq!(deleted.service_accounts_to_check, ["robot"]);
+    assert!(!deleted.service_token_untold);
+    assert!(deleted.leaves_service_accounts());
     assert_eq!(db.user(service.id).unwrap(), Some(service));
     assert_eq!(delete(&db, ROOT, false), PersonDeletion::LastAdmin);
+}
+
+/// #445: the mail about a token of a service account went with the account that was to get it. The token may do no
+/// more than the role `user`, so its account is not one to check for its rights.
+#[test]
+fn a_mail_about_a_service_token_that_was_not_sent_is_not_forgotten() {
+    let (_dir, db) = db();
+    let _root = fill(&db, ROOT, Role::Admin, 100);
+    let wanda = fill(&db, WANDA, Role::Admin, 1);
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO sign_in_changes (user_id, kind, at, mail) VALUES (?1, ?2, ?3, 1)",
+            params![wanda.id, "service_token_created", NOW],
+        )
+        .unwrap();
+    for dry_run in [true, false] {
+        let deleted = gone(delete(&db, WANDA, dry_run));
+        assert_eq!(deleted.service_accounts_to_check, [""; 0]);
+        assert!(deleted.service_token_untold, "{dry_run}");
+        assert!(deleted.leaves_service_accounts(), "{dry_run}");
+    }
 }
 
 #[test]

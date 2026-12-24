@@ -471,6 +471,7 @@ async fn one_last_mail_says_that_it_is_done() {
         "stuffcloud: your account was deleted / stuffcloud: dein Konto wurde gel\u{f6}scht"
     );
     assert!(mail.text.contains("the account \"alice\" on"));
+    assert!(!mail.text.contains("Service accounts"));
     // Nothing in it acts, and nobody else is told by the reset page.
     assert!(!mail.text.contains("token="));
     assert_eq!(ask(&app, "alice").await.status, 202);
@@ -503,6 +504,57 @@ async fn one_last_mail_says_that_it_is_done() {
         .filter(|mail| mail.to.as_str() == "alice@example.org" && mail.subject.contains("deleted"))
         .count();
     assert_eq!(to_alice, 3);
+}
+
+/// #445: whoever got into the session of an admin made a token for a service account and deleted the admin before the
+/// mail about the token went out. The last mail spoke of "everything", and only the intruder saw what stays.
+#[tokio::test]
+async fn the_last_mail_says_that_service_accounts_stay() {
+    let app = TestApp::with_mail(Policy::Production);
+    let root = person(&app, "root", Role::Admin).await;
+    let admin = app.session_for(root.id);
+    configure(&app, &admin).await;
+    for (n, by_admin) in [(1, false), (2, true)] {
+        let name = format!("alice{n}");
+        let alice = person(&app, &name, Role::Admin).await;
+        let browser = app.session_for(alice.id);
+        let put = async |path: &str, body: Value| {
+            let reply = app
+                .call(Method::PUT, path, &browser.write_headers(), Some(&body))
+                .await;
+            assert!(reply.status.is_success(), "{}", reply.text());
+        };
+        // Its role and its token are those of anybody, so it is not one of the accounts to check.
+        let robot = format!("robot{n}");
+        put(
+            &format!("/api/v1/admin/service-accounts/{robot}"),
+            json!({"role": "user"}),
+        )
+        .await;
+        put(
+            &format!("{USERS}/{robot}/tokens/ci"),
+            json!({"scopes": ["sites:write"], "expires_at": null}),
+        )
+        .await;
+        let gone = if by_admin {
+            delete(&app, &admin, &format!("{USERS}/{name}")).await
+        } else {
+            delete(&app, &browser, ACCOUNT).await
+        };
+        assert_eq!(gone.status, 200, "{}", gone.text());
+        assert!(gone.json().get("service_accounts_to_check").is_none());
+        until(|| app.mail.sent().len() == n).await;
+        let mail = app.mail.sent().remove(n - 1);
+        assert_eq!(mail.to.as_str(), format!("{name}@example.org"));
+        assert!(mail.subject.contains("your account was deleted"));
+        for part in [
+            "Service accounts and their API tokens are not part of it and stay",
+            "Ein Admin dieser Instanz sollte sie sich ansehen.",
+        ] {
+            assert!(mail.text.contains(part), "{}", mail.text);
+        }
+        assert!(!mail.text.contains("robot"), "{}", mail.text);
+    }
 }
 
 #[tokio::test]

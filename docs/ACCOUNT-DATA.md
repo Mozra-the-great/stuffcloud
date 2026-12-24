@@ -59,7 +59,7 @@ What is over is removed every 10 minutes.
 | Memory of the app | open passkey sign-ins, set-ups and confirmations: a random number, and the account where it is known | 5 minutes, used, or the deletion |
 | Memory of the app | when a failed login or a refused request of the account was last written to the audit log; the pace of each API token. Numbers only | they mean nothing after a minute, and go when the table needs the place, or with a restart |
 | Memory of the app | hash of the address of a deleted account, so that nobody can have mails sent to it again and again | 24 hours |
-| The last mail | says that the account was deleted; its address is only in memory after the deletion | delivered, or 22 minutes |
+| The last mail | says that the account was deleted and, when there are some to look at, that service accounts stay; its address is only in memory after the deletion | delivered, or 22 minutes |
 | Free space of the database file, write-ahead log | old pages | rewritten about 10 minutes after a deletion while the app runs, or 10 minutes after its next start. The file is rebuilt at most once an hour, so it is up to about 70 minutes when another account was deleted shortly before. Later while another program reads the database (the app warns in its log) or when the rebuild fails, for example on a full disk |
 | A temporary file next to the database | a copy of the database while it is rebuilt | seconds; on Linux it has no name, so a crash leaves none |
 | The disk below | the file system and an SSD can keep old blocks | nothing the app can do: encrypt the disk |

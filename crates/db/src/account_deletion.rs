@@ -22,6 +22,7 @@ use stuffcloud_core::session::{HOUR_MS, Role, UserKind};
 use crate::accounts::{INVITATION_KIND, read_record};
 use crate::admin_accounts::{another_usable_admin, close, live_links, read_details};
 use crate::auth::{USER_KIND, audit};
+use crate::sign_in_changes::service_token_untold;
 use crate::store::{Preconditions, WriteContext, finish};
 use crate::tokens::service_accounts_to_check;
 use crate::totp_secrets::empty_log;
@@ -79,6 +80,18 @@ pub struct DeletedPerson {
     pub sign_in_changes: u64,
     /// When it was an admin: the service accounts to look at. They stay, also those it made.
     pub service_accounts_to_check: Vec<String>,
+    /// Whether a mail about a token of a service account had not been sent yet. It went with the account, and the
+    /// token stays.
+    pub service_token_untold: bool,
+}
+
+impl DeletedPerson {
+    /// Whether somebody should look at the service accounts: what is left there may be the work of an intruder,
+    /// and the owner of the account cannot see it any more.
+    #[must_use]
+    pub const fn leaves_service_accounts(&self) -> bool {
+        self.service_token_untold || !self.service_accounts_to_check.is_empty()
+    }
 }
 
 /// Result of a deletion.
@@ -162,6 +175,7 @@ fn erase(
         "SELECT COUNT(*) FROM sign_in_changes WHERE user_id = ?1",
         user_id,
     )?;
+    let service_token_untold = service_token_untold(tx, user_id)?;
     let (invitations, reset_links) = live_links(tx, ctx.now)?;
     let (sessions, revoked) = close(tx, user_id, actor, SESSIONS_ENDED, ctx.now)?;
     let (invitations_of_others, _links) = live_links(tx, ctx.now)?;
@@ -198,6 +212,7 @@ fn erase(
         identities,
         sign_in_changes,
         service_accounts_to_check,
+        service_token_untold,
     })
 }
 

@@ -258,6 +258,7 @@ export const ACTION_TEXTS = {
   'token.revoked': 'audit.action.tokenRevoked',
   'token.rotated': 'audit.action.tokenRotated',
   'token.updated': 'audit.action.tokenUpdated',
+  'token.woken': 'audit.action.tokenWoken',
   'totp.disabled': 'audit.action.totpDisabled',
   'totp.enabled': 'audit.action.totpEnabled',
   'totp.enrolment_started': 'audit.action.totpStarted',

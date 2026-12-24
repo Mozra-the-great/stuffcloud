@@ -185,6 +185,16 @@ fn forget(state: &AppState, deleted: &DeletedPerson, now: i64) {
     let throttles = state.accounts().throttles();
     throttles.forget_account(user.id, &user.login, email);
     state.passkeys().ceremonies().forget_account(user.id);
+    let service_accounts = deleted.leaves_service_accounts();
+    if service_accounts {
+        // The mail may not arrive, or somebody else reads it. The names are in the answer, not here.
+        tracing::warn!(
+            target: "stuffcloud::security",
+            to_check = deleted.service_accounts_to_check.len(),
+            token_untold = deleted.service_token_untold,
+            "an account was deleted that could manage service accounts: they and their API tokens stay, have a look at them"
+        );
+    }
     // An address nobody confirmed can belong to anybody: whoever makes and deletes accounts with it must not
     // be able to fill a mailbox.
     let Some(to) = email.and_then(|email| Email::parse(email).ok()) else {
@@ -197,6 +207,7 @@ fn forget(state: &AppState, deleted: &DeletedPerson, now: i64) {
             to,
             login: user.login.clone(),
             at: now,
+            service_accounts,
         });
     }
 }
@@ -299,4 +310,103 @@ pub async fn delete_user(
     delete_user_inner(&state, login, request)
         .await
         .unwrap_or_else(IntoResponse::into_response)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::sync::{Arc, Mutex};
+
+    use stuffcloud_core::session::{Role, UserKind};
+    use stuffcloud_db::{NewAccount, Registration};
+    use tracing_subscriber::fmt::MakeWriter;
+
+    use super::*;
+    use crate::config::{LogFormat, LogLevel};
+    use crate::mail::Mailer;
+    use crate::state::tests::{accounts, state_with_mailer};
+
+    #[derive(Debug, Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl MakeWriter<'_> for Log {
+        type Writer = Self;
+
+        fn make_writer(&self) -> Self {
+            self.clone()
+        }
+    }
+
+    impl Log {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+    }
+
+    /// #445: without an address there is no mail, and the audit log was all that was left of it. No other unit test
+    /// reaches that line, so none without a subscriber can hide it (`tests/callsite_interest.rs`).
+    #[test]
+    fn service_accounts_that_stay_are_in_the_log_without_a_name() {
+        let log = Log::default();
+        let _capture = tracing::subscriber::set_default(crate::telemetry::subscriber(
+            LogLevel::Warn,
+            LogFormat::Text,
+            log.clone(),
+        ));
+        let state = state_with_mailer(accounts(), Mailer::disabled());
+        let db = state.database();
+        let ctx = WriteContext {
+            now: 5,
+            actor: None,
+            dry_run: false,
+        };
+        let delete = |name: &str| {
+            let account = NewAccount {
+                login: &Login::parse(name).unwrap(),
+                email: None,
+                role: Role::Admin,
+                password_hash: "stored-password",
+            };
+            let Registration::Created(user) = db.register(&account, None, 1).unwrap() else {
+                panic!("the account was not created");
+            };
+            let PersonDeletion::Deleted(gone) = db.delete_own_account(user.id, &ctx).unwrap()
+            else {
+                panic!("the account was not deleted");
+            };
+            forget(&state, &gone, ctx.now);
+        };
+        let root = NewAccount {
+            login: &Login::parse("root").unwrap(),
+            email: None,
+            role: Role::Admin,
+            password_hash: "stored-password",
+        };
+        assert!(matches!(
+            db.register(&root, None, 1).unwrap(),
+            Registration::Created(_)
+        ));
+        delete("wanda");
+        assert_eq!(log.text(), "");
+        let _robot = db
+            .create_user("robot", UserKind::Service, Role::Admin, None, 1)
+            .unwrap();
+        delete("wendy");
+        let text = log.text();
+        assert_eq!(text.matches("they and their API tokens stay").count(), 1);
+        assert!(text.contains("to_check=1"), "{text}");
+        assert!(text.contains("token_untold=false"), "{text}");
+        assert!(!text.contains("wendy") && !text.contains("robot"), "{text}");
+    }
 }

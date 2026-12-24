@@ -1,0 +1,77 @@
+# Generated from crates/core/src/caddy.rs, do not edit:
+#   cargo run -q -p stuffcloud-app -- caddyfile > docker/caddy/serving.caddy
+# The header sets are those of docs/security/hosting.md, section 6. ADR 0049 says how it fits together.
+
+# The app address: `import stuffcloud_app <directory of the web build> <address of app>`. LAN listener only.
+(stuffcloud_app) {
+	header {
+		-Server
+		-Via
+		defer
+	}
+
+	# The API sets its own, stricter headers (crates/app/src/middleware.rs).
+	handle /api/* {
+		header Strict-Transport-Security "max-age=31536000"
+		reverse_proxy {args[1]}
+	}
+
+	handle {
+		header {
+			Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob:; worker-src 'self'; manifest-src 'self'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+			Cross-Origin-Opener-Policy "same-origin"
+			Cross-Origin-Resource-Policy "same-origin"
+			Origin-Agent-Cluster "?1"
+			Permissions-Policy "bluetooth=(), camera=(), display-capture=(), geolocation=(), hid=(), identity-credentials-get=(), local-network-access=(), microphone=(), midi=(), otp-credentials=(), payment=(), publickey-credentials-create=(self), publickey-credentials-get=(self), serial=(), usb=()"
+			Referrer-Policy "no-referrer"
+			Strict-Transport-Security "max-age=31536000"
+			X-Content-Type-Options "nosniff"
+			X-Frame-Options "DENY"
+		}
+		root * {args[0]}
+		encode zstd gzip
+
+		# Hashed build output: cached for good, and never the index page (a missing asset is a 404).
+		@assets path /assets/*
+		handle @assets {
+			header Cache-Control "public, max-age=31536000, immutable"
+			file_server
+		}
+
+		# The offline service worker (ADR 0017): its fixed name at the root makes the whole app its scope.
+		# Asked for again each time, and never the index page: a missing worker is a 404, which the app ignores.
+		@worker path /sw.js
+		handle @worker {
+			header Cache-Control no-cache
+			file_server
+		}
+
+		# Everything else is a route of the single-page app (ADR 0011).
+		handle {
+			header Cache-Control no-cache
+			try_files {path} /index.html
+			file_server
+		}
+	}
+
+	# Caddy's own answers (a missing asset, `app` not running). Never kept: the address of an asset is right
+	# again after the next deployment.
+	handle_errors {
+		header {
+			Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob:; worker-src 'self'; manifest-src 'self'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+			Cross-Origin-Opener-Policy "same-origin"
+			Cross-Origin-Resource-Policy "same-origin"
+			Origin-Agent-Cluster "?1"
+			Permissions-Policy "bluetooth=(), camera=(), display-capture=(), geolocation=(), hid=(), identity-credentials-get=(), local-network-access=(), microphone=(), midi=(), otp-credentials=(), payment=(), publickey-credentials-create=(self), publickey-credentials-get=(self), serial=(), usb=()"
+			Referrer-Policy "no-referrer"
+			Strict-Transport-Security "max-age=31536000"
+			X-Content-Type-Options "nosniff"
+			X-Frame-Options "DENY"
+		}
+		header {
+			Cache-Control no-store
+			-Server
+		}
+		respond "" {err.status_code}
+	}
+}

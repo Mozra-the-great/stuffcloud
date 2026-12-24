@@ -102,7 +102,9 @@ Components
   routing by `Host` header, on two listeners: the LAN listener (app address and every
   site) and the tunnel listener (public sites and their `edge` routes only). Wildcard
   certificates per site base via DNS-01. Caddy, not stuffcloud, is the hot path for
-  site traffic.
+  site traffic. Its rules are generated and the same for every instance; an empty file per
+  site, written by `app`, says whether, to whom and how it is served
+  ([ADR 0049](adr/0049-how-caddy-learns-which-sites-exist.md)).
 - **cloudflared**: connects **only** to the tunnel listener, so only public sites are
   reachable through it. The app address is never routed through the tunnel.
 - **Jobs**: in-process scheduler in `app` for expiry cleanup, reminders, reports.

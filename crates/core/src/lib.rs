@@ -52,6 +52,9 @@
 //! Secrets in settings (#152) are a field type of their own: a reference, a write-only value or
 //! the stored value ([`secret`]); the key file and the encryption of stored values are in
 //! [`keyring`].
+//!
+//! The serving layer (H-03, ADR 0049) starts with the response headers ([`headers`]) and the part of the
+//! Caddy configuration made from them ([`caddy`]).
 
 pub mod account;
 pub mod admin_account;
@@ -60,11 +63,13 @@ pub mod audit;
 pub mod authorization;
 pub mod base32;
 pub mod body;
+pub mod caddy;
 pub mod client_ip;
 pub mod cookie;
 pub mod csrf;
 pub mod etag;
 pub mod field;
+pub mod headers;
 pub mod hosting;
 pub mod keyring;
 pub mod list_query;

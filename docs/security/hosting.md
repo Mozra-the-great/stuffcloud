@@ -7,7 +7,8 @@ Basis: [SPEC](../SPEC.md) 4, 5, 8, 11; ADR [0002](../adr/0002-static-hosting-and
 [0017](../adr/0017-offline-service-worker.md),
 [0032](../adr/0032-account-sites-load-anywhere-send-home.md).
 
-No hosting code exists yet. This document sets the rules that the hosting issues build and test.
+This document sets the rules that the hosting issues build and test. The header sets are data in `crates/core/src/headers.rs`; Caddy's
+configuration is generated from them ([ADR 0049](../adr/0049-how-caddy-learns-which-sites-exist.md)).
 Short on time? Read sections 4.3 (accepted risks), 6 (headers) and 9 (decisions).
 
 Names used in examples: app `https://stuff.example.org`, sites `https://<name>.example.org`, another service of the
@@ -355,10 +356,11 @@ X-Frame-Options: DENY
 Previews of sites in the app use `<iframe sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer">`. That is
 safe only because the frame has another origin than the app. The moderator preview (#55) uses an empty `sandbox`.
 
-**Tested** with the end-to-end suite of the app in Chromium 160: every tool works under this CSP. The only specs that fail are four
-that break a rule on purpose (two inject a style, one leaks from a worker, one opens a frame); they need an exemption when #47
-switches the policy on. `Permissions-Policy` and `Strict-Transport-Security` were not part of that run, and there is no usable
-Firefox result yet.
+Caddy's own errors on the app address (a missing asset, `app` not running) carry the set too, with `Cache-Control: no-store`.
+
+**Tested:** the whole end-to-end suite runs under this set in Chromium and Firefox, and a test fails when the policy refused anything
+to its page (`web/apps/web/e2e/support/fixtures.ts`). Exempt are single answers in the three tests that leak on purpose: the script of a worker, of
+the service worker, and the page that opens a frame (`e2e/support/policy.ts`). The smoke test of the dev stack compares what Caddy sends.
 
 ### 6.6 Considered and left out
 

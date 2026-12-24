@@ -174,7 +174,11 @@ export async function walkWithTab(page: Page, count: number): Promise<Stop[]> {
   return stops;
 }
 
-/** The whole rule set for one page: order, no trap, visible focus, nothing covered. */
+/**
+ * The whole rule set for one page: order, no trap, visible focus, nothing covered. One walk per test when the
+ * page navigates in between: once Tab has left a page in Firefox, leaving the next one in the same tab can take
+ * one Tab more (three plain links show it, without the app), which looks like a trap (e2e/README.md).
+ */
 export async function expectKeyboardOnly(page: Page, label: string): Promise<string[]> {
   // A fresh page has focus on the document: the first Tab starts at the skip link.
   const expected = await focusableNames(page);

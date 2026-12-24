@@ -142,3 +142,13 @@ Measured on 2026-12-23 against our `deny.toml`:
   `crates/app/src/oidc_api.rs`, `crates/app/src/single_sign_on.rs`, `fuzz/fuzz_targets/oidc.rs`
 - For operators: [docs/OIDC.md](../OIDC.md)
 - OpenID Connect Core 1.0 and Discovery 1.0, RFC 6749, 7636, 8725, 9207
+
+## Addendum: the web pages of the login (2026-12-24, #36)
+
+This replaces the last of the "Open points" above: a login can now be finished in the browser, not only by a client of the API.
+
+- The login page shows the button only when `GET /features` has a name for it. `/login/oidc` finishes the login and asks for a
+  login name; what stays in the browser is in the addendum of [ADR 0028](0028-session-in-the-browser.md).
+- When the answer to the finishing request is lost, the page asks for the session before it says anything: the login may have worked.
+- A login name that somebody has is refused with the field code `taken`, like at the registration, and not with `invalid_value`.
+- The account page (link, unlink, step-up), the settings page and the test against authentik follow.

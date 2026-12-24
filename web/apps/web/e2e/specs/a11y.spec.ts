@@ -80,6 +80,65 @@ test.describe('the gate can fail', () => {
     );
     await a11y.check(page, 'clean page');
   });
+
+  test('the gate opens no page of its own', async ({ page, context }) => {
+    // The page that `@axe-core/playwright` opens for every scan is where Firefox hung (#381).
+    const opened: Page[] = [];
+    context.on('page', (other) => opened.push(other));
+    await page.setContent(BROKEN_PAGE);
+    expect(await gateFailure(page, 'broken page')).toBeDefined();
+    expect(opened).toEqual([]);
+  });
+});
+
+test.describe('the gate looks into frames', () => {
+  // The frames are pages of another origin, which the privacy rules would report.
+  test.use({ enforcePrivacy: false });
+
+  const framePage = (body: string): string =>
+    `<!doctype html><html lang="en"><head><title>frame</title></head><body>${body}</body></html>`;
+  const around = (frame: string): string =>
+    `<!doctype html><html lang="en"><head><title>outer</title></head><body><main><h1>Outer</h1>${frame}</main></body></html>`;
+  const IMAGE = '<img src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=">';
+  const srcdoc = (body: string, attributes = ''): string =>
+    `<iframe title="inner" ${attributes} srcdoc="${framePage(body).replaceAll('"', '&quot;')}"></iframe>`;
+
+  test('a violation in a frame of the page', async ({ page }) => {
+    await page.setContent(around(srcdoc(IMAGE)));
+    await expect(page.frameLocator('iframe').locator('img')).toBeAttached();
+    const report = await gateFailure(page, 'frame');
+    expect(report).toContain('- image-alt (');
+    expect(report).toContain('at iframe >> img');
+  });
+
+  test('a violation in a frame inside a frame of another origin', async ({ page }) => {
+    await page.route('https://frame.example/', (route) =>
+      route.fulfill({ contentType: 'text/html', body: framePage(srcdoc(IMAGE)) }),
+    );
+    await page.setContent(
+      around('<iframe title="other origin" src="https://frame.example/"></iframe>'),
+    );
+    const inner = page.frameLocator('iframe').frameLocator('iframe');
+    await expect(inner.locator('img')).toBeAttached();
+    const report = await gateFailure(page, 'frame in a frame');
+    expect(report).toContain('- image-alt (');
+    expect(report).toContain('at iframe >> iframe >> img');
+  });
+
+  test('a clean frame passes', async ({ page, a11y }) => {
+    await page.setContent(around(srcdoc('<p>Text.</p>')));
+    await expect(page.frameLocator('iframe').locator('p')).toHaveText('Text.');
+    await a11y.check(page, 'clean frame');
+  });
+
+  test('a violation in a frame without scripts does not pass', async ({ page }) => {
+    await page.setContent(around(srcdoc(IMAGE, 'sandbox=""')));
+    await expect(page.frameLocator('iframe').locator('img')).toBeAttached();
+    // Firefox scans such a frame. Chromium cannot, and the gate says so instead of leaving it out.
+    expect(await gateFailure(page, 'sandboxed frame')).toMatch(
+      /- image-alt \(|axe cannot scan the frame/,
+    );
+  });
 });
 
 test.describe('states of the shell', () => {

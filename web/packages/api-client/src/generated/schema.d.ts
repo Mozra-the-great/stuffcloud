@@ -6578,7 +6578,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Invalid fields, or the login name is taken: the ticket works for four more names */
+            /** @description Invalid fields, or the login name is taken (code taken): the ticket works for four more names */
             readonly 422: {
                 headers: {
                     readonly [name: string]: unknown;

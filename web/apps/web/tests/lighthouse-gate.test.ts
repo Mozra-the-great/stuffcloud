@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { appHeaders, headerSet } from '../scripts/app-headers.ts';
 import {
   evaluateScores,
   formatScoreFailures,
@@ -257,6 +258,46 @@ describe('serveBuild', () => {
     rmSync(join(dist, 'index.html'));
     expect((await get('/')).status).toBe(500);
     writeFileSync(join(dist, 'index.html'), index);
+  });
+});
+
+describe('the header set of the app', () => {
+  it('is on every answer, and its policy is missing on the one path that asked for it', async () => {
+    const dist = mkdtempSync(join(tmpdir(), 'stuffcloud-serve-'));
+    mkdirSync(join(dist, 'assets'));
+    for (const file of ['index.html', 'sw.js', 'assets/a.js']) {
+      writeFileSync(join(dist, file), 'x');
+    }
+    const plain = await serveBuild(dist);
+    const exempt = await serveBuild(dist, { withoutPolicy: '/sw.js' });
+    const set = Object.entries(appHeaders());
+    expect(set.map(([name]) => name)).toContain('Content-Security-Policy');
+    try {
+      for (const path of ['', 'sw.js', 'assets/a.js', 'assets/missing.js']) {
+        const answer = await fetch(plain.url + path);
+        for (const [name, value] of set) {
+          expect(answer.headers.get(name), `${path} ${name}`).toBe(value);
+        }
+        const other = await fetch(exempt.url + path);
+        for (const [name, value] of set) {
+          const missing = path === 'sw.js' && name === 'Content-Security-Policy';
+          expect(other.headers.get(name), `${path} ${name}`).toBe(missing ? null : value);
+        }
+      }
+    } finally {
+      await plain.close();
+      await exempt.close();
+      rmSync(dist, { recursive: true, force: true });
+    }
+  });
+
+  it('is read from one block of the document', () => {
+    const document =
+      'x\n```http headers:a\nA: b: c\nD: e\n```\n\n```http headers:b\nnothing\n```\n';
+    expect(headerSet(document, 'a')).toEqual({ A: 'b: c', D: 'e' });
+    expect(() => headerSet(document, 'b')).toThrow('not a header line: nothing');
+    expect(() => headerSet(document, 'c')).toThrow('exactly one header set "c"');
+    expect(() => headerSet(document + document, 'a')).toThrow('exactly one header set "a"');
   });
 });
 

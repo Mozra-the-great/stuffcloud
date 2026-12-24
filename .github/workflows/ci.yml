@@ -723,10 +723,11 @@ jobs:
         run: python3 scripts/ci/check_container_hardening.py static
       - name: Build the images
         run: docker compose build
-      - name: Caddyfile is valid and formatted
+      - name: Caddyfile and generated snippets are valid and formatted
         run: |
           docker compose run --rm --no-deps --entrypoint caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
           docker compose run --rm --no-deps --entrypoint caddy caddy fmt --diff /etc/caddy/Caddyfile
+          docker compose run --rm --no-deps --entrypoint caddy caddy fmt --diff /etc/caddy/serving.caddy
       - name: Start the stack
         run: docker compose up --wait --wait-timeout 180
       - name: Hardening gate (running containers)

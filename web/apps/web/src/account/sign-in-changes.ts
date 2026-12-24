@@ -18,6 +18,8 @@ const TEXTS: Readonly<Record<Kind, AccountKey>> = {
   second_factor_reset: 'changes.factorReset',
   api_token_created: 'changes.tokenCreated',
   api_token_changed: 'changes.tokenChanged',
+  service_token_created: 'changes.serviceTokenCreated',
+  service_token_changed: 'changes.serviceTokenChanged',
   provider_linked: 'changes.providerLinked',
   provider_unlinked: 'changes.providerUnlinked',
 };

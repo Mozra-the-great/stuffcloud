@@ -180,6 +180,8 @@
       return;
     }
     if (fate === 'there') {
+      // Known now: what ends the session later is not that deletion.
+      lost = undefined;
       desk.notice = () => t('data.delete.still');
       await show({ kind: 'confirm', goes });
     } else {

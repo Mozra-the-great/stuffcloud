@@ -119,6 +119,32 @@ describe('somebody else signed in in another tab', () => {
     ]);
   });
 
+  it('an account that is known to be still there is not called probably deleted later', async () => {
+    const opened = open('data', (server) => {
+      alice(server);
+      server.on('DELETE /account', json({ login: 'alice', etag: '"a"', deleted: COUNTS }), 'lost');
+    });
+    const { user, server, navigations } = opened;
+    const label = 'To confirm, enter the login name alice';
+    await user.click(await screen.findByRole('button', { name: 'Delete the account' }));
+    await user.type(await screen.findByLabelText(label), 'alice');
+    await press(user, 'Delete the account for good');
+    await screen.findByText(
+      'The server did not answer, and the account is still there. Try again.',
+    );
+    bobSignsIn(server, 'DELETE /account');
+    const field = screen.getByLabelText(label);
+    await user.clear(field);
+    await user.type(field, 'alice');
+    await press(user, 'Delete the account for good');
+    await waitFor(() => {
+      expect(navigations).toEqual([['/login?next=%2Faccount%2Fdata', { replace: true }]]);
+    });
+    expect(screen.queryByRole('heading', { name: 'Your account is probably deleted' })).toBeNull();
+    // The question, the lost one and the one that was held back; none for bob.
+    expect(sent(opened, 'DELETE /account')).toEqual([TOKENS.first, TOKENS.first, TOKENS.first]);
+  });
+
   it.each([
     ['Sign out', 'DELETE /auth/session'],
     ['Sign out everywhere', 'DELETE /auth/sessions'],

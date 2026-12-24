@@ -9739,7 +9739,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A page of the names of deleted sites that are held for their last owner, and of former addresses of this app, by name",
+            "description": "A page of the names of deleted sites that are held for their last owner (those that were published at least 24 hours before), and of former addresses of this app, by name",
             "content": {
               "application/json": {
                 "schema": {
@@ -10894,7 +10894,7 @@
           "held_names": {
             "type": "integer",
             "format": "int64",
-            "description": "Names the account chose for sites, also for those it deleted before. They do not go: nobody can take\nthem until 90 days after their site was deleted.",
+            "description": "Names the account chose for sites that were published at least 24 hours before their deletion, also for those\nit deleted before. They do not go: nobody can take them until 90 days after their site was deleted.",
             "minimum": 0
           },
           "identities": {
@@ -11752,6 +11752,20 @@
             "type": "string",
             "description": "When it was made."
           },
+          "first_published_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was published for the first time."
+          },
+          "name_held_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Until when the name was held for the account when it took it back for this site."
+          },
           "updated_at": {
             "type": "string",
             "description": "When it changed last."
@@ -12291,7 +12305,7 @@
           "sites": {
             "type": "integer",
             "format": "int32",
-            "description": "Names of sites: the sites, and the names that are held for the account after it deleted one.",
+            "description": "Names of sites: the sites, and the names that are held for the account after it deleted one, below the site base\nof a zone.",
             "example": 100,
             "minimum": 0
           }
@@ -14585,7 +14599,7 @@
             "items": {
               "$ref": "#/components/schemas/FieldChange"
             },
-            "description": "Every field that changed (or would change)."
+            "description": "Every field that changed (or would change). When the stored document was changed outside the app, also what\nis lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.\nA value that may be a secret shows as `[redacted]`."
           },
           "dry_run": {
             "type": "boolean",
@@ -14640,7 +14654,7 @@
             "items": {
               "$ref": "#/components/schemas/FieldChange"
             },
-            "description": "Every field that changed (or would change)."
+            "description": "Every field that changed (or would change). When the stored document was changed outside the app, also what\nis lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.\nA value that may be a secret shows as `[redacted]`."
           },
           "dry_run": {
             "type": "boolean",
@@ -14695,7 +14709,7 @@
             "items": {
               "$ref": "#/components/schemas/FieldChange"
             },
-            "description": "Every field that changed (or would change)."
+            "description": "Every field that changed (or would change). When the stored document was changed outside the app, also what\nis lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.\nA value that may be a secret shows as `[redacted]`."
           },
           "dry_run": {
             "type": "boolean",
@@ -14750,7 +14764,7 @@
             "items": {
               "$ref": "#/components/schemas/FieldChange"
             },
-            "description": "Every field that changed (or would change)."
+            "description": "Every field that changed (or would change). When the stored document was changed outside the app, also what\nis lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.\nA value that may be a secret shows as `[redacted]`."
           },
           "dry_run": {
             "type": "boolean",
@@ -14805,7 +14819,7 @@
             "items": {
               "$ref": "#/components/schemas/FieldChange"
             },
-            "description": "Every field that changed (or would change)."
+            "description": "Every field that changed (or would change). When the stored document was changed outside the app, also what\nis lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.\nA value that may be a secret shows as `[redacted]`."
           },
           "dry_run": {
             "type": "boolean",
@@ -14860,7 +14874,7 @@
             "items": {
               "$ref": "#/components/schemas/FieldChange"
             },
-            "description": "Every field that changed (or would change)."
+            "description": "Every field that changed (or would change). When the stored document was changed outside the app, also what\nis lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.\nA value that may be a secret shows as `[redacted]`."
           },
           "dry_run": {
             "type": "boolean",
@@ -14915,7 +14929,7 @@
             "items": {
               "$ref": "#/components/schemas/FieldChange"
             },
-            "description": "Every field that changed (or would change)."
+            "description": "Every field that changed (or would change). When the stored document was changed outside the app, also what\nis lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.\nA value that may be a secret shows as `[redacted]`."
           },
           "dry_run": {
             "type": "boolean",
@@ -14970,7 +14984,7 @@
             "items": {
               "$ref": "#/components/schemas/FieldChange"
             },
-            "description": "Every field that changed (or would change)."
+            "description": "Every field that changed (or would change). When the stored document was changed outside the app, also what\nis lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.\nA value that may be a secret shows as `[redacted]`."
           },
           "dry_run": {
             "type": "boolean",
@@ -15025,7 +15039,7 @@
             "items": {
               "$ref": "#/components/schemas/FieldChange"
             },
-            "description": "Every field that changed (or would change)."
+            "description": "Every field that changed (or would change). When the stored document was changed outside the app, also what\nis lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.\nA value that may be a secret shows as `[redacted]`."
           },
           "dry_run": {
             "type": "boolean",

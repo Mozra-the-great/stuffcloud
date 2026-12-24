@@ -1603,8 +1603,8 @@ export interface components {
             readonly email?: string | null;
             /**
              * Format: int64
-             * @description Names the account chose for sites, also for those it deleted before. They do not go: nobody can take
-             *     them until 90 days after their site was deleted.
+             * @description Names the account chose for sites that were published at least 24 hours before their deletion, also for those
+             *     it deleted before. They do not go: nobody can take them until 90 days after their site was deleted.
              */
             readonly held_names: number;
             /**
@@ -1998,6 +1998,10 @@ export interface components {
             readonly chosen_name: boolean;
             /** @description When it was made. */
             readonly created_at: string;
+            /** @description When it was published for the first time. */
+            readonly first_published_at?: string | null;
+            /** @description Until when the name was held for the account when it took it back for this site. */
+            readonly name_held_until?: string | null;
             /** @description When it changed last. */
             readonly updated_at: string;
             /** @description Who may see it. */
@@ -2290,7 +2294,8 @@ export interface components {
         readonly LimitedAmounts: {
             /**
              * Format: int32
-             * @description Names of sites: the sites, and the names that are held for the account after it deleted one.
+             * @description Names of sites: the sites, and the names that are held for the account after it deleted one, below the site base
+             *     of a zone.
              * @example 100
              */
             readonly sites: number;
@@ -3442,7 +3447,11 @@ export interface components {
         readonly WriteChange: "created" | "updated" | "unchanged" | "deleted";
         /** @description The answer to a write. */
         readonly WriteResult_Appearance: {
-            /** @description Every field that changed (or would change). */
+            /**
+             * @description Every field that changed (or would change). When the stored document was changed outside the app, also what
+             *     is lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.
+             *     A value that may be a secret shows as `[redacted]`.
+             */
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
@@ -3458,7 +3467,11 @@ export interface components {
         };
         /** @description The answer to a write. */
         readonly WriteResult_Legal: {
-            /** @description Every field that changed (or would change). */
+            /**
+             * @description Every field that changed (or would change). When the stored document was changed outside the app, also what
+             *     is lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.
+             *     A value that may be a secret shows as `[redacted]`.
+             */
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
@@ -3474,7 +3487,11 @@ export interface components {
         };
         /** @description The answer to a write. */
         readonly WriteResult_Oidc: {
-            /** @description Every field that changed (or would change). */
+            /**
+             * @description Every field that changed (or would change). When the stored document was changed outside the app, also what
+             *     is lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.
+             *     A value that may be a secret shows as `[redacted]`.
+             */
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
@@ -3490,7 +3507,11 @@ export interface components {
         };
         /** @description The answer to a write. */
         readonly WriteResult_Quotas: {
-            /** @description Every field that changed (or would change). */
+            /**
+             * @description Every field that changed (or would change). When the stored document was changed outside the app, also what
+             *     is lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.
+             *     A value that may be a secret shows as `[redacted]`.
+             */
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
@@ -3506,7 +3527,11 @@ export interface components {
         };
         /** @description The answer to a write. */
         readonly WriteResult_ReservedNames: {
-            /** @description Every field that changed (or would change). */
+            /**
+             * @description Every field that changed (or would change). When the stored document was changed outside the app, also what
+             *     is lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.
+             *     A value that may be a secret shows as `[redacted]`.
+             */
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
@@ -3522,7 +3547,11 @@ export interface components {
         };
         /** @description The answer to a write. */
         readonly WriteResult_Signup: {
-            /** @description Every field that changed (or would change). */
+            /**
+             * @description Every field that changed (or would change). When the stored document was changed outside the app, also what
+             *     is lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.
+             *     A value that may be a secret shows as `[redacted]`.
+             */
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
@@ -3538,7 +3567,11 @@ export interface components {
         };
         /** @description The answer to a write. */
         readonly WriteResult_Smtp: {
-            /** @description Every field that changed (or would change). */
+            /**
+             * @description Every field that changed (or would change). When the stored document was changed outside the app, also what
+             *     is lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.
+             *     A value that may be a secret shows as `[redacted]`.
+             */
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
@@ -3554,7 +3587,11 @@ export interface components {
         };
         /** @description The answer to a write. */
         readonly WriteResult_TokenLimits: {
-            /** @description Every field that changed (or would change). */
+            /**
+             * @description Every field that changed (or would change). When the stored document was changed outside the app, also what
+             *     is lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.
+             *     A value that may be a secret shows as `[redacted]`.
+             */
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
@@ -3570,7 +3607,11 @@ export interface components {
         };
         /** @description The answer to a write. */
         readonly WriteResult_ToolSwitches: {
-            /** @description Every field that changed (or would change). */
+            /**
+             * @description Every field that changed (or would change). When the stored document was changed outside the app, also what
+             *     is lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.
+             *     A value that may be a secret shows as `[redacted]`.
+             */
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
@@ -10867,7 +10908,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description A page of the names of deleted sites that are held for their last owner, and of former addresses of this app, by name */
+            /** @description A page of the names of deleted sites that are held for their last owner (those that were published at least 24 hours before), and of former addresses of this app, by name */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;

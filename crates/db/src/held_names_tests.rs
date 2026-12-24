@@ -81,9 +81,18 @@ impl Scene {
         matches!(outcome.unwrap(), SiteCreation::Created { .. })
     }
 
-    /// Makes a site of alice and deletes it.
+    /// Publishes a site in time for its name to be held.
+    fn publish(&self, name: &str) {
+        let name = Subdomain::parse(name).unwrap();
+        self.db
+            .note_published(&org(), &name, NOW - 86_400_000)
+            .unwrap();
+    }
+
+    /// Makes a site of alice that is in use, and deletes it.
     fn hold(&self, name: &str) {
         assert!(self.create(name, self.alice));
+        self.publish(name);
         let _ = self
             .db
             .delete_site(&org(), &Subdomain::parse(name).unwrap(), &ctx(NOW, false))
@@ -218,6 +227,9 @@ fn the_name_of_a_deleted_account_can_be_released() {
     // One site is gone before the account, the other goes with it.
     scene.hold("garden");
     assert!(scene.create("shed", scene.alice));
+    scene.publish("shed");
+    // This one was never in use: nobody has to wait for its name.
+    assert!(scene.create("attic", scene.alice));
     let login = stuffcloud_core::account::Login::parse("alice").unwrap();
     let _ = scene
         .db

@@ -3,12 +3,15 @@
 //! that origin, so a former address is held like the name of a deleted site: for
 //! [`stuffcloud_core::zone::NAME_HOLD_DAYS`] days.
 //!
-//! - The running app calls [`Database::hold_app_address`] at its start and again with every purge, which
+//! - The running app calls [`Database::hold_app_address`] as soon as it listens and again with every purge, which
 //!   moves the end of the hold of its own address on. When the app stops using an address, nobody does
 //!   that any more, and the hold ends by itself.
 //! - Each address has its own row, so several moves in a row hold every one of them, and an app that
 //!   moves back just goes on with the row it has. Two instances with different addresses on one
 //!   database hold both.
+//! - A wrong clock at the start after a move must neither end the hold of the former address nor make it last
+//!   for years (#477, ADR 0055): a move never brings its end forward, and an end that is too far ahead is cut as soon as
+//!   the clock is right again.
 //! - An address outside every zone is stored too: a zone around it may come later.
 //! - An admin can release a former address like the name of a deleted site ([`crate::held_names`]), after
 //!   a confirmation of its own (SF53, ADR 0052). The address the app has now is never released.
@@ -97,7 +100,11 @@ impl Database {
     ///
     /// The address that was in use last before this one gets the full time as well, once: an app that
     /// was off for months, or comes from an old backup, and starts at a new address has moved now
-    /// and not when it was last seen.
+    /// and not when it was last seen. A clock that is behind does not shorten what it has.
+    ///
+    /// No hold of a former address can end later than one that starts now. One that does was given by a clock
+    /// that was ahead, and is cut, unless `now` is before the app was last seen there: then it is this clock
+    /// that is wrong.
     ///
     /// # Errors
     ///
@@ -107,13 +114,20 @@ impl Database {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let _rows = tx.execute(
-            "UPDATE app_addresses SET held_until = ?1, last_used = 0 WHERE last_used = 1",
+            "UPDATE app_addresses SET held_until = max(held_until, ?1), last_used = 0
+             WHERE last_used = 1",
             [until],
         )?;
         let _rows = tx.execute(
-            "INSERT INTO app_addresses (host, held_until, last_used) VALUES (?1, ?2, 1)
-             ON CONFLICT (host) DO UPDATE SET held_until = excluded.held_until, last_used = 1",
-            params![host, until],
+            "INSERT INTO app_addresses (host, held_until, last_used, last_seen) VALUES (?1, ?2, 1, ?3)
+             ON CONFLICT (host) DO UPDATE
+             SET held_until = excluded.held_until, last_used = 1, last_seen = excluded.last_seen",
+            params![host, until, now],
+        )?;
+        let _rows = tx.execute(
+            "UPDATE app_addresses SET held_until = ?1
+             WHERE last_used = 0 AND held_until > ?1 AND last_seen <= ?2",
+            params![until, now],
         )?;
         tx.commit()?;
         Ok(())
@@ -205,6 +219,53 @@ mod tests {
         db.hold_app_address(OLD, NOW + 2 * DAY).unwrap();
         assert_eq!(former(&db, OLD, NOW + 2 * DAY + HOLD - 1), [NEW]);
         assert_eq!(former(&db, OLD, NOW + 2 * DAY + HOLD), Vec::<String>::new());
+    }
+
+    /// #477: the clock is behind at the first start after the move, as on a computer without a battery.
+    #[test]
+    fn a_clock_that_is_behind_does_not_end_the_hold() {
+        for behind in [0, NOW - HOLD, NOW - 1] {
+            let (_dir, db) = db();
+            db.hold_app_address(OLD, NOW).unwrap();
+            db.hold_app_address(NEW, behind).unwrap();
+            // The next purge comes before the clock is set.
+            db.hold_app_address(NEW, behind).unwrap();
+            assert_eq!(former(&db, NEW, NOW + HOLD - 1), [OLD], "{behind}");
+            // Then it is right, and the hold is as long as it was.
+            db.hold_app_address(NEW, NOW + DAY).unwrap();
+            assert_eq!(former(&db, NEW, NOW + HOLD - 1), [OLD], "{behind}");
+            assert_eq!(former(&db, NEW, NOW + HOLD), Vec::<String>::new());
+        }
+    }
+
+    /// #477: the clock is years ahead at the first start after the move.
+    #[test]
+    fn a_clock_that_is_ahead_does_not_hold_for_years() {
+        let (_dir, db) = db();
+        db.hold_app_address(OLD, NOW).unwrap();
+        let wrong = NOW + 3000 * DAY;
+        db.hold_app_address(NEW, wrong).unwrap();
+        db.hold_app_address(NEW, wrong + DAY).unwrap();
+        assert_eq!(former(&db, NEW, wrong + HOLD - 1), [OLD]);
+        // Set right again, also to the very moment the app was last seen at the old address.
+        db.hold_app_address(NEW, NOW).unwrap();
+        assert_eq!(former(&db, NEW, NOW + HOLD - 1), [OLD]);
+        assert_eq!(former(&db, NEW, NOW + HOLD), Vec::<String>::new());
+        // It is cut once and does not move on with the app.
+        db.hold_app_address(NEW, NOW + 10 * DAY).unwrap();
+        assert_eq!(former(&db, NEW, NOW + HOLD), Vec::<String>::new());
+    }
+
+    /// The address in use follows the clock in both directions: each run writes it anew.
+    #[test]
+    fn the_address_in_use_follows_the_clock() {
+        let (_dir, db) = db();
+        let held = |now| !former(&db, "", now).is_empty();
+        for now in [NOW + 3000 * DAY, NOW] {
+            db.hold_app_address(OLD, now).unwrap();
+            assert!(held(now + HOLD - 1));
+            assert!(!held(now + HOLD));
+        }
     }
 
     /// Two instances with one database: each address is one of the app for the other, for as long as

@@ -487,10 +487,20 @@ impl Problem {
 
     /// The stored document of a resource does not have its shape: it was changed outside the app, or by
     /// another version of it. It is no secret what to do about it, so unlike [`Problem::internal`] the
-    /// answer says that; the cause is only in the log, because some documents are public.
+    /// answer says that; the cause is only in the log, because some documents are public. The log says which
+    /// document it is, where the parser stopped and why, but not its message: that quotes what is stored, which may
+    /// be a secret (#477).
     #[must_use]
-    pub fn unreadable(cause: &dyn std::fmt::Display) -> Self {
-        tracing::error!(target: "stuffcloud::error", error = %cause, "a stored document cannot be read");
+    pub fn unreadable(kind: &str, key: &str, cause: &serde_json::Error) -> Self {
+        tracing::error!(
+            target: "stuffcloud::error",
+            kind,
+            key,
+            line = cause.line(),
+            column = cause.column(),
+            cause = ?cause.classify(),
+            "a stored document cannot be read"
+        );
         Self::with_detail(
             ProblemKind::UnreadableDocument,
             "the stored document cannot be read: PUT replaces it, DELETE removes it, and a PUT with dry_run=true shows what of it is lost",

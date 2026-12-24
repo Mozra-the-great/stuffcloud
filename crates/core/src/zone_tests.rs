@@ -261,6 +261,23 @@ fn a_name_is_held_for_ninety_days() {
     assert_eq!(held_until(i64::MAX), i64::MAX);
 }
 
+/// ADR 0055: only a site that was published for a day leaves a hold.
+#[test]
+fn a_name_is_held_only_after_a_day_in_public() {
+    const HOUR: i64 = 60 * 60 * 1000;
+    let deleted = 1000 * HOUR;
+    let hold = |first| name_hold(first, deleted);
+    let ninety_days = Some(deleted + 90 * 24 * HOUR);
+    assert_eq!(hold(None), None);
+    assert_eq!(hold(Some(deleted)), None);
+    assert_eq!(hold(Some(deleted - 24 * HOUR + 1)), None);
+    assert_eq!(hold(Some(deleted - 24 * HOUR)), ninety_days);
+    assert_eq!(hold(Some(0)), ninety_days);
+    // The clock jumped back: nobody knows for how long the site was there.
+    assert_eq!(hold(Some(deleted + 1)), ninety_days);
+    assert_eq!(name_hold(Some(i64::MIN), i64::MAX), Some(i64::MAX));
+}
+
 #[test]
 fn the_defaults_are_those_of_the_spec() {
     let zone = Zone::default();

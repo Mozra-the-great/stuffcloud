@@ -14,7 +14,6 @@ use axum::extract::{Path, State};
 use axum::http::{Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
-use stuffcloud_core::body::Writable;
 use stuffcloud_core::field::{FieldError, FieldErrorCode, JsonPointer};
 use stuffcloud_core::zone::{DerivedName, Domain, Zone, derived_names};
 use stuffcloud_db::{
@@ -259,8 +258,7 @@ pub(crate) fn put(
         zone,
         stored: written.current,
     };
-    let diff = changes(
-        Zone::FIELDS,
+    let diff = changes::<Zone>(
         written.previous.as_ref(),
         Some((&after, current.stored.managed)),
     );
@@ -301,7 +299,7 @@ pub(crate) fn delete(db: &Database, request: &ZoneRequest<'_>) -> Result<ZoneWri
     Ok(ZoneWritten {
         result: WriteChange::Deleted,
         dry_run: request.ctx.dry_run,
-        diff: changes(Zone::FIELDS, Some(&previous), None),
+        diff: changes::<Zone>(Some(&previous), None),
         held_name: None,
         resource: None,
     })

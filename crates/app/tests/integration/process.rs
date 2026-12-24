@@ -488,14 +488,75 @@ Connection: close
             .put(
                 "settings",
                 "reserved-names",
-                "{}",
+                r#"{"names":"canary"}"#,
                 &stuffcloud_db::Preconditions::default(),
                 &ctx,
             )
             .unwrap();
         drop(db);
-        let (code, lines) = stop(start(&data, &bootstrap, &[]));
+        let app = start(&data, &bootstrap, &[]);
+        let answer = raw_http(
+            app.address,
+            "GET /api/v1/settings/reserved-names HTTP/1.1\r\nHost: stuff.localhost\r\nConnection: close\r\n\r\n",
+        );
+        assert!(answer.contains("unreadable-document"), "{answer}");
+        let (code, lines) = stop(app);
         assert_eq!((code, about(&lines)), (Some(0), 1));
+        // #477: the log says where the document breaks, and nothing of what is in it.
+        let line = lines
+            .iter()
+            .find(|line| line["fields"]["message"] == "a stored document cannot be read")
+            .unwrap();
+        let mut fields = line["fields"].clone();
+        let _message = fields.as_object_mut().unwrap().remove("message");
+        assert_eq!(
+            fields,
+            serde_json::json!({
+                "kind": "settings",
+                "key": "reserved-names",
+                "line": 1,
+                "column": 17,
+                "cause": "Data",
+            })
+        );
+        assert!(!format!("{lines:?}{answer}").contains("canary"));
+    }
+
+    /// #477: a start that fails holds no address. Nobody was there, and the address may be a mistyped one.
+    #[test]
+    fn a_start_that_fails_holds_no_address() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let bootstrap = dir.path().join("bootstrap.json");
+        std::fs::write(&bootstrap, r#"{"version":1}"#).unwrap();
+        let (code, _lines) = stop(start(&data, &bootstrap, &[]));
+        assert_eq!(code, Some(0));
+        let held = || {
+            stuffcloud_db::Database::open(&data.join("stuffcloud.sqlite3"))
+                .unwrap()
+                .former_app_hosts("", 0)
+                .unwrap()
+        };
+        assert_eq!(held(), ["stuff.localhost"]);
+        // The port is taken, which the app finds out last.
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let failed = run(
+            &["serve"],
+            &[
+                ("STUFFCLOUD_APP_URL", "http://stuf.localhost:8080"),
+                ("STUFFCLOUD_DATA_DIR", data.to_str().unwrap()),
+                (
+                    "STUFFCLOUD_LISTEN",
+                    &taken.local_addr().unwrap().to_string(),
+                ),
+                ("STUFFCLOUD_BOOTSTRAP_CONFIG", bootstrap.to_str().unwrap()),
+            ],
+        );
+        assert_eq!(failed.status.code(), Some(1));
+        let said = String::from_utf8(failed.stderr).unwrap();
+        assert!(said.contains("cannot listen on"), "{said}");
+        assert_eq!(held(), ["stuff.localhost"]);
     }
 
     /// #152: with a wrong, a broken or no secrets key the app starts and serves, and its log says

@@ -100,7 +100,7 @@ export const en = {
   'zones.held': 'Kept names',
   'zones.heldOne': 'Kept names of {domain}',
   'zones.heldWhat':
-    'After a site is deleted, only its last owner can take its name again for 90 days, so that nobody else gets its visitors. An address this server had is kept just as long, for nobody. When a name is needed earlier, you can release it.',
+    'When a site is deleted a day or more after it first went online, only its last owner can take its name again for 90 days, so that nobody else gets its visitors. An address this server had is kept just as long, for nobody. When a name is needed earlier, you can release it.',
   'zones.heldEmpty': 'No name is kept in this zone.',
   'zones.heldFor': 'Kept for',
   'zones.heldForNobody': 'Nobody, the account is deleted',
@@ -122,7 +122,7 @@ export const en = {
   'zones.releaseUnsure':
     'The server did not answer, so it is not certain that the name was released. Try again: that does no harm.',
   'zones.whatDelete':
-    'It has no sites. Its settings are lost. A name that belonged to a deleted site stays kept for its last owner for 90 days, also when you add the zone again.',
+    'It has no sites. Its settings are lost. The kept names of deleted sites stay kept for their last owners until their 90 days are over, also when you add the zone again.',
   'zones.settings': 'Settings of the zone',
   'zones.created': 'The zone {domain} was added.',
   'zones.changed': 'The zone {domain} was changed.',
@@ -268,7 +268,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'zones.held': 'Aufgehobene Namen',
   'zones.heldOne': 'Aufgehobene Namen: {domain}',
   'zones.heldWhat':
-    'Nachdem eine Seite gelöscht wurde, kann 90 Tage lang nur ihr letzter Besitzer den Namen wieder nehmen, damit niemand anderes ihre Besucher bekommt. Eine Adresse, die dieser Server hatte, ist genauso lange aufgehoben, für niemanden. Wird ein Name früher gebraucht, kannst du ihn freigeben.',
+    'Wird eine Seite einen Tag oder später nach ihrer ersten Veröffentlichung gelöscht, kann 90 Tage lang nur ihr letzter Besitzer den Namen wieder nehmen, damit niemand anderes ihre Besucher bekommt. Eine Adresse, die dieser Server hatte, ist genauso lange aufgehoben, für niemanden. Wird ein Name früher gebraucht, kannst du ihn freigeben.',
   'zones.heldEmpty': 'In dieser Zone ist kein Name aufgehoben.',
   'zones.heldFor': 'Aufgehoben für',
   'zones.heldForNobody': 'Niemanden, das Konto ist gelöscht',
@@ -293,7 +293,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'zones.releaseUnsure':
     'Der Server hat nicht geantwortet, deshalb ist nicht sicher, ob der Name freigegeben wurde. Versuch es noch einmal, das schadet nicht.',
   'zones.whatDelete':
-    'Sie hat keine Seiten. Ihre Einstellungen gehen verloren. Der Name einer gelöschten Seite bleibt 90 Tage lang für den letzten Besitzer aufgehoben, auch wenn du die Zone neu hinzufügst.',
+    'Sie hat keine Seiten. Ihre Einstellungen gehen verloren. Die aufgehobenen Namen gelöschter Seiten bleiben für ihre letzten Besitzer aufgehoben, bis ihre 90 Tage um sind, auch wenn du die Zone neu hinzufügst.',
   'zones.settings': 'Einstellungen der Zone',
   'zones.created': 'Die Zone {domain} ist hinzugefügt.',
   'zones.changed': 'Die Zone {domain} ist geändert.',

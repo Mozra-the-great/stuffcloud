@@ -8,7 +8,8 @@
 //! - A name is refused when any layer has it: built in ([`Subdomain`] cannot hold such a name),
 //!   instance-wide, per zone, or **derived** ([`derived_names`]: the way to the app address and to
 //!   the base of another zone, also to an address the app had). [`reserved_by`] asks the last three.
-//! - A deleted chosen name stays with its last owner for [`NAME_HOLD_DAYS`] days ([`held_until`]).
+//! - A deleted chosen name stays with its last owner for [`NAME_HOLD_DAYS`] days ([`held_until`]) when its site was
+//!   published at least [`NAME_HOLD_AFTER_HOURS`] hours before ([`name_hold`], ADR 0055).
 //!
 //! Which other zones, sites and accounts there are is known to the store, so the rules about them
 //! (no base twice, no site stranded, accounts that exist) are checked there, in the transaction of
@@ -45,6 +46,14 @@ pub const MAX_PROVIDER_LEN: usize = 64;
 
 /// How long a deleted chosen name stays reserved for its last owner (owner answer SF41, D5).
 pub const NAME_HOLD_DAYS: i64 = 90;
+
+/// How long ago a site must have been published for the first time for its name to be held (owner's
+/// decision, ADR 0055): a name that nobody had time to use is worth nothing to a stranger, and holding it
+/// would let throw-away accounts block names.
+pub const NAME_HOLD_AFTER_HOURS: i64 = 24;
+
+/// [`NAME_HOLD_AFTER_HOURS`] in milliseconds.
+const NAME_HOLD_AFTER_MS: i64 = NAME_HOLD_AFTER_HOURS * 60 * 60 * 1000;
 
 /// Why a text is not a label of a domain name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -297,6 +306,21 @@ pub fn reserved_by(
 #[must_use]
 pub const fn held_until(deleted_at: i64) -> i64 {
     deleted_at.saturating_add(NAME_HOLD_DAYS.saturating_mul(DAY_MS))
+}
+
+/// Until when the chosen name of a site is held that was published for the first time at
+/// `first_published_at` and is deleted at `deleted_at`; `None` when it is free at once.
+///
+/// A deletion that seems to come before the publication means that the clock jumped back. How long the
+/// site was in use is not known then, so its name is held.
+#[must_use]
+pub const fn name_hold(first_published_at: Option<i64>, deleted_at: i64) -> Option<i64> {
+    match first_published_at {
+        Some(at) if deleted_at < at || deleted_at.saturating_sub(at) >= NAME_HOLD_AFTER_MS => {
+            Some(held_until(deleted_at))
+        }
+        _ => None,
+    }
 }
 
 /// The writable shape of a zone (`PUT /api/v1/zones/{domain}`): its settings (SPEC 5.2). The domain

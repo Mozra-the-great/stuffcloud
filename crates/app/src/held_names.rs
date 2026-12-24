@@ -2,7 +2,9 @@
 //! `/api/v1/zones/{domain}/held-names`, and what `stuffcloud-app zone held-names` and `zone release-name` share
 //! with it.
 //!
-//! - The list belongs to a zone: a name is held below a site base, and without a zone there nobody could take it.
+//! - The list belongs to a zone: a name is held below a site base, and without a zone there nobody could take it. It does not
+//!   count for the limit of its account then either (ADR 0055).
+//! - Only the name of a site that was published for a day is held ([`stuffcloud_core::zone::name_hold`]).
 //! - Reading needs `admin:zones:read`, releasing `admin:zones:write`. A release is in the audit log with the address.
 //! - A former address of the app is held too and in the same list (`former_app`). Its release needs a confirmation of its
 //!   own (SF53, ADR 0052): whoever gets the name inherits what browsers and password managers keep for the old app.
@@ -182,7 +184,7 @@ pub(crate) fn release(
         ("after" = Option<String>, Query, description = "Continue after this name (`next` of the page before)"),
     ),
     responses(
-        (status = 200, description = "A page of the names of deleted sites that are held for their last owner, and of former addresses of this app, by name", body = HeldNameList),
+        (status = 200, description = "A page of the names of deleted sites that are held for their last owner (those that were published at least 24 hours before), and of former addresses of this app, by name", body = HeldNameList),
         (status = 400, description = "Invalid query (an unknown or repeated parameter, a value that is not allowed)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account or token lacks the permission admin:zones:read", body = ProblemBody, content_type = "application/problem+json"),

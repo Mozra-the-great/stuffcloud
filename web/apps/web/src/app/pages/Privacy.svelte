@@ -67,7 +67,10 @@
 
   const cleanUp = $derived(text(periodOf(facts.cleanUpMinutes)));
   const providerTime = $derived(text(periodOf(facts.providerLoginMinutes)));
-  const held = $derived(text(days(facts.nameHoldDays)));
+  const held = $derived({
+    time: text(days(facts.nameHoldDays)),
+    after: text(hours(facts.nameHoldAfterHours)),
+  });
 
   const sections = $derived<readonly (readonly [LegalKey, readonly Line[]])[]>([
     ['privacy.tools.title', ['privacy.tools.text']],
@@ -126,7 +129,7 @@
     ],
     [
       'privacy.sites.title',
-      ['privacy.sites.text', ['privacy.sites.held', { time: held }], 'privacy.sites.limit'],
+      ['privacy.sites.text', ['privacy.sites.held', held], 'privacy.sites.limit'],
     ],
     ['privacy.audit.title', [['privacy.audit.text', { time: text(days(periods.audit_log_days)) }]]],
     [
@@ -140,7 +143,7 @@
           },
         ],
         'privacy.deletion.audit',
-        ['privacy.deletion.names', { time: held }],
+        ['privacy.deletion.names', held],
         [
           'privacy.deletion.memory',
           {

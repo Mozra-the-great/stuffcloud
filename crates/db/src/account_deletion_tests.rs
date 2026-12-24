@@ -314,7 +314,7 @@ fn an_owner_deletes_only_the_account_of_the_tag() {
     assert_eq!(db.user(again.id).unwrap(), Some(again));
 }
 
-/// #453: a chosen name is held after its site and after the account, so the answer counts it with and without a site.
+/// #453: a chosen name that was in use is held after its site and after the account, so the answer counts it with and without a site.
 #[test]
 fn the_names_that_stay_are_counted_without_a_site_too() {
     let (_dir, db) = db();
@@ -341,8 +341,9 @@ fn the_names_that_stay_are_counted_without_a_site_too() {
     db.lock()
         .unwrap()
         .execute_batch(&format!(
-            "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at)
-             VALUES (7, 'chosen', 1, {id}, 'internal', 1, 1), (7, 'drawn', 0, {id}, 'internal', 1, 1);",
+            "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at, first_published_at)
+             VALUES (7, 'chosen', 1, {id}, 'internal', 1, 1, 1), (7, 'drawn', 0, {id}, 'internal', 1, 1, 1),
+                    (7, 'unused', 1, {id}, 'internal', 1, 1, NULL);",
             id = person.id,
         ))
         .unwrap();

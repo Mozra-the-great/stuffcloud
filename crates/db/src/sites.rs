@@ -7,8 +7,10 @@
 //! - A name is refused when a layer reserves it ([`stuffcloud_core::zone::reserved_by`]), when a site has
 //!   it, or while it is held for the last owner of a deleted site. The last two are one answer: that
 //!   somebody deleted a site lately is nobody's business (#457).
+//! - The chosen name of a deleted site is held only when the site was published at least a day before
+//!   ([`Site::name_hold`], ADR 0055). [`Database::note_published`] notes the first time.
 //! - An account has at most [`Quotas::sites_per_account`] names, or what its own limit says ([`crate::account_limits`]): its
-//!   sites and what is held for it.
+//!   sites and what is held for it below the site base of a zone.
 //!   Without the second half, making and deleting sites in turn would block names without an end.
 //! - A stored settings group that cannot be read stops new sites with an error and never counts as
 //!   the defaults, which would free every name it reserves.
@@ -22,7 +24,7 @@ use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::settings::{Quotas, ReservedNames};
 use stuffcloud_core::subdomain::{RANDOM_LEN, Subdomain};
 use stuffcloud_core::zone::{
-    Domain, ReservedBy, derived_names, held_until, label_towards, reserved_by, site_address,
+    Domain, ReservedBy, derived_names, label_towards, name_hold, reserved_by, site_address,
 };
 
 use crate::account_limits::own_limits;
@@ -61,6 +63,28 @@ pub struct Site {
     pub created_at: i64,
     /// Its last change.
     pub updated_at: i64,
+    /// When it was published for the first time; `None`: never. It never changes again, whatever happens to
+    /// the content, the visibility, the zone or the account.
+    pub first_published_at: Option<i64>,
+    /// Until when the name was held for the owner when the site was made; `None`: it was not.
+    pub name_held_until: Option<i64>,
+}
+
+impl Site {
+    /// Until when the name stays with the owner when the site is deleted at `now`; `None`: everybody can
+    /// have it at once.
+    ///
+    /// The site has to earn that ([`stuffcloud_core::zone::name_hold`]). Otherwise the hold goes on that the
+    /// name had when its owner took it back.
+    #[must_use]
+    pub fn name_hold(&self, now: i64) -> Option<i64> {
+        let earned = if self.chosen {
+            name_hold(self.first_published_at, now)
+        } else {
+            None
+        };
+        earned.max(self.name_held_until.filter(|until| *until > now))
+    }
 }
 
 /// A name that is held for the last owner of a deleted site.
@@ -251,7 +275,7 @@ pub enum VisibilityChange {
 /// The columns every read of a site selects.
 const SELECT_SITE: &str =
     "SELECT s.id, z.dns_name, z.site_base, s.name, s.chosen, s.owner_id, s.visibility,
-            s.created_at, s.updated_at
+            s.created_at, s.updated_at, s.first_published_at, s.name_held_until
      FROM sites s JOIN zones z ON z.id = s.zone_id";
 
 struct RawSite {
@@ -264,6 +288,8 @@ struct RawSite {
     visibility: String,
     created_at: i64,
     updated_at: i64,
+    first_published_at: Option<i64>,
+    name_held_until: Option<i64>,
 }
 
 fn raw(row: &Row<'_>) -> rusqlite::Result<RawSite> {
@@ -277,6 +303,8 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawSite> {
         visibility: row.get(6)?,
         created_at: row.get(7)?,
         updated_at: row.get(8)?,
+        first_published_at: row.get(9)?,
+        name_held_until: row.get(10)?,
     })
 }
 
@@ -293,6 +321,8 @@ impl RawSite {
                 .map_err(|_unknown| DbError::Corrupt("a site has an unknown visibility"))?,
             created_at: self.created_at,
             updated_at: self.updated_at,
+            first_published_at: self.first_published_at,
+            name_held_until: self.name_held_until,
         })
     }
 }
@@ -340,7 +370,8 @@ pub(crate) fn quotas(conn: &Connection) -> Result<Quotas, DbError> {
 }
 
 /// How many names an account takes up at `now`: its sites, and the held names, besides `except`, the
-/// site base and the name it is about to take.
+/// site base and the name it is about to take. A held name whose site base no zone has any more does not
+/// count: nobody could see it on a list or release it (#477).
 pub(crate) fn names_of(
     conn: &Connection,
     user_id: i64,
@@ -351,6 +382,7 @@ pub(crate) fn names_of(
         "SELECT (SELECT count(*) FROM sites WHERE owner_id = ?1)
               + (SELECT count(*) FROM site_name_holds
                  WHERE owner_id = ?1 AND held_until > ?2
+                   AND EXISTS (SELECT 1 FROM zones WHERE zones.site_base = site_name_holds.site_base)
                    AND (?3 IS NULL OR NOT (site_base = ?3 AND name = ?4)))",
         params![
             user_id,
@@ -472,16 +504,16 @@ fn obstacle(
     Ok(held.then_some(SiteCreation::NameTaken))
 }
 
-/// Deletes a site; a chosen name is held for its owner from now on.
+/// Deletes a site; its name is held for the owner when [`Site::name_hold`] says so.
 fn delete_in(tx: &Transaction<'_>, site: &Site, ctx: &WriteContext) -> Result<(), DbError> {
-    if site.chosen {
+    if let Some(until) = site.name_hold(ctx.now) {
         let _rows = tx.execute(
             "INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
              SELECT z.site_base, s.name, s.owner_id, ?2
              FROM sites s JOIN zones z ON z.id = s.zone_id WHERE s.id = ?1
              ON CONFLICT (site_base, name) DO UPDATE
              SET owner_id = excluded.owner_id, held_until = excluded.held_until",
-            params![site.id, held_until(ctx.now)],
+            params![site.id, until],
         )?;
     }
     let _rows = tx.execute("DELETE FROM sites WHERE id = ?1", [site.id])?;
@@ -641,20 +673,27 @@ impl Database {
                 return Ok(SiteCreation::TooManySites(most));
             }
         }
+        // The site takes the hold over. One that is over is of no use to it, whoever had it.
+        let name_held_until: Option<i64> = tx
+            .query_row(
+                "DELETE FROM site_name_holds WHERE site_base = ?1 AND name = ?2 RETURNING held_until",
+                params![base, name.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .filter(|until| *until > ctx.now);
         let _rows = tx.execute(
-            "DELETE FROM site_name_holds WHERE site_base = ?1 AND name = ?2",
-            params![base, name.as_str()],
-        )?;
-        let _rows = tx.execute(
-            "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+            "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at,
+                                name_held_until)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
             params![
                 zone.stored.id,
                 name.as_str(),
                 chosen,
                 user_id,
                 new.visibility.as_str(),
-                ctx.now
+                ctx.now,
+                name_held_until
             ],
         )?;
         let site = Site {
@@ -667,6 +706,8 @@ impl Database {
             visibility: new.visibility,
             created_at: ctx.now,
             updated_at: ctx.now,
+            first_published_at: None,
+            name_held_until,
         };
         audit(
             &tx,
@@ -744,8 +785,30 @@ impl Database {
         ))
     }
 
-    /// Deletes a site; `None` when there is none. Who may do that is up to the caller. A chosen name
-    /// stays with its owner for [`stuffcloud_core::zone::NAME_HOLD_DAYS`] days.
+    /// Notes that a site is published at `now`. Only the first time counts: a later one, with other content or
+    /// after the site was offline, changes nothing. An unknown site is no error, it may just have been deleted.
+    ///
+    /// Whoever publishes a site calls this (#49), for a site of any visibility. Without it the name of the site
+    /// is not held after its deletion.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn note_published(&self, zone: &Domain, name: &Subdomain, now: i64) -> Result<(), DbError> {
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let _rows = tx.execute(
+            "UPDATE sites SET first_published_at = ?3
+             WHERE zone_id = (SELECT id FROM zones WHERE dns_name = ?1) AND name = ?2
+               AND first_published_at IS NULL",
+            params![zone.as_str(), name.as_str(), now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Deletes a site; `None` when there is none. Who may do that is up to the caller. The name stays with
+    /// its owner until [`Site::name_hold`].
     ///
     /// # Errors
     ///
@@ -790,17 +853,26 @@ impl Database {
         Ok(found.found())
     }
 
-    /// Whether the settings that decide about new sites can be read. When one cannot, no site is created
-    /// until an admin replaces it, which works all the same.
+    /// What is wrong with the settings that decide about new sites, a sentence for each group that cannot be
+    /// read. While there is one, no site is created until an admin replaces it, which works all the same.
     ///
     /// # Errors
     ///
-    /// [`DbError::Corrupt`] naming the settings group, [`DbError::Sqlite`] or [`DbError::Poisoned`].
-    pub fn check_site_settings(&self) -> Result<(), DbError> {
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn broken_site_settings(&self) -> Result<Vec<&'static str>, DbError> {
         let conn = self.lock()?;
-        let _names = instance_names(&conn)?;
-        let _quotas = quotas(&conn)?;
-        Ok(())
+        let groups = [
+            instance_names(&conn).map(|_names| ()),
+            quotas(&conn).map(|_quotas| ()),
+        ];
+        let mut broken = Vec::new();
+        for group in groups {
+            match group {
+                Err(DbError::Corrupt(what)) => broken.push(what),
+                other => other?,
+            }
+        }
+        Ok(broken)
     }
 
     /// Forgets the holds of names and of former addresses of the app that have ended at `now`; returns

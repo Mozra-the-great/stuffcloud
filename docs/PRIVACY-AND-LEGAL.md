@@ -87,7 +87,7 @@ A consent banner asks for permission to store or read something that the visitor
 - The cookies serve the sign-in: one is the session, one protects forms against requests from other sites, and one ties a sign-in
   through the provider to the browser that began it. The tools
   set none.
-- The entries in the browser are a setting the visitor made, the page to go on to after a sign-in, a list that shows the right tools at once, and the app's own files, so that
+- The entries in the browser are a setting the visitor made, why the browser goes to the provider and the page to go on to after that, a list that shows the right tools at once, and the app's own files, so that
   it works without a network. The app does not send them to the server.
 - Nothing identifies a visitor across visits or sites, nothing is counted, nobody else gets or reads anything, and no
   request goes to another server, except when somebody signs in through your provider.

@@ -1096,7 +1096,18 @@ async fn an_account_of_the_provider_gets_a_last_mail() {
     });
     let alice = sso.enters(&claims).await.session.user;
     let browser = sso.app.session_for(alice.id);
-    let headers = browser.write_headers();
+    let mut headers = browser.write_headers();
+    let asked = sso
+        .app
+        .call(
+            Method::DELETE,
+            "/api/v1/account?dry_run=true",
+            &headers,
+            None,
+        )
+        .await;
+    let tag = asked.json()["etag"].as_str().unwrap().to_owned();
+    headers.push(("if-match".to_owned(), tag));
     let gone = sso
         .app
         .call(Method::DELETE, "/api/v1/account", &headers, None)

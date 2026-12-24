@@ -26,7 +26,7 @@ use std::io;
 use std::num::NonZeroUsize;
 use std::panic::resume_unwind;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
@@ -69,6 +69,8 @@ struct Draft {
     index: Mutex<Option<Index>>,
     /// Bytes, for the check while a file is received. Locked for a moment only.
     ledger: Mutex<Ledger>,
+    /// Whether somebody asked for it since the last sweep.
+    used: AtomicBool,
 }
 
 /// The bytes of a draft.
@@ -102,8 +104,8 @@ struct Store {
     resting: Mutex<HashMap<OsString, Instant>>,
     /// Held while the directory of a site is moved: one publish at a time.
     switch: Mutex<()>,
-    /// Shared by everybody who reads a site, alone by whoever deletes trash: a site that is replaced while
-    /// it is read is read to its end.
+    /// Shared by everybody who reads a site, alone by whoever deletes trash or makes a site a draft: a site
+    /// that is replaced or taken offline while it is read is read to its end, unchanged.
     reading: RwLock<()>,
 }
 
@@ -391,7 +393,19 @@ impl Store {
     // ---- drafts ----
 
     fn known(&self, id: &DraftId) -> Arc<Draft> {
-        Arc::clone(lock(&self.known).entry(id.clone()).or_default())
+        let mut known = lock(&self.known);
+        let draft = known.entry(id.clone()).or_default();
+        draft.used.store(true, Ordering::Relaxed);
+        Arc::clone(draft)
+    }
+
+    /// Forgets the drafts nobody uses and nobody has used since the last time. What they hold is read from the
+    /// disk again when it is needed.
+    fn forget_unused(&self) {
+        // While the map is locked nobody gets a draft from it, so one that only the map has is in no use.
+        lock(&self.known).retain(|_, draft| {
+            draft.used.swap(false, Ordering::Relaxed) || Arc::strong_count(draft) > 1
+        });
     }
 
     /// Forgets a draft that has no index (it is gone, or nothing was changed) and that nobody else uses.
@@ -416,7 +430,7 @@ impl Store {
     fn change<T>(
         &self,
         id: &DraftId,
-        work: impl FnOnce(&mut Index, &Draft) -> Result<T, StorageError>,
+        work: impl FnOnce(&mut Index, &Arc<Draft>) -> Result<T, StorageError>,
     ) -> Result<T, StorageError> {
         let draft = self.known(id);
         let mut slot = lock(&draft.index);
@@ -475,15 +489,25 @@ impl Store {
         let draft = self.known(id);
         let mut slot = lock(&draft.index);
         *slot = None;
-        let result = self.drafts.kind(id.as_str()).and_then(|kind| {
-            kind.map_or(Ok(()), |_| {
-                self.discard_folder(&self.drafts, id.as_str(), false)
-            })
-        });
+        let result = self.throw_away(id);
         drop(slot);
         self.release(id, &draft);
         result?;
-        self.empty_trash()
+        // The draft is gone. What cannot be deleted, of this one or of others, is reported by the next sweep.
+        let _leftover = self.empty_trash();
+        Ok(())
+    }
+
+    /// Moves a draft to the trash, if there is one.
+    fn throw_away(&self, id: &DraftId) -> Result<(), StorageError> {
+        if self.drafts.kind(id.as_str())?.is_none() {
+            return Ok(());
+        }
+        // The draft is what says that a publish has not happened: without it the version that was moved away
+        // for the publish would be taken for replaced. So that one goes back first, or the draft stays.
+        self.settle_one(&lock(&self.switch), OsStr::new(id.as_str()))?;
+        self.discard_folder(&self.drafts, id.as_str(), false)?;
+        self.drafts.sync()
     }
 
     // ---- sites ----
@@ -538,7 +562,11 @@ impl Store {
             }
             Some(live) => {
                 drop(live);
-                self.switch_in_two_steps(id, site, &base)?;
+                let result = self.switch_in_two_steps(id, site, &base);
+                // Throws the old version away, or after an error moves it back. When this fails too, it is done
+                // before the next change of a site and before the draft is discarded.
+                let _later = self.settle_one(&guard, OsStr::new(id.as_str()));
+                result?;
                 true
             }
         };
@@ -551,8 +579,8 @@ impl Store {
         Ok(replaced)
     }
 
-    /// Moves the old version away and the new one in. In between there is no site; [`settle`](Self::settle)
-    /// repairs a crash there.
+    /// Moves the old version away and the new one in. In between there is no site;
+    /// [`settle_one`](Self::settle_one) repairs a crash or an error there.
     fn switch_in_two_steps(
         &self,
         id: &DraftId,
@@ -563,40 +591,42 @@ impl Store {
         let away = outer.ensure(site.base(), PRIVATE_MODE)?;
         base.rename(site.name(), &away, site.name())?;
         away.sync()?;
-        if let Err(error) = self.drafts.rename(id.as_str(), base, site.name()) {
-            // When this fails too, `settle` does it before the next change of a site.
-            let _back = away.rename(site.name(), base, site.name());
-            return Err(error);
+        self.drafts.rename(id.as_str(), base, site.name())
+    }
+
+    /// Finishes every publish in two steps that was left halfway.
+    fn settle(&self, switch: &MutexGuard<'_, ()>) -> Result<(), StorageError> {
+        for (id, _) in self.moved.names()? {
+            self.settle_one(switch, &id)?;
         }
-        drop((outer, away));
-        let _later = self.discard_folder(&self.moved, id.as_str(), true);
         Ok(())
     }
 
-    /// Finishes what a publish in two steps left halfway: while the draft exists, it has not happened, and
-    /// the old version comes back.
-    fn settle(&self, _switch: &MutexGuard<'_, ()>) -> Result<(), StorageError> {
-        for (id, kind) in self.moved.names()? {
-            if kind == Kind::Folder
-                && self.drafts.kind(&id)?.is_some()
-                && let Some(outer) = self.moved.folder(&id)?
-            {
-                for (base, _) in outer.names()? {
-                    let (Some(away), Some(to)) = (outer.folder(&base)?, self.root.folder(&base)?)
-                    else {
-                        continue;
-                    };
-                    for (name, _) in away.names()? {
-                        if to.kind(&name)?.is_none() {
-                            away.rename(&name, &to, &name)?;
-                            to.sync()?;
-                        }
+    /// Finishes the publish in two steps of one draft: while the draft exists, it has not happened, and the old
+    /// version comes back; otherwise it goes to the trash. Nothing to do is no error.
+    fn settle_one(&self, _switch: &MutexGuard<'_, ()>, id: &OsStr) -> Result<(), StorageError> {
+        let Some(kind) = self.moved.kind(id)? else {
+            return Ok(());
+        };
+        if kind == Kind::Folder
+            && self.drafts.kind(id)?.is_some()
+            && let Some(outer) = self.moved.folder(id)?
+        {
+            for (base, _) in outer.names()? {
+                let (Some(away), Some(to)) = (outer.folder(&base)?, self.root.folder(&base)?)
+                else {
+                    continue;
+                };
+                for (name, _) in away.names()? {
+                    if to.kind(&name)?.is_none() {
+                        away.rename(&name, &to, &name)?;
                     }
                 }
+                // Also when it is back already: the attempt before may have failed right here.
+                to.sync()?;
             }
-            self.discard_folder(&self.moved, &id, true)?;
         }
-        Ok(())
+        self.discard_folder(&self.moved, id, true)
     }
 
     fn unpublish(&self, site: &SiteKey, into: &DraftId) -> Result<(), StorageError> {
@@ -617,7 +647,10 @@ impl Store {
         live.set_mode(FOLDER_MODE)?;
         live.sync()?;
         drop(live);
+        // A draft can be changed, so whoever walks through the site finishes first.
+        let alone = self.reading.write().unwrap_or_else(PoisonError::into_inner);
         base.rename(site.name(), &self.drafts, into.as_str())?;
+        drop(alone);
         self.drafts.sync()?;
         base.sync()
     }
@@ -741,6 +774,7 @@ impl Store {
     }
 
     fn sweep(&self) -> Result<(), StorageError> {
+        self.forget_unused();
         self.recover(&lock(&self.switch))?;
         for (name, _) in self.parts.names()? {
             let active = name

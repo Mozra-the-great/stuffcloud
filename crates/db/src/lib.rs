@@ -30,8 +30,8 @@
 //! - [`tokens`] holds API tokens and service accounts (A-08): hashed secrets with a visible
 //!   prefix, scopes, expiry, last use, rotation and revocation.
 //! - [`zones`] holds the zones (H-02): their settings, and the refusal of every write that would strand a site.
-//! - [`sites`] holds what is known of sites so far: who has which name with which visibility, and the names
-//!   that stay with their last owner after a deletion.
+//! - [`sites`] holds the sites: who has which name with which visibility, and the names that stay with their last
+//!   owner after a deletion. [`site_life`] is their life (H-05): drafts, publishing, the end, the files that have to go.
 //! - [`routes`] says which sites the web server has to serve and how, and notices writes that may change it
 //!   (ADR 0050).
 //!
@@ -58,6 +58,7 @@ pub mod routes;
 pub mod second_factor;
 pub mod secrets;
 pub mod sign_in_changes;
+pub mod site_life;
 pub mod sites;
 pub mod store;
 pub mod tokens;
@@ -114,9 +115,10 @@ pub use secrets::{
     StoredSecret,
 };
 pub use sign_in_changes::{DueNotice, RecordedChange, Round};
+pub use site_life::{HostingUsage, Settled, SiteRemoval, SiteStep};
 pub use sites::{
     AffectedSite, HeldName, ListedSite, MAX_LISTED_SITES, NewSite, SITE_KIND, Site, SiteCreation,
-    SiteHost, SiteName, StrandedSites, Stranding, VisibilityChange,
+    SiteHost, SiteName, SiteUsage, SiteVersion, StrandedSites, Stranding, VisibilityChange,
 };
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Document, Preconditions, PutOutcome,
@@ -341,8 +343,52 @@ pub(crate) mod tests {
 
     use proptest::prelude::{ProptestConfig, Strategy, any};
     use proptest::test_runner::{TestCaseResult, TestRunner};
+    use stuffcloud_core::Subdomain;
+    use stuffcloud_core::lifetime::{Lifetime, Preset};
+    use stuffcloud_core::scope::Scopes;
+    use stuffcloud_core::zone::Domain;
 
     use super::*;
+
+    /// Publishes the site `name`, if there is one, at `at` and for good, or for 30 days when it is nobody's.
+    pub(crate) fn publish(db: &Database, zone: &Domain, name: &Subdomain, at: i64) {
+        let Some(site) = db.site(zone, name).unwrap() else {
+            return;
+        };
+        let scopes = Scopes::parse(["sites:write"]).unwrap();
+        let (host, preset) = match site.owner_id {
+            Some(user_id) => (
+                SiteHost::Token {
+                    user_id,
+                    scopes: &scopes,
+                },
+                Preset::Permanent,
+            ),
+            None => (SiteHost::Anonymous, Preset::Month),
+        };
+        let ctx = WriteContext {
+            now: at,
+            actor: None,
+            dry_run: false,
+        };
+        // Unused before: a site has one draft at a time, and its id is not used again.
+        let draft = format!("{:032x}", site.id);
+        for step in [
+            db.start_version(site.id, &draft, &host, &ctx),
+            db.begin_publish(site.id, &draft, Some(Lifetime::Preset(preset)), &host, &ctx),
+            db.finish_publish(site.id, &draft, &SiteUsage::default(), &ctx),
+        ] {
+            let step = step.unwrap();
+            assert!(matches!(step, SiteStep::Done(..)), "{step:?}");
+        }
+    }
+
+    /// The files of every deleted site are gone, so its name is as free as the holds say.
+    pub(crate) fn files_gone(db: &Database) {
+        for removal in db.site_removals(0, u32::MAX).unwrap() {
+            assert!(db.removal_done(removal.id).unwrap());
+        }
+    }
 
     /// The configuration of a property test that opens a database file for every case: at least
     /// `cases` of them, and more with `PROPTEST_CASES`, so CI and the nightly run reach these tests
@@ -488,14 +534,14 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 26
+                expected: 27
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26
+                24, 25, 26, 27
             ]
         );
         db.check_schema().unwrap();

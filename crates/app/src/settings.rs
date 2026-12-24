@@ -8,6 +8,7 @@ use axum::extract::State;
 use axum::http::Request;
 use axum::response::{IntoResponse, Response};
 use stuffcloud_core::legal::Legal;
+use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::oidc::Oidc;
 use stuffcloud_core::settings::{Appearance, Quotas, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
@@ -44,6 +45,8 @@ pub const LEGAL_PATH: &str = "/settings/legal";
 /// Route of the `tokens` group below `/api/v1`.
 pub const TOKENS_SETTINGS_PATH: &str = "/settings/tokens";
 
+/// Route of the `lifetimes` group below `/api/v1`.
+pub const LIFETIMES_PATH: &str = "/settings/lifetimes";
 /// Route of the `quotas` group below `/api/v1`.
 pub const QUOTAS_PATH: &str = "/settings/quotas";
 
@@ -658,6 +661,83 @@ pub async fn delete_token_settings(
 ) -> Response {
     let (parts, _body) = request.into_parts();
     resource::delete::<TokenLimits>(&state, &parts, KIND, TokenLimits::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `GET /api/v1/settings/lifetimes`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/settings/lifetimes",
+    tag = "settings",
+    operation_id = "getLifetimes",
+    responses(
+        (status = 200, description = "How long sites live", body = Envelope<Lifetimes>,
+            headers(("ETag" = String, description = "Strong entity tag, for If-Match"))),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission admin:settings:read", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "Never written; the defaults apply (30 days, 365 at most, kept for 7 days after the end)", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_lifetimes(State(state): State<AppState>) -> Response {
+    resource::get::<Lifetimes>(&state, KIND, Lifetimes::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `PUT /api/v1/settings/lifetimes`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/settings/lifetimes",
+    tag = "settings",
+    operation_id = "putLifetimes",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
+        ("managed" = Option<bool>, Query, description = "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
+        ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
+    ),
+    request_body(content = Lifetimes, description = "The full writable shape; a `meta` member is ignored"),
+    responses(
+        (status = 200, description = "Updated or unchanged (or a dry run)", body = WriteResult<Lifetimes>),
+        (status = 201, description = "Created", body = WriteResult<Lifetimes>),
+        (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields, all of them listed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn put_lifetimes(State(state): State<AppState>, request: Request<Body>) -> Response {
+    resource::put::<Lifetimes>(&state, request, KIND, Lifetimes::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `DELETE /api/v1/settings/lifetimes` (reset to the defaults).
+#[utoipa::path(
+    delete,
+    path = "/api/v1/settings/lifetimes",
+    tag = "settings",
+    operation_id = "deleteLifetimes",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Report what would be deleted, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Delete only if the current ETag matches"),
+    ),
+    responses(
+        (status = 200, description = "Deleted (or a dry run)", body = WriteResult<Lifetimes>),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "Never written", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn delete_lifetimes(State(state): State<AppState>, request: Request<Body>) -> Response {
+    let (parts, _body) = request.into_parts();
+    resource::delete::<Lifetimes>(&state, &parts, KIND, Lifetimes::GROUP)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }

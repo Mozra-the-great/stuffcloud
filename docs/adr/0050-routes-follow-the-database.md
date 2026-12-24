@@ -86,6 +86,7 @@ What a visitor gets while something goes wrong:
 
 - Expiry, blocking and passwords of sites (#49, #50) are conditions in the same query. An expiry is no write, so the site goes with the next
   comparison, a minute later at most, unless the job that expires sites writes a row, which it should.
+  *Decided in [ADR 0056](0056-the-life-of-a-site.md): only the state `published` is served, and the pass that ends sites writes the state.*
 
 ## Alternatives considered
 

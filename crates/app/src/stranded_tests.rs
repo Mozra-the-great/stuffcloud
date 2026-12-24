@@ -2,11 +2,12 @@
 
 use serde_json::json;
 use stuffcloud_core::Subdomain;
+use stuffcloud_core::lifetime::{Lifetime, Preset};
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_core::zone::{Domain, Zone};
 use stuffcloud_db::{
-    AffectedSite, ListedSite, NewSite, Preconditions, SiteCreation, SiteHost, SiteName,
-    WriteContext, ZoneWrite,
+    AffectedSite, ListedSite, NewSite, Preconditions, SiteCreation, SiteHost, SiteName, SiteStep,
+    SiteUsage, WriteContext, ZoneWrite,
 };
 
 use super::*;
@@ -195,6 +196,39 @@ pub(crate) fn with_a_site(db: &Database) {
     assert!(matches!(site, SiteCreation::Created { .. }));
 }
 
+/// The site of [`with_a_site`], published.
+pub(crate) fn with_a_published_site(db: &Database) {
+    with_a_site(db);
+    publish(
+        db,
+        &Domain::parse("example.org").unwrap(),
+        &Subdomain::parse("garden").unwrap(),
+        1,
+    );
+}
+
+/// Publishes the site of an account at `at`, for good.
+pub(crate) fn publish(db: &Database, zone: &Domain, name: &Subdomain, at: i64) {
+    let site = db.site(zone, name).unwrap().unwrap();
+    let host = SiteHost::Session {
+        user_id: site.owner_id.unwrap(),
+    };
+    let ctx = WriteContext {
+        now: at,
+        actor: None,
+        dry_run: false,
+    };
+    let draft = format!("{:032x}", site.id);
+    let lifetime = Some(Lifetime::Preset(Preset::Permanent));
+    for step in [
+        db.start_version(site.id, &draft, &host, &ctx),
+        db.begin_publish(site.id, &draft, lifetime, &host, &ctx),
+        db.finish_publish(site.id, &draft, &SiteUsage::default(), &ctx),
+    ] {
+        assert!(matches!(step.unwrap(), SiteStep::Done(..)));
+    }
+}
+
 #[test]
 fn the_start_reports_settings_that_cannot_be_read() {
     let dir = tempfile::tempdir().unwrap();
@@ -207,7 +241,7 @@ fn the_start_reports_settings_that_cannot_be_read() {
         dry_run: false,
     };
     // #477: each broken group has its line, not only the first one.
-    for (lines, group) in [(1, "quotas"), (2, "reserved-names")] {
+    for (lines, group) in [(1, "lifetimes"), (2, "quotas"), (3, "reserved-names")] {
         let _ = db
             .put("settings", group, "{}", &Preconditions::default(), &ctx)
             .unwrap();

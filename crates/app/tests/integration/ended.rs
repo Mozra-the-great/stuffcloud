@@ -131,6 +131,9 @@ fn provider_request(path: &str, method: &str) -> (Option<&'static str>, Option<V
 fn settings_document(path: &str) -> Value {
     match path {
         "/api/v1/settings/tokens" => json!({"admin_max_days": 30}),
+        "/api/v1/settings/lifetimes" => {
+            json!({"default_lifetime": "7d", "max_days": 90, "grace_days": 3})
+        }
         "/api/v1/settings/quotas" => json!({"sites_per_account": 5}),
         "/api/v1/settings/appearance" => json!({"season": "off"}),
         "/api/v1/settings/legal" => json!({

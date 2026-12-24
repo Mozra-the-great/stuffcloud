@@ -209,13 +209,12 @@ mod tests {
             actor: None,
             dry_run: false,
         };
-        state_db(&state)
-            .note_published(
-                &stuffcloud_core::zone::Domain::parse("example.org").unwrap(),
-                &stuffcloud_core::Subdomain::parse("garden").unwrap(),
-                1,
-            )
-            .unwrap();
+        crate::stranded::tests::publish(
+            &state_db(&state),
+            &stuffcloud_core::zone::Domain::parse("example.org").unwrap(),
+            &stuffcloud_core::Subdomain::parse("garden").unwrap(),
+            1,
+        );
         let deleted = state_db(&state)
             .delete_site(
                 &stuffcloud_core::zone::Domain::parse("example.org").unwrap(),

@@ -149,8 +149,12 @@ fn fill(app: &TestApp, name: &str, n: i64) {
          VALUES (1, 'sites.example.org', 1, 'user', 1, 0, 1, 1, 0, 1, 1);
          INSERT INTO zone_hosters (zone_id, user_id) VALUES (1, {id});
          INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at,
-                            first_published_at, name_held_until)
-         VALUES (1, '{name}-site', 0, {id}, 'public', {}, {}, {}, {});
+                            first_published_at, name_held_until, state, expires_at, grace_from, bytes, files, folders)
+         VALUES (1, '{name}-site', 0, {id}, 'public', {}, {}, {}, {}, 'expired', {}, 1, 4712, 4713, 4714);
+         INSERT INTO site_drafts (site_id, draft, state, bytes, files, folders, created_at, updated_at)
+         SELECT id, printf('%032x', id), 'draft', 4715, 4716, 4717, {}, {} FROM sites WHERE owner_id = {id};
+         INSERT INTO site_removals (site_base, name, owner_id, requested_at)
+         VALUES ('sites.example.org', 'removed-{n}', {id}, {EPOCH});
          INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
          VALUES ('sites.example.org', 'held-{n}', {id}, {});
          INSERT INTO account_limits (user_id, sites, updated_at) VALUES ({id}, 4711, {});",
@@ -159,6 +163,9 @@ fn fill(app: &TestApp, name: &str, n: i64) {
         at(30),
         // Over, so that the deletion of the account leaves only the name below.
         EPOCH - n * 1000,
+        at(31),
+        at(32),
+        at(33),
         live(28),
         at(29),
     )
@@ -293,8 +300,14 @@ async fn the_copy_holds_all_that_is_stored_and_no_secret() {
             "audit_log.actor",
             "credentials.failed_attempts",
             "passkeys.backed_up",
+            "site_drafts.bytes",
+            "site_drafts.files",
+            "site_drafts.folders",
             "sites.zone_id",
             "sites.chosen",
+            "sites.bytes",
+            "sites.files",
+            "sites.folders",
             "users.disabled_at",
             "zone_hosters.zone_id"
         ]
@@ -308,6 +321,14 @@ async fn the_copy_holds_all_that_is_stored_and_no_secret() {
     );
     assert_eq!(document["sites"][0]["zone"], "sites.example.org");
     assert_eq!(document["sites"][0]["chosen_name"], false);
+    assert_eq!(
+        document["sites"][0]["usage"],
+        json!({"bytes": 4712, "files": 4713, "folders": 4714})
+    );
+    assert_eq!(
+        document["sites"][0]["draft"]["usage"],
+        json!({"bytes": 4715, "files": 4716, "folders": 4717})
+    );
     assert_eq!(
         document["held_site_names"][0]["address"],
         "held-1.sites.example.org"
@@ -497,6 +518,10 @@ async fn a_deleted_account_leaves_nothing() {
         .await
         .assert_problem(401, "invalid-credentials");
 
+    // The name of the site stays until its files are gone.
+    for removal in app.db.site_removals(0, 9).unwrap() {
+        assert!(app.db.removal_done(removal.id).unwrap());
+    }
     assert_eq!(clean_file(&app.state).await, Some(Traces::Gone));
     assert!(!files_hold(&app, "zora-quill"));
     for table in TABLES {

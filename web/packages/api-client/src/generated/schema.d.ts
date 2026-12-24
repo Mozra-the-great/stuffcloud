@@ -887,6 +887,25 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/settings/lifetimes": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/settings/lifetimes`. */
+        readonly get: operations["getLifetimes"];
+        /** `PUT /api/v1/settings/lifetimes`. */
+        readonly put: operations["putLifetimes"];
+        readonly post?: never;
+        /** `DELETE /api/v1/settings/lifetimes` (reset to the defaults). */
+        readonly delete: operations["deleteLifetimes"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/settings/oidc": {
         readonly parameters: {
             readonly query?: never;
@@ -1735,6 +1754,31 @@ export interface components {
             readonly meta: components["schemas"]["ResourceMeta"];
         };
         /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
+        readonly Envelope_Lifetimes: {
+            /**
+             * @description The lifetime of a new site for which none is chosen (default `30d`). With `permanent`, a site without an
+             *     account gets `30d`.
+             */
+            readonly default_lifetime: components["schemas"]["Preset"];
+            /**
+             * Format: int32
+             * @description How many days a site that is over is kept, offline, before it is deleted for good (1 to 90, default 7). In
+             *     this time its owner can extend it. A lower number also counts for sites that are over already.
+             * @example 7
+             */
+            readonly grace_days: number;
+            /**
+             * Format: int32
+             * @description The latest end that can be chosen as a date, in days from then (30 to 3650, default 365). It says nothing
+             *     about permanent sites, and changes no site that has an end already.
+             * @example 365
+             */
+            readonly max_days: number;
+        } & {
+            /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
+            readonly meta: components["schemas"]["ResourceMeta"];
+        };
+        /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
         readonly Envelope_Oidc: {
             /**
              * @description The client id the provider gave this instance.
@@ -1880,6 +1924,15 @@ export interface components {
          * @enum {string}
          */
         readonly ExportedActor: "account" | "api_token" | "provider" | "somebody_else" | "server";
+        /** @description A version of a site that was not published yet. */
+        readonly ExportedDraft: {
+            /** @description When it was started. */
+            readonly created_at: string;
+            /** @description When it changed last. */
+            readonly updated_at: string;
+            /** @description What it uses. */
+            readonly usage: components["schemas"]["ExportedUsage"];
+        };
         /** @description A row of the audit log about the account, or of something it did. */
         readonly ExportedEvent: {
             /** @description What happened, such as `session.created`. */
@@ -1998,12 +2051,22 @@ export interface components {
             readonly chosen_name: boolean;
             /** @description When it was made. */
             readonly created_at: string;
+            readonly draft?: components["schemas"]["ExportedDraft"] | null;
+            /** @description When it ends or ended; null: never, or not published yet. */
+            readonly expires_at?: string | null;
             /** @description When it was published for the first time. */
             readonly first_published_at?: string | null;
             /** @description Until when the name was held for the account when it took it back for this site. */
             readonly name_held_until?: string | null;
+            /**
+             * @description Its state: `draft` (never published), `published`, `expired` or `unpublished` (taken offline).
+             * @example published
+             */
+            readonly state: string;
             /** @description When it changed last. */
             readonly updated_at: string;
+            /** @description What the published version uses. */
+            readonly usage: components["schemas"]["ExportedUsage"];
             /** @description Who may see it. */
             readonly visibility: components["schemas"]["Visibility"];
             /**
@@ -2011,6 +2074,24 @@ export interface components {
              * @example example.org
              */
             readonly zone: string;
+        };
+        /** @description How much is stored of a site. */
+        readonly ExportedUsage: {
+            /**
+             * Format: int64
+             * @description The bytes of all files.
+             */
+            readonly bytes: number;
+            /**
+             * Format: int64
+             * @description The number of files.
+             */
+            readonly files: number;
+            /**
+             * Format: int64
+             * @description The number of directories.
+             */
+            readonly folders: number;
         };
         /** @description What this instance can do that depends on how it is set up. */
         readonly Features: {
@@ -2290,6 +2371,28 @@ export interface components {
              */
             readonly privacy_additions_en: string;
         };
+        /** @description Settings group `lifetimes`: how long sites live (SPEC 8.2). A group that was never written means the defaults. */
+        readonly Lifetimes: {
+            /**
+             * @description The lifetime of a new site for which none is chosen (default `30d`). With `permanent`, a site without an
+             *     account gets `30d`.
+             */
+            readonly default_lifetime: components["schemas"]["Preset"];
+            /**
+             * Format: int32
+             * @description How many days a site that is over is kept, offline, before it is deleted for good (1 to 90, default 7). In
+             *     this time its owner can extend it. A lower number also counts for sites that are over already.
+             * @example 7
+             */
+            readonly grace_days: number;
+            /**
+             * Format: int32
+             * @description The latest end that can be chosen as a date, in days from then (30 to 3650, default 365). It says nothing
+             *     about permanent sites, and changes no site that has an end already.
+             * @example 365
+             */
+            readonly max_days: number;
+        };
         /** @description A number for each thing that is limited. */
         readonly LimitedAmounts: {
             /**
@@ -2552,6 +2655,11 @@ export interface components {
             /** @description The token from the reset link. */
             readonly token: string;
         };
+        /**
+         * @description A lifetime with a name. `permanent` is for accounts only.
+         * @enum {string}
+         */
+        readonly Preset: "1h" | "1d" | "7d" | "30d" | "permanent";
         /** @description A problem details document (RFC 9457). */
         readonly Problem: {
             readonly affected_sites?: components["schemas"]["AffectedSites"] | null;
@@ -3477,6 +3585,26 @@ export interface components {
             readonly dry_run: boolean;
             readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Legal"] | null;
+            /** @description What happened. */
+            readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description What happened (or would happen) to each stored secret; absent when none was touched. A new
+             *     value is always `set` or `replaced`, never compared with the stored one.
+             */
+            readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
+        };
+        /** @description The answer to a write. */
+        readonly WriteResult_Lifetimes: {
+            /**
+             * @description Every field that changed (or would change). When the stored document was changed outside the app, also what
+             *     is lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.
+             *     A value that may be a secret shows as `[redacted]`.
+             */
+            readonly diff: readonly components["schemas"]["FieldChange"][];
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
+            readonly resource?: components["schemas"]["Envelope_Lifetimes"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
             /**
@@ -8574,6 +8702,233 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["WriteResult_Legal"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getLifetimes: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description How long sites live */
+            readonly 200: {
+                headers: {
+                    /** @description Strong entity tag, for If-Match */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["Envelope_Lifetimes"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:settings:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written; the defaults apply (30 days, 365 at most, kept for 7 days after the end) */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putLifetimes: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report the diff, change nothing */
+                readonly dry_run?: boolean;
+                /** @description Set (true) or clear (false) the mark "managed as code" (meta.managed); without it the mark stays as it is */
+                readonly managed?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description `*`: create only */
+                readonly "If-None-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The full writable shape; a `meta` member is ignored */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["Lifetimes"];
+            };
+        };
+        readonly responses: {
+            /** @description Updated or unchanged (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_Lifetimes"];
+                };
+            };
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_Lifetimes"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields, all of them listed */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly deleteLifetimes: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would be deleted, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Delete only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Deleted (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_Lifetimes"];
                 };
             };
             /** @description Malformed header or query */

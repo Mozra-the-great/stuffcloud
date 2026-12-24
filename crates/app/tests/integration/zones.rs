@@ -476,10 +476,7 @@ impl Scene {
             Subdomain::parse(name).unwrap(),
         );
         let day_before = EPOCH - 86_400_000;
-        self.app
-            .db
-            .note_published(&domain, &name, day_before)
-            .unwrap();
+        crate::common::publish(&self.app.db, &domain, &name, day_before);
     }
 
     /// Makes the site `name` of `alice` in the zone `domain`, in use for a day, and deletes it.

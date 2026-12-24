@@ -18,6 +18,7 @@ use stuffcloud_core::settings::ReservedNames;
 use stuffcloud_core::zone::{Domain, Zone, site_base};
 
 use crate::routes::answers_for_routes;
+use crate::site_life::restart_grace_of_zone;
 use crate::sites::{StrandedSites, Stranding, add_named, add_towards};
 use crate::store::{
     Change, Preconditions, Stored, WriteContext, Written, audit, audit_managed, etag_for, finish,
@@ -380,6 +381,12 @@ impl Database {
         };
         if change != Change::Unchanged {
             write(&tx, domain, &zone, &hosters, managed, ctx.now)?;
+            if let Some(old) = &old
+                && zone.enabled
+                && !old.zone.enabled
+            {
+                restart_grace_of_zone(&tx, old.stored.id)?;
+            }
         }
         // Only the mark changed: its own row says so.
         if !same_document {

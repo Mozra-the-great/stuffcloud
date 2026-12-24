@@ -198,7 +198,7 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   app address's label when the app lies inside that site base.
 - The label of another zone's site base is reserved in the same way when that base lies inside
   this one. A chosen name of a deleted site stays reserved for its last owner for 90 days when the site was published at least 24 hours
-  before; otherwise it is free at once (ADR 0055). It stays reserved also when the zone is deleted
+  before; otherwise it is free at once (ADR 0055), as soon as the files of the site are gone (ADR 0056). It stays reserved also when the zone is deleted
   and made again; without the account nobody can take it until then (ADR 0047). An admin can release it earlier.
 - A former address of the app is reserved like the current one for 90 days after the app last ran there, also when the clock is wrong at
   the start after the move (ADR 0055). An admin can release it earlier
@@ -604,10 +604,14 @@ Rules
    Templates are plain static sites with a small set of replaceable fields.
 
 ### 8.2 Lifetime
-- Presets: 1 hour, 1 day, 7 days, 30 days. Custom date up to a configurable maximum.
+- Presets: 1 hour, 1 day, 7 days, 30 days. Custom date up to a configurable maximum (365 days). Settings group `lifetimes`:
+  `default_lifetime`, `max_days`, `grace_days`.
 - **Permanent**: accounts only.
 - Extendable; with SMTP, a reminder is sent before expiry.
-- Expired sites are unpublished immediately and deleted after a short grace period.
+- Expired sites are unpublished immediately and deleted after a short grace period (7 days). Until then a new end brings them back.
+- States: `draft`, `published`, `expired`, `unpublished` (taken offline by somebody). Only a published site is served, and it stays
+  served while a new version is on its way. A wrong clock deletes nothing for good, and nothing is deleted while its account is
+  disabled or its zone switched off ([ADR 0056](adr/0056-the-life-of-a-site.md)).
 
 ### 8.3 Access options per site
 - Zone choice (within the zone's "who may host" setting) and visibility per site
@@ -666,8 +670,9 @@ Rate limits per IP (in memory, not persisted) and per account.
 `users` (login name, kind `person`/`service`, role, when it was disabled), `credentials` (password/TOTP), `passkeys` (credential id, public key, counter, user handle, relying party id, name), `oidc_identities`,
 `recovery_codes` (hashes), `sessions` (token and CSRF token as hashes, timestamps),
 `invitations` and `password_resets` (token hashes, expiry, single use),
-`api_tokens` (owner, name, scopes, expiry), `sites` (id, owner?, zone, name, kind, expires_at, visibility,
-password_hash?, burn_after_read, size_bytes, status), `site_name_holds` (chosen names of deleted sites), `site_files`, `pastes`
+`api_tokens` (owner, name, scopes, expiry), `sites` (id, owner?, zone, name, kind, state, expires_at, visibility,
+password_hash?, burn_after_read, usage), `site_drafts` (the version on its way in), `site_removals` (files that have to go),
+`site_name_holds` (chosen names of deleted sites), `site_files`, `pastes`
 (edit mode, token hash), `builder_projects`, `reports`, `blocklist`, `zones` (domain,
 sub-level?, enabled, hosting roles, anonymous allowed, public allowed, interstitial,
 DNS provider reference), `zone_reserved_names`, `zone_hosters` (allow-list of accounts),
@@ -707,7 +712,7 @@ configuration can be managed as code.
 - Every configurable object is a resource with a stable natural key: zone by domain, site by
   zone and name, user by login name, passkey by account and id, role by name (the four roles are read-only),
   token by owner and name, blocklist entry by hash or pattern, settings
-  groups by name (`signup`, `oidc`, `smtp`, `quotas`, `tools`, `reserved-names`, `legal`,
+  groups by name (`signup`, `oidc`, `smtp`, `quotas`, `lifetimes`, `tools`, `reserved-names`, `legal`,
   `appearance`).
   Keys are immutable (a rename is an explicit action); internal IDs are returned but never
   needed.
@@ -764,7 +769,7 @@ configuration can be managed as code.
   account that is deleted leaves the lists. The lists are sets: another order is no change.
 - A site's visibility is a field of the site resource and passes the same `core` policy as
   in the UI; anonymous sites stay internal (section 5.3).
-- Instance-wide settings (sign-up mode, OIDC, SMTP, quota defaults, tool toggles, reserved
+- Instance-wide settings (sign-up mode, OIDC, SMTP, quota defaults, lifetimes of sites, tool toggles, reserved
   names, legal and abuse contact) are the settings groups of section 10.2.
 
 ### 10.4 Tokens and service accounts

@@ -268,6 +268,56 @@ fn a_directory_that_cannot_be_written_is_reported_file_by_file() {
     assert!(standing.is_unsafe());
 }
 
+/// A disk that still lists a file that somebody else has removed by then.
+#[derive(Debug)]
+struct Stale(Memory);
+
+impl Disk for Stale {
+    fn list(&self, directory: &Path) -> io::Result<Vec<(String, Kind)>> {
+        let mut entries = self.0.list(directory)?;
+        if directory.ends_with(BASE) {
+            entries.push(("removed.public-account".to_owned(), Kind::File));
+        }
+        Ok(entries)
+    }
+
+    fn make_directory(&self, path: &Path) -> io::Result<()> {
+        self.0.make_directory(path)
+    }
+
+    fn make_file(&self, path: &Path) -> io::Result<()> {
+        self.0.make_file(path)
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        self.0.rename(from, to)
+    }
+
+    fn remove_file(&self, path: &Path) -> io::Result<()> {
+        self.0.remove_file(path)
+    }
+
+    fn remove_directory(&self, path: &Path) -> io::Result<()> {
+        self.0.remove_directory(path)
+    }
+
+    fn sync(&self, directory: &Path) -> io::Result<()> {
+        self.0.sync(directory)
+    }
+}
+
+/// Gone is gone, whoever removed it: no site is reported as open, and nothing as failed.
+#[test]
+fn a_file_that_is_gone_already_is_no_failure() {
+    let wanted = files(&[(BASE, &["a.public-account"])]);
+    let disk = Stale(Memory::new(wanted.clone(), |_, _| false));
+    let standing = pass(&disk, Path::new(ROOT), &wanted);
+    assert_eq!(disk.0.files(), wanted);
+    assert_eq!(standing.error, None);
+    assert_eq!(standing.left_open, BTreeSet::new());
+    assert!(!standing.failed());
+}
+
 /// One zone that cannot be read holds up no other.
 #[test]
 fn what_cannot_be_read_is_not_taken_for_empty() {

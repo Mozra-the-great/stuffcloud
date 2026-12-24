@@ -125,3 +125,27 @@ No decision changes. Four gaps in them are closed:
   up, and Caddy is not asked: it reads single files.
 - **`discard` reports only that the draft is still there.** What cannot be deleted from the trash is reported by `sweep`.
   `discard` also returns after the disk knows that the draft is gone, as everything else does (decision 8).
+
+## Addendum: something foreign in the place of a site (2026-12-24, #476)
+
+No decision changes. This is about a site that is replaced in two steps (decision 3), and about answers after an error:
+
+- **One site must not take the others offline.** When something that is not ours stands where an old version has to go back, `open`
+  still starts, `sweep` still cleans up and returns the error at the end, and only changes of that site are refused, with
+  `Foreign` and the place, `<site base>/<name>`. `unsettled()` lists such sites without reading the disk, for a health check, a
+  metric or an admin page. The names in it are for the operator, not for a visitor.
+- **Refused as well: publishing another site from the draft of that publish.** The draft would be gone, and with it what says that
+  the old version has to come back. When it cannot be read what was moved away, every change of a site is refused, because it may be
+  that one.
+- **A directory in the place is foreign too.** It was taken for a newer version, even an empty one, and the old version went to the trash.
+  There can be no newer one: `create` and `unpublish` make no draft under an id for which an old version is still kept.
+- **The 10 seconds of decision 9 hold after a failed sync too**, and the old version goes only after the disk knows the new one, whether
+  `sweep`, `discard` or `open` does it. After a swap nobody knows which site base it was, so all of them are written; that
+  happens only after a failure or a crash.
+- **`discard` finishes the publish of its draft too** when the draft is gone because that has happened, and returns the error when it cannot.
+  Until now it reported only that the draft is still there.
+- **An answer that says that the work is done lasts, like `Ok`**: `DraftExists` of `create` and `unpublish`, `DraftNotFound` of `publish`, and
+  the `Ok` of a `delete` for a file that is not there.
+- **The directory of a site base is noted before its first site is moved in**, also when an earlier attempt had made it.
+
+What an operator does about it: [SPEC 11](../SPEC.md#11-operations).

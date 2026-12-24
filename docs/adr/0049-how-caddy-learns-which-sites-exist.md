@@ -99,3 +99,15 @@ know, and after a crash only a row says which site a draft was meant for. A publ
 
 After a crash the draft tells whether step 2 has happened: while it exists, it has not. A new site has no route before step 4, so nobody is served
 files the database does not call published. A site that is replaced keeps its route and serves the new version from step 2 on.
+
+## Addendum: a missing draft says nothing alone (2026-12-24, #476)
+
+"While the draft exists, step 2 has not happened" cannot be turned round. After a crash between step 1 and the making of the draft there is no
+draft either, and nothing was published. So the database has two states before "published":
+
+- **"draft"**, from step 1 on: the id is chosen, the files are arriving. A missing draft means that it was never made; it is made again
+  under the same id.
+- **"publishing"**, written right before the publish in the store. Only now does a missing draft mean that the publish has happened, and steps
+  3 and 4 follow. If the draft is there, it has not, and the publish is done again, or the state goes back to "draft".
+
+A version that is to replace a site has these states of its own; the site stays "published" meanwhile.

@@ -9,7 +9,7 @@ use tokio::io::AsyncRead;
 
 use crate::error::StorageError;
 use crate::key::{DraftId, SiteKey};
-use crate::usage::{Limits, Usage};
+use crate::usage::{Changed, Limits, Usage};
 
 /// The future of a storage operation. A type of its own keeps [`StorageBackend`] usable as `dyn`, so a
 /// handler can be tested with a backend that fails on demand.
@@ -53,6 +53,15 @@ impl fmt::Debug for Object {
     }
 }
 
+/// A file that was stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stored {
+    /// Its size in bytes.
+    pub size: u64,
+    /// What it did to the draft. A file that was replaced does not count any more.
+    pub change: Changed,
+}
+
 /// What a publish did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Published {
@@ -84,7 +93,7 @@ pub trait StorageBackend: Send + Sync {
     /// publish under this id cannot be settled.
     fn create<'a>(&'a self, draft: &'a DraftId) -> BoxFuture<'a, ()>;
 
-    /// Stores `source` as the file `path` of a draft and returns its size. A file that is there is
+    /// Stores `source` as the file `path` of a draft and returns its size and what the draft uses. A file that is there is
     /// replaced, at the end and in one step. Memory use does not depend on the size.
     ///
     /// `limits` are those of the whole draft after the call; a file that is replaced does not count
@@ -98,12 +107,12 @@ pub trait StorageBackend: Send + Sync {
         path: &'a SafeRelPath,
         limits: Limits,
         source: Source<'a>,
-    ) -> BoxFuture<'a, u64>;
+    ) -> BoxFuture<'a, Stored>;
 
-    /// Deletes a file of a draft; one that is not there is no error.
+    /// Deletes a file of a draft and says what the draft uses; one that is not there is no error.
     ///
     /// Errors: [`StorageError::DraftNotFound`].
-    fn delete<'a>(&'a self, draft: &'a DraftId, path: &'a SafeRelPath) -> BoxFuture<'a, ()>;
+    fn delete<'a>(&'a self, draft: &'a DraftId, path: &'a SafeRelPath) -> BoxFuture<'a, Changed>;
 
     /// Deletes a draft with all its files; one that is not there is no error. Never touches a site, also not
     /// after a publish of the draft that failed. After an error the draft may still be there, or be back after a

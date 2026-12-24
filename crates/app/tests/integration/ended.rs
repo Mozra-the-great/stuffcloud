@@ -17,18 +17,26 @@ use stuffcloud_app::access::{
 use stuffcloud_app::auth::Authentication;
 use stuffcloud_app::sampler::FIRST_PAUSE;
 use stuffcloud_app::server::declared_routes;
+use stuffcloud_core::Subdomain;
 use stuffcloud_core::account::Login;
+use stuffcloud_core::hosting::Visibility;
+use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::policy::Requirement;
 use stuffcloud_core::scope::{Area, Level, Permission};
 use stuffcloud_core::session::Role;
 use stuffcloud_core::token::Token;
-use stuffcloud_db::{TokenLookup, token_hash};
+use stuffcloud_core::zone::{Domain, Zone};
+use stuffcloud_db::{
+    NewSite, Preconditions, SiteHost, SiteName, SiteOwner, TokenLookup, Whose, WriteContext,
+    token_hash,
+};
+use stuffcloud_storage::{DraftId, Limits as StorageLimits};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tower::ServiceExt;
 
 use crate::accounts::account;
 use crate::authz::router_for;
-use crate::common::{Browser, EPOCH, Policy, TestApp, bearer, csrf_headers};
+use crate::common::{Browser, EPOCH, Policy, TestApp, bearer, csrf_headers, publish};
 use crate::second_factor::{PASSPHRASE, STEP_MS, challenge_of, enrol, now_digits};
 
 const SESSION_ENDED: &str = "the session has ended";
@@ -36,6 +44,13 @@ const TOKEN_ENDED: &str =
     "the API token of this request was revoked, rotated or has expired while it ran";
 
 const TOKEN_REDUCED: &str = "the API token of this request lost permissions while it ran";
+
+/// The new version of the site of `alice` in a [`Scene`].
+macro_rules! version {
+    () => {
+        "000000000000000000000000000000ab"
+    };
+}
 
 /// The passkey of `alice` in a [`Scene`].
 const PASSKEY: &str = "/api/v1/account/passkeys/0000000000000000000000000000000a";
@@ -127,6 +142,125 @@ fn provider_request(path: &str, method: &str) -> (Option<&'static str>, Option<V
     }
 }
 
+/// [`write_request`] for the routes of sites: `alice` has `garden`, which is online and has a new version.
+fn site_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value>) {
+    match (path, method) {
+        ("/api/v1/sites", "POST") => (
+            None,
+            Some(json!({"zone": "example.net", "visibility": "internal"})),
+        ),
+        ("/api/v1/sites/{domain}/{name}", "PUT") => (
+            Some("/api/v1/sites/example.net/meadow"),
+            Some(json!({"visibility": "internal"})),
+        ),
+        ("/api/v1/sites/{domain}/{name}", "DELETE") => {
+            (Some("/api/v1/sites/example.net/garden"), None)
+        }
+        ("/api/v1/sites/{domain}/{name}/lifetime", "PUT") => (
+            Some("/api/v1/sites/example.net/garden/lifetime"),
+            Some(json!({"lifetime": "1d"})),
+        ),
+        ("/api/v1/sites/{domain}/{name}/take-down", "POST") => {
+            (Some("/api/v1/sites/example.net/garden/take-down"), None)
+        }
+        ("/api/v1/sites/{domain}/{name}/put-up", "POST") => {
+            (Some("/api/v1/sites/example.net/garden/put-up"), None)
+        }
+        ("/api/v1/sites/{domain}/{name}/versions", "POST") => {
+            (Some("/api/v1/sites/example.net/garden/versions"), None)
+        }
+        ("/api/v1/sites/{domain}/{name}/versions/{version}", "DELETE") => (
+            Some(concat!(
+                "/api/v1/sites/example.net/garden/versions/",
+                version!()
+            )),
+            None,
+        ),
+        ("/api/v1/sites/{domain}/{name}/versions/{version}/publish", "POST") => (
+            Some(concat!(
+                "/api/v1/sites/example.net/garden/versions/",
+                version!(),
+                "/publish"
+            )),
+            Some(json!({})),
+        ),
+        ("/api/v1/sites/{domain}/{name}/versions/{version}/files/{path}", "PUT") => (
+            Some(concat!(
+                "/api/v1/sites/example.net/garden/versions/",
+                version!(),
+                "/files/a/new.html"
+            )),
+            Some(json!({})),
+        ),
+        ("/api/v1/sites/{domain}/{name}/versions/{version}/files/{path}", "DELETE") => (
+            Some(concat!(
+                "/api/v1/sites/example.net/garden/versions/",
+                version!(),
+                "/files/index.html"
+            )),
+            None,
+        ),
+        ("/api/v1/admin/sites/{id}", "DELETE") => (Some("/api/v1/admin/sites/1"), None),
+        ("/api/v1/admin/sites/{id}/take-down", "POST") => {
+            (Some("/api/v1/admin/sites/1/take-down"), None)
+        }
+        (path, method) => panic!("{method} {path} writes: say here how to ask it"),
+    }
+}
+
+/// Gives `alice` the site of [`site_request`], in the database and in the storage.
+async fn make_site(app: &TestApp, user_id: i64) {
+    let zone = Domain::parse("example.net").unwrap();
+    let name = Subdomain::parse("garden").unwrap();
+    let ctx = WriteContext {
+        now: EPOCH,
+        actor: None,
+        dry_run: false,
+    };
+    let _zone = app
+        .db
+        .put_zone(
+            &zone,
+            &Zone::default(),
+            None,
+            &Preconditions::default(),
+            &ctx,
+        )
+        .unwrap();
+    let owner = SiteOwner::Session { user_id };
+    let new = NewSite {
+        zone: &zone,
+        name: SiteName::Chosen(&name),
+        visibility: Visibility::Internal,
+        app_host: "app.example.com",
+    };
+    let _created = app
+        .db
+        .create_site(&new, &SiteHost::from(owner), &ctx)
+        .unwrap();
+    publish(&app.db, &zone, &name, EPOCH);
+    let site = app
+        .db
+        .site(&zone, &name, Whose::Everybody)
+        .unwrap()
+        .unwrap();
+    assert_eq!(site.id, 1);
+    let _started = app.db.start_version(1, version!(), &owner, &ctx).unwrap();
+    let files = app.state.hosting().files().unwrap();
+    let draft = DraftId::parse(version!()).unwrap();
+    files.create(&draft).await.unwrap();
+    let path = SafeRelPath::parse("index.html").unwrap();
+    let _stored = files
+        .put(
+            &draft,
+            &path,
+            StorageLimits::NONE,
+            &mut &b"<!doctype html>"[..],
+        )
+        .await
+        .unwrap();
+}
+
 /// A document that the settings group at `path` takes; `oidc` has its own above.
 fn settings_document(path: &str) -> Value {
     match path {
@@ -134,7 +268,13 @@ fn settings_document(path: &str) -> Value {
         "/api/v1/settings/lifetimes" => {
             json!({"default_lifetime": "7d", "max_days": 90, "grace_days": 3})
         }
-        "/api/v1/settings/quotas" => json!({"sites_per_account": 5}),
+        "/api/v1/settings/quotas" => json!({
+            "sites_per_account": 5,
+            "site_megabytes": 200,
+            "site_files": 5000,
+            "site_folders": 5000,
+            "storage_megabytes": 5000,
+        }),
         "/api/v1/settings/appearance" => json!({"season": "off"}),
         "/api/v1/settings/legal" => json!({
             "imprint": "a", "abuse_email": "", "privacy_additions_en": "", "privacy_additions_de": ""
@@ -226,7 +366,7 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         }
         ("/api/v1/zones/{domain}", "PUT") => (
             Some("/api/v1/zones/example.org"),
-            Some(serde_json::to_value(stuffcloud_core::zone::Zone::default()).unwrap()),
+            Some(serde_json::to_value(Zone::default()).unwrap()),
         ),
         ("/api/v1/zones/{domain}", "DELETE") => (Some("/api/v1/zones/example.com"), None),
         ("/api/v1/zones/{domain}/held-names/{name}", "DELETE") => {
@@ -235,6 +375,7 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ("/api/v1/tokens/{name}", "PUT") => (Some("/api/v1/tokens/new"), Some(token)),
         ("/api/v1/tokens/{name}", "DELETE") => (Some("/api/v1/tokens/own"), None),
         ("/api/v1/tokens/{name}/rotate", "POST") => (Some("/api/v1/tokens/own/rotate"), None),
+        (path, method) if path.contains("/sites") => site_request(path, method),
         (path, "PUT") if path.starts_with("/api/v1/settings/") => {
             (None, Some(settings_document(path)))
         }
@@ -252,7 +393,7 @@ struct Scene {
 }
 
 async fn scene() -> Scene {
-    let app = TestApp::frozen(Policy::Production);
+    let app = TestApp::frozen(Policy::Production).with_hosting().await;
     let user = account(&app, "alice", "alice@example.com", Role::Admin, PASSPHRASE).await;
     let _bob = account(&app, "bob", "bob@example.com", Role::User, PASSPHRASE).await;
     let _robot = app.service_token("robot", Role::User, &["sites:read"]);
@@ -280,17 +421,18 @@ async fn scene() -> Scene {
     let _zone = app
         .db
         .put_zone(
-            &stuffcloud_core::zone::Domain::parse("example.com").unwrap(),
-            &stuffcloud_core::zone::Zone::default(),
+            &Domain::parse("example.com").unwrap(),
+            &Zone::default(),
             None,
-            &stuffcloud_db::Preconditions::default(),
-            &stuffcloud_db::WriteContext {
+            &Preconditions::default(),
+            &WriteContext {
                 now: EPOCH,
                 actor: None,
                 dry_run: false,
             },
         )
         .unwrap();
+    make_site(&app, user.id).await;
     let admin = app.session_for(user.id);
     for group in declared_routes() {
         if group.method == Method::PUT && group.path.starts_with("/api/v1/settings/") {
@@ -357,6 +499,12 @@ async fn ask(
         // Its deletion says which account it means; whether the session is there is asked before that is compared.
         request = request.header("if-match", "\"some-account\"");
     }
+    if path.contains("/files/") {
+        request = request.header(
+            "content-length",
+            body.map_or(0, |json| json.to_string().len()),
+        );
+    }
     let request = request
         .body(body.map_or_else(Body::empty, |json| Body::from(json.to_string())))
         .unwrap();
@@ -388,6 +536,7 @@ fn has_dry_run(route: &Declared) -> bool {
         || route.path.contains("/passkeys/{id}")
         || route.path.contains("/identities/{id}")
         || route.path.contains("/secrets/")
+        || (route.path.contains("/sites") && !route.path.contains("/files/"))
 }
 
 /// The writes that a token can reach: the others are for browser sessions only (403 for every token).
@@ -397,7 +546,7 @@ fn token_writes() -> Vec<Declared> {
         .filter(|route| {
             matches!(
                 route.requirement,
-                Requirement::Permit(_) | Requirement::Issue(_)
+                Requirement::Permit(_) | Requirement::Account(_) | Requirement::Issue(_)
             )
         })
         .collect();
@@ -852,7 +1001,7 @@ async fn no_route_writes_for_a_token_that_was_revoked_meanwhile() {
         // The others are for browser sessions only (403 for every token).
         if !matches!(
             route.requirement,
-            Requirement::Permit(_) | Requirement::Issue(_)
+            Requirement::Permit(_) | Requirement::Account(_) | Requirement::Issue(_)
         ) {
             continue;
         }
@@ -860,7 +1009,7 @@ async fn no_route_writes_for_a_token_that_was_revoked_meanwhile() {
         let scene = scene().await;
         let caller = token_caller(&scene);
         let user_id = scene.admin.session.user.id;
-        let revoked = stuffcloud_db::WriteContext {
+        let revoked = WriteContext {
             now: EPOCH,
             actor: None,
             dry_run: false,
@@ -895,7 +1044,7 @@ async fn no_route_writes_for_a_token_that_lost_a_permission_meanwhile() {
     for route in &writes() {
         if !matches!(
             route.requirement,
-            Requirement::Permit(_) | Requirement::Issue(_)
+            Requirement::Permit(_) | Requirement::Account(_) | Requirement::Issue(_)
         ) {
             continue;
         }
@@ -1349,7 +1498,7 @@ async fn a_held_request_of_an_ended_session_checks_no_password() {
 /// guesses from one stolen session, and the second eleven held back the owner's next step-up.
 #[tokio::test]
 async fn requests_held_open_across_a_logout_everywhere_are_no_new_round_of_guesses() {
-    let app = TestApp::frozen(Policy::Production);
+    let app = TestApp::frozen(Policy::Production).with_hosting().await;
     let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
     let stolen = app.session_for(user.id);
     let owner = app.session_for(user.id);

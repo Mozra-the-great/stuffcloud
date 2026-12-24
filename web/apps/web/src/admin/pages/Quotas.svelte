@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Input } from '@mozra-the-great/kern';
   import { t } from '../../i18n/pages/admin.ts';
-  import { MAX_SITES, quotas, type FieldErrors } from '../groups.ts';
+  import { QUOTAS, quotas, type FieldErrors, type QuotaField } from '../groups.ts';
   import type { AdminPageProps } from '../pages.ts';
   import SettingsForm from '../SettingsForm.svelte';
 
@@ -10,22 +10,24 @@
 
 <SettingsForm {...props} group={quotas} resetWhat="admin.quotas.reset">
   {#snippet fields(
-    draft: { sites_per_account: string },
+    draft: Record<QuotaField['name'], string>,
     errors: FieldErrors,
     edited: (name: string) => void,
   )}
-    <Input
-      keepHint
-      label={t('admin.quotas.sites')}
-      hint={t('admin.quotas.hint', { max: MAX_SITES })}
-      name="sites_per_account"
-      inputmode="numeric"
-      autocomplete="off"
-      error={errors['sites_per_account']?.() ?? ''}
-      oninput={() => {
-        edited('sites_per_account');
-      }}
-      bind:value={draft.sites_per_account}
-    />
+    {#each QUOTAS as { name, label, hint, max } (name)}
+      <Input
+        keepHint
+        label={t(label)}
+        hint={t(hint, { max })}
+        {name}
+        inputmode="numeric"
+        autocomplete="off"
+        error={errors[name]?.() ?? ''}
+        oninput={() => {
+          edited(name);
+        }}
+        bind:value={draft[name]}
+      />
+    {/each}
   {/snippet}
 </SettingsForm>

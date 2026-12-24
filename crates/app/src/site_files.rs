@@ -1,0 +1,906 @@
+//! The files of a site through the API (H-05, ADR 0057): start a version, send and remove files, publish it.
+//!
+//! - **The storage decides last.** What the database has reserved for a file is a promise; the store counts what is really there
+//!   while it writes and refuses the byte that is too many.
+//! - **A request that goes away leaves nothing behind.** Starting, sending and publishing each run in a task of their own that
+//!   does what the database has noted, whatever becomes of the request.
+//! - A file is sent as the body of a `PUT`, with its size in `Content-Length`. It has the time of
+//!   [`crate::hosting::UploadLimits`]; the limit of other requests does not hold for it ([`crate::middleware::timeout`]).
+//! - Names of files are in the answers to their owner, and in no log line and no metric.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, State};
+use axum::http::header::CONTENT_LENGTH;
+use axum::http::request::Parts;
+use axum::http::{Request, StatusCode};
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use stuffcloud_core::content_type::{ContentRule, Delivery};
+use stuffcloud_core::hosting::SiteClass;
+use stuffcloud_core::lifetime::Lifetime;
+use stuffcloud_core::path::SafeRelPath;
+use stuffcloud_core::site_request::PublishRequest;
+use stuffcloud_core::site_state::{Refusal, Version};
+use stuffcloud_db::{
+    Change, Database, Preconditions, Site, SiteStep, SiteTarget, UploadRequest, UploadRoom,
+    UsageChange, Whose, WriteContext,
+};
+use stuffcloud_storage::{DraftId, SiteKey, StorageError, Tree};
+use utoipa::ToSchema;
+
+use crate::accounts::parse_body;
+use crate::auth::Authentication;
+use crate::hosting::{UploadPlace, difference, noted, site_limits, storage_problem};
+use crate::incoming::{Broken, Incoming};
+use crate::problem::{Problem, ProblemBody, ProblemKind};
+use crate::resource::{WriteChange, preconditions};
+use crate::site_work::carry_out;
+use crate::sites::{
+    Host, SiteKeyPath, SiteWritten, UsageDocument, failed, find, response, stepped, written,
+};
+use crate::state::AppState;
+use crate::token_api::{run, write, write_context};
+
+/// Starts a version; below `/api/v1`.
+pub const VERSIONS_PATH: &str = "/sites/{domain}/{name}/versions";
+/// One version below `/api/v1`.
+pub const VERSION_PATH: &str = "/sites/{domain}/{name}/versions/{version}";
+/// Publishes it; below `/api/v1`.
+pub const PUBLISH_PATH: &str = "/sites/{domain}/{name}/versions/{version}/publish";
+/// Its files below `/api/v1`.
+pub const VERSION_FILES_PATH: &str = "/sites/{domain}/{name}/versions/{version}/files";
+/// One of them below `/api/v1`.
+pub const VERSION_FILE_PATH: &str = "/sites/{domain}/{name}/versions/{version}/files/{*path}";
+/// The files that are published; below `/api/v1`.
+pub const SITE_FILES_PATH: &str = "/sites/{domain}/{name}/files";
+
+/// The key in the path of a version.
+#[derive(Debug, Clone, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Path)]
+pub struct VersionKey {
+    /// The domain of the zone in lower case.
+    #[param(example = "example.org")]
+    pub domain: String,
+    /// The name of the site in lower case.
+    #[param(example = "garden")]
+    pub name: String,
+    /// The id of the version.
+    #[param(example = "9f86d081884c7d659a2feaa0c55ad015")]
+    pub version: String,
+}
+
+/// The key in the path of a file.
+#[derive(Debug, Clone, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Path)]
+pub struct FileKey {
+    /// The domain of the zone in lower case.
+    #[param(example = "example.org")]
+    pub domain: String,
+    /// The name of the site in lower case.
+    #[param(example = "garden")]
+    pub name: String,
+    /// The id of the version.
+    #[param(example = "9f86d081884c7d659a2feaa0c55ad015")]
+    pub version: String,
+    /// Where the file is in the site: directories and name, separated by `/`.
+    #[param(example = "img/logo.svg")]
+    pub path: String,
+}
+
+impl VersionKey {
+    fn split(self) -> (SiteKeyPath, String) {
+        let Self {
+            domain,
+            name,
+            version,
+        } = self;
+        (SiteKeyPath { domain, name }, version)
+    }
+}
+
+impl FileKey {
+    /// The version, and the path when a site can have such a file.
+    fn split(self) -> Result<(SiteKeyPath, String, SafeRelPath), Problem> {
+        let path = SafeRelPath::parse(&self.path).map_err(|error| {
+            Problem::with_detail(
+                ProblemKind::BadRequest,
+                format!("no file can have this name: {error}"),
+            )
+        })?;
+        let key = SiteKeyPath {
+            domain: self.domain,
+            name: self.name,
+        };
+        Ok((key, self.version, path))
+    }
+}
+
+/// A path that is not text at all.
+fn no_text() -> Problem {
+    Problem::with_detail(
+        ProblemKind::BadRequest,
+        "no file can have this name: it is not valid UTF-8",
+    )
+}
+
+/// One file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct FileDocument {
+    /// Where it is in the site.
+    #[schema(example = "img/logo.svg")]
+    pub path: String,
+    /// Its size in bytes.
+    pub size: u64,
+}
+
+/// The files of a version or of a site.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct FileList {
+    /// Every file, by path.
+    pub files: Vec<FileDocument>,
+}
+
+/// The answer to an upload or the removal of a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct FileWritten {
+    /// `created`, `updated` (there was one of this name, with the same content or not) or `deleted`.
+    pub result: WriteChange,
+    /// The file.
+    pub file: FileDocument,
+    /// What the version uses right after it.
+    pub usage: UsageDocument,
+}
+
+fn no_version() -> Problem {
+    Problem::with_detail(ProblemKind::NotFound, "the site has no such version")
+}
+
+/// The site with this version, if it is the caller's.
+fn find_version(
+    db: &Database,
+    key: &SiteKeyPath,
+    version: &str,
+    host: &Host,
+) -> Result<Site, Problem> {
+    let site = find(db, key, host.whose())?;
+    if site
+        .version
+        .as_ref()
+        .is_some_and(|known| known.draft == version)
+    {
+        Ok(site)
+    } else {
+        Err(no_version())
+    }
+}
+
+/// The id of a version that the database knows.
+fn draft_id(version: &str) -> Result<DraftId, Problem> {
+    DraftId::parse(version).map_err(|_no_id| no_version())
+}
+
+/// Runs `work` in a task of its own and waits for it. When the request goes away the task goes on.
+async fn to_the_end<T: Send + 'static>(
+    work: impl Future<Output = Result<T, Problem>> + Send + 'static,
+) -> Result<T, Problem> {
+    tokio::spawn(work)
+        .await
+        .map_err(|error| Problem::internal(&error))?
+}
+
+/// A changing request about files, which has neither a dry run nor an `ETag`: refused rather than ignored.
+fn plain(parts: &Parts) -> Result<(), Problem> {
+    let refused = |detail: &str| Err(Problem::with_detail(ProblemKind::BadRequest, detail));
+    if crate::resource::write_query(parts)?.dry_run {
+        return refused("a file has no dry run");
+    }
+    if preconditions(&parts.headers)? != Preconditions::default() {
+        return refused("a file of a version has no ETag, so there is nothing to compare with");
+    }
+    Ok(())
+}
+
+/// The size an upload announces.
+fn announced(parts: &Parts) -> Result<u64, Problem> {
+    let Some(value) = parts.headers.get(CONTENT_LENGTH) else {
+        return Err(Problem::with_detail(
+            ProblemKind::LengthRequired,
+            "an upload has to say its size in Content-Length",
+        ));
+    };
+    value
+        .to_str()
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .ok_or_else(|| Problem::with_detail(ProblemKind::BadRequest, "Content-Length is no size"))
+}
+
+/// A file that somebody sends.
+struct Upload {
+    caller: Authentication,
+    host: Host,
+    site: i64,
+    version: String,
+    draft: DraftId,
+    path: SafeRelPath,
+    length: u64,
+    body: Body,
+    /// Given back when the task is over, not when the request is.
+    _place: UploadPlace,
+}
+
+/// The answer to an upload whose body did not arrive.
+fn broken(broken: Broken) -> Problem {
+    let refused = |detail: &str| Problem::with_detail(ProblemKind::BadRequest, detail);
+    let slow = |detail: &str| Problem::with_detail(ProblemKind::Timeout, detail);
+    match broken {
+        Broken::Cut => refused("the file did not arrive whole"),
+        Broken::TooLong => refused("the file is larger than Content-Length says"),
+        Broken::Stalled => slow("nothing of the file arrived for a while"),
+        Broken::TooSlow => slow("the file took too long"),
+    }
+}
+
+/// Reserves room, stores the file, and replaces the reservation by what the store counted.
+async fn store(state: AppState, upload: Upload) -> Result<FileWritten, Problem> {
+    let hosting = Arc::clone(state.hosting());
+    let files = hosting.files()?;
+    let (site, length, now) = (upload.site, upload.length, state.now_millis());
+    let (host, version) = (upload.host, upload.version.clone());
+    let room = state
+        .db_as(&upload.caller, move |db| {
+            let request = UploadRequest {
+                site,
+                draft: &version,
+                bytes: length,
+                now,
+            };
+            db.reserve_upload(&request, &host.owner())
+        })
+        .await?;
+    let quotas = match room {
+        UploadRoom::Reserved(quotas) => quotas,
+        UploadRoom::NotFound | UploadRoom::Refused(Refusal::NoVersion) => return Err(no_version()),
+        UploadRoom::Refused(refusal) => {
+            return Err(Problem::with_detail(
+                ProblemKind::Conflict,
+                refusal.to_string(),
+            ));
+        }
+        UploadRoom::StorageFull(most) => {
+            return Err(Problem::with_detail(
+                ProblemKind::LimitReached,
+                format!(
+                    "all sites of this account can have {most} bytes together, with the versions that are not published yet"
+                ),
+            ));
+        }
+    };
+    let limits = site_limits(&quotas);
+    let time = hosting.upload_limits();
+    let mut incoming = Incoming::new(upload.body, length, time.idle, time.longest);
+    let stored = files
+        .put(&upload.draft, &upload.path, limits, &mut incoming)
+        .await;
+    let change = match &stored {
+        Ok(stored) => Some(difference(stored.change)),
+        // Nobody knows whether the file is there. It counts until the version is published or dropped, or the app starts again.
+        Err(StorageError::Io { .. }) => None,
+        Err(_nothing_changed) => Some(UsageChange::default()),
+    };
+    if let Some(change) = change {
+        let (version, now) = (upload.version, state.now_millis());
+        state
+            .db(move |db| db.settle_upload(&version, length, &change, now))
+            .await?;
+    }
+    let stored = stored.map_err(|error| {
+        if let (StorageError::Source(_), Some(reason)) = (&error, incoming.broken()) {
+            return broken(reason);
+        }
+        if storage_problem(&error, &limits).kind() == ProblemKind::StorageUnavailable {
+            hosting.note_failure("storing a file", &error);
+        }
+        storage_problem(&error, &limits)
+    })?;
+    let (before, after) = (stored.change.before, stored.change.after);
+    Ok(FileWritten {
+        result: if after.files > before.files {
+            WriteChange::Created
+        } else {
+            WriteChange::Updated
+        },
+        file: FileDocument {
+            path: upload.path.as_str().to_owned(),
+            size: stored.size,
+        },
+        usage: noted(after).into(),
+    })
+}
+
+async fn put_file_inner(
+    state: &AppState,
+    key: FileKey,
+    request: Request<Body>,
+) -> Result<Response, Problem> {
+    let (parts, body) = request.into_parts();
+    let host = Host::of(&parts)?;
+    plain(&parts)?;
+    let (site, version, path) = key.split()?;
+    if ContentRule::of(&path).delivery(SiteClass::Account) == Delivery::Refuse {
+        return Err(Problem::with_detail(
+            ProblemKind::BadRequest,
+            "no site can have a file of this type (docs/security/hosting.md, section 7)",
+        ));
+    }
+    let length = announced(&parts)?;
+    let _files = state.hosting().files()?;
+    let draft = draft_id(&version)?;
+    let (reader, wanted) = (host.clone(), version.clone());
+    let site = run(state, move |db| find_version(db, &site, &wanted, &reader)).await?;
+    let upload = Upload {
+        _place: state.hosting().begin_upload(host.user_id())?,
+        caller: Authentication::of(&parts),
+        host,
+        site: site.id,
+        version,
+        draft,
+        path,
+        length,
+        body,
+    };
+    let written = to_the_end(store(state.clone(), upload)).await?;
+    let status = if written.result == WriteChange::Created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, axum::Json(written)).into_response())
+}
+
+/// `PUT /api/v1/sites/{domain}/{name}/versions/{version}/files/{path}`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/sites/{domain}/{name}/versions/{version}/files/{path}",
+    tag = "sites",
+    operation_id = "putSiteFile",
+    params(
+        FileKey,
+        ("Content-Length" = u64, Header, description = "The size of the file; nothing is taken without it"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream", description = "The file as it is. Its type follows from its name, whatever Content-Type says"),
+    responses(
+        (status = 200, description = "The file replaced one of the same name", body = FileWritten),
+        (status = 201, description = "The file is new", body = FileWritten),
+        (status = 400, description = "No file can have this name or this type, or the file did not arrive as announced; also for dry_run=true, If-Match and If-None-Match, which files do not have", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The token lacks the permission sites:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "The caller has no such site, or it has no such version", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The site or the account would have too much (limit-reached; a file that is replaced counts until the new one is there), the name collides with one that is there or the version is being published (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 411, description = "No Content-Length", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many uploads at once, of the account or in all; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The storage of the sites cannot be used (storage-unavailable), or the file came too slowly (timeout)", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn put_site_file(
+    State(state): State<AppState>,
+    key: Result<Path<FileKey>, PathRejection>,
+    request: Request<Body>,
+) -> Response {
+    let written = match key {
+        Ok(Path(key)) => put_file_inner(&state, key, request).await,
+        Err(_rejected) => Err(no_text()),
+    };
+    written.unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn delete_file_inner(
+    state: &AppState,
+    key: FileKey,
+    request: Request<Body>,
+) -> Result<Response, Problem> {
+    let (parts, _body) = request.into_parts();
+    let host = Host::of(&parts)?;
+    plain(&parts)?;
+    let (site, version, path) = key.split()?;
+    let _files = state.hosting().files()?;
+    let draft = draft_id(&version)?;
+    let wanted = version.clone();
+    // As a write: the session or token has to be there still.
+    let site = write(state, &parts, move |db| {
+        db.check_caller().map_err(failed)?;
+        find_version(db, &site, &wanted, &host)
+    })
+    .await?;
+    if site
+        .version
+        .is_some_and(|version| version.stage != Version::Draft)
+    {
+        return Err(Problem::with_detail(
+            ProblemKind::Conflict,
+            Refusal::Publishing.to_string(),
+        ));
+    }
+    let state = state.clone();
+    let written = to_the_end(async move {
+        let hosting = Arc::clone(state.hosting());
+        let changed = hosting
+            .files()?
+            .delete(&draft, &path)
+            .await
+            .map_err(|error| {
+                hosting.note_failure("deleting a file", &error);
+                storage_problem(&error, &stuffcloud_storage::Limits::NONE)
+            })?;
+        let (change, now) = (difference(changed), state.now_millis());
+        state
+            .db(move |db| db.settle_upload(&version, 0, &change, now))
+            .await?;
+        if change == UsageChange::default() {
+            return Err(Problem::with_detail(
+                ProblemKind::NotFound,
+                "the version has no such file",
+            ));
+        }
+        Ok(FileWritten {
+            result: WriteChange::Deleted,
+            file: FileDocument {
+                path: path.as_str().to_owned(),
+                size: changed.before.bytes.saturating_sub(changed.after.bytes),
+            },
+            usage: noted(changed.after).into(),
+        })
+    })
+    .await?;
+    Ok(axum::Json(written).into_response())
+}
+
+/// `DELETE /api/v1/sites/{domain}/{name}/versions/{version}/files/{path}`.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/sites/{domain}/{name}/versions/{version}/files/{path}",
+    tag = "sites",
+    operation_id = "deleteSiteFile",
+    params(
+        FileKey,
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    responses(
+        (status = 200, description = "Removed", body = FileWritten),
+        (status = 400, description = "No file can have this name; also for dry_run=true, If-Match and If-None-Match, which files do not have", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The token lacks the permission sites:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "The caller has no such site, it has no such version, or that has no such file", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The version is being published (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The storage of the sites cannot be used", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn delete_site_file(
+    State(state): State<AppState>,
+    key: Result<Path<FileKey>, PathRejection>,
+    request: Request<Body>,
+) -> Response {
+    let written = match key {
+        Ok(Path(key)) => delete_file_inner(&state, key, request).await,
+        Err(_rejected) => Err(no_text()),
+    };
+    written.unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn list_tree(state: &AppState, tree: Tree) -> Result<Response, Problem> {
+    let files = match state.hosting().files()?.list(&tree).await {
+        Ok(files) => files,
+        // Never published, so it has none.
+        Err(StorageError::SiteNotFound) => Vec::new(),
+        Err(error) => {
+            state.hosting().note_failure("listing files", &error);
+            return Err(storage_problem(&error, &stuffcloud_storage::Limits::NONE));
+        }
+    };
+    Ok(axum::Json(FileList {
+        files: files
+            .into_iter()
+            .map(|file| FileDocument {
+                path: file.path.as_str().to_owned(),
+                size: file.size,
+            })
+            .collect(),
+    })
+    .into_response())
+}
+
+async fn version_files(
+    state: &AppState,
+    key: VersionKey,
+    parts: &Parts,
+) -> Result<Response, Problem> {
+    let host = Host::of(parts)?;
+    let (site, version) = key.split();
+    let draft = draft_id(&version)?;
+    let _site = run(state, move |db| find_version(db, &site, &version, &host)).await?;
+    list_tree(state, Tree::Draft(draft)).await
+}
+
+/// `GET /api/v1/sites/{domain}/{name}/versions/{version}/files`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/sites/{domain}/{name}/versions/{version}/files",
+    tag = "sites",
+    operation_id = "listVersionFiles",
+    params(VersionKey),
+    responses(
+        (status = 200, description = "Every file of the version, by path", body = FileList),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The token lacks the permission sites:read", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "The caller has no such site, or it has no such version", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The version is gone from the storage, as while it is being published (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The storage of the sites cannot be used", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list_version_files(
+    State(state): State<AppState>,
+    Path(key): Path<VersionKey>,
+    request: Request<Body>,
+) -> Response {
+    let (parts, _body) = request.into_parts();
+    version_files(&state, key, &parts)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn site_files(
+    state: &AppState,
+    key: SiteKeyPath,
+    parts: &Parts,
+) -> Result<Response, Problem> {
+    let host = Host::of(parts)?;
+    let site = run(state, move |db| find(db, &key, host.whose())).await?;
+    let place =
+        SiteKey::new(site.site_base(), &site.name).map_err(|error| Problem::internal(&error))?;
+    list_tree(state, Tree::Site(place)).await
+}
+
+/// `GET /api/v1/sites/{domain}/{name}/files`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/sites/{domain}/{name}/files",
+    tag = "sites",
+    operation_id = "listSiteFiles",
+    params(SiteKeyPath),
+    responses(
+        (status = 200, description = "Every file of the published version, by path; none while there is no such version", body = FileList),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The token lacks the permission sites:read", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "The caller has no such site", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "This instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The storage of the sites cannot be used", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list_site_files(
+    State(state): State<AppState>,
+    Path(key): Path<SiteKeyPath>,
+    request: Request<Body>,
+) -> Response {
+    let (parts, _body) = request.into_parts();
+    site_files(&state, key, &parts)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// Makes the draft that the database has noted. The version may have been dropped meanwhile, or the site deleted, and the
+/// store keeper may have been there before the draft was: so whoever makes it looks again and takes it away.
+async fn make_draft(state: &AppState, site: i64, draft: &DraftId) -> Result<(), Problem> {
+    let files = state.hosting().files()?;
+    let version = draft.as_str().to_owned();
+    if let Err(error) = files.create(draft).await {
+        state.hosting().note_failure("starting a version", &error);
+        let ctx = WriteContext {
+            now: state.now_millis(),
+            actor: None,
+            dry_run: false,
+        };
+        let _dropped = state
+            .db(move |db| db.drop_version(site, &version, Whose::Everybody, &ctx))
+            .await?;
+        state.hosting().wake();
+        return Err(storage_problem(&error, &stuffcloud_storage::Limits::NONE));
+    }
+    let now = state
+        .db(move |db| db.site_by_id(site, Whose::Everybody))
+        .await?;
+    let still_there = now
+        .and_then(|site| site.version)
+        .is_some_and(|version| version.draft == draft.as_str());
+    if still_there {
+        return Ok(());
+    }
+    if let Err(error) = files.discard(draft).await {
+        state.hosting().note_failure("dropping a version", &error);
+    }
+    Err(no_version())
+}
+
+async fn start_inner(
+    state: &AppState,
+    key: SiteKeyPath,
+    request: Request<Body>,
+) -> Result<Response, Problem> {
+    let (parts, _body) = request.into_parts();
+    let host = Host::of(&parts)?;
+    let ctx = write_context(state, &parts)?;
+    let preconditions = preconditions(&parts.headers)?;
+    let _files = state.hosting().files()?;
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|error| Problem::internal(&error))?;
+    let draft = DraftId::from_bytes(bytes);
+    let state = state.clone();
+    let started = to_the_end(async move {
+        let version = draft.as_str().to_owned();
+        let (site, started) = write(&state, &parts, move |db| {
+            let before = find(db, &key, host.whose())?;
+            let target = SiteTarget {
+                id: before.id,
+                preconditions: Some(&preconditions),
+            };
+            let step = db
+                .start_version(target, &version, &host.owner(), &ctx)
+                .map_err(failed)?;
+            let (change, site) = stepped(step, || key.unknown())?;
+            let answer = written(change.into(), Some(&before), Some(&site), None, &ctx)?;
+            Ok((site.id, answer))
+        })
+        .await?;
+        if !started.dry_run {
+            make_draft(&state, site, &draft).await?;
+        }
+        Ok(started)
+    })
+    .await?;
+    let status = if started.dry_run {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    let mut answer = response(started);
+    *answer.status_mut() = status;
+    Ok(answer)
+}
+
+/// `POST /api/v1/sites/{domain}/{name}/versions`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/sites/{domain}/{name}/versions",
+    tag = "sites",
+    operation_id = "startSiteVersion",
+    params(
+        SiteKeyPath,
+        ("dry_run" = Option<bool>, Query, description = "Check only, change nothing. The id of the version in the answer is an example"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
+        ("If-None-Match" = Option<String>, Header, description = "Write only if the current ETag does not match"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    responses(
+        (status = 200, description = "A dry run", body = SiteWritten),
+        (status = 201, description = "The site has a new, empty version: `meta.version.id`. What is published stays as it is until the version is", body = SiteWritten),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The token lacks the permission sites:write, the caller may not host there any more, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "The caller has no such site", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The site has a new version already (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The storage of the sites cannot be used", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn start_site_version(
+    State(state): State<AppState>,
+    Path(key): Path<SiteKeyPath>,
+    request: Request<Body>,
+) -> Response {
+    start_inner(&state, key, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn drop_inner(
+    state: &AppState,
+    key: VersionKey,
+    request: Request<Body>,
+) -> Result<Response, Problem> {
+    let (parts, _body) = request.into_parts();
+    let host = Host::of(&parts)?;
+    let ctx = write_context(state, &parts)?;
+    let preconditions = preconditions(&parts.headers)?;
+    let (key, version) = key.split();
+    let answer = write(state, &parts, move |db| {
+        let before = find_version(db, &key, &version, &host)?;
+        let target = SiteTarget {
+            id: before.id,
+            preconditions: Some(&preconditions),
+        };
+        let step = db
+            .drop_version(target, &version, host.whose(), &ctx)
+            .map_err(failed)?;
+        let (change, site) = stepped(step, || key.unknown())?;
+        written(change.into(), Some(&before), Some(&site), None, &ctx)
+    })
+    .await?;
+    state.hosting().wake();
+    Ok(response(answer))
+}
+
+/// `DELETE /api/v1/sites/{domain}/{name}/versions/{version}`.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/sites/{domain}/{name}/versions/{version}",
+    tag = "sites",
+    operation_id = "dropSiteVersion",
+    params(
+        VersionKey,
+        ("dry_run" = Option<bool>, Query, description = "Check only, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
+        ("If-None-Match" = Option<String>, Header, description = "Write only if the current ETag does not match"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    responses(
+        (status = 200, description = "The version and its files are gone (or a dry run). What is published stays", body = SiteWritten),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The token lacks the permission sites:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "The caller has no such site, or it has no such version", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The version is being published (conflict)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn drop_site_version(
+    State(state): State<AppState>,
+    Path(key): Path<VersionKey>,
+    request: Request<Body>,
+) -> Response {
+    drop_inner(&state, key, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// A publish that somebody asks for.
+struct Publish {
+    parts: Parts,
+    host: Host,
+    key: SiteKeyPath,
+    version: String,
+    draft: DraftId,
+    preconditions: Preconditions,
+    lifetime: Option<Lifetime>,
+    ctx: WriteContext,
+}
+
+/// Begins the publish in the database. Without a chosen lifetime a site that needs an end gets the default one.
+fn begin(db: &Database, wanted: &Publish) -> Result<(Site, Change, Site), Problem> {
+    let before = find_version(db, &wanted.key, &wanted.version, &wanted.host)?;
+    let target = SiteTarget {
+        id: before.id,
+        preconditions: Some(&wanted.preconditions),
+    };
+    let (owner, ctx) = (wanted.host.owner(), &wanted.ctx);
+    let begin = |lifetime| {
+        db.begin_publish(target, &wanted.version, lifetime, &owner, ctx)
+            .map_err(failed)
+    };
+    let mut step = begin(wanted.lifetime)?;
+    if wanted.lifetime.is_none() && step == SiteStep::Refused(Refusal::NeedsEnd) {
+        let default = db.lifetimes().map_err(failed)?.default_lifetime;
+        step = begin(Some(Lifetime::Preset(default)))?;
+    }
+    let (change, site) = stepped(step, || wanted.key.unknown())?;
+    Ok((before, change, site))
+}
+
+/// The whole publish, in the task that goes on when the request goes away.
+async fn publish(state: AppState, wanted: Publish) -> Result<SiteWritten, Problem> {
+    let hosting = Arc::clone(state.hosting());
+    let files = hosting.files()?;
+    let (key, version, host) = (
+        wanted.key.clone(),
+        wanted.version.clone(),
+        wanted.host.clone(),
+    );
+    let site = run(&state, move |db| find_version(db, &key, &version, &host)).await?;
+    let Some(_place) = hosting.begin_publish(site.id) else {
+        return Err(Problem::with_detail(
+            ProblemKind::Conflict,
+            Refusal::Publishing.to_string(),
+        ));
+    };
+    // From the moment the database has begun, a draft that is not in the store counts as published. So it has to be there.
+    let usage = match files.usage(&Tree::Draft(wanted.draft.clone())).await {
+        Ok(usage) => usage,
+        Err(error) => {
+            hosting.note_failure("publishing a site", &error);
+            return Err(storage_problem(&error, &stuffcloud_storage::Limits::NONE));
+        }
+    };
+    if usage.files == 0 {
+        return Err(Problem::with_detail(
+            ProblemKind::Conflict,
+            "the version has no files",
+        ));
+    }
+    let (ctx, version, unknown) = (
+        wanted.ctx.clone(),
+        wanted.version.clone(),
+        wanted.key.clone(),
+    );
+    let parts = wanted.parts.clone();
+    let (before, change, begun) = write(&state, &parts, move |db| begin(db, &wanted)).await?;
+    if ctx.dry_run {
+        return written(change.into(), Some(&before), Some(&begun), None, &ctx);
+    }
+    let step = carry_out(&state, files, &begun, &version).await?;
+    let (change, site) = stepped(step, || unknown.unknown())?;
+    written(change.into(), Some(&before), Some(&site), None, &ctx)
+}
+
+async fn publish_inner(
+    state: &AppState,
+    key: VersionKey,
+    request: Request<Body>,
+) -> Result<Response, Problem> {
+    let (parts, body) = request.into_parts();
+    let host = Host::of(&parts)?;
+    let ctx = write_context(state, &parts)?;
+    let preconditions = preconditions(&parts.headers)?;
+    let request: PublishRequest = parse_body(state, &parts, body).await?;
+    let (key, version) = key.split();
+    let wanted = Publish {
+        draft: draft_id(&version)?,
+        lifetime: request.chosen(),
+        parts,
+        host,
+        key,
+        version,
+        preconditions,
+        ctx,
+    };
+    Ok(response(to_the_end(publish(state.clone(), wanted)).await?))
+}
+
+/// `POST /api/v1/sites/{domain}/{name}/versions/{version}/publish`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/sites/{domain}/{name}/versions/{version}/publish",
+    tag = "sites",
+    operation_id = "publishSiteVersion",
+    params(
+        VersionKey,
+        ("dry_run" = Option<bool>, Query, description = "Check only, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
+        ("If-None-Match" = Option<String>, Header, description = "Write only if the current ETag does not match"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    request_body(content = PublishRequest, description = "The lifetime, or `{}`"),
+    responses(
+        (status = 200, description = "Online, in one step instead of what was there (or a dry run)", body = SiteWritten),
+        (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The token lacks the permission sites:write, the caller may not host such a site there any more, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "The caller has no such site, or it has no such version", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The version has no files or is being published (conflict), it has more than a site can have now (limit-reached), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "No such lifetime, or one the site cannot have", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The storage of the sites failed. When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn publish_site_version(
+    State(state): State<AppState>,
+    Path(key): Path<VersionKey>,
+    request: Request<Body>,
+) -> Response {
+    publish_inner(&state, key, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}

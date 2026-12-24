@@ -16,6 +16,16 @@ pub struct Usage {
     pub folders: u64,
 }
 
+/// What one change did to the usage of a draft. Changes that run at once come one after the other here, so whoever adds up
+/// what each did has the usage of the draft in the end, in whatever order they are told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Changed {
+    /// Right before the change.
+    pub before: Usage,
+    /// Right after it.
+    pub after: Usage,
+}
+
 /// The most a tree may use. Every bound is inclusive.
 ///
 /// `folders` is there because a directory costs space on a disk too: without it a few thousand empty

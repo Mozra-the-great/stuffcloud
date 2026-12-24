@@ -77,6 +77,12 @@
 //! stuffcloud-app zone release-name <domain> <name> [--former-app] [--dry-run]
 //!                            the zones that sites are hosted on (H-02, ADR 0047): `put` reads the document of the
 //!                            API from stdin; a change that sites are in the way of is refused with their list
+//! stuffcloud-app site list [--after <id>] [--limit <n>]
+//! stuffcloud-app site get <id>
+//! stuffcloud-app site take-down <id> [--dry-run]
+//! stuffcloud-app site delete <id> [--dry-run]
+//!                            everybody's sites (H-05, ADR 0057). The running app deletes the files of a deleted site
+//!                            within a minute; files are sent through the API only
 //! stuffcloud-app user list [--search <text>] [--role <role>] [--state <active|disabled>]
 //!                          [--limit <n>] [--after <login>]
 //! stuffcloud-app user get <login>
@@ -103,7 +109,7 @@
 //!
 //! These host commands are the command line of this phase (ADR 0020 point 12, ADR 0023): they
 //! work on the database of the host, so they need a shell on it, and they cover every token,
-//! service-account, account, settings, zone, audit log and passkey (but not the ceremonies, which need a browser) operation
+//! service-account, account, settings, zone, admin operation on sites, audit log and passkey (but not the ceremonies, which need a browser) operation
 //! of the API (tests keep them in step with the OpenAPI document).
 //! The `stuffcloud` client over the API (H-13, #57) takes them over.
 //!
@@ -134,11 +140,13 @@ use stuffcloud_core::session::Role;
 use stuffcloud_db::files::{exposed_file, exposed_files};
 use stuffcloud_db::{NewAccount, Preconditions, TotpState, WriteContext};
 use stuffcloud_mail::SmtpTransport;
+use tokio::task::JoinHandle;
 
 use crate::access::{MatrixPolicy, permissions_markdown, verify};
 use crate::accounts::Accounts;
 use crate::auth::AuthSettings;
 use crate::config::{self, Config, Environment, ProcessEnvironment};
+use crate::hosting::Hosting;
 use crate::invitations::{Issued, issue_reset_link};
 use crate::mail::{Delivery, Mailer, QUEUE_CAPACITY};
 use crate::maintenance::{PURGE_INTERVAL, spawn_purger};
@@ -146,13 +154,14 @@ use crate::password::{Blocklist, Passwords};
 use crate::problem::Problem;
 use crate::secrets::{KEY_FILE_VARIABLE, Stored, Vault, log_problems, protect_totp};
 use crate::site_routes::{CHECK_EVERY, SiteRoutes, TICK, spawn_keeper};
+use crate::site_work::{self, open_store, spawn_store_keeper, spawn_time_keeper};
 use crate::state::{AppState, Clock, SystemClock};
 use crate::stranded::{AffectedSites, check_app_address, report_site_settings};
 use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
 use crate::{
     bootstrap, cli_audit, cli_identities, cli_invitations, cli_limits, cli_settings,
-    cli_sign_in_changes, cli_user, cli_zones, openapi, server, telemetry,
+    cli_sign_in_changes, cli_sites, cli_user, cli_zones, openapi, server, telemetry,
 };
 
 /// Success.
@@ -165,7 +174,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | caddyfile | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | limits get <login> | limits put <login> [--dry-run] < <document> | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | zone held-names <domain> [--after <name>] [--limit <n>] | zone release-name <domain> <name> [--former-app] [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | caddyfile | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | limits get <login> | limits put <login> [--dry-run] < <document> | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | zone held-names <domain> [--after <name>] [--limit <n>] | zone release-name <domain> <name> [--former-app] [--dry-run] | site list [--after <id>] [--limit <n>] | site get <id> | site take-down <id> [--dry-run] | site delete <id> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -246,6 +255,9 @@ pub fn run<E: Environment + ?Sized>(
             out,
             err,
         ),
+        [command, rest @ ..] if command == "site" => {
+            opened_command(env, |open| cli_sites::work(open, rest), out, err)
+        }
         [command, action, login] if command == "user" && action == "export" => {
             // It writes itself, piece by piece: the audit rows of a year are too many for one text.
             finish_written(
@@ -1038,6 +1050,16 @@ fn serve<E: Environment + ?Sized>(env: &E, err: &mut dyn Write) -> u8 {
     }
 }
 
+/// Starts what the app does by itself besides sending mail.
+fn spawn_keepers(state: &AppState) -> [Option<JoinHandle<()>>; 4] {
+    [
+        Some(spawn_purger(state.clone(), PURGE_INTERVAL)),
+        spawn_keeper(state.clone(), TICK, CHECK_EVERY),
+        Some(spawn_time_keeper(state.clone(), site_work::INTERVAL)),
+        spawn_store_keeper(state.clone(), site_work::INTERVAL),
+    ]
+}
+
 /// Opens and migrates the database, runs the bootstrap, then serves until SIGTERM or
 /// Ctrl+C.
 ///
@@ -1110,7 +1132,8 @@ pub fn start(config: &Config) -> Result<(), String> {
     )
     .with_vault(vault)
     .with_audit_retention(config.audit_retention_days)
-    .with_site_routes(site_routes);
+    .with_site_routes(site_routes)
+    .with_hosting(Arc::new(Hosting::new(config.sites_dir.clone())));
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -1132,9 +1155,10 @@ pub fn start(config: &Config) -> Result<(), String> {
             .db(move |db| db.hold_app_address(&app_host, now))
             .await
             .map_err(|_logged| "cannot note the address of the app".to_owned())?;
+        // Before the first request: until then nobody sends files that would have to be counted.
+        let _open = open_store(&state).await;
         tracing::info!(target: "stuffcloud::server", listen = %address, "listening");
-        let _purger = spawn_purger(state.clone(), PURGE_INTERVAL);
-        let _keeper = spawn_keeper(state.clone(), TICK, CHECK_EVERY);
+        let _keepers = spawn_keepers(&state);
         let _mailer = mail_worker.spawn(
             state.clone(),
             Delivery::new(

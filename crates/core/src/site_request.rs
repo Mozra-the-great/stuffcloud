@@ -1,0 +1,324 @@
+//! What a client sends about its hosted sites (H-05, SPEC 8, ADR 0057): the writable shape of a site, the documents of its
+//! actions, and the query of a list of sites.
+
+use serde::{Deserialize, Serialize};
+
+use crate::api_token::parse_timestamp;
+use crate::body::{Action, Writable};
+use crate::field::{FieldError, FieldErrorCode, JsonPointer};
+use crate::hosting::Visibility;
+use crate::lifetime::{Lifetime, Preset};
+use crate::list_query::{DEFAULT_PAGE, ListQueryError, PAGE_RULE, Parameter, find, page, read};
+use crate::zone::Domain;
+
+/// `PUT /api/v1/sites/{domain}/{name}`: everything about a site that its owner sets as a state. The rest are actions:
+/// they depend on what the site is at the moment, or on the time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SiteSpec {
+    /// Who may see it. `public` needs a zone that allows it.
+    pub visibility: Visibility,
+}
+
+impl Writable for SiteSpec {
+    const FIELDS: &'static [&'static str] = &["visibility"];
+}
+
+/// `POST /api/v1/sites`: a site with a name that the server draws.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewSiteRequest {
+    /// The domain of the zone.
+    #[cfg_attr(feature = "openapi", schema(example = "example.org"))]
+    pub zone: String,
+    /// Who may see it.
+    pub visibility: Visibility,
+}
+
+impl Action for NewSiteRequest {
+    const REQUIRED: &'static [&'static str] = &["zone", "visibility"];
+    const OPTIONAL: &'static [&'static str] = &[];
+
+    fn validate(&self) -> Vec<FieldError> {
+        Domain::parse(&self.zone)
+            .err()
+            .map(|error| {
+                FieldError::new(
+                    JsonPointer::root().key("zone"),
+                    FieldErrorCode::InvalidValue,
+                    format!("this is not the domain of a zone: {error}"),
+                )
+            })
+            .into_iter()
+            .collect()
+    }
+}
+
+/// A lifetime as clients write it: the name of a [`Preset`], or the end as a time (RFC 3339, UTC). `None`: neither.
+#[must_use]
+pub fn parse_lifetime(text: &str) -> Option<Lifetime> {
+    Preset::ALL
+        .into_iter()
+        .find(|preset| preset.as_str() == text)
+        .map(Lifetime::Preset)
+        .or_else(|| parse_timestamp(text).ok().map(Lifetime::Until))
+}
+
+fn lifetime_errors(text: Option<&str>) -> Vec<FieldError> {
+    if text.is_none_or(|text| parse_lifetime(text).is_some()) {
+        Vec::new()
+    } else {
+        vec![FieldError::new(
+            JsonPointer::root().key("lifetime"),
+            FieldErrorCode::InvalidValue,
+            "a lifetime is 1h, 1d, 7d, 30d, permanent, or a time such as 2030-01-31T12:00:00Z",
+        )]
+    }
+}
+
+/// `PUT /api/v1/sites/{domain}/{name}/lifetime`: another end, counted from now.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LifetimeRequest {
+    /// `1h`, `1d`, `7d`, `30d`, `permanent`, or the end as a time (RFC 3339, UTC).
+    #[cfg_attr(feature = "openapi", schema(example = "30d"))]
+    pub lifetime: String,
+}
+
+impl LifetimeRequest {
+    /// The lifetime; `None` for one that [`Action::validate`] refuses.
+    #[must_use]
+    pub fn chosen(&self) -> Option<Lifetime> {
+        parse_lifetime(&self.lifetime)
+    }
+}
+
+impl Action for LifetimeRequest {
+    const REQUIRED: &'static [&'static str] = &["lifetime"];
+    const OPTIONAL: &'static [&'static str] = &[];
+
+    fn validate(&self) -> Vec<FieldError> {
+        lifetime_errors(Some(&self.lifetime))
+    }
+}
+
+/// `POST .../versions/{version}/publish`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct PublishRequest {
+    /// As in a [`LifetimeRequest`]. Absent or `null`: a site that is online or was taken offline keeps its end; one that was
+    /// never published, or is over, gets the default of the instance.
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(example = "30d"))]
+    pub lifetime: Option<String>,
+}
+
+impl PublishRequest {
+    /// The lifetime; `None` when none was chosen.
+    #[must_use]
+    pub fn chosen(&self) -> Option<Lifetime> {
+        self.lifetime.as_deref().and_then(parse_lifetime)
+    }
+}
+
+impl Action for PublishRequest {
+    const REQUIRED: &'static [&'static str] = &[];
+    const OPTIONAL: &'static [&'static str] = &["lifetime"];
+
+    fn validate(&self) -> Vec<FieldError> {
+        lifetime_errors(self.lifetime.as_deref())
+    }
+}
+
+/// Which sites to list, by id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SiteQuery {
+    /// Continue after the site with this id, which need not exist any more.
+    pub after: i64,
+    /// Most sites to return, 1 to [`crate::list_query::MAX_PAGE`].
+    pub limit: u16,
+}
+
+impl Default for SiteQuery {
+    fn default() -> Self {
+        Self {
+            after: 0,
+            limit: DEFAULT_PAGE,
+        }
+    }
+}
+
+/// The parameters of the list; the command line takes the same as options.
+pub const PARAMETERS: [Parameter; 2] = [
+    Parameter::new("after", "the id a page continues after"),
+    Parameter::new("limit", PAGE_RULE),
+];
+
+/// An id: digits only.
+fn id(value: &str) -> Option<i64> {
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
+}
+
+impl SiteQuery {
+    /// Sets the parameter `name` to the decoded `value`, for the query string and for the options of the command line.
+    ///
+    /// # Errors
+    ///
+    /// [`ListQueryError::Unknown`] and [`ListQueryError::Invalid`].
+    pub fn set(&mut self, name: &str, value: &str) -> Result<(), ListQueryError> {
+        let known = find(&PARAMETERS, name)?;
+        let invalid = ListQueryError::Invalid(known);
+        if known.name == "after" {
+            self.after = id(value).ok_or(invalid)?;
+        } else {
+            self.limit = page(value).ok_or(invalid)?;
+        }
+        Ok(())
+    }
+
+    /// Parses the query string (`None`: the URL had no `?`).
+    ///
+    /// # Errors
+    ///
+    /// See [`ListQueryError`].
+    pub fn parse(query: Option<&str>) -> Result<Self, ListQueryError> {
+        let mut parsed = Self::default();
+        read(query, &PARAMETERS, |name, value| parsed.set(name, value))?;
+        Ok(parsed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::{BodyError, parse_action, parse_writable};
+
+    #[test]
+    fn a_lifetime_is_a_name_or_a_time() {
+        for (text, preset) in [
+            ("1h", Preset::Hour),
+            ("1d", Preset::Day),
+            ("7d", Preset::Week),
+            ("30d", Preset::Month),
+            ("permanent", Preset::Permanent),
+        ] {
+            assert_eq!(parse_lifetime(text), Some(Lifetime::Preset(preset)));
+        }
+        assert_eq!(
+            parse_lifetime("1970-01-02T00:00:00Z"),
+            Some(Lifetime::Until(86_400_000))
+        );
+        for text in ["", "2d", "1H", " 1h", "2030-01-31", "never"] {
+            assert_eq!(parse_lifetime(text), None, "{text}");
+        }
+    }
+
+    fn pointers<T: std::fmt::Debug>(result: Result<T, BodyError>) -> Vec<(String, String)> {
+        match result {
+            Err(BodyError::Invalid(errors)) => errors
+                .into_iter()
+                .map(|error| (error.pointer.as_str().to_owned(), error.detail))
+                .collect(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_documents_are_strict() {
+        let spec: SiteSpec = parse_writable(br#"{"visibility":"public","meta":{}}"#).unwrap();
+        assert_eq!(spec.visibility, Visibility::Public);
+        assert_eq!(
+            pointers(parse_writable::<SiteSpec>(b"{}"))[0].0,
+            "/visibility"
+        );
+
+        let new: NewSiteRequest =
+            parse_action(br#"{"zone":"example.org","visibility":"internal"}"#).unwrap();
+        assert_eq!(new.zone, "example.org");
+        let errors = pointers(parse_action::<NewSiteRequest>(
+            br#"{"zone":"Example","visibility":"internal"}"#,
+        ));
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].0, "/zone");
+        assert!(
+            errors[0]
+                .1
+                .starts_with("this is not the domain of a zone: ")
+        );
+        // An anonymous site needs no name, but it cannot be asked for here either.
+        let errors = pointers(parse_action::<NewSiteRequest>(
+            br#"{"zone":"example.org","visibility":"internal","name":"garden"}"#,
+        ));
+        assert_eq!(errors[0].0, "/name");
+    }
+
+    #[test]
+    fn a_publish_may_leave_the_lifetime_out() {
+        for (body, chosen) in [
+            ("{}", None),
+            (r#"{"lifetime":null}"#, None),
+            (r#"{"lifetime":"1h"}"#, Some(Lifetime::Preset(Preset::Hour))),
+        ] {
+            let request: PublishRequest = parse_action(body.as_bytes()).unwrap();
+            assert_eq!(request.chosen(), chosen, "{body}");
+        }
+        let request: LifetimeRequest = parse_action(br#"{"lifetime":"permanent"}"#).unwrap();
+        assert_eq!(request.chosen(), Some(Lifetime::Preset(Preset::Permanent)));
+        let wrong = br#"{"lifetime":"2d"}"#;
+        for errors in [
+            pointers(parse_action::<PublishRequest>(wrong)),
+            pointers(parse_action::<LifetimeRequest>(wrong)),
+        ] {
+            assert_eq!(
+                errors,
+                [(
+                    "/lifetime".to_owned(),
+                    "a lifetime is 1h, 1d, 7d, 30d, permanent, or a time such as 2030-01-31T12:00:00Z"
+                        .to_owned()
+                )]
+            );
+        }
+        assert_eq!(
+            pointers(parse_action::<LifetimeRequest>(b"{}"))[0].0,
+            "/lifetime"
+        );
+    }
+
+    #[test]
+    fn a_page_of_sites() {
+        let parse = |query: &str| SiteQuery::parse(Some(query));
+        let first = SiteQuery {
+            after: 0,
+            limit: 50,
+        };
+        assert_eq!(SiteQuery::parse(None), Ok(first));
+        assert_eq!(
+            parse("after=7&limit=200"),
+            Ok(SiteQuery {
+                after: 7,
+                limit: 200
+            })
+        );
+        for after in ["", "-1", "+1", "x", "9223372036854775808"] {
+            assert_eq!(
+                parse(&format!("after={after}")).unwrap_err().to_string(),
+                "parameter \"after\" must be the id a page continues after",
+                "{after}"
+            );
+        }
+        for limit in ["0", "201"] {
+            assert!(parse(&format!("limit={limit}")).is_err(), "{limit}");
+        }
+        assert_eq!(
+            parse("owner=alice"),
+            Err(ListQueryError::Unknown("owner".to_owned()))
+        );
+    }
+}

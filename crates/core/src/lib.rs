@@ -58,6 +58,9 @@
 //! The serving layer (H-03, ADR 0049) has the response headers ([`headers`]), the content types
 //! ([`content_type`]), the files that tell Caddy which sites there are ([`site_route`]) and the part of the Caddy
 //! configuration made from all of them ([`caddy`]).
+//!
+//! A hosted site has its states ([`site_state`]), its lifetime ([`lifetime`]) and the documents a client sends about it
+//! ([`site_request`]).
 
 pub mod account;
 pub mod account_limits;
@@ -96,6 +99,7 @@ pub mod secret;
 pub mod session;
 pub mod settings;
 pub mod sign_in_change;
+pub mod site_request;
 pub mod site_route;
 pub mod site_state;
 pub mod smtp;

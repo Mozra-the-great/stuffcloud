@@ -156,7 +156,28 @@ A service account (`PUT /api/v1/admin/service-accounts/{login}`) whose login nam
 gets it too: a person never becomes a service account. So does a reset link for a disabled account
 (`POST /api/v1/admin/users/{login}/password-reset`): enable it first.
 A zone (`PUT /api/v1/zones/{domain}`) whose site base another zone already has gets it as well.
+A site gets it for an action that does not fit: a second version while there is one, a write to a version that is being
+published, a publish of a version without files, a file whose name collides with another one, taking offline what is not online.
 The `detail` names the state and the way out.
+
+<a id="name-taken"></a>
+## name-taken (409)
+
+Another site has the name, the name is still held for the last owner of a deleted site (ADR 0055), or the files of the last
+site of that name are not deleted yet, which takes moments. Which of them it is, is not said. Choose another name, or let the server draw one
+(`POST /api/v1/sites`).
+
+<a id="name-reserved"></a>
+## name-reserved (409)
+
+Nobody can have this name in this zone: it is on the list of the instance or of the zone, or the app or another zone lives
+there. Choose another one.
+
+<a id="hosting-not-configured"></a>
+## hosting-not-configured (409)
+
+This instance hosts no sites, because its operator has not set `STUFFCLOUD_SITES_DIR` (ADR 0057). Sites cannot be made, sent or
+published. Existing ones can be seen, taken offline and deleted. `GET /api/v1/hosting` says it before anybody tries.
 
 <a id="last-admin"></a>
 ## last-admin (409)
@@ -176,7 +197,9 @@ Another admin does it, or the operator on the host with `stuffcloud-app user put
 
 A limit of the instance is reached, for example 1000 pending invitations or 100 API tokens of
 one account. Revoke or wait for some to expire, then retry. An account has at most 20 passkeys;
-remove one first.
+remove one first. Sites have the limits of the settings group `quotas`: how many an account has, the size, files and directories of
+one version, and the size of everything it has. The `detail` says which one and how much is left. Versions that are not published count, and a file
+that is replaced needs room for both until the new one is there.
 
 <a id="last-login-method"></a>
 ## last-login-method (409)
@@ -284,6 +307,12 @@ browser can be another one than when its owner confirmed, so the request has to:
 ## payload-too-large (413)
 
 The body is larger than `STUFFCLOUD_MAX_BODY_BYTES`.
+
+<a id="length-required"></a>
+## length-required (411)
+
+An upload of a file has to say its size in `Content-Length`, so that its room is found before the first byte. `curl -T <file>`
+does that; `Transfer-Encoding: chunked` does not.
 
 <a id="unsupported-media-type"></a>
 ## unsupported-media-type (415)
@@ -395,4 +424,12 @@ answer. The operator finds the reason in the log and with
 <a id="timeout"></a>
 ## timeout (503)
 
-The request took longer than `STUFFCLOUD_REQUEST_TIMEOUT_SECS`.
+The request took longer than `STUFFCLOUD_REQUEST_TIMEOUT_SECS`. An upload of a file of a site has a time of its own: it ends when
+nothing arrives for 30 seconds, or after an hour. Nothing of the file stays; send it again.
+
+<a id="storage-unavailable"></a>
+## storage-unavailable (503)
+
+The storage of the sites cannot be used at the moment: it could not be opened, it is full, or it failed (ADR 0057). The operator finds the reason in
+the log. The app tries to open it again every minute. A publish that failed this way is repeated by the app; `GET` of the site says when it is
+online. Sites can still be taken offline and deleted.

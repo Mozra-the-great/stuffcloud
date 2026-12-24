@@ -83,13 +83,27 @@ export const en = {
   'admin.zones.about':
     'The domains sites are hosted on: who may host there, and who can see the sites.',
   'admin.quotas.title': 'Limits for sites',
-  'admin.quotas.about': 'How many sites an account can have.',
+  'admin.quotas.about': 'How many sites an account can have, and how large they can be.',
   'admin.quotas.sites': 'Sites per account',
   'admin.quotas.sitesText': { one: '{count} site', other: '{count} sites' },
   'admin.quotas.hint':
     'From 1 to {max}. The kept names of deleted sites count too. It applies to every account without a limit of its own, also to admins. Nothing is deleted when an account is above the number.',
+  'admin.quotas.storage': 'Storage per account in megabytes',
+  'admin.quotas.storageHint':
+    'From 1 to {max}. All sites of an account together, with the new versions that are not published yet.',
+  'admin.quotas.siteSize': 'Size of a site in megabytes',
+  'admin.quotas.siteSizeHint':
+    'From 1 to {max}. A megabyte is a million bytes. Sites that are published stay, whatever you enter here.',
+  'admin.quotas.megabytes': { one: '{count} MB', other: '{count} MB' },
+  'admin.quotas.files': 'Files per site',
+  'admin.quotas.filesHint': 'From 1 to {max}.',
+  'admin.quotas.filesText': { one: '{count} file', other: '{count} files' },
+  'admin.quotas.folders': 'Folders per site',
+  'admin.quotas.foldersHint': 'From 1 to {max}. Many folders fill a disk, too.',
+  'admin.quotas.foldersText': { one: '{count} folder', other: '{count} folders' },
   'admin.quotas.invalid': 'Enter a whole number from 1 to {max}.',
-  'admin.quotas.reset': 'Then an account without a limit of its own can have 100 sites.',
+  'admin.quotas.reset':
+    'Then an account without a limit of its own can have 100 sites and 5,000 MB, and a site 200 MB, 5,000 files and 5,000 folders.',
   'admin.limits.open': 'Limits',
   'admin.limits.of': 'Limits of {login}',
   'admin.limits.now': {
@@ -607,13 +621,27 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.zones.about':
     'Die Domains, auf denen Seiten liegen: wer dort etwas veröffentlichen darf, und wer es sehen kann.',
   'admin.quotas.title': 'Grenzen für Seiten',
-  'admin.quotas.about': 'Wie viele Seiten ein Konto haben kann.',
+  'admin.quotas.about': 'Wie viele Seiten ein Konto haben kann, und wie groß sie sein können.',
   'admin.quotas.sites': 'Seiten je Konto',
   'admin.quotas.sitesText': { one: '{count} Seite', other: '{count} Seiten' },
   'admin.quotas.hint':
     'Von 1 bis {max}. Die aufgehobenen Namen gelöschter Seiten zählen mit. Es gilt für jedes Konto ohne eigene Grenze, auch für Admins. Liegt ein Konto über der Zahl, wird nichts gelöscht.',
+  'admin.quotas.storage': 'Speicher je Konto in Megabyte',
+  'admin.quotas.storageHint':
+    'Von 1 bis {max}. Alle Seiten eines Kontos zusammen, mit den neuen Versionen, die noch nicht veröffentlicht sind.',
+  'admin.quotas.siteSize': 'Größe einer Seite in Megabyte',
+  'admin.quotas.siteSizeHint':
+    'Von 1 bis {max}. Ein Megabyte sind eine Million Byte. Veröffentlichte Seiten bleiben, was immer hier steht.',
+  'admin.quotas.megabytes': { one: '{count} MB', other: '{count} MB' },
+  'admin.quotas.files': 'Dateien je Seite',
+  'admin.quotas.filesHint': 'Von 1 bis {max}.',
+  'admin.quotas.filesText': { one: '{count} Datei', other: '{count} Dateien' },
+  'admin.quotas.folders': 'Ordner je Seite',
+  'admin.quotas.foldersHint': 'Von 1 bis {max}. Auch viele Ordner füllen eine Platte.',
+  'admin.quotas.foldersText': { one: '{count} Ordner', other: '{count} Ordner' },
   'admin.quotas.invalid': 'Gib eine ganze Zahl von 1 bis {max} ein.',
-  'admin.quotas.reset': 'Dann kann ein Konto ohne eigene Grenze 100 Seiten haben.',
+  'admin.quotas.reset':
+    'Dann kann ein Konto ohne eigene Grenze 100 Seiten und 5.000 MB haben, und eine Seite 200 MB, 5.000 Dateien und 5.000 Ordner.',
   'admin.limits.open': 'Grenzen',
   'admin.limits.of': 'Grenzen von {login}',
   'admin.limits.now': {

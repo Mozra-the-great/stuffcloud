@@ -18,7 +18,9 @@ use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::metrics::histogram::{Histogram, exponential_buckets};
 use prometheus_client::metrics::info::Info;
 use prometheus_client::registry::Registry;
+use stuffcloud_db::{Database, WaitingRemovals};
 
+use crate::hosting::Hosting;
 use crate::problem::Problem;
 use crate::secrets::Stored;
 use crate::site_routes::Standing;
@@ -84,6 +86,10 @@ pub struct Metrics {
     routes_left_open: Gauge,
     routes_missing: Gauge,
     routes_unchecked: Gauge,
+    storage_closed: Gauge,
+    storage_unsettled: Gauge,
+    removals_waiting: Gauge,
+    removals_age: Gauge,
 }
 
 impl fmt::Debug for Metrics {
@@ -166,6 +172,30 @@ impl Metrics {
             "1 when the last comparison of the route files with the database could not read one of them",
             routes_unchecked.clone(),
         );
+        let storage_closed = Gauge::default();
+        registry.register(
+            "site_storage_closed",
+            "1 when STUFFCLOUD_SITES_DIR is set and the directory could not be opened",
+            storage_closed.clone(),
+        );
+        let storage_unsettled = Gauge::default();
+        registry.register(
+            "site_storage_unsettled",
+            "Interrupted publishes that could be neither undone nor finished and need the operator",
+            storage_unsettled.clone(),
+        );
+        let removals_waiting = Gauge::default();
+        registry.register(
+            "site_removals_waiting",
+            "Deleted sites and versions whose files are still to be deleted",
+            removals_waiting.clone(),
+        );
+        let removals_age = Gauge::default();
+        registry.register(
+            "site_removals_oldest_seconds",
+            "How long the oldest of them waits",
+            removals_age.clone(),
+        );
         registry.register(
             "build",
             "Version of the running build",
@@ -184,6 +214,10 @@ impl Metrics {
             routes_left_open,
             routes_missing,
             routes_unchecked,
+            storage_closed,
+            storage_unsettled,
+            removals_waiting,
+            removals_age,
         }
     }
 
@@ -195,6 +229,25 @@ impl Metrics {
         let _before = self
             .routes_unchecked
             .set(i64::from(standing.unchecked.is_some()));
+    }
+
+    /// Records whether the storage of the sites is usable, and what of it needs the operator.
+    pub fn set_site_storage(&self, hosting: &Hosting) {
+        let unsettled = hosting.opened().map(|store| store.unsettled().len());
+        let closed = hosting.is_configured() && unsettled.is_none();
+        let _before = self.storage_closed.set(i64::from(closed));
+        let count = i64::try_from(unsettled.unwrap_or_default()).unwrap_or(i64::MAX);
+        let _before = self.storage_unsettled.set(count);
+    }
+
+    /// Records the files that wait at `now` to be deleted.
+    pub fn set_removals(&self, waiting: &WaitingRemovals, now: i64) {
+        let count = i64::try_from(waiting.count).unwrap_or(i64::MAX);
+        let _before = self.removals_waiting.set(count);
+        let age = waiting
+            .oldest
+            .map_or(0, |since| now.saturating_sub(since).max(0) / 1000);
+        let _before = self.removals_age.set(age);
     }
 
     /// Records how many stored secrets cannot be used now.
@@ -274,6 +327,10 @@ pub async fn render(State(state): State<AppState>) -> Response {
         let count = stored.unavailable_count(state.vault());
         state.metrics().set_secrets_unavailable(count);
     }
+    if let Ok(waiting) = state.db(Database::waiting_removals).await {
+        state.metrics().set_removals(&waiting, state.now_millis());
+    }
+    state.metrics().set_site_storage(state.hosting());
     state
         .metrics()
         .set_site_routes(&state.site_routes().standing());

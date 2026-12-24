@@ -676,6 +676,43 @@ Connection: close
         assert_eq!((code, warned(&lines)), (Some(0), 0));
     }
 
+    /// ADR 0057: `serve` opens the directory of the sites and gives it back when it stops; one that cannot be used is said and stops
+    /// nothing.
+    #[test]
+    fn the_start_opens_the_storage_of_the_sites() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let sites = dir.path().join("sites");
+        std::fs::create_dir(&data).unwrap();
+        std::fs::create_dir(&sites).unwrap();
+        let bootstrap = dir.path().join("bootstrap.json");
+        std::fs::write(&bootstrap, r#"{"version":1,"settings":{}}"#).unwrap();
+        let extra = [("STUFFCLOUD_SITES_DIR", sites.to_str().unwrap())];
+        let closed = |app: &App| {
+            let answer = raw_http(
+                app.address,
+                "GET /metrics HTTP/1.1\r\nHost: stuff.localhost\r\nConnection: close\r\n\r\n",
+            );
+            answer.contains("stuffcloud_site_storage_closed 1\n")
+        };
+        let app = start(&data, &bootstrap, &extra);
+        assert!(!closed(&app));
+        assert!(sites.join(".work").is_dir());
+        // The directory belongs to the first process.
+        let second = dir.path().join("second");
+        std::fs::create_dir(&second).unwrap();
+        let other = start(&second, &bootstrap, &extra);
+        assert!(closed(&other));
+        assert_eq!(stop(app).0, Some(0));
+        let (code, lines) = stop(other);
+        assert_eq!(code, Some(0));
+        let log = messages(&lines).join("\n");
+        assert!(log.contains("storage of the sites"), "{log}");
+        let again = start(&data, &bootstrap, &extra);
+        assert!(!closed(&again));
+        assert_eq!(stop(again).0, Some(0));
+    }
+
     /// #350: a start without a key warns that TOTP secrets are plain text, the next one with a key
     /// encrypts them, and the one without that key says how many accounts cannot use their app.
     #[test]

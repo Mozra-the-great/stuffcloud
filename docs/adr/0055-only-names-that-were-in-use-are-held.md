@@ -61,7 +61,7 @@
 - [#49](https://github.com/Mozra-the-great/stuffcloud/issues/49) publishes sites and has to call `note_published`. Until then no
   site is published, so no name is held. No route makes sites yet either.
   *Done in the database with [ADR 0056](0056-the-life-of-a-site.md): the transaction that puts a site online writes it, and `note_published`
-  is gone as a call of its own.*
+  is gone as a call of its own. Sites are made and published through the API since [ADR 0057](0057-hosting-in-the-running-app.md).*
 
 ## Alternatives considered
 

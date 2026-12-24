@@ -41,7 +41,8 @@ docker compose -f compose.dev.yml up --build     # or: export COMPOSE_FILE=compo
 | URL | What |
 |---|---|
 | <http://stuff.localhost:8080> | the web app (static build; every path that is not an asset falls back to `index.html`, so deep links such as `/tools/<id>` work); `/api/*` goes to the API (`app`), for example <http://stuff.localhost:8080/api/v1/openapi.json> |
-| <http://internal.sites.localhost:8080>, <http://public.sites.localhost:8080>, <http://anonymous.sites.localhost:8080> | three made-up sites (`docker/caddy/sites`), one of each kind, until sites can be created; the site base itself and every other name are `404`. `public` shows the warning page first |
+| <http://internal.sites.localhost:8080>, <http://public.sites.localhost:8080>, <http://anonymous.sites.localhost:8080> | three made-up sites (`docker/caddy/sites`), one of each kind; the site base itself and every other name are `404`. `public` shows the warning page first |
+| `http://<name>.hosted.localhost:8080` | the sites you make yourself, see "Hosting a site" below |
 | <http://mail.localhost:8080> | Mailpit web UI; SMTP is `mailpit:1025` inside the stack and `127.0.0.1:1025` on the host; the app sends its mail there (the `smtp` group of the dev bootstrap file) |
 
 The app address and the site base are different registrable names, so app and sites are
@@ -87,7 +88,29 @@ What browsers make of it: `STUFFCLOUD_CADDY=/path/to/caddy pnpm --filter @stuffc
 
 On a real server `app` writes these files: set `STUFFCLOUD_ROUTES_DIR` to a directory that exists, writable for `app` and read-only
 for Caddy ([ADR 0050](docs/adr/0050-routes-follow-the-database.md)). The database decides what is in it, so files made by hand
-disappear. Host commands (`stuffcloud-app zone ...`) need the same variable, and warn without it. The dev stack does not set it: sites cannot be created yet (#49), and its three sites are files in the repository.
+disappear. Host commands (`stuffcloud-app zone ...`) need the same variable, and warn without it.
+
+**Hosting a site.** Sites need three things: a zone, `STUFFCLOUD_ROUTES_DIR`, and `STUFFCLOUD_SITES_DIR`, a directory that exists,
+writable for `app` alone and read-only for Caddy, which runs with the group of `app` ([ADR 0057](docs/adr/0057-hosting-in-the-running-app.md)). Without it nobody can host, and
+the answer of the API says so. In the dev stack both are set, and Caddy serves the zone `hosted.localhost`. There is no page for it yet
+(#58), so this is the way with the API; a token works from anywhere, and the secret is shown once:
+
+```sh
+app="docker compose -f compose.dev.yml exec -T app /usr/local/bin/stuffcloud-app"
+$app zone put hosted.localhost < docker/app/zone.dev.json
+$app service-account put deploy user
+$app token put deploy laptop --scope sites:read --scope sites:write   # the secret is in the answer
+api=http://stuff.localhost:8080/api/v1/sites/hosted.localhost/garden
+curl -X PUT  -H "Authorization: Bearer $SECRET" --json '{"visibility":"internal"}' $api
+curl -X POST -H "Authorization: Bearer $SECRET" $api/versions            # meta.version.id is $VERSION
+curl -T index.html -H "Authorization: Bearer $SECRET" $api/versions/$VERSION/files/index.html
+curl -X POST -H "Authorization: Bearer $SECRET" --json '{"lifetime":"1d"}' $api/versions/$VERSION/publish
+```
+
+Every upload needs a `Content-Length`; `curl -T <file>` sends one. The app takes a site offline when its time is over and deletes it after the
+grace, both within a minute. It drops a new version that nobody has touched for a day. `stuffcloud-app site list|get|take-down|delete` is for the
+operator: it changes the database and what is served, and the running app deletes the files. Watch `stuffcloud_site_storage_closed`,
+`stuffcloud_site_storage_unsettled` and `stuffcloud_site_removals_oldest_seconds` in `/metrics`: all three should be 0 or small.
 
 **The API.** `app` (`crates/app`, image from `docker/app/Dockerfile`) serves `/api/v1` behind
 Caddy; it is not published on the host. On its first start it applies

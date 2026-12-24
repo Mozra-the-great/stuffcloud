@@ -73,7 +73,9 @@ What is over is removed every 10 minutes.
 | Free space of the database file, write-ahead log | old pages | rewritten about 10 minutes after a deletion while the app runs, or 10 minutes after its next start. The file is rebuilt at most once an hour, so it is up to about 70 minutes when another account was deleted shortly before. Later while another program reads the database (the app warns in its log) or when the rebuild fails, for example on a full disk |
 | A temporary file next to the database | a copy of the database while it is rebuilt | seconds; on Linux it has no name, so a crash leaves none |
 | The disk below | the file system and an SSD can keep old blocks | nothing the app can do: encrypt the disk |
-| Server log | no login name, no address of an account | the operator's rules |
+| **Files of its sites** (`STUFFCLOUD_SITES_DIR`) | what it uploaded, published or not. The copy does not have them yet (part 3 of #49) | the version is replaced or dropped, or the site is deleted; the app then deletes them, normally within two minutes. A new version that nobody touches is dropped after 24 hours. The same after the deletion of the account |
+| Memory of the app | how fast the account makes sites, and how many uploads it has running. Numbers only | they mean nothing after 20 minutes; the uploads, until they end |
+| Server log | no login name, no address of an account, no name of a site or file. One exception: a publish that the operator has to repair is written with the directory of the site | the operator's rules |
 | **Backups** | the whole account as it was | **the operator's rules: a deletion does not reach them** |
 
 A backup that is restored brings a deleted account back. Whoever restores one deletes the account again: `user.deleted` in the

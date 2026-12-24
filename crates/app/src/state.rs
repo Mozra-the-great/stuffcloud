@@ -14,6 +14,7 @@ use crate::access::{AccessPolicy, DenialKey, PERMISSIONS_REDUCED, Refused, note_
 use crate::accounts::Accounts;
 use crate::auth::{AuthSettings, Authentication};
 use crate::config::Limits;
+use crate::hosting::Hosting;
 use crate::mail::Mailer;
 use crate::metrics::Metrics;
 use crate::passkeys::Passkeys;
@@ -80,6 +81,7 @@ pub struct AppState {
     single_sign_on: Arc<SingleSignOn>,
     audit_retention_days: i64,
     site_routes: Arc<SiteRoutes>,
+    hosting: Arc<Hosting>,
 }
 
 #[derive(Debug)]
@@ -139,6 +141,7 @@ impl AppState {
             single_sign_on: Arc::new(SingleSignOn::default()),
             audit_retention_days: DEFAULT_RETENTION_DAYS,
             site_routes: Arc::default(),
+            hosting: Arc::default(),
         }
     }
 
@@ -149,6 +152,18 @@ impl AppState {
             site_routes,
             ..self
         }
+    }
+
+    /// The same state that keeps the files of sites this way.
+    #[must_use]
+    pub fn with_hosting(self, hosting: Arc<Hosting>) -> Self {
+        Self { hosting, ..self }
+    }
+
+    /// The files of the sites.
+    #[must_use]
+    pub const fn hosting(&self) -> &Arc<Hosting> {
+        &self.hosting
     }
 
     /// The route files of the sites.

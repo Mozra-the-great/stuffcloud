@@ -8,7 +8,9 @@
 #
 # The runtime image has no shell and no package manager; it runs as the distroless `nonroot`
 # user (65532). The compose service adds the read-only root filesystem, `cap_drop: ALL` and
-# `no-new-privileges`; only /data (the database) is writable.
+# `no-new-privileges`; only /data (the database), /sites (the files of hosted sites) and /routes (which
+# of them are served) are writable. A deployment mounts all three and sets STUFFCLOUD_SITES_DIR and
+# STUFFCLOUD_ROUTES_DIR when it hosts sites.
 
 # ── Stage 1: build ─────────────────────────────────────────────────────────────────────────
 FROM rust:1.97.0-slim-trixie@sha256:686a437ead83701e8f871e66e838c3ec55f46b5fc235b025756396ac823bdc51 AS build
@@ -25,15 +27,17 @@ COPY crates/ crates/
 # --locked: Cargo.lock decides. SQLite is compiled in (rusqlite `bundled`), so the runtime
 # needs only glibc and libgcc, which the distroless `cc` image has.
 RUN cargo build --release --locked -p stuffcloud-app --bin stuffcloud-app \
- && mkdir -p /out/data \
+ && mkdir -p /out/data /out/sites /out/routes \
  && cp target/release/stuffcloud-app /out/stuffcloud-app
 
 # ── Stage 2: runtime ───────────────────────────────────────────────────────────────────────
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 
 COPY --from=build /out/stuffcloud-app /usr/local/bin/stuffcloud-app
-# The data directory, owned by the runtime user; a named volume mounted here inherits it.
+# The directories the app writes to, owned by the runtime user; a named volume mounted there inherits it.
 COPY --from=build --chown=65532:65532 /out/data /data
+COPY --from=build --chown=65532:65532 /out/sites /sites
+COPY --from=build --chown=65532:65532 /out/routes /routes
 
 ENV STUFFCLOUD_LISTEN=0.0.0.0:8000 \
     STUFFCLOUD_DATA_DIR=/data

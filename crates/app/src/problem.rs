@@ -87,8 +87,16 @@ pub enum ProblemKind {
     StrandedSites,
     /// 409: the name is a former address of the app, and the request did not confirm that it goes (SF53).
     FormerAppAddress,
+    /// 409: this instance hosts no sites (no `STUFFCLOUD_SITES_DIR`, H-05).
+    HostingNotConfigured,
+    /// 409: another site has the name, or had it until a short time ago (H-05).
+    NameTaken,
+    /// 409: nobody can have the name (H-05).
+    NameReserved,
     /// 405: the route exists but not with this method.
     MethodNotAllowed,
+    /// 411: an upload has to say its size before it begins (H-05).
+    LengthRequired,
     /// 412: an `If-Match` / `If-None-Match` precondition failed.
     PreconditionFailed,
     /// 428: the request has to say with `If-Match` what it is about.
@@ -109,6 +117,8 @@ pub enum ProblemKind {
     NotReady,
     /// 503: the change is saved, but the web server may still serve a site that it took away (ADR 0050).
     StillServed,
+    /// 503: the storage of the sites cannot be used at the moment (H-05).
+    StorageUnavailable,
     /// 503: the request took longer than the time limit.
     Timeout,
     /// Any other status, for responses produced outside the handlers.
@@ -141,7 +151,11 @@ impl ProblemKind {
             | Self::SecretsNotConfigured
             | Self::SecretNeedsReentry
             | Self::StrandedSites
-            | Self::FormerAppAddress => StatusCode::CONFLICT,
+            | Self::FormerAppAddress
+            | Self::HostingNotConfigured
+            | Self::NameTaken
+            | Self::NameReserved => StatusCode::CONFLICT,
+            Self::LengthRequired => StatusCode::LENGTH_REQUIRED,
             Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
@@ -152,6 +166,7 @@ impl ProblemKind {
             Self::Internal | Self::UnreadableDocument => StatusCode::INTERNAL_SERVER_ERROR,
             Self::NotReady
             | Self::StillServed
+            | Self::StorageUnavailable
             | Self::Timeout
             | Self::SecondFactorUnavailable
             | Self::ProviderUnavailable => StatusCode::SERVICE_UNAVAILABLE,
@@ -186,6 +201,11 @@ impl ProblemKind {
             Self::SecretNeedsReentry => Some("secret-needs-reentry"),
             Self::StrandedSites => Some("stranded-sites"),
             Self::FormerAppAddress => Some("former-app-address"),
+            Self::HostingNotConfigured => Some("hosting-not-configured"),
+            Self::NameTaken => Some("name-taken"),
+            Self::NameReserved => Some("name-reserved"),
+            Self::LengthRequired => Some("length-required"),
+            Self::StorageUnavailable => Some("storage-unavailable"),
             Self::TooManyRequests => Some("too-many-requests"),
             Self::Forbidden => Some("forbidden"),
             Self::StepUpRequired => Some("step-up-required"),
@@ -241,6 +261,11 @@ impl ProblemKind {
             Self::SecretNeedsReentry => "Secret has to be entered again",
             Self::StrandedSites => "Sites in the way",
             Self::FormerAppAddress => "Former address of the app",
+            Self::HostingNotConfigured => "Hosting not configured",
+            Self::NameTaken => "Name taken",
+            Self::NameReserved => "Name reserved",
+            Self::LengthRequired => "Length required",
+            Self::StorageUnavailable => "Storage unavailable",
             Self::TooManyRequests => "Too many requests",
             Self::Forbidden => "Forbidden",
             Self::StepUpRequired => "Step-up required",
@@ -436,6 +461,18 @@ impl Problem {
         )
     }
 
+    /// The account made too many sites in a short time (H-05): the same 429 with `Retry-After`.
+    #[must_use]
+    pub fn site_rate(wait_ms: i64) -> Self {
+        Self::retry_later(wait_ms, "this account made too many sites in a short time")
+    }
+
+    /// No upload can begin before another one ends (H-05): the same 429, and a guess at when.
+    #[must_use]
+    pub fn upload_places(reason: &str) -> Self {
+        Self::retry_later(UPLOAD_PLACE_WAIT_MS, reason)
+    }
+
     fn retry_later(wait_ms: i64, reason: &str) -> Self {
         let seconds = whole_seconds(wait_ms);
         Self {
@@ -545,6 +582,9 @@ impl Problem {
     }
 }
 
+/// When to ask again for a place for an upload: they have no end that is known before.
+const UPLOAD_PLACE_WAIT_MS: i64 = 5000;
+
 /// A wait as `Retry-After` has it: rounded up, at least 1.
 fn whole_seconds(wait_ms: i64) -> u64 {
     u64::try_from(wait_ms).unwrap_or(0).div_ceil(1000).max(1)
@@ -571,7 +611,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 39] = [
+    const ALL: [ProblemKind; 44] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -598,6 +638,11 @@ mod tests {
         ProblemKind::SecretNeedsReentry,
         ProblemKind::StrandedSites,
         ProblemKind::FormerAppAddress,
+        ProblemKind::HostingNotConfigured,
+        ProblemKind::NameTaken,
+        ProblemKind::NameReserved,
+        ProblemKind::LengthRequired,
+        ProblemKind::StorageUnavailable,
         ProblemKind::MethodNotAllowed,
         ProblemKind::PreconditionFailed,
         ProblemKind::PreconditionRequired,
@@ -684,6 +729,11 @@ mod tests {
                 ),
                 (409, "Sites in the way", t("stranded-sites")),
                 (409, "Former address of the app", t("former-app-address")),
+                (409, "Hosting not configured", t("hosting-not-configured")),
+                (409, "Name taken", t("name-taken")),
+                (409, "Name reserved", t("name-reserved")),
+                (411, "Length required", t("length-required")),
+                (503, "Storage unavailable", t("storage-unavailable")),
                 (405, "Method not allowed", t("method-not-allowed")),
                 (412, "Precondition failed", t("precondition-failed")),
                 (428, "Precondition required", t("precondition-required")),

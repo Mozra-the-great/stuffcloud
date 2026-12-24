@@ -150,36 +150,99 @@ function daysInvalid(): string {
 
 export const MAX_SITES = 100_000;
 
-export const quotas: SettingsGroup<Quotas, { sites_per_account: string }> = {
+type Quota = keyof Quotas;
+
+/** One of the limits, with what applies when nobody has set it. */
+export interface QuotaField {
+  readonly name: Quota;
+  readonly start: number;
+  readonly max: number;
+  readonly label: AdminKey;
+  readonly hint: AdminKey;
+  readonly text: AdminKey;
+}
+
+/** The limits, in the order of the form. */
+export const QUOTAS: readonly QuotaField[] = [
+  {
+    name: 'sites_per_account',
+    start: 100,
+    max: MAX_SITES,
+    label: 'admin.quotas.sites',
+    hint: 'admin.quotas.hint',
+    text: 'admin.quotas.sitesText',
+  },
+  {
+    name: 'storage_megabytes',
+    start: 5_000,
+    max: 100_000_000,
+    label: 'admin.quotas.storage',
+    hint: 'admin.quotas.storageHint',
+    text: 'admin.quotas.megabytes',
+  },
+  {
+    name: 'site_megabytes',
+    start: 200,
+    max: 100_000,
+    label: 'admin.quotas.siteSize',
+    hint: 'admin.quotas.siteSizeHint',
+    text: 'admin.quotas.megabytes',
+  },
+  {
+    name: 'site_files',
+    start: 5_000,
+    max: 100_000,
+    label: 'admin.quotas.files',
+    hint: 'admin.quotas.filesHint',
+    text: 'admin.quotas.filesText',
+  },
+  {
+    name: 'site_folders',
+    start: 5_000,
+    max: 100_000,
+    label: 'admin.quotas.folders',
+    hint: 'admin.quotas.foldersHint',
+    text: 'admin.quotas.foldersText',
+  },
+];
+
+/** What `of` gives for each limit. */
+function eachQuota<Value>(of: (field: QuotaField) => Value): Record<Quota, Value> {
+  return Object.fromEntries(QUOTAS.map((field) => [field.name, of(field)])) as Record<Quota, Value>;
+}
+
+const quotaInvalid = eachQuota(
+  ({ max }) =>
+    () =>
+      t('admin.quotas.invalid', { max }),
+);
+
+export const quotas: SettingsGroup<Quotas, Record<Quota, string>> = {
   api: {
     get: (client) => client.GET('/api/v1/settings/quotas'),
     put: (client, body, params) => client.PUT('/api/v1/settings/quotas', { body, params }),
     remove: (client, params) => client.DELETE('/api/v1/settings/quotas', { params }),
-    parse: ({ sites_per_account: sites }) =>
-      typeof sites === 'number' ? { sites_per_account: sites } : undefined,
+    parse: (document) =>
+      QUOTAS.every(({ name }) => typeof document[name] === 'number')
+        ? eachQuota(({ name }) => document[name] as number)
+        : undefined,
   },
-  defaults: { sites_per_account: 100 },
-  toDraft: (value) => ({ sites_per_account: String(value?.sites_per_account ?? 100) }),
-  check: (draft) => {
-    const number = wholeNumber(draft.sites_per_account);
-    return number >= 1 && number <= MAX_SITES ? {} : { sites_per_account: sitesInvalid };
-  },
-  toValue: (draft) => ({ sites_per_account: wholeNumber(draft.sites_per_account) }),
+  defaults: eachQuota(({ start }) => start),
+  toDraft: (value) => eachQuota(({ name, start }) => String(value?.[name] ?? start)),
+  check: (draft) =>
+    Object.fromEntries(
+      QUOTAS.filter(({ name, max }) => {
+        const number = wholeNumber(draft[name]);
+        return !(number >= 1 && number <= max);
+      }).map(({ name }) => [name, quotaInvalid[name]]),
+    ),
+  toValue: (draft) => eachQuota(({ name }) => wholeNumber(draft[name])),
   describe: (value) =>
     value === undefined
       ? []
-      : [
-          {
-            label: 'admin.quotas.sites',
-            text: t('admin.quotas.sitesText', { count: value.sites_per_account }),
-          },
-        ],
-  invalid: { sites_per_account: sitesInvalid },
+      : QUOTAS.map(({ name, label, text }) => ({ label, text: t(text, { count: value[name] }) })),
+  invalid: quotaInvalid,
 };
-
-function sitesInvalid(): string {
-  return t('admin.quotas.invalid', { max: MAX_SITES });
-}
 
 /** A number typed into a field; `NaN` for anything but digits. */
 export function wholeNumber(text: string): number {

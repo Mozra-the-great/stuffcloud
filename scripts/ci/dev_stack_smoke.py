@@ -18,6 +18,7 @@ script, no DNS or hosts entry needed):
   document;
   the probes of `app` are not reachable from outside
 - the three made-up sites answer, the site base itself and other names do not
+- a site made with an API token is served when it is published and not before, and not after its deletion
 - a cookie set on the app origin is not sent to a site origin (acceptance criterion of F-04)
 - the tunnel listener (from the container `connector`, it is not published) serves `public.<site base>`
   and answers every other name exactly like a name that does not exist (ADR 0009); it refuses plain
@@ -294,6 +295,55 @@ def sites() -> None:
     check("site does not serve the app", get(url(f"internal.{SITES_BASE}", "/assets/missing.js")).status == 404)
 
 
+def on_host(*command: str, document: str = "") -> dict[str, object]:
+    """A host command of the app; its answer is never printed, because one of them has a secret."""
+    done = subprocess.run(
+        ["docker", "compose", "-f", COMPOSE_FILE, "exec", "-T", "app", "/usr/local/bin/stuffcloud-app", *command],
+        check=False, capture_output=True, text=True, timeout=60, input=document,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(f"stuffcloud-app {command[0]} {command[1]} failed: {done.stderr.strip()}")
+    answer = json.loads(done.stdout)
+    if not isinstance(answer, dict):
+        raise RuntimeError("the answer is no document")
+    return answer
+
+
+def hosted_site() -> None:
+    """A site from the API to the browser: `app` writes the files and the route, Caddy serves them."""
+    suffix = secrets.token_hex(4)
+    zone = pathlib.Path(__file__).resolve().parents[2] / "docker/app/zone.dev.json"
+    on_host("zone", "put", "hosted.localhost", document=zone.read_text(encoding="utf-8"))
+    on_host("service-account", "put", f"deploy{suffix}", "user")
+    issued = on_host("token", "put", f"deploy{suffix}", "smoke", "--scope", "sites:read", "--scope", "sites:write")
+    bearer = {"Authorization": f"Bearer {issued['secret']}"}
+    name = f"smoke-{suffix}"
+    site, api = url(f"{name}.hosted.localhost"), url(APP_HOST, f"/api/v1/sites/hosted.localhost/{name}")
+
+    def call(method: str, path: str = "", body: bytes | None = None, kind: str = "application/json") -> Response:
+        return request(method, api + path, body=body, headers={**bearer, "Content-Type": kind})
+
+    made = call("PUT", body=b'{"visibility": "internal"}')
+    check("a site can be made", made.status == 201, f"{made.status} {made.body[:200]}")
+    started = call("POST", "/versions", body=b"")
+    check("a version can be started", started.status == 201, f"{started.status} {started.body[:200]}")
+    if started.status != 201:
+        return
+    version = "/versions/" + str(json.loads(started.body)["resource"]["meta"]["version"]["id"])
+    page = f"<!doctype html><title>{suffix}</title>".encode()
+    sent = call("PUT", f"{version}/files/index.html", body=page, kind="application/octet-stream")
+    check("a file can be sent", sent.status == 201, f"{sent.status} {sent.body[:200]}")
+    check("a version is not served", get(site).status == 404)
+    online = call("POST", f"{version}/publish", body=b'{"lifetime": "1h"}')
+    check("a version can be published", online.status == 200, f"{online.status} {online.body[:200]}")
+    served = get(site)
+    check("the site is served", served.status == 200 and suffix in served.body, str(served.status))
+    check("the site has the headers of a site", "content-security-policy" in served.headers)
+    deleted = call("DELETE")
+    check("the site can be deleted", deleted.status == 200, f"{deleted.status} {deleted.body[:200]}")
+    check("a deleted site is not served", get(site).status == 404)
+
+
 def cookies() -> None:
     jar = http.cookiejar.CookieJar()
     opener = direct_opener(urllib.request.HTTPCookieProcessor(jar))
@@ -539,7 +589,7 @@ def throttles() -> None:
 
 
 def main() -> int:
-    for section in (web_app, api, sites, cookies, tunnel_listener, mail, reset_mail, forged_addresses, throttles):
+    for section in (web_app, api, sites, hosted_site, cookies, tunnel_listener, mail, reset_mail, forged_addresses, throttles):
         print(f"-- {section.__name__}")
         try:
             section()

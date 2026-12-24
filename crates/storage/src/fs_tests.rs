@@ -185,6 +185,7 @@ async fn write(
     storage
         .put(id, &path(name), Limits::NONE, &mut content.as_bytes())
         .await
+        .map(|stored| stored.size)
 }
 
 fn live(root: &Path) -> Option<Files> {
@@ -256,7 +257,10 @@ impl Action {
             Self::Create => storage.create(&id(3)).await,
             Self::PutNew => write(storage, &id(2), "e/f/g", "put").await.map(drop),
             Self::PutOver => write(storage, &id(2), "d/a", "put").await.map(drop),
-            Self::Delete => storage.delete(&id(2), &path("only-new/x")).await,
+            Self::Delete => storage
+                .delete(&id(2), &path("only-new/x"))
+                .await
+                .map(|_changed| ()),
             Self::Discard => storage.discard(&id(2)).await,
             Self::Publish => storage
                 .publish(&id(2), &site(), Limits::NONE)
@@ -839,7 +843,7 @@ async fn a_repeated_delete_writes_the_directory_that_changed() {
     // Reads the draft from the disk, so that only the directories on the way are opened below.
     let _error = write(&world.storage, &id(2), "D", "").await.unwrap_err();
     let seen = record(&world.script);
-    world.storage.delete(&id(2), &file).await.unwrap();
+    let _changed = world.storage.delete(&id(2), &file).await.unwrap();
     world.script.clear();
     let expected = [
         (Step::Open, id(2).as_str().to_owned()),
@@ -1191,7 +1195,7 @@ async fn something_in_the_place_of_a_site_stops_only_that_site() {
             Some(old())
         );
         let _size = write(&storage, &id(4), "more", "").await.unwrap();
-        storage.delete(&id(4), &path("more")).await.unwrap();
+        let _changed = storage.delete(&id(4), &path("more")).await.unwrap();
         let published = storage.publish(&id(4), &other, Limits::NONE).await.unwrap();
         assert!(published.replaced);
         storage.unpublish(&other, &id(3)).await.unwrap();
@@ -2245,7 +2249,7 @@ async fn a_file_that_is_stored_does_not_count_as_arriving_too() {
             Ok(())
         }
     });
-    assert_eq!(one.finish().unwrap(), 10);
+    assert_eq!(one.finish().unwrap().size, 10);
     world.script.clear();
     assert_eq!(*lock(&asked), [(true, false)]);
     drop(two);

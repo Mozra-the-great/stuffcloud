@@ -223,7 +223,9 @@ fn step(
         version: None,
         ..life
     };
-    if of_site(before) != of_site(after) || event == Event::FinishPublish {
+    // A site that is left without anything is deleted some time after that ([`Database::delete_empty_sites`]).
+    let noted = matches!(event, Event::FinishPublish | Event::DropVersion);
+    if noted || of_site(before) != of_site(after) {
         // The first time it is online counts for its name (ADR 0055).
         let _rows = tx.execute(
             "UPDATE sites SET state = ?2, expires_at = ?3, grace_from = ?4, updated_at = ?5,
@@ -435,9 +437,9 @@ impl Database {
         close(tx, SiteStep::Done(Change::Updated, Box::new(site)), ctx)
     }
 
-    /// Notes what the draft of a site uses, or is about to: with the numbers noted before the bytes are taken, uploads
-    /// that run at once see each other ([`Database::hosting_usage`]). `false`: the site has no such draft, or it is
-    /// being published.
+    /// Notes what the draft of a site uses, whatever was noted before: for the start, when nobody sends files. While they
+    /// do, [`Database::reserve_upload`] and [`Database::settle_upload`] keep the numbers. `now` is the time of its last use.
+    /// `false`: the site has no such draft, or it is being published.
     ///
     /// # Errors
     ///

@@ -33,11 +33,13 @@ use std::time::{Duration, Instant};
 use stuffcloud_core::path::SafeRelPath;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-use crate::backend::{BoxFuture, FileEntry, Object, Published, Source, StorageBackend, Tree};
+use crate::backend::{
+    BoxFuture, FileEntry, Object, Published, Source, StorageBackend, Stored, Tree,
+};
 use crate::error::{During as _, StorageError};
 use crate::index::Index;
 use crate::key::{DraftId, SiteKey};
-use crate::usage::{Limits, Usage};
+use crate::usage::{Changed, Limits, Usage};
 use folder::{FOLDER_MODE, Folder, Kind, PRIVATE_MODE, Probe, Step};
 use upload::Upload;
 
@@ -252,7 +254,7 @@ impl FsStorage {
         path: &SafeRelPath,
         limits: Limits,
         source: Source<'_>,
-    ) -> Result<u64, StorageError> {
+    ) -> Result<Stored, StorageError> {
         let (draft, path) = (draft.clone(), path.clone());
         let mut upload = self
             .blocking(move |store| Upload::begin(store, draft, path, limits))
@@ -310,11 +312,11 @@ impl StorageBackend for FsStorage {
         path: &'a SafeRelPath,
         limits: Limits,
         source: Source<'a>,
-    ) -> BoxFuture<'a, u64> {
+    ) -> BoxFuture<'a, Stored> {
         Box::pin(self.receive(draft, path, limits, source))
     }
 
-    fn delete<'a>(&'a self, draft: &'a DraftId, path: &'a SafeRelPath) -> BoxFuture<'a, ()> {
+    fn delete<'a>(&'a self, draft: &'a DraftId, path: &'a SafeRelPath) -> BoxFuture<'a, Changed> {
         let (draft, path) = (draft.clone(), path.clone());
         self.blocking(move |store| store.delete(&draft, &path))
     }
@@ -557,16 +559,21 @@ impl Store {
         Ok(())
     }
 
-    fn delete(&self, id: &DraftId, path: &SafeRelPath) -> Result<(), StorageError> {
+    fn delete(&self, id: &DraftId, path: &SafeRelPath) -> Result<Changed, StorageError> {
         self.change(id, |index, draft| {
             let folder = self.draft_folder(id)?;
-            let Some(emptied) = index.remove(path) else {
+            let before = index.usage();
+            if let Some(emptied) = index.remove(path) {
+                tree::delete(folder, path, emptied)?;
+                lock(&draft.ledger).stored = index.usage().bytes;
+            } else {
                 // The attempt before may have deleted it and failed at noting that on the disk.
-                return tree::note_deleted(folder, path);
-            };
-            tree::delete(folder, path, emptied)?;
-            lock(&draft.ledger).stored = index.usage().bytes;
-            Ok(())
+                tree::note_deleted(folder, path)?;
+            }
+            Ok(Changed {
+                before,
+                after: index.usage(),
+            })
         })
     }
 

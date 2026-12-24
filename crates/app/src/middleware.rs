@@ -17,12 +17,14 @@ use std::time::Instant;
 use axum::body::Body;
 use axum::extract::{MatchedPath, Request, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
-use axum::http::{HeaderName, HeaderValue, StatusCode};
+use axum::http::{HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
 use crate::metrics::UNMATCHED;
 use crate::problem::{Problem, ProblemKind};
+use crate::server::API_V1;
+use crate::site_files::VERSION_FILE_PATH;
 use crate::state::AppState;
 
 /// Headers set on every response unless the handler set them itself. The API answers JSON
@@ -78,8 +80,17 @@ pub async fn security_headers(request: Request, next: Next) -> Response {
     response
 }
 
-/// Answers 503 when the request takes longer than the configured limit.
+/// Answers 503 when the request takes longer than the configured limit. Not for an upload.
 pub async fn timeout(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    // An upload takes as long as the line of the client; it has limits of its own (`hosting::UploadLimits`).
+    let upload = request.method() == Method::PUT
+        && request
+            .extensions()
+            .get::<MatchedPath>()
+            .is_some_and(|path| path.as_str().strip_prefix(API_V1) == Some(VERSION_FILE_PATH));
+    if upload {
+        return next.run(request).await;
+    }
     let limit = state.limits().request_timeout;
     match tokio::time::timeout(limit, next.run(request)).await {
         Ok(response) => response,

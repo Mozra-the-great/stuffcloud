@@ -58,6 +58,7 @@ pub mod routes;
 pub mod second_factor;
 pub mod secrets;
 pub mod sign_in_changes;
+pub mod site_files;
 pub mod site_life;
 pub mod sites;
 pub mod store;
@@ -115,6 +116,9 @@ pub use secrets::{
     StoredSecret,
 };
 pub use sign_in_changes::{DueNotice, RecordedChange, Round};
+pub use site_files::{
+    HostingOptions, HostingZone, SitePage, UploadRequest, UploadRoom, UsageChange, WaitingRemovals,
+};
 pub use site_life::{HostingUsage, Settled, SiteBatch, SiteRemoval, SiteStep, moves_on};
 pub use sites::{
     AffectedSite, HeldName, ListedSite, MAX_LISTED_SITES, NewSite, SITE_KIND, Site, SiteCreation,

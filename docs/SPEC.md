@@ -607,6 +607,8 @@ Rules
 - Presets: 1 hour, 1 day, 7 days, 30 days. Custom date up to a configurable maximum (365 days). Settings group `lifetimes`:
   `default_lifetime`, `max_days`, `grace_days`.
 - **Permanent**: accounts only.
+- The app looks for what is over once a minute. A new version that nobody has touched for 24 hours is dropped, and a site that was never published and has no
+  version goes after 7 days ([ADR 0057](adr/0057-hosting-in-the-running-app.md)).
 - Extendable; with SMTP, a reminder is sent before expiry.
 - Expired sites are unpublished immediately and deleted after a short grace period (7 days). Until then a new end brings them back.
 - States: `draft`, `published`, `expired`, `unpublished` (taken offline by somebody). Only a published site is served, and it stays
@@ -625,14 +627,19 @@ Rules
 ### 8.4 Quotas (admin-adjustable defaults)
 | | Anonymous | Account |
 |---|---|---|
-| Size per site | 10 MB | 200 MB |
-| Files per site | 100 | 5 000 |
-| Total storage | n/a (temporary only) | 5 GB |
+| Size per site | 10 MB | 200 MB (`site_megabytes`) |
+| Files per site | 100 | 5 000 (`site_files`) |
+| Directories per site | | 5 000 (`site_folders`) |
+| Total storage | n/a (temporary only) | 5 GB (`storage_megabytes`) |
 | Number of sites, with the names held after a deletion | rate-limited | 100 (`quotas`: `sites_per_account`; more or less for one account: `/admin/users/{login}/limits`) |
 | JavaScript in site | no | yes |
 | Lifetime | temporary only | up to permanent |
 
-Rate limits per IP (in memory, not persisted) and per account.
+The limits of accounts are the settings group `quotas`; 1 MB is 1 000 000 bytes. New versions count until they are published or dropped. The
+numbers for anonymous users come with anonymous hosting (#54); until then every write needs an account.
+
+Rate limits per IP (in memory, not persisted) and per account. An account makes 20 sites at once, then one a minute. 32 uploads run at once, 4 for
+one account; one that sends nothing for 30 seconds or takes longer than an hour ends (ADR 0057).
 
 ### 8.5 Sandbox and isolation (static-only)
 - No server-side execution of user content. Files are served as static by Caddy.
@@ -723,6 +730,9 @@ configuration can be managed as code.
   timestamps, derived values); `PUT` ignores `meta` and refuses any other unknown field.
 - Actions that are not state (invite, reset, extend, rotate, take down, handle a report) are
   `POST` actions on the resource. `DELETE` of a missing resource is `404`.
+- A site (`/api/v1/sites/{domain}/{name}`) has one writable field, the visibility. Its end (`lifetime`), `take-down`, `put-up`, a new version, its
+  files and `publish` are actions below it; `POST /api/v1/sites` draws the name. A file is the body of a `PUT` with its `Content-Length`.
+  `/api/v1/hosting` says what the caller can do where. Admins act on the sites of everybody by id (`/api/v1/admin/sites`, `admin:zones`).
 - Every resource has a strong `ETag`; `PUT` and `DELETE` accept `If-Match` (`412` on a
   mismatch) and `If-None-Match: *` (create only). The web UI always sends `If-Match`.
 - Every write accepts `?dry_run=true`: authentication, authorisation and validation run, the
@@ -840,6 +850,8 @@ configuration can be managed as code.
   document; so do `user list|get|put` and `reset-link` for the accounts of persons and
   `settings get|put|delete <group>` for every settings group (A-09, ADR 0038; `put --managed <true|false>` for the mark of section
   10.2), `zone list|get|put|delete` for the zones (H-02; a command that changes what is served warns when it does not know `STUFFCLOUD_ROUTES_DIR`), and `invitation list|create|revoke` for the invitations.
+  `site list|get|take-down|delete` is for the sites of everybody (H-05). It has no upload: the storage belongs to the running app, which also deletes
+  the files after a command, and the API takes them from the host as from anywhere.
 
 ### 10.6 Declarative configuration
 - A configuration file (`stuffcloud.yaml`, YAML or JSON, with a `version` field) lists the
@@ -911,7 +923,7 @@ zones:
   Bootstrap secrets come from `_FILE` variables and leave the deployment after the first start.
 - Containers: one static binary per service on a `distroless` (or `scratch`)
   base, no shell, non-root user, read-only root filesystem, all capabilities
-  dropped, `no-new-privileges`; only the data directory is writable, and `edge`
+  dropped, `no-new-privileges`; only the data directory and the directories of the sites are writable, and `edge`
   gets the database read-only apart from the tables it writes.
 - Backups: a documented data directory (SQLite + site files) picked up by the
   homelab Restic job; temporary sites may be excluded. Without a secrets key the database holds
@@ -926,12 +938,16 @@ zones:
   (the account data as one JSON document; a ZIP with the sites when they exist) and account deletion
   ([ADR 0045](adr/0045-export-and-deletion-of-an-account.md)); a deletion does not reach backups. What is stored about an account and for
   how long: [ACCOUNT-DATA.md](ACCOUNT-DATA.md).
+- Hosting needs `STUFFCLOUD_SITES_DIR` (the files) and `STUFFCLOUD_ROUTES_DIR` (which sites are served), writable for `app` and read-only for Caddy. One
+  process at a time uses the first. A copy of it and of the database belong together: with an older database the app deletes no more than 10 unknown versions, and no
+  unknown site. When the directory has no site although the database knows sites with files, the app does not use it and says so: probably a disk is not mounted. Do not back
+  it up with hard links inside the store: the store refuses files that have two names (ADR 0057).
 - Files of the sites ([ADR 0048](adr/0048-filesystem-storage.md)): only `app` writes below the root of the store, and nothing else
   belongs there, no backup and no directory of another program: the clean-up opens every directory whose name could be a site
   base, and one that it cannot read keeps it from deleting replaced versions. Never delete anything in `.work` by hand: drafts are
   there, and where the file system cannot swap two directories, also old versions of sites.
 - A site that needs the operator (only where the file system cannot swap two directories). The store lists these sites itself
-  (`FsStorage::unsettled()`; the app logs them once it uses the store, #49). Start from that list, not from what lies in `.work`: an
+  (`FsStorage::unsettled()`); the app logs each as an error with `entry`, and `stuffcloud_site_storage_unsettled` counts them. Start from that list, not from what lies in `.work`: an
   old version there can be a leftover that the next clean-up deletes, next to a healthy site. For each site `<site base>/<name>`
   and its draft the list says one of these:
   - *In the way* (`in_the_way`): a publish was cut off, and something foreign stands where the old version has to go back. The site
@@ -947,7 +963,8 @@ zones:
   The next clean-up, or a restart, does the rest. All other sites work meanwhile, unless the entry has no draft: then the store cannot read
   what is waiting, and changes no site until it can.
 - Observability: `/healthz` (liveness), `/readyz` (database ready, and no site served that should not be), Prometheus metrics
-  (`/metrics`, OpenMetrics), structured logs **without IP
+  (`/metrics`, OpenMetrics; for the storage of the sites `stuffcloud_site_storage_closed`, `stuffcloud_site_storage_unsettled`,
+  `stuffcloud_site_removals_waiting` and `stuffcloud_site_removals_oldest_seconds`), structured logs **without IP
   addresses**, optional OpenTelemetry tracing, **Wazuh integration** via log
   decoders/rules for auth failures, takedowns and rate-limit hits.
 - Upgrades: versioned migrations, release notes in `CHANGELOG.md`,

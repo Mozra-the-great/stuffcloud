@@ -4,14 +4,15 @@
 #
 # Services
 #   caddy    reverse proxy and static web server: the web app on the app address with the index
-#            fallback for deep links, three made-up sites (docker/caddy/sites), the
-#            Mailpit UI; two listeners (docker/caddy/Caddyfile.dev, ADR 0009)
+#            fallback for deep links, three made-up sites (docker/caddy/sites), the sites of
+#            the zone `hosted.localhost` that `app` hosts, the Mailpit UI; two listeners (docker/caddy/Caddyfile.dev, ADR 0009)
 #   connector  stands in for the tunnel connector: a shell with curl that trusts the certificate of
 #            the tunnel listener and nothing else (ADR 0051). There is no tunnel in this stack
 #   app      the LAN API (crates/app, docker/app/Dockerfile): `/api/*` on the app address goes
 #            here; not published on the host, Caddy is the only way in. Its database lives in
 #            the named volume `app-data`; on the first start it applies
-#            docker/app/bootstrap.dev.json once (SPEC 10.7). It trusts the `X-Forwarded-For` of
+#            docker/app/bootstrap.dev.json once (SPEC 10.7). It hosts sites in the volumes
+#            `site-files` and `site-routes`, which Caddy can only read. It trusts the `X-Forwarded-For` of
 #            Caddy's fixed address (STUFFCLOUD_TRUSTED_PROXIES) and of no other container, so the
 #            login throttles see each client behind Caddy instead of one shared address (#146, #334)
 #   mailpit  mail catcher: SMTP on 1025, UI through Caddy. The app sends its mail (the password
@@ -82,6 +83,20 @@ services:
         source: ./docker/caddy/sites/routes
         target: /srv/routes/${STUFFCLOUD_SITES_BASE:-sites.localhost}
         read_only: true
+      # The sites that somebody makes through the API, below `hosted.localhost`: `app` writes both.
+      # `nocopy`: the volumes get their owner from the image of `app`.
+      - type: volume
+        source: site-files
+        target: /srv/hosted/files
+        read_only: true
+        volume:
+          nocopy: true
+      - type: volume
+        source: site-routes
+        target: /srv/hosted/routes
+        read_only: true
+        volume:
+          nocopy: true
       # Caddy's storage: the certificate authority of the tunnel listener with its private keys.
       - type: volume
         source: caddy-data
@@ -150,16 +165,25 @@ services:
       STUFFCLOUD_APP_URL: http://${STUFFCLOUD_APP_HOST:-stuff.localhost}:${STUFFCLOUD_HTTP_PORT:-8080}
       STUFFCLOUD_LISTEN: 0.0.0.0:8000
       STUFFCLOUD_DATA_DIR: /data
+      STUFFCLOUD_SITES_DIR: /sites
+      STUFFCLOUD_ROUTES_DIR: /routes
       STUFFCLOUD_LOG_FORMAT: text
       STUFFCLOUD_BOOTSTRAP_CONFIG: /etc/stuffcloud/bootstrap.json
       # The address of `caddy` above, not the whole network: another container is no proxy. Every
       # deployment behind a reverse proxy sets this (README, "Reverse proxy").
       STUFFCLOUD_TRUSTED_PROXIES: 198.51.100.10
     volumes:
-      # The only writable path: the database (reset with `docker compose down --volumes`).
+      # The only writable paths: the database, the files of hosted sites and which of them are served
+      # (reset with `docker compose down --volumes`).
       - type: volume
         source: app-data
         target: /data
+      - type: volume
+        source: site-files
+        target: /sites
+      - type: volume
+        source: site-routes
+        target: /routes
       - type: bind
         source: ./docker/app/bootstrap.dev.json
         target: /etc/stuffcloud/bootstrap.json
@@ -209,3 +233,5 @@ networks:
 volumes:
   app-data:
   caddy-data:
+  site-files:
+  site-routes:

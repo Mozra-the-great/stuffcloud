@@ -50,6 +50,11 @@ use crate::secrets_api;
 use crate::sessions::{self, EndedSessions, SessionState, SessionTimes, SessionUser};
 use crate::settings;
 use crate::sign_in_changes::{self, SignInChangeEntry, SignInChanges};
+use crate::site_files::{self, FileDocument, FileList, FileWritten};
+use crate::sites::{
+    self, HostingDocument, HostingZoneDocument, SiteDocument, SiteList, SiteMeta, SiteWritten,
+    UsageDocument, VersionDocument, VersionState,
+};
 use crate::stranded::{AffectedSiteDocument, AffectedSites, StrandingReason};
 use crate::token_api;
 use crate::tokens::{
@@ -73,6 +78,8 @@ use stuffcloud_core::passkey::{
 use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest};
 use stuffcloud_core::secret::SecretField;
 use stuffcloud_core::sign_in_change::SignInChange;
+use stuffcloud_core::site_request::{LifetimeRequest, NewSiteRequest, PublishRequest, SiteSpec};
+use stuffcloud_core::site_state::SiteState;
 use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
 
 /// The API description.
@@ -194,6 +201,26 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         zones::delete_zone,
         held_names::list_held_names,
         held_names::release_held_name,
+        sites::get_hosting,
+        sites::list_sites,
+        sites::create_site,
+        sites::get_site,
+        sites::put_site,
+        sites::delete_site,
+        sites::set_site_lifetime,
+        sites::take_site_down,
+        sites::put_site_up,
+        site_files::list_site_files,
+        site_files::start_site_version,
+        site_files::drop_site_version,
+        site_files::publish_site_version,
+        site_files::list_version_files,
+        site_files::put_site_file,
+        site_files::delete_site_file,
+        sites::list_all_sites,
+        sites::get_any_site,
+        sites::delete_any_site,
+        sites::take_any_site_down,
     ),
     components(schemas(
         HealthStatus,
@@ -325,6 +352,23 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         AdminAccountList,
         AdminAccountEnded,
         AdminAccountWritten,
+        HostingDocument,
+        HostingZoneDocument,
+        SiteSpec,
+        SiteState,
+        SiteMeta,
+        SiteDocument,
+        SiteList,
+        SiteWritten,
+        UsageDocument,
+        VersionDocument,
+        VersionState,
+        NewSiteRequest,
+        LifetimeRequest,
+        PublishRequest,
+        FileDocument,
+        FileList,
+        FileWritten,
     )),
     tags(
         (name = "operations", description = "Probes, metrics and the API description"),
@@ -333,6 +377,7 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         (name = "tokens", description = "The caller's own API tokens (SPEC 10.4, ADR 0023)"),
         (name = "admin", description = "Administration: the accounts of persons, the audit log, invitations, reset links, every account's API tokens, service accounts and the state of the stored secrets (SPEC 6, 10.2 and 10.4)"),
         (name = "zones", description = "The zones that sites are hosted on: who may host there, with which visibility, and reserved names (SPEC 5.2 and 10.3, ADR 0047)"),
+        (name = "sites", description = "Hosted sites: create, send files, publish, extend, take offline and delete; and everybody's sites for admins (SPEC 8 and 9, ADR 0057)"),
         (name = "settings", description = "Instance-wide settings groups (SPEC 10.3)"),
     ),
 )]

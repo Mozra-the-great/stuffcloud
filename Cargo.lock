@@ -2659,6 +2659,7 @@ dependencies = [
  "stuffcloud-mail",
  "stuffcloud-oidc",
  "stuffcloud-passkey",
+ "stuffcloud-storage",
  "tempfile",
  "time",
  "tokio",

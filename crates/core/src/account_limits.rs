@@ -57,6 +57,7 @@ mod tests {
     fn an_account_follows_the_instance_unless_it_has_a_value() {
         let quotas = Quotas {
             sites_per_account: 7,
+            ..Quotas::default()
         };
         assert_eq!(AccountLimits::default().sites_in(&quotas), 7);
         for sites in [0, 3, 100_000] {

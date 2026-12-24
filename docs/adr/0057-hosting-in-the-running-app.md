@@ -1,0 +1,88 @@
+# ADR 0057: Hosting in the running app: who touches the store, how an upload finds room, and what goes on by itself
+
+- Status: Accepted
+- Date: 2026-12-24
+- Decided in: issue [#49](https://github.com/Mozra-the-great/stuffcloud/issues/49), part 2, with the limits of an upload from
+  [#50](https://github.com/Mozra-the-great/stuffcloud/issues/50). The owner has not confirmed the numbers yet; those of decision 6 are settings
+- Fills open points of [ADR 0048](0048-filesystem-storage.md) (a limit for directories) and [ADR 0056](0056-the-life-of-a-site.md) (part 2)
+
+## Context
+
+- The database knows the life of a site (ADR 0056), and the store can hold and publish its files (ADR 0048). Nothing in the app used either.
+- The store belongs to one process. It deletes a site by its name, so a deletion that comes late can hit the next site of that name.
+- A client can go away at any moment, send as slowly as it likes, and send many files at once.
+- A disk can be full, broken, or not mounted at all, and an empty directory looks like a store without sites.
+
+## Decision
+
+1. **Hosting is on when `STUFFCLOUD_SITES_DIR` is set.** Without it nobody can make a site or send files, and the answer says so
+   (`hosting-not-configured`). What takes a site away works without it. A store that cannot be opened stops neither the start nor the rest of the app:
+   writes that need it get `503`, the log and a metric say so, and the app tries again every minute.
+2. **One task deletes sites in the store, one after the other.** It is the only place that calls `remove`. Requests write down what has to go and wake it. No
+   time limit is around its calls, because one that is given up may go on. The commands of the host never open the store: they change the
+   database and what is served, and the running app does the rest within a minute.
+3. **A second task does what the clock demands**, in the database only: it ends sites, deletes them after the grace, drops new versions that nobody has touched for
+   24 hours, and deletes sites that were never published and have no version for 7 days. Every step is one transaction that looks again, so a second process doing the same
+   changes nothing twice.
+4. **What has been begun does not depend on the request.** Starting a version, sending a file and publishing each run in a task of their own. A publish goes: the
+   store has the version, the database notes the intention, the store publishes, the database notes the result. It is given up only when the version itself is at fault
+   (too large, a planted link, a name that collides). After an error of the disk it stays begun and is repeated each minute and at the start. When
+   only the route could not be written, the publish has happened, and the routes follow by themselves (ADR 0050).
+5. **A file finds its room before its first byte.** An upload says its size (`Content-Length`, otherwise `411`). One transaction compares the size with what the site and the
+   account have left and reserves it, so two uploads at once cannot both take the last megabyte. The store counts again while it writes, and has the last word. Afterwards the
+   reservation becomes what the store did. New versions count; files that wait for their deletion count for nobody. Replacing a file needs room for both. When the disk
+   fails, the reservation stays until the next start, which counts every version again.
+6. **Limits.** The settings group `quotas` has them for each account. The per-account exception and anonymous sites are left to #50 and #54.
+
+   | Field | Default | Range |
+   |---|---|---|
+   | `site_megabytes`: one version of a site, 1 MB = 1 000 000 bytes | 200 | 1 to 100 000 |
+   | `site_files` | 5 000 | 1 to 100 000 |
+   | `site_folders` | 5 000 | 1 to 100 000 |
+   | `storage_megabytes`: everything of an account | 5 000 | 1 to 100 000 000 |
+
+   Not settings: 32 uploads at once, 4 for one account; 30 seconds without a byte or one hour in all end an upload; an account makes 20 sites at once, then one a minute.
+   A lower limit deletes nothing.
+7. **The writable state of a site is its visibility.** Its end, offline and online, and new versions are actions: they depend on the time or on what the site is right now. A site
+   of somebody else is answered like one that does not exist. Only whoever takes a name learns that it is taken.
+8. **Every write needs an account** (`Requirement::Account` in the table of routes), whatever the zone says about anonymous hosting. The permission `sites:write` of the
+   matrix stays open to everybody for #54, and the table is the place that closes it until then. Zone rules are asked at the creation, at the change to public and at the publish.
+9. **Admins act on sites by id, with `admin:zones`**: list, look, take offline, delete. They cannot publish, extend or read the names of files.
+10. **The database and the store are compared before anybody can send files.** Versions that only the database knows are dropped, except one that was being published, which is done.
+    Up to 10 versions that only the store knows are deleted; more than that means that an older copy of the database was brought back, so they stay and the log says so.
+    When the store has no site at all and the database knows sites with files, the store is not used: probably a disk is not mounted. A *site* that only the
+    store knows is never deleted.
+11. **No name of a site or a file is in the log or in a metric**; the log has the numbers of rows. The one exception is the line for a publish that needs the operator, who has to
+    find the directory ([SPEC 11](../SPEC.md#11-operations)). It is written when their list changes.
+
+## Consequences
+
+- Positive: a crash at any step of a publish or a deletion is made good by the next pass or the next start.
+- Positive: a disk that is mounted late, or full for an hour, needs no hand.
+- Negative: a site that is deleted with a command keeps its name for up to a minute.
+- Negative: an upload is one file and one request. Many small files are many requests; archives come with #52.
+- Negative: there is no way to send files from the host without the API. The storage belongs to the running app, so a command could only talk to it as the API does: that is the
+  command-line client (H-13).
+- Negative: a file that is replaced near the limit is refused although it would fit afterwards.
+- Negative: a backup that makes hard links inside the store makes files in it look planted, and the store refuses to publish them. Back up by copying, or from a snapshot.
+- An operator who wants an empty store although the database knows sites (the files are lost) deletes these sites first: `stuffcloud-app site delete <id>`.
+
+## Open points
+
+- Part 3 of #49: the files of a deleted account in the export, and the traces in the database file after the last one is gone.
+- [#50](https://github.com/Mozra-the-great/stuffcloud/issues/50): limits for one account, the usage in the web app, limits of anonymous sites.
+- [#58](https://github.com/Mozra-the-great/stuffcloud/issues/58): the pages for owners. They ask `GET /api/v1/hosting` what is possible.
+- Sites that only the store knows, after a restored database, are left to the operator. Nothing lists them yet.
+
+## Alternatives considered
+
+- **Refusing to start without the store**: the log-in, the tools and the way to take a site offline would be gone with a disk.
+- **`PUT` of the whole site as one document**: an upload of 200 MB as one request that cannot be repeated in parts.
+- **Counting after the upload**: two uploads at once pass the limit together, and a disk can be filled before anybody counts.
+- **Locking a site during an upload**: 5 000 small files one after the other take minutes; uploads into one version may run at once.
+- **Sending the end of a site with `PUT`**: a repeated `PUT` of "7 days" would extend it each time.
+- **An own permission area for the sites of others**: whoever manages zones already sees the names in them and can switch a zone off.
+
+## Links
+
+- SPEC sections 8.2, 8.4, 10 and 11; [hosting.md](../security/hosting.md) HT-06 to HT-08, HT-12, HT-15; ADR 0047 to 0050, 0053, 0055, 0056

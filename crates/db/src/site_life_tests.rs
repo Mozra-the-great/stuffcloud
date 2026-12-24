@@ -497,7 +497,11 @@ fn a_dropped_version_leaves_its_draft_to_the_clean_up() {
     let _site = done(db.begin_publish(id, &draft(9), None, &scene.alice, &ctx(NOW)));
     refused(drop(id, &ctx(NOW)), Refusal::Publishing);
     let _site = done(db.fail_publish(id, &draft(9), &ctx(NOW)));
-    assert_eq!(done(drop(id, &ctx(NOW + 1))), before);
+    let after = Site {
+        updated_at: NOW + 1,
+        ..before
+    };
+    assert_eq!(done(drop(id, &ctx(NOW + 1))), after);
     let removals = db.site_removals(0, 9).unwrap();
     assert_eq!(removals.len(), 1);
     assert_eq!(

@@ -6,9 +6,10 @@ use stuffcloud_core::path::SafeRelPath;
 
 use super::folder::FILE_MODE;
 use super::{Draft, Store, lock, tree};
+use crate::backend::Stored;
 use crate::error::StorageError;
 use crate::key::DraftId;
-use crate::usage::{LimitKind, Limits};
+use crate::usage::{Changed, LimitKind, Limits};
 
 /// A file that is being received, in a part of its own outside the draft. Dropping it, for whatever reason,
 /// deletes the part and gives back what it had reserved.
@@ -84,20 +85,25 @@ impl Upload {
 
     /// Makes the part a file of the draft. The draft may have changed since the upload began, so name and
     /// limits are checked again, exactly this time.
-    pub(super) fn finish(mut self) -> Result<u64, StorageError> {
+    pub(super) fn finish(mut self) -> Result<Stored, StorageError> {
         let store = Arc::clone(&self.store);
         let size = self.received;
         store.change(&self.id, |index, draft| {
+            let before = index.usage();
             index.insert(&self.path, size, self.limits)?;
             let folder = store.draft_folder(&self.id)?;
             tree::place(folder, &self.path, &store.parts, &self.part)?;
             // In one step, so that nobody counts the file twice: what has arrived is stored now, and dropping
             // the upload has nothing to give back.
             let mut ledger = lock(&draft.ledger);
-            ledger.stored = index.usage().bytes;
+            let after = index.usage();
+            ledger.stored = after.bytes;
             ledger.arriving = ledger.arriving.saturating_sub(size);
             self.received = 0;
-            Ok(size)
+            Ok(Stored {
+                size,
+                change: Changed { before, after },
+            })
         })
     }
 }

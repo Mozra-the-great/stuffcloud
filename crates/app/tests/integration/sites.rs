@@ -1,0 +1,1021 @@
+//! Hosted sites through the API with a real store (H-05, ADR 0057): what an owner, somebody else, an admin and a service
+//! account get, what then lies on the disk, and which sites the web server is told about.
+
+use axum::body::Body;
+use axum::http::Method;
+use serde_json::{Value, json};
+use stuffcloud_app::hosting::Hosting;
+use stuffcloud_app::site_work::keep_time;
+use stuffcloud_core::Subdomain;
+use stuffcloud_core::session::Role;
+use stuffcloud_core::zone::Zone;
+
+use crate::common::{Policy, Reply, TestApp, bearer};
+use crate::hosted::{DAY, GARDEN, HOUR, Hosted, open_zone, put_zone};
+
+const MEADOW: &str = "/api/v1/sites/example.org/meadow";
+
+fn quotas(
+    site_files: u32,
+    site_folders: u32,
+    site_megabytes: u32,
+    storage_megabytes: u32,
+) -> Value {
+    json!({
+        "sites_per_account": 5,
+        "site_megabytes": site_megabytes,
+        "site_files": site_files,
+        "site_folders": site_folders,
+        "storage_megabytes": storage_megabytes,
+    })
+}
+
+async fn put_quotas(hosted: &Hosted, document: Value) {
+    let reply = hosted
+        .ask(
+            &hosted.root,
+            Method::PUT,
+            "/api/v1/settings/quotas",
+            Some(document),
+        )
+        .await;
+    assert!(reply.status.is_success(), "{}", reply.text());
+}
+
+fn state(reply: &Reply) -> Value {
+    reply.json()["resource"]["meta"]["state"].clone()
+}
+
+#[tokio::test]
+async fn a_site_from_its_first_file_to_its_end() {
+    let mut hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let version = hosted.version(GARDEN, b"<h1>one</h1>").await;
+    let logo = hosted.upload(&version, "img/logo.svg", b"<svg/>").await;
+    assert_eq!(logo.status, 201);
+    assert_eq!(
+        logo.json(),
+        json!({
+            "result": "created",
+            "file": {"path": "img/logo.svg", "size": 6},
+            "usage": {"bytes": 18, "files": 2, "folders": 1},
+        })
+    );
+    let listed = hosted.get(&format!("{version}/files")).await;
+    assert_eq!(
+        listed.json(),
+        json!({"files": [{"path": "img/logo.svg", "size": 6}, {"path": "index.html", "size": 12}]})
+    );
+    // Nobody sees it yet.
+    assert_eq!(hosted.served(), Vec::<String>::new());
+    assert_eq!(hosted.routes(), Vec::<String>::new());
+    assert_eq!(
+        hosted.get(&format!("{GARDEN}/files")).await.json(),
+        json!({"files": []})
+    );
+
+    let publish = format!("{version}/publish");
+    let tried = hosted
+        .post(
+            &format!("{publish}?dry_run=true"),
+            Some(json!({"lifetime": "1d"})),
+        )
+        .await;
+    assert_eq!(
+        (tried.status.as_u16(), &tried.json()["dry_run"]),
+        (200, &json!(true))
+    );
+    assert_eq!(hosted.served(), Vec::<String>::new());
+    let online = hosted.post(&publish, Some(json!({"lifetime": "1d"}))).await;
+    assert_eq!(
+        (online.status.as_u16(), state(&online)),
+        (200, json!("published"))
+    );
+    let meta = &online.json()["resource"]["meta"];
+    assert_eq!(
+        meta["usage"],
+        json!({"bytes": 18, "files": 2, "folders": 1})
+    );
+    assert_eq!(meta["address"], "garden.example.org");
+    assert_eq!(meta.get("version"), None);
+    let on_disk = [
+        "example.org/garden/img/logo.svg",
+        "example.org/garden/index.html",
+    ];
+    assert_eq!(hosted.served(), on_disk);
+    assert_eq!(hosted.unserved(), Vec::<String>::new());
+    assert_eq!(hosted.routes().len(), 1);
+    assert_eq!(
+        hosted.get(&format!("{GARDEN}/files")).await.json(),
+        listed.json()
+    );
+
+    // One pass after its end it is offline, and its files are kept for the grace.
+    hosted.app.clock.advance(DAY - 1);
+    hosted.logins_again();
+    keep_time(&hosted.app.state).await.unwrap();
+    assert_eq!(hosted.routes().len(), 1);
+    hosted.app.clock.advance(1);
+    keep_time(&hosted.app.state).await.unwrap();
+    assert_eq!(hosted.routes(), Vec::<String>::new());
+    assert_eq!(hosted.get(GARDEN).await.json()["meta"]["state"], "expired");
+    hosted.keep_store().await;
+    assert_eq!(hosted.served(), on_disk);
+
+    // A new end brings it back; after the grace of the second one the app deletes it by itself.
+    let longer = hosted
+        .ask(
+            &hosted.alice,
+            Method::PUT,
+            &format!("{GARDEN}/lifetime"),
+            Some(json!({"lifetime": "1d"})),
+        )
+        .await;
+    assert_eq!(
+        (longer.status.as_u16(), state(&longer)),
+        (200, json!("published"))
+    );
+    assert_eq!(hosted.routes().len(), 1);
+    hosted.app.clock.advance(DAY);
+    let mut hours = 0;
+    while hosted.db_has_site() {
+        keep_time(&hosted.app.state).await.unwrap();
+        hosted.app.clock.advance(HOUR);
+        hours += 1;
+        assert!(hours < 1000, "the site stays for ever");
+    }
+    assert!(hours > 24, "{hours}");
+    assert_eq!(hosted.served(), on_disk);
+    hosted.keep_store().await;
+    assert_eq!(hosted.served(), Vec::<String>::new());
+    assert_eq!(hosted.unserved(), Vec::<String>::new());
+    assert_eq!(hosted.counted(), 0);
+}
+
+#[tokio::test]
+async fn a_new_version_replaces_the_old_one_whole() {
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    let version = hosted.start(GARDEN).await;
+    // What is published stays while the next one is filled.
+    assert_eq!(
+        hosted.upload(&version, "new.html", b"two").await.status,
+        201
+    );
+    assert_eq!(hosted.served(), ["example.org/garden/index.html"]);
+    let second = hosted.post(&format!("{GARDEN}/versions"), None).await;
+    second.assert_problem(409, "conflict");
+    let done = hosted
+        .post(&format!("{version}/publish"), Some(json!({})))
+        .await;
+    assert_eq!(done.status, 200, "{}", done.text());
+    assert_eq!(hosted.served(), ["example.org/garden/new.html"]);
+    // It is over with the version.
+    hosted
+        .get(&format!("{version}/files"))
+        .await
+        .assert_problem(404, "not-found");
+    hosted
+        .upload(&version, "late.html", b"x")
+        .await
+        .assert_problem(404, "not-found");
+    hosted
+        .post(&format!("{version}/publish"), Some(json!({})))
+        .await
+        .assert_problem(404, "not-found");
+}
+
+#[tokio::test]
+async fn files_are_replaced_and_removed() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let version = hosted.version(GARDEN, b"one").await;
+    let again = hosted.upload(&version, "index.html", b"longer").await;
+    assert_eq!(
+        (again.status.as_u16(), &again.json()["result"]),
+        (200, &json!("updated"))
+    );
+    assert_eq!(
+        again.json()["usage"],
+        json!({"bytes": 6, "files": 1, "folders": 0})
+    );
+    assert_eq!(hosted.counted(), 6);
+    let file = format!("{version}/files/index.html");
+    let gone = hosted.ask(&hosted.alice, Method::DELETE, &file, None).await;
+    assert_eq!(
+        (gone.status.as_u16(), gone.json()),
+        (
+            200,
+            json!({
+                "result": "deleted",
+                "file": {"path": "index.html", "size": 6},
+                "usage": {"bytes": 0, "files": 0, "folders": 0},
+            })
+        )
+    );
+    assert_eq!(hosted.counted(), 0);
+    hosted
+        .ask(&hosted.alice, Method::DELETE, &file, None)
+        .await
+        .assert_problem(404, "not-found");
+    // An empty version would take the site away without saying so.
+    let empty = hosted
+        .post(&format!("{version}/publish"), Some(json!({})))
+        .await;
+    empty.assert_problem(409, "conflict");
+    assert!(empty.text().contains("has no files"));
+    // An empty file is a file.
+    assert_eq!(hosted.upload(&version, "empty.txt", b"").await.status, 201);
+    // Dropping the version takes its files.
+    let dropped = hosted
+        .ask(&hosted.alice, Method::DELETE, &version, None)
+        .await;
+    assert_eq!(dropped.status, 200, "{}", dropped.text());
+    hosted.keep_store().await;
+    assert_eq!(hosted.unserved(), Vec::<String>::new());
+    hosted
+        .ask(&hosted.alice, Method::DELETE, &version, None)
+        .await
+        .assert_problem(404, "not-found");
+}
+
+#[tokio::test]
+async fn the_name_of_a_deleted_site_is_free_or_held() {
+    for (age, held) in [(DAY - 1, false), (DAY, true)] {
+        let mut hosted = Hosted::new().await;
+        hosted.publish(GARDEN, b"one").await;
+        hosted.app.clock.advance(age);
+        hosted.logins_again();
+        let tried = hosted
+            .ask(
+                &hosted.alice,
+                Method::DELETE,
+                &format!("{GARDEN}?dry_run=true"),
+                None,
+            )
+            .await;
+        assert_eq!(tried.json().get("name_held_until").is_some(), held, "{age}");
+        assert_eq!(tried.json()["dry_run"], true);
+        assert_eq!(hosted.get(GARDEN).await.status, 200);
+        let deleted = hosted
+            .ask(&hosted.alice, Method::DELETE, GARDEN, None)
+            .await;
+        assert_eq!(deleted.json()["result"], "deleted");
+        assert_eq!(
+            deleted.json()["name_held_until"],
+            tried.json()["name_held_until"]
+        );
+        assert_eq!(hosted.routes(), Vec::<String>::new());
+        let wanted = Some(json!({"visibility": "internal"}));
+        // Nobody gets the name while the old files are there, also not its last owner.
+        for browser in [&hosted.alice, &hosted.bob] {
+            hosted
+                .ask(browser, Method::PUT, GARDEN, wanted.clone())
+                .await
+                .assert_problem(409, "name-taken");
+        }
+        hosted.keep_store().await;
+        assert_eq!(hosted.served(), Vec::<String>::new());
+        let other = hosted
+            .ask(&hosted.bob, Method::PUT, GARDEN, wanted.clone())
+            .await;
+        if held {
+            other.assert_problem(409, "name-taken");
+            let own = hosted.ask(&hosted.alice, Method::PUT, GARDEN, wanted).await;
+            assert_eq!(own.status, 201, "{}", own.text());
+        } else {
+            assert_eq!(other.status, 201, "{}", other.text());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_site_goes_offline_and_comes_back() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    // There is nothing to put up yet.
+    hosted
+        .post(&format!("{GARDEN}/put-up"), None)
+        .await
+        .assert_problem(409, "conflict");
+    let version = hosted.version(GARDEN, b"one").await;
+    assert_eq!(
+        hosted
+            .post(&format!("{version}/publish"), Some(json!({})))
+            .await
+            .status,
+        200
+    );
+    let down = hosted.post(&format!("{GARDEN}/take-down"), None).await;
+    assert_eq!(
+        (down.status.as_u16(), state(&down)),
+        (200, json!("unpublished"))
+    );
+    assert_eq!(hosted.routes(), Vec::<String>::new());
+    // Only the route goes; the files stay where they are.
+    assert_eq!(hosted.served(), ["example.org/garden/index.html"]);
+    let up = hosted.post(&format!("{GARDEN}/put-up"), None).await;
+    assert_eq!((up.status.as_u16(), state(&up)), (200, json!("published")));
+    assert_eq!(hosted.routes().len(), 1);
+}
+
+#[tokio::test]
+async fn the_server_draws_a_name() {
+    let hosted = Hosted::new().await;
+    let body = json!({"zone": "example.org", "visibility": "public"});
+    let tried = hosted
+        .post("/api/v1/sites?dry_run=true", Some(body.clone()))
+        .await;
+    assert_eq!(
+        (tried.status.as_u16(), &tried.json()["dry_run"]),
+        (200, &json!(true))
+    );
+    assert_eq!(hosted.get("/api/v1/sites").await.json()["sites"], json!([]));
+    let made = hosted.post("/api/v1/sites", Some(body)).await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let site = made.json()["resource"].clone();
+    assert_eq!(
+        (&site["visibility"], &site["meta"]["name_chosen"]),
+        (&json!("public"), &json!(false))
+    );
+    let name = site["meta"]["name"].as_str().unwrap();
+    assert!(name.len() == 10 && Subdomain::parse(name).is_ok(), "{name}");
+    let listed = hosted.get("/api/v1/sites").await.json();
+    assert_eq!(listed["sites"][0]["meta"]["name"], name);
+    let nowhere = json!({"zone": "example.net", "visibility": "public"});
+    hosted
+        .post("/api/v1/sites", Some(nowhere))
+        .await
+        .assert_problem(404, "not-found");
+}
+
+/// Every route of an owner, with a body that is right.
+fn owner_routes(site: &str) -> Vec<(Method, String, Option<Value>)> {
+    let version = format!("{site}/versions/{}", "0".repeat(32));
+    vec![
+        (Method::GET, site.to_owned(), None),
+        (Method::DELETE, site.to_owned(), None),
+        (
+            Method::PUT,
+            format!("{site}/lifetime"),
+            Some(json!({"lifetime": "1d"})),
+        ),
+        (Method::POST, format!("{site}/take-down"), None),
+        (Method::POST, format!("{site}/put-up"), None),
+        (Method::GET, format!("{site}/files"), None),
+        (Method::POST, format!("{site}/versions"), None),
+        (Method::DELETE, version.clone(), None),
+        (Method::POST, format!("{version}/publish"), Some(json!({}))),
+        (Method::GET, format!("{version}/files"), None),
+        (Method::DELETE, format!("{version}/files/index.html"), None),
+    ]
+}
+
+/// The answer does not tell a stranger that the site exists.
+#[tokio::test]
+async fn the_site_of_somebody_else_is_an_unknown_one() {
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    let version = hosted.version(GARDEN, b"two").await;
+    let zeros = "0".repeat(32);
+    let id = version.rsplit('/').next().unwrap();
+    for ((method, theirs, body), (_, unknown, _)) in
+        owner_routes(GARDEN).into_iter().zip(owner_routes(MEADOW))
+    {
+        let theirs = theirs.replace(&zeros, id);
+        let theirs = hosted
+            .ask(&hosted.bob, method.clone(), &theirs, body.clone())
+            .await;
+        let unknown = hosted
+            .ask(&hosted.bob, method.clone(), &unknown, body)
+            .await;
+        theirs.assert_problem(404, "not-found");
+        let same = |reply: &Reply| {
+            let mut text = reply.json();
+            // The path that was asked for is the client's own.
+            text["instance"] = Value::Null;
+            text.to_string()
+                .replace("garden", "meadow")
+                .replace(id, &zeros)
+        };
+        assert_eq!(same(&theirs), same(&unknown), "{method}");
+    }
+    let mine = hosted.get(GARDEN).await.json();
+    assert_eq!(mine["meta"]["state"], "published");
+    // The same for a file, where the size is announced.
+    for site in [version.clone(), MEADOW.to_owned() + "/versions/" + &zeros] {
+        let path = format!("{site}/files/x.html");
+        let request = Hosted::upload_request(&hosted.bob, &path, Some("1"), Body::from("x"));
+        hosted
+            .app
+            .send(request)
+            .await
+            .assert_problem(404, "not-found");
+    }
+    assert_eq!(
+        hosted.get("/api/v1/sites").await.json()["sites"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let none = hosted
+        .ask(&hosted.bob, Method::GET, "/api/v1/sites", None)
+        .await;
+    assert_eq!(none.json(), json!({"sites": []}));
+}
+
+/// SPEC 5.2: the zone decides when a site is made, when it becomes public, and again when it is published.
+#[tokio::test]
+async fn the_zone_decides_each_time() {
+    let hosted = Hosted::new().await;
+    let zone = |change: fn(&mut Zone)| {
+        let mut zone = open_zone();
+        change(&mut zone);
+        put_zone(&hosted.app, "example.org", &zone);
+    };
+    let public = Some(json!({"visibility": "public"}));
+    let internal = Some(json!({"visibility": "internal"}));
+    zone(|zone| zone.public_sites = false);
+    let put = |body: &Option<Value>| hosted.ask(&hosted.alice, Method::PUT, GARDEN, body.clone());
+    put(&public).await.assert_problem(403, "forbidden");
+    assert_eq!(put(&internal).await.status, 201);
+    put(&public).await.assert_problem(403, "forbidden");
+    let version = hosted.version(GARDEN, b"one").await;
+    let publish = format!("{version}/publish");
+    let refusals: [fn(&mut Zone); 3] = [
+        |zone| zone.hosting_roles = vec![Role::Admin],
+        |zone| zone.hosting_accounts = Some(vec!["bob".to_owned()]),
+        |zone| zone.enabled = false,
+    ];
+    for refusing in refusals {
+        zone(refusing);
+        hosted
+            .post(&publish, Some(json!({})))
+            .await
+            .assert_problem(403, "forbidden");
+        hosted
+            .ask(&hosted.alice, Method::PUT, MEADOW, internal.clone())
+            .await
+            .assert_problem(403, "forbidden");
+        let options = hosted.get("/api/v1/hosting").await.json();
+        assert_eq!(options["zones"], json!([]));
+    }
+    assert_eq!(hosted.served(), Vec::<String>::new());
+    zone(|_zone| {});
+    assert_eq!(put(&public).await.status, 200);
+    let done = hosted.post(&publish, Some(json!({}))).await;
+    assert_eq!(done.status, 200, "{}", done.text());
+}
+
+#[tokio::test]
+async fn an_account_learns_what_it_can_host() {
+    let hosted = Hosted::new().await;
+    let mut options = hosted.get("/api/v1/hosting").await.json();
+    let zones = options["zones"].take();
+    assert_eq!(zones.as_array().unwrap().len(), 1);
+    assert_eq!(zones[0].as_object().unwrap().len(), 3);
+    assert_eq!(zones.pointer("/0/domain"), Some(&json!("example.org")));
+    assert_eq!(zones[0]["site_base"], "example.org");
+    assert_eq!(zones[0]["public_sites"], true);
+    assert_eq!(
+        options,
+        json!({
+            "enabled": true,
+            "zones": null,
+            "default_lifetime": "30d",
+            "max_days": 365,
+            "grace_days": 7,
+            "site_limits": {"bytes": 200_000_000, "files": 5000, "folders": 5000},
+            "storage_bytes": 5_000_000_000_u64,
+        })
+    );
+}
+
+/// The limits of #50 that an upload needs, each with the last file that fits and the first that does not.
+#[tokio::test]
+async fn a_site_has_its_limits() {
+    static MEGABYTE: [u8; 1_000_000] = [0; 1_000_000];
+    let hosted = Hosted::new().await;
+    put_quotas(&hosted, quotas(3, 1, 2, 3)).await;
+    hosted.create(GARDEN).await;
+    let version = hosted.version(GARDEN, b"").await;
+    assert_eq!(
+        hosted.upload(&version, "a/one.bin", &MEGABYTE).await.status,
+        201
+    );
+    let folder = hosted.upload(&version, "b/two.bin", b"x").await;
+    folder.assert_problem(409, "limit-reached");
+    assert!(folder.text().contains("1 directories"), "{}", folder.text());
+    let bytes = hosted.upload(&version, "a/two.bin", &MEGABYTE).await;
+    assert_eq!(bytes.status, 201);
+    let bytes = hosted.upload(&version, "index.html", b"x").await;
+    bytes.assert_problem(409, "limit-reached");
+    assert!(bytes.text().contains("2000000 bytes"), "{}", bytes.text());
+    let files = hosted.upload(&version, "a/four.bin", b"").await;
+    files.assert_problem(409, "limit-reached");
+    assert!(files.text().contains("3 files"), "{}", files.text());
+    assert_eq!(hosted.counted(), 2_000_000);
+
+    // All sites together, versions that are not published included.
+    hosted.create(MEADOW).await;
+    let other = hosted.start(MEADOW).await;
+    assert_eq!(hosted.upload(&other, "a.bin", &MEGABYTE).await.status, 201);
+    let full = hosted.upload(&other, "b.bin", b"x").await;
+    full.assert_problem(409, "limit-reached");
+    assert!(full.text().contains("3000000 bytes"), "{}", full.text());
+    // Files of a dropped version count for nobody, also before they are deleted.
+    assert_eq!(
+        hosted
+            .ask(&hosted.alice, Method::DELETE, &version, None)
+            .await
+            .status,
+        200
+    );
+    assert_eq!(hosted.upload(&other, "b.bin", b"x").await.status, 201);
+
+    // A limit that is lowered meanwhile holds at the publish.
+    put_quotas(&hosted, quotas(1, 1, 2, 3)).await;
+    let late = hosted
+        .post(&format!("{other}/publish"), Some(json!({})))
+        .await;
+    late.assert_problem(409, "limit-reached");
+    let site = hosted.get(MEADOW).await.json();
+    assert_eq!(site["meta"]["version"]["state"], "draft");
+    assert_eq!(site["meta"]["state"], "draft");
+}
+
+#[tokio::test]
+async fn the_limits_are_set_by_an_admin() {
+    let hosted = Hosted::new().await;
+    for wrong in [
+        quotas(0, 1, 1, 1),
+        quotas(1, 0, 1, 1),
+        quotas(1, 1, 0, 1),
+        quotas(1, 1, 1, 0),
+    ] {
+        let reply = hosted
+            .ask(
+                &hosted.root,
+                Method::PUT,
+                "/api/v1/settings/quotas",
+                Some(wrong),
+            )
+            .await;
+        reply.assert_problem(422, "validation-failed");
+    }
+    let refused = hosted
+        .ask(
+            &hosted.alice,
+            Method::PUT,
+            "/api/v1/settings/quotas",
+            Some(quotas(1, 1, 1, 1)),
+        )
+        .await;
+    refused.assert_problem(403, "forbidden");
+}
+
+#[tokio::test]
+async fn an_account_makes_sites_at_a_pace() {
+    let hosted = Hosted::new().await;
+    let body = json!({"zone": "example.org", "visibility": "internal"});
+    let make = || hosted.post("/api/v1/sites?dry_run=true", Some(body.clone()));
+    for _ in 0..20 {
+        assert_eq!(make().await.status, 200);
+    }
+    let refused = make().await;
+    refused.assert_problem(429, "too-many-requests");
+    assert_eq!(refused.header("retry-after"), Some("60"));
+    // With a chosen name it is the same pace, and for everybody else their own.
+    let chosen = Some(json!({"visibility": "internal"}));
+    hosted
+        .ask(&hosted.alice, Method::PUT, GARDEN, chosen.clone())
+        .await
+        .assert_problem(429, "too-many-requests");
+    assert_eq!(
+        hosted
+            .ask(&hosted.bob, Method::PUT, GARDEN, chosen)
+            .await
+            .status,
+        201
+    );
+    hosted.app.clock.advance(59_999);
+    make().await.assert_problem(429, "too-many-requests");
+    hosted.app.clock.advance(1);
+    assert_eq!(make().await.status, 200);
+    make().await.assert_problem(429, "too-many-requests");
+}
+
+/// What only the owner of a file would notice: the size does not fit, or something was asked that files do not have.
+#[tokio::test]
+async fn an_upload_that_is_not_as_announced_changes_nothing() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let version = hosted.version(GARDEN, b"old").await;
+    let path = format!("{version}/files/index.html");
+    let send =
+        |query: &str, length: Option<&'static str>, extra: Option<(&'static str, &'static str)>| {
+            let mut request = Hosted::upload_request(
+                &hosted.alice,
+                &(path.clone() + query),
+                length,
+                Body::from("four"),
+            );
+            if let Some((name, value)) = extra {
+                let _none = request.headers_mut().insert(name, value.parse().unwrap());
+            }
+            hosted.app.send(request)
+        };
+    send("", None, None)
+        .await
+        .assert_problem(411, "length-required");
+    for (length, said) in [
+        ("3", "larger"),
+        ("5", "whole"),
+        ("-1", "no size"),
+        ("four", "no size"),
+        ("", "no size"),
+    ] {
+        let reply = send("", Some(length), None).await;
+        reply.assert_problem(400, "bad-request");
+        assert!(reply.text().contains(said), "{length}: {}", reply.text());
+    }
+    send("?dry_run=true", Some("4"), None)
+        .await
+        .assert_problem(400, "bad-request");
+    send("?colour=red", Some("4"), None)
+        .await
+        .assert_problem(400, "bad-request");
+    for precondition in ["if-match", "if-none-match"] {
+        send("", Some("4"), Some((precondition, "\"1\"")))
+            .await
+            .assert_problem(400, "bad-request");
+    }
+    // More than fits is refused before a byte of it is read.
+    send("", Some("5000000000"), None)
+        .await
+        .assert_problem(409, "limit-reached");
+    send("", Some("18446744073709551615"), None)
+        .await
+        .assert_problem(409, "limit-reached");
+    assert_eq!(hosted.counted(), 3);
+    let listed = hosted.get(&format!("{version}/files")).await.json();
+    assert_eq!(
+        listed,
+        json!({"files": [{"path": "index.html", "size": 3}]})
+    );
+    assert_eq!(hosted.unserved().len(), 1, "a part of an upload is left");
+    // The delete of a file has no conditions either.
+    hosted
+        .ask(
+            &hosted.alice,
+            Method::DELETE,
+            &format!("{path}?dry_run=true"),
+            None,
+        )
+        .await
+        .assert_problem(400, "bad-request");
+    assert_eq!(send("", Some("4"), None).await.status, 200);
+}
+
+/// Every one of these arrives through the router as a client sends it.
+#[tokio::test]
+async fn hostile_file_names_never_reach_the_store() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let version = hosted.start(GARDEN).await;
+    let _setup = hosted.store.calls();
+    for name in [
+        "../index.html",
+        "a/../../index.html",
+        "%2e%2e/index.html",
+        "..%2f..%2findex.html",
+        "a/%2e%2e/%2e%2e/b.html",
+        "%2fetc/passwd",
+        "/etc/passwd",
+        "a//b.html",
+        "a%5c..%5cb.html",
+        "a%00.html",
+        "a%0a.html",
+        "a%7f.html",
+        "%ff.html",
+        "%c0%ae%c0%ae/x.html",
+        "a.",
+        "a%20",
+        "con",
+        "nul.html",
+        "c:x.html",
+        ".htaccess",
+        ".well-known/x",
+        ".work/lock",
+        "a/",
+        "x.php",
+    ] {
+        for method in [Method::PUT, Method::DELETE] {
+            let path = format!("{version}/files/{name}");
+            let mut request =
+                Hosted::upload_request(&hosted.alice, &path, Some("1"), Body::from("x"));
+            *request.method_mut() = method.clone();
+            let reply = hosted.app.send(request).await;
+            // A type that no site can have is no name that is wrong: there is just nothing to remove.
+            let expected: &[u16] = if name == "x.php" && method == Method::DELETE {
+                &[404]
+            } else {
+                &[400]
+            };
+            assert!(
+                expected.contains(&reply.status.as_u16()),
+                "{method} {name}: {}",
+                reply.text()
+            );
+        }
+    }
+    assert!(!hosted.store.calls().contains(&"put"));
+    assert_eq!(hosted.unserved(), Vec::<String>::new());
+    // Names of other scripts are fine, and the same name written another way is refused.
+    assert_eq!(
+        hosted
+            .upload(&version, "bilder/%C3%BCber%20uns.html", b"x")
+            .await
+            .status,
+        201
+    );
+    let collision = hosted.upload(&version, "Bilder/x.html", b"x").await;
+    collision.assert_problem(409, "conflict");
+    let inside = hosted.upload(&version, "bilder", b"x").await;
+    inside.assert_problem(409, "conflict");
+}
+
+#[tokio::test]
+async fn a_write_is_for_the_site_that_was_seen() {
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    let version = hosted.version(GARDEN, b"two").await;
+    let seen = hosted.get(GARDEN).await;
+    let etag = seen.header("etag").unwrap().to_owned();
+    assert_eq!(seen.json()["meta"]["etag"], etag);
+    let requests = [
+        (
+            Method::PUT,
+            GARDEN.to_owned(),
+            Some(json!({"visibility": "public"})),
+        ),
+        (
+            Method::PUT,
+            format!("{GARDEN}/lifetime"),
+            Some(json!({"lifetime": "1d"})),
+        ),
+        (Method::POST, format!("{GARDEN}/take-down"), None),
+        (Method::POST, format!("{GARDEN}/put-up"), None),
+        (Method::POST, format!("{version}/publish"), Some(json!({}))),
+        (Method::DELETE, version.clone(), None),
+        (Method::DELETE, GARDEN.to_owned(), None),
+        (Method::DELETE, "/api/v1/admin/sites/1".to_owned(), None),
+        (
+            Method::POST,
+            "/api/v1/admin/sites/1/take-down".to_owned(),
+            None,
+        ),
+    ];
+    for (method, path, body) in &requests {
+        let who = if path.contains("/admin/") {
+            &hosted.root
+        } else {
+            &hosted.alice
+        };
+        let mut headers = who.write_headers();
+        headers.push(("if-match".to_owned(), "\"other\"".to_owned()));
+        let refused = hosted
+            .app
+            .call(method.clone(), path, &headers, body.as_ref())
+            .await;
+        refused.assert_problem(412, "precondition-failed");
+    }
+    assert_eq!(hosted.get(GARDEN).await.header("etag"), Some(etag.as_str()));
+    // A site that is not there yet is made only when nothing is expected.
+    let mut headers = hosted.alice.write_headers();
+    headers.push(("if-match".to_owned(), etag.clone()));
+    let body = json!({"visibility": "internal"});
+    let missing = hosted
+        .app
+        .call(Method::PUT, MEADOW, &headers, Some(&body))
+        .await;
+    missing.assert_problem(412, "precondition-failed");
+    let done = hosted
+        .app
+        .call(Method::DELETE, GARDEN, &headers, None)
+        .await;
+    assert_eq!(done.status, 200, "{}", done.text());
+}
+
+#[tokio::test]
+async fn an_admin_cleans_up_what_others_have() {
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    hosted.create(MEADOW).await;
+    let ask = |method: Method, path: &str| {
+        let path = path.to_owned();
+        let hosted = &hosted;
+        async move { hosted.ask(&hosted.root, method, &path, None).await }
+    };
+    let first = ask(Method::GET, "/api/v1/admin/sites?limit=1").await.json();
+    assert_eq!(first["sites"][0]["meta"]["owner"], "alice");
+    assert_eq!(first["sites"][0]["meta"]["name"], "garden");
+    let second = ask(
+        Method::GET,
+        &format!("/api/v1/admin/sites?limit=1&after={}", first["next"]),
+    )
+    .await
+    .json();
+    assert_eq!(second["sites"][0]["meta"]["name"], "meadow");
+    assert_eq!(second.get("next"), None);
+    ask(Method::GET, "/api/v1/admin/sites?limit=0")
+        .await
+        .assert_problem(400, "bad-request");
+    let one = ask(Method::GET, "/api/v1/admin/sites/1").await;
+    assert_eq!(one.json(), first["sites"][0]);
+    for missing in ["3", "0", "-1", "x", "99999999999999999999"] {
+        ask(Method::GET, &format!("/api/v1/admin/sites/{missing}"))
+            .await
+            .assert_problem(404, "not-found");
+        ask(Method::DELETE, &format!("/api/v1/admin/sites/{missing}"))
+            .await
+            .assert_problem(404, "not-found");
+    }
+    let down = ask(Method::POST, "/api/v1/admin/sites/1/take-down").await;
+    assert_eq!(
+        (down.status.as_u16(), state(&down)),
+        (200, json!("unpublished"))
+    );
+    assert_eq!(down.json()["resource"]["meta"]["owner"], "alice");
+    assert_eq!(hosted.routes(), Vec::<String>::new());
+    let tried = ask(Method::DELETE, "/api/v1/admin/sites/1?dry_run=true").await;
+    assert_eq!(tried.json()["dry_run"], true);
+    assert_eq!(hosted.get(GARDEN).await.status, 200);
+    assert_eq!(
+        ask(Method::DELETE, "/api/v1/admin/sites/1").await.status,
+        200
+    );
+    hosted.get(GARDEN).await.assert_problem(404, "not-found");
+    hosted.keep_store().await;
+    assert_eq!(hosted.served(), Vec::<String>::new());
+    // Its owner does not see who else has sites.
+    hosted
+        .get("/api/v1/admin/sites")
+        .await
+        .assert_problem(403, "forbidden");
+}
+
+/// SPEC 6.3: a service account may host as the zone allows, and only with the scope.
+#[tokio::test]
+async fn a_service_account_hosts_with_its_token() {
+    let hosted = Hosted::new().await;
+    let secret = hosted
+        .app
+        .service_token("robot", Role::User, &["sites:read", "sites:write"]);
+    let call = |method: Method, path: String, body: Option<Value>| {
+        let headers = [bearer(&secret)];
+        let app = &hosted.app;
+        async move { app.call(method, &path, &headers, body.as_ref()).await }
+    };
+    let made = call(
+        Method::PUT,
+        GARDEN.to_owned(),
+        Some(json!({"visibility": "public"})),
+    )
+    .await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let started = call(Method::POST, format!("{GARDEN}/versions"), None)
+        .await
+        .json();
+    let version = started["resource"]["meta"]["version"]["id"]
+        .as_str()
+        .unwrap();
+    let version = format!("{GARDEN}/versions/{version}");
+    let headers = [
+        bearer(&secret),
+        ("content-length".to_owned(), "2".to_owned()),
+    ];
+    let sent = hosted
+        .app
+        .call(
+            Method::PUT,
+            &format!("{version}/files/a.json"),
+            &headers,
+            Some(&json!({})),
+        )
+        .await;
+    assert_eq!(sent.status, 201, "{}", sent.text());
+    let done = call(
+        Method::POST,
+        format!("{version}/publish"),
+        Some(json!({"lifetime": "permanent"})),
+    )
+    .await;
+    assert_eq!(done.status, 200, "{}", done.text());
+    assert_eq!(done.json()["resource"]["meta"].get("expires_at"), None);
+    keep_time(&hosted.app.state).await.unwrap();
+    assert_eq!(hosted.routes().len(), 1);
+    let reader = hosted
+        .app
+        .service_token("reader", Role::User, &["sites:read"]);
+    let refused = hosted
+        .app
+        .call(
+            Method::PUT,
+            MEADOW,
+            &[bearer(&reader)],
+            Some(&json!({"visibility": "public"})),
+        )
+        .await;
+    refused.assert_problem(403, "forbidden");
+}
+
+/// #54 is not here yet: whatever the zone says, a site needs an account.
+#[tokio::test]
+async fn nobody_hosts_without_an_account() {
+    let hosted = Hosted::new().await;
+    let zone = Zone {
+        anonymous_hosting: true,
+        ..open_zone()
+    };
+    put_zone(&hosted.app, "example.org", &zone);
+    let headers = crate::common::csrf_headers();
+    let body = json!({"zone": "example.org", "visibility": "internal"});
+    let made = hosted
+        .app
+        .call(Method::POST, "/api/v1/sites", &headers, Some(&body))
+        .await;
+    made.assert_problem(401, "unauthenticated");
+    let body = json!({"visibility": "internal"});
+    let made = hosted
+        .app
+        .call(Method::PUT, GARDEN, &headers, Some(&body))
+        .await;
+    made.assert_problem(401, "unauthenticated");
+}
+
+/// Without the setting nothing can be made; what is there can still go.
+#[tokio::test]
+async fn hosting_that_is_off_says_so() {
+    let mut hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    let version = hosted.version(GARDEN, b"two").await;
+    hosted.app = hosted.app.hosting(Hosting::new(None));
+    assert_eq!(hosted.get("/api/v1/hosting").await.json()["enabled"], false);
+    let internal = json!({"visibility": "internal"});
+    for (method, path, body) in [
+        (Method::PUT, MEADOW.to_owned(), Some(internal.clone())),
+        (
+            Method::POST,
+            "/api/v1/sites".to_owned(),
+            Some(json!({"zone": "example.org", "visibility": "internal"})),
+        ),
+        (Method::POST, format!("{GARDEN}/versions"), None),
+        (Method::POST, format!("{version}/publish"), Some(json!({}))),
+        (Method::GET, format!("{version}/files"), None),
+        (Method::GET, format!("{GARDEN}/files"), None),
+        (Method::DELETE, format!("{version}/files/index.html"), None),
+    ] {
+        let reply = hosted.ask(&hosted.alice, method.clone(), &path, body).await;
+        reply.assert_problem(409, "hosting-not-configured");
+        assert!(
+            reply.text().contains("STUFFCLOUD_SITES_DIR"),
+            "{method} {path}"
+        );
+    }
+    hosted
+        .upload(&version, "a.html", b"x")
+        .await
+        .assert_problem(409, "hosting-not-configured");
+    assert_eq!(hosted.get(GARDEN).await.status, 200);
+    assert_eq!(
+        hosted
+            .post(&format!("{GARDEN}/take-down"), None)
+            .await
+            .status,
+        200
+    );
+    assert_eq!(
+        hosted
+            .ask(&hosted.alice, Method::DELETE, GARDEN, None)
+            .await
+            .status,
+        200
+    );
+    keep_time(&hosted.app.state).await.unwrap();
+    let ready = TestApp::frozen(Policy::Production).get("/readyz").await;
+    assert_eq!(ready.status, 200);
+}
+
+/// The body of an upload is no JSON document of the API, so neither its size nor the time of other requests holds for it.
+#[tokio::test]
+async fn an_upload_may_be_larger_than_other_bodies() {
+    static CONTENT: [u8; 3_000_000] = [7; 3_000_000];
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let version = hosted.start(GARDEN).await;
+    let sent = hosted.upload(&version, "a.bin", &CONTENT).await;
+    assert_eq!(sent.status, 201, "{}", sent.text());
+    assert!(hosted.app.state.limits().max_body_bytes < CONTENT.len());
+}

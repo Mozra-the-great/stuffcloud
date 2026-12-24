@@ -10,10 +10,13 @@ use serde_json::Value;
 use stuffcloud_app::access::{AccessPolicy, MatrixPolicy};
 use stuffcloud_app::auth::AuthSettings;
 use stuffcloud_app::config::{Limits, MapEnvironment};
+use stuffcloud_app::hosting::Hosting;
 use stuffcloud_app::mail::{Delivery, Mailer, NOTICE_INTERVAL, QUEUE_CAPACITY, Worker};
 use stuffcloud_app::secrets::{KEY_FILE_VARIABLE, Vault};
 use stuffcloud_app::server::router;
 use stuffcloud_app::single_sign_on::SingleSignOn;
+use stuffcloud_app::site_routes::SiteRoutes;
+use stuffcloud_app::site_work::open_store;
 use stuffcloud_app::state::{AppState, Clock};
 use stuffcloud_core::Subdomain;
 use stuffcloud_core::account::Login;
@@ -356,6 +359,19 @@ impl TestApp {
         )
     }
 
+    /// The app started again on the same data, without a mailer.
+    pub(crate) fn started_again(self) -> Self {
+        Self::start(
+            (self.dir, self.clock),
+            APP_ORIGIN,
+            Policy::Production,
+            Limits::default(),
+            MailMode::Off,
+            "",
+            vault(&KEYS),
+        )
+    }
+
     fn start(
         (dir, clock): (tempfile::TempDir, Arc<SteppingClock>),
         origin: &str,
@@ -418,6 +434,40 @@ impl TestApp {
             mail,
             _stalled: stalled,
         }
+    }
+
+    /// The directory of the files of sites and the one of the routes, of [`TestApp::with_hosting`].
+    pub(crate) fn sites_dir(&self) -> std::path::PathBuf {
+        self.dir.path().join("sites")
+    }
+
+    pub(crate) fn routes_dir(&self) -> std::path::PathBuf {
+        self.dir.path().join("routes")
+    }
+
+    /// The same app with this hosting, which writes the routes too.
+    pub(crate) fn hosting(self, hosting: Hosting) -> Self {
+        let _ = std::fs::create_dir_all(self.routes_dir());
+        let routes = SiteRoutes::new(Some(self.routes_dir()), self.dir.path().join("routes.lock"));
+        let state = self
+            .state
+            .clone()
+            .with_site_routes(Arc::new(routes))
+            .with_hosting(Arc::new(hosting));
+        Self {
+            router: router(state.clone()),
+            state,
+            ..self
+        }
+    }
+
+    /// The same app with the files of sites in a directory of its own, opened as at a start.
+    pub(crate) async fn with_hosting(self) -> Self {
+        std::fs::create_dir_all(self.sites_dir()).unwrap();
+        let hosting = Hosting::new(Some(self.sites_dir()));
+        let app = self.hosting(hosting);
+        assert!(open_store(&app.state).await);
+        app
     }
 
     /// The same app with this connection to a sign-in provider.

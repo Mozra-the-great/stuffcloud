@@ -36,7 +36,8 @@ of the same area. A service account has tokens only, never a session.
 
 Every operation of the OpenAPI document declares one requirement: `public` (nobody has to
 log in), `session` (a browser session of a person; no token, no anonymous client) or a
-permission from the matrix. `with step-up` means a browser session that has confirmed its
+permission from the matrix. `with an account` means that an anonymous client never passes,
+whatever the matrix grants it. `with step-up` means a browser session that has confirmed its
 password (and second factor) or a passkey in the last five minutes, by logging in, by
 `POST /api/v1/auth/step-up` or `POST /api/v1/auth/step-up/passkey`; an older session gets 403 `step-up-required`, a token never
 passes (A-05, ADR 0020). `with step-up for a session` (creating, changing and rotating
@@ -77,6 +78,10 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | DELETE | `/api/v1/admin/service-accounts/{login}` | `admin:users:write` |
 | GET | `/api/v1/admin/service-accounts/{login}` | `admin:users:read` |
 | PUT | `/api/v1/admin/service-accounts/{login}` | `admin:users:write`, with step-up for a session |
+| GET | `/api/v1/admin/sites` | `admin:zones:read` |
+| DELETE | `/api/v1/admin/sites/{id}` | `admin:zones:write` |
+| GET | `/api/v1/admin/sites/{id}` | `admin:zones:read` |
+| POST | `/api/v1/admin/sites/{id}/take-down` | `admin:zones:write` |
 | GET | `/api/v1/admin/tokens` | `admin:tokens:read` |
 | GET | `/api/v1/admin/users` | `admin:users:read` |
 | DELETE | `/api/v1/admin/users/{login}` | `admin:users:write` with step-up |
@@ -110,6 +115,7 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | POST | `/api/v1/auth/step-up/passkey` | session |
 | POST | `/api/v1/auth/step-up/passkey/options` | session |
 | GET | `/api/v1/features` | public |
+| GET | `/api/v1/hosting` | `sites:read` |
 | GET | `/api/v1/openapi.json` | public |
 | DELETE | `/api/v1/settings/appearance` | `admin:settings:write` |
 | GET | `/api/v1/settings/appearance` | public |
@@ -141,6 +147,21 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | DELETE | `/api/v1/settings/tools` | `admin:settings:write` |
 | GET | `/api/v1/settings/tools` | public |
 | PUT | `/api/v1/settings/tools` | `admin:settings:write` |
+| GET | `/api/v1/sites` | `sites:read` |
+| POST | `/api/v1/sites` | `sites:write` with an account |
+| DELETE | `/api/v1/sites/{domain}/{name}` | `sites:write` with an account |
+| GET | `/api/v1/sites/{domain}/{name}` | `sites:read` |
+| PUT | `/api/v1/sites/{domain}/{name}` | `sites:write` with an account |
+| GET | `/api/v1/sites/{domain}/{name}/files` | `sites:read` |
+| PUT | `/api/v1/sites/{domain}/{name}/lifetime` | `sites:write` with an account |
+| POST | `/api/v1/sites/{domain}/{name}/put-up` | `sites:write` with an account |
+| POST | `/api/v1/sites/{domain}/{name}/take-down` | `sites:write` with an account |
+| POST | `/api/v1/sites/{domain}/{name}/versions` | `sites:write` with an account |
+| DELETE | `/api/v1/sites/{domain}/{name}/versions/{version}` | `sites:write` with an account |
+| GET | `/api/v1/sites/{domain}/{name}/versions/{version}/files` | `sites:read` |
+| DELETE | `/api/v1/sites/{domain}/{name}/versions/{version}/files/{path}` | `sites:write` with an account |
+| PUT | `/api/v1/sites/{domain}/{name}/versions/{version}/files/{path}` | `sites:write` with an account |
+| POST | `/api/v1/sites/{domain}/{name}/versions/{version}/publish` | `sites:write` with an account |
 | DELETE | `/api/v1/tokens` | `tokens:write` |
 | GET | `/api/v1/tokens` | `tokens:read` |
 | DELETE | `/api/v1/tokens/{name}` | `tokens:write` |

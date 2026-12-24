@@ -30,9 +30,9 @@ pub struct AuditRow {
     pub id: i64,
     /// When it was written (RFC 3339, UTC).
     pub at: String,
-    /// Who acted: `user:<id>`, with `/session` or `/token:<id>` when that is known, or `bootstrap`.
-    /// Absent: the operator on the host, the app itself, or
-    /// a request nobody was signed in for (somebody asked for a reset link).
+    /// Who acted: `user:<id>`, with `/session` or `/token:<id>` when that is known, `/provider` for a
+    /// role that a login through the provider set, or `bootstrap`. Absent: the operator on the host, the
+    /// app itself, or a request nobody was signed in for (somebody asked for a reset link).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actor: Option<String>,
     /// What happened, such as `updated` or `user.disabled`.

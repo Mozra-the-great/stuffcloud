@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""The legs of the job `test` run the tests of every crate in both profiles (#381).
+
+The job in .github/workflows/ci.yml splits the workspace. A part that is missing, or an excluded crate that
+no other part runs, leaves tests out and stays green. The workflow is read as text (the standard library
+has no YAML).
+
+    python3 -m unittest discover -s scripts/ci -p "test_*.py"
+"""
+from __future__ import annotations
+
+import pathlib
+import re
+import unittest
+
+WORKFLOW = pathlib.Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
+SPLIT = "stuffcloud-db"
+
+
+def rust_test_job(workflow: str) -> str:
+    """The text of the job `test`, without its comments."""
+    match = re.search(r"^  test:\n(.*?)(?=^  [\w-]+:|\Z)", workflow, flags=re.MULTILINE | re.DOTALL)
+    if match is None:
+        raise ValueError("the workflow has no job `test`")
+    return re.sub(r"^ *#.*\n", "", match[1], flags=re.MULTILINE)
+
+
+class RustTestLegs(unittest.TestCase):
+    def setUp(self) -> None:
+        self.workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.job = rust_test_job(self.workflow)
+
+    def test_every_part_runs_in_both_profiles(self) -> None:
+        self.assertRegex(self.job, r"(?m)^        profile: \[debug, release\]\n        part: \[db, others\]$")
+        for word in ("exclude:", "include:", "continue-on-error"):
+            self.assertNotIn(word, self.job)
+
+    def test_the_parts_together_are_the_workspace(self) -> None:
+        scopes = dict(re.findall(r"^ +(\w+)\) scope=\((.*?)\) ;;$", self.job, flags=re.MULTILINE))
+        self.assertEqual(
+            scopes,
+            {"db": f"--package {SPLIT}", "others": f"--workspace --exclude {SPLIT}"},
+        )
+        self.assertEqual(self.job.count("--exclude"), 1)
+
+    def test_every_target_and_the_doc_tests_run(self) -> None:
+        commands = re.findall(r"cargo test .*", self.job)
+        self.assertEqual(
+            commands,
+            [
+                'cargo test "${scope[@]}" --all-targets --all-features --locked',
+                "cargo test --workspace --doc --locked",
+            ],
+        )
+        self.assertEqual(re.findall(r"^        if: .*$", self.job, flags=re.MULTILINE),
+                         ["        if: ${{ matrix.profile == 'debug' && matrix.part == 'others' }}"])
+
+    def test_a_workflow_without_the_job_is_an_error(self) -> None:
+        with self.assertRaises(ValueError):
+            rust_test_job("jobs:\n  build:\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

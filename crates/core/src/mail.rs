@@ -329,6 +329,14 @@ impl ChangeMail<'_> {
                 "an API token was changed",
                 "An API token got a new secret, more rights or a longer life.",
             ),
+            (Language::En, SignInChange::ProviderLinked) => (
+                "an account of the sign-in provider was linked",
+                "An account of the sign-in provider was linked. Whoever has it can sign in without the password.",
+            ),
+            (Language::En, SignInChange::ProviderUnlinked) => (
+                "an account of the sign-in provider was unlinked",
+                "An account of the sign-in provider was unlinked.",
+            ),
             (Language::De, SignInChange::PasskeyAdded) => (
                 "ein Passkey wurde hinzugef\u{fc}gt",
                 "Ein Passkey wurde hinzugef\u{fc}gt. Wer ihn hat, kann sich ohne Passwort anmelden.",
@@ -368,6 +376,14 @@ impl ChangeMail<'_> {
                 "ein API-Token wurde ge\u{e4}ndert",
                 "Ein API-Token bekam ein neues Geheimnis, mehr Rechte oder eine l\u{e4}ngere Laufzeit.",
             ),
+            (Language::De, SignInChange::ProviderLinked) => (
+                "ein Konto des Anmeldeanbieters wurde verkn\u{fc}pft",
+                "Ein Konto des Anmeldeanbieters wurde verkn\u{fc}pft. Wer es hat, kann sich ohne Passwort anmelden.",
+            ),
+            (Language::De, SignInChange::ProviderUnlinked) => (
+                "die Verkn\u{fc}pfung mit dem Anmeldeanbieter wurde entfernt",
+                "Die Verkn\u{fc}pfung mit einem Konto des Anmeldeanbieters wurde entfernt.",
+            ),
         }
     }
 
@@ -396,6 +412,7 @@ impl ChangeMail<'_> {
                      \n\
                      If it was not, somebody else can use your account. Sign in and\n\
                      - remove every passkey you do not know,\n\
+                     - unlink an account of the sign-in provider that is not yours,\n\
                      - turn off an authenticator app that is not yours,\n\
                      - renew the recovery codes,\n\
                      - change your password and sign out everywhere.\n\
@@ -426,6 +443,7 @@ impl ChangeMail<'_> {
                      \n\
                      Warst du es nicht, kann jemand anderes dein Konto benutzen. Melde dich an,\n\
                      - entferne jeden Passkey, den du nicht kennst,\n\
+                     - entferne eine Verkn\u{fc}pfung mit dem Anmeldeanbieter, die nicht deine ist,\n\
                      - schalte eine Authenticator-App ab, die nicht deine ist,\n\
                      - erneuere die Wiederherstellungscodes,\n\
                      - \u{e4}ndere dein Passwort und melde dich \u{fc}berall ab.\n\
@@ -651,6 +669,7 @@ mod tests {
              \n\
              If it was not, somebody else can use your account. Sign in and\n\
              - remove every passkey you do not know,\n\
+             - unlink an account of the sign-in provider that is not yours,\n\
              - turn off an authenticator app that is not yours,\n\
              - renew the recovery codes,\n\
              - change your password and sign out everywhere.\n\
@@ -684,6 +703,7 @@ mod tests {
              \n\
              Warst du es nicht, kann jemand anderes dein Konto benutzen. Melde dich an,\n\
              - entferne jeden Passkey, den du nicht kennst,\n\
+             - entferne eine Verkn\u{fc}pfung mit dem Anmeldeanbieter, die nicht deine ist,\n\
              - schalte eine Authenticator-App ab, die nicht deine ist,\n\
              - erneuere die Wiederherstellungscodes,\n\
              - \u{e4}ndere dein Passwort und melde dich \u{fc}berall ab.\n\

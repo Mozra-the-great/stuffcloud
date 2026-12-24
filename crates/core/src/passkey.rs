@@ -71,11 +71,15 @@ pub fn known_transports(named: &[String]) -> Vec<&'static str> {
         .collect()
 }
 
-/// Whether an account can still log in when it is left with `has_password` and
-/// `usable_passkeys` (passkeys of the current app address).
+/// Whether an account can still log in when it is left with a password, a passkey of the current app
+/// address, or an account at the provider of the settings (ADR 0043).
 #[must_use]
-pub const fn keeps_a_login(has_password: bool, usable_passkeys: usize) -> bool {
-    has_password || usable_passkeys > 0
+pub const fn keeps_a_login(
+    has_password: bool,
+    usable_passkey: bool,
+    usable_identity: bool,
+) -> bool {
+    has_password || usable_passkey || usable_identity
 }
 
 /// Why an app address cannot have passkeys.

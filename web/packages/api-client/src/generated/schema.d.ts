@@ -1128,9 +1128,9 @@ export interface components {
             /** @description What happened, such as `updated` or `user.disabled`. */
             readonly action: string;
             /**
-             * @description Who acted: `user:<id>`, with `/session` or `/token:<id>` when that is known, or `bootstrap`.
-             *     Absent: the operator on the host, the app itself, or
-             *     a request nobody was signed in for (somebody asked for a reset link).
+             * @description Who acted: `user:<id>`, with `/session` or `/token:<id>` when that is known, `/provider` for a
+             *     role that a login through the provider set, or `bootstrap`. Absent: the operator on the host, the
+             *     app itself, or a request nobody was signed in for (somebody asked for a reset link).
              */
             readonly actor?: string | null;
             /** @description The value after it. */
@@ -2182,7 +2182,7 @@ export interface components {
          * @description What changed.
          * @enum {string}
          */
-        readonly SignInChange: "passkey_added" | "passkey_removed" | "totp_on" | "totp_off" | "recovery_codes_renewed" | "password_changed" | "password_reset" | "second_factor_reset" | "api_token_created" | "api_token_changed";
+        readonly SignInChange: "passkey_added" | "passkey_removed" | "totp_on" | "totp_off" | "recovery_codes_renewed" | "password_changed" | "password_reset" | "second_factor_reset" | "api_token_created" | "api_token_changed" | "provider_linked" | "provider_unlinked";
         /** @description A change to a way the account is logged in to. */
         readonly SignInChangeEntry: {
             /** @description When (RFC 3339, UTC). */

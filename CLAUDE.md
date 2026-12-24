@@ -49,6 +49,7 @@ crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, au
                 totp_secrets.rs (TOTP secrets under the same keys through core's `SecretCipher`, plain without a key, rewrap, removing old plain text),
                 passkeys.rs (passkeys: counter, names, last way in; each write reads the passkey again),
                 sign_in_changes.rs (what the owner is told about a changed way to log in or API token: written in the transaction of the change, limits per kind, due mails and their retries, accounts take turns; ADR 0040, ADR 0042),
+                identities.rs (accounts of a provider: login, role from the groups, link, unlink, step-up; ADR 0043),
                 admin_accounts.rs (what an admin does with persons: list, role, disabling; the last usable admin stays;
                 `is_disabled` guards every start of a session and every token write; ADR 0033),
                 audit_log.rs (pages of the audit log with filters, the purge by age), account_data.rs (`TABLES`: every column, what the
@@ -191,7 +192,7 @@ Tests are part of the security design; err on the side of too many (SPEC section
 
 ## CI
 
-`ci.yml` job `build` is the required check: an aggregate over fmt, clippy, test (two legs, debug and release),
+`ci.yml` job `build` is the required check: an aggregate over fmt, clippy, test (four legs: debug and release, each `db` and the other crates),
 docs, coverage, mutants (6 shards on the diff of a pull request, 16 on a push to main; round-robin; built with the profile `mutants`, `.cargo/mutants.toml`), mutation-python (mutmut over `scripts/ci/*.py`, gate in `mutation_gate.py`), web-mutants (StrykerJS over the scoped `.ts` files the PR changes, 2 legs: `apps/web`, `packages/tools`), fuzz, web (lint, typecheck, test, build of `web/`), e2e (Playwright +
 axe a11y gate, no retries; three parallel legs, `e2e (chromium)`, `e2e (firefox-1)` and `e2e (firefox-2)`, each 20 minutes at most; `scripts/ci/test_e2e_legs.py` checks that they are the whole suite in both browsers), perf-budgets (gzip size of the shell and every tool against `perf-budgets.json` and the manifests' `budget`, `docs/PERFORMANCE.md`), lighthouse (median of 5 runs on the shell: performance, accessibility, best practices >= 95), openapi (committed OpenAPI document and generated TS client match the
 handlers), licenses (npm

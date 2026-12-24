@@ -125,6 +125,27 @@ test('disabling and enabling, with the keyboard alone', async ({ page, api, a11y
   expect(api.people[1]?.state).toBe('active');
 });
 
+test('deleting an account, with the keyboard alone', async ({ page, api, a11y }, testInfo) => {
+  await page.goto('/admin/users');
+  await hit(page, 'Delete bob');
+  await confirm(page);
+  await expect(step(page, 'Delete the account bob for good?')).toBeFocused();
+  await expect(page.getByText('disable it instead: that can be undone')).toBeVisible();
+  await expect(page.getByRole('listitem').filter({ hasText: '2 sessions' })).toBeVisible();
+  await a11y.check(page, 'people, deleting');
+  await attachScreenshot(page, testInfo, 'admin-people-delete');
+  await hit(page, 'Delete the account for good');
+  await expect(page.getByLabel('To confirm, enter the login name bob')).toBeFocused();
+  await a11y.check(page, 'people, deleting, no name');
+  await page.keyboard.type('bob');
+  await page.keyboard.press('Enter');
+  await expect(status(page)).toHaveText('The account bob is deleted.');
+  await expect(step(page, 'Accounts')).toBeFocused();
+  await expect(row(page, 'bob')).toHaveCount(0);
+  await a11y.check(page, 'people, deleted');
+  expect(api.unknown).toEqual([]);
+});
+
 test('a refusal, a change of somebody else and a lost answer', async ({ page, api, a11y }) => {
   api.fresh = true;
   // Alice has no password: bob is the only admin who can sign in with one.

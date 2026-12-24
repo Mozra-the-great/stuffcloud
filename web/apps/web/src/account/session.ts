@@ -208,7 +208,7 @@ export class SessionStore {
         return { kind: 'unreachable' };
       }
       if (answer.status < 300) {
-        this.#left();
+        this.left();
         return { kind: 'signed-out', ended: answer.ended };
       }
       if (answer.status !== 401) {
@@ -291,7 +291,8 @@ export class SessionStore {
     return challenge === undefined ? { kind: 'unreachable' } : { kind: 'second-step', challenge };
   }
 
-  #left(): void {
+  /** Takes over that the session has ended: by a sign-out, or with its account. */
+  left(): void {
     this.#outdated = this.#reads;
     // Both cookies are gone, so the token is of no use: the next write asks for a new one.
     this.#csrfToken = undefined;

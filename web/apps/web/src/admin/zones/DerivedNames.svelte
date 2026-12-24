@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from '../../i18n/pages/zones.ts';
+  import { t, type ZonesKey } from '../../i18n/pages/zones.ts';
   import type { Zone } from '../zones.ts';
 
   /** The names that follow from the address of this server and from other zones: nobody can take them here. */
@@ -8,14 +8,20 @@
   }
 
   let { zone }: Props = $props();
+
+  const TEXTS = {
+    app: 'zones.derivedApp',
+    former_app: 'zones.derivedFormerApp',
+    zone: 'zones.derivedZone',
+  } as const satisfies Readonly<Record<Zone['derived'][number]['from'], ZonesKey>>;
 </script>
 
 {#if zone.derived.length > 0}
   <div>
     <p>{t('zones.derived')}</p>
     <ul>
-      {#each zone.derived as { name, from, address } (address)}
-        <li>{t(from === 'app' ? 'zones.derivedApp' : 'zones.derivedZone', { name, address })}</li>
+      {#each zone.derived as { name, from, address } (`${from} ${address}`)}
+        <li>{t(TEXTS[from], { name, address })}</li>
       {/each}
     </ul>
   </div>

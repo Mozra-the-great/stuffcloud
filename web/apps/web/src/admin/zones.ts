@@ -15,6 +15,7 @@ import { i18n } from '../i18n/index.ts';
 import { t, type ZonesKey } from '../i18n/pages/zones.ts';
 import { differences, type Difference } from './compare.ts';
 import { namesOf, type Row } from './groups.ts';
+import { heldNameOf, type HeldName } from './held-names.ts';
 import { ROLE_TEXTS, ROLES, type Role } from './resources.ts';
 
 /**
@@ -89,7 +90,9 @@ function derivedOf({
   from,
   address,
 }: Readonly<Record<string, unknown>>): Schema['DerivedName'] | undefined {
-  return isText(name) && isText(address) && (from === 'app' || from === 'zone')
+  return isText(name) &&
+    isText(address) &&
+    (from === 'app' || from === 'former_app' || from === 'zone')
     ? { name, from, address }
     : undefined;
 }
@@ -133,7 +136,13 @@ export interface Stranded {
 
 export type ZoneWrite =
   /** Written, or after a dry run: what it would be. */
-  | { readonly kind: 'done'; readonly unchanged: boolean; readonly zone: Zone }
+  | {
+      readonly kind: 'done';
+      readonly unchanged: boolean;
+      readonly zone: Zone;
+      /** The name of a deleted site that the zone takes, or lies below (#457). */
+      readonly heldName: HeldName | undefined;
+    }
   /** The server does not take the domain. */
   | { readonly kind: 'domain' }
   | StillServed
@@ -208,7 +217,9 @@ export async function putZone(
   if (isRecord(data) && isRecord(data['resource'])) {
     const zone = zoneOf(data['resource']);
     if (zone !== undefined) {
-      return { kind: 'done', unchanged: data['result'] === 'unchanged', zone };
+      const held = data['held_name'];
+      const heldName = isRecord(held) ? heldNameOf(held) : undefined;
+      return { kind: 'done', unchanged: data['result'] === 'unchanged', zone, heldName };
     }
   }
   return base === undefined && isProblem(reply?.error, 'bad-request')
@@ -276,7 +287,8 @@ export function toSettings(draft: ZoneDraft): ZoneSettings {
     public_sites: draft.public_sites,
     reserved_names: namesOf(draft.reserved_names),
     interstitial: draft.interstitial,
-    dns_provider: textOrNull(draft.dns_provider),
+    // As it was typed: in small letters a credential that was pasted here could pass as a name (#457).
+    dns_provider: draft.dns_provider.trim() || null,
   };
 }
 

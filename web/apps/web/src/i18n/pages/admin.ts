@@ -72,6 +72,14 @@ export const en = {
   'admin.zones.title': 'Zones',
   'admin.zones.about':
     'The domains sites are hosted on: who may host there, and who can see the sites.',
+  'admin.quotas.title': 'Limits for sites',
+  'admin.quotas.about': 'How many sites an account can have.',
+  'admin.quotas.sites': 'Sites per account',
+  'admin.quotas.sitesText': { one: '{count} site', other: '{count} sites' },
+  'admin.quotas.hint':
+    'From 1 to {max}. The names of deleted sites count too for the 90 days they are kept. It applies to every account, also to admins. Nothing is deleted when an account is above the number.',
+  'admin.quotas.invalid': 'Enter a whole number from 1 to {max}.',
+  'admin.quotas.reset': 'Then an account can have 100 sites.',
   'admin.tokens.title': 'Limits of API tokens',
   'admin.tokens.about': 'How long an API token with admin rights can live.',
   'admin.tokens.days': 'Longest life in days',
@@ -484,6 +492,14 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.zones.title': 'Zonen',
   'admin.zones.about':
     'Die Domains, auf denen Seiten liegen: wer dort etwas veröffentlichen darf, und wer es sehen kann.',
+  'admin.quotas.title': 'Grenzen für Seiten',
+  'admin.quotas.about': 'Wie viele Seiten ein Konto haben kann.',
+  'admin.quotas.sites': 'Seiten je Konto',
+  'admin.quotas.sitesText': { one: '{count} Seite', other: '{count} Seiten' },
+  'admin.quotas.hint':
+    'Von 1 bis {max}. Die Namen gelöschter Seiten zählen die 90 Tage mit, die sie aufgehoben sind. Es gilt für jedes Konto, auch für Admins. Liegt ein Konto über der Zahl, wird nichts gelöscht.',
+  'admin.quotas.invalid': 'Gib eine ganze Zahl von 1 bis {max} ein.',
+  'admin.quotas.reset': 'Dann kann ein Konto 100 Seiten haben.',
   'admin.tokens.title': 'Grenzen für API-Tokens',
   'admin.tokens.about': 'Wie lange ein API-Token mit Admin-Rechten leben kann.',
   'admin.tokens.days': 'Längste Lebensdauer in Tagen',

@@ -7,7 +7,7 @@
 //!   directly below it, and the base itself is never a site.
 //! - A name is refused when any layer has it: built in ([`Subdomain`] cannot hold such a name),
 //!   instance-wide, per zone, or **derived** ([`derived_names`]: the way to the app address and to
-//!   the base of another zone). [`reserved_by`] asks the last three.
+//!   the base of another zone, also to an address the app had). [`reserved_by`] asks the last three.
 //! - A deleted chosen name stays with its last owner for [`NAME_HOLD_DAYS`] days ([`held_until`]).
 //!
 //! Which other zones, sites and accounts there are is known to the store, so the rules about them
@@ -206,12 +206,15 @@ pub fn label_towards<'a>(base: &str, address: &'a str) -> Option<&'a str> {
 pub enum DerivedFrom {
     /// The address of the app.
     App,
+    /// An address the app had until a short time ago, or has too ([`NAME_HOLD_DAYS`] days, #457):
+    /// bookmarks, password managers and browser storage still belong to the app there.
+    FormerApp,
     /// The site base of another zone.
     Zone,
 }
 
-/// A name nobody can take in a zone, because something else lives at it or below it. Computed when it
-/// is needed and never stored.
+/// A name nobody can take in a zone, because something else lives (or lived) at it or below it.
+/// Computed when it is needed and never stored.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct DerivedName {
@@ -220,22 +223,29 @@ pub struct DerivedName {
     pub name: String,
     /// What it leads to.
     pub from: DerivedFrom,
-    /// The address of that: of the app, or the site base of the other zone.
+    /// The address of that: of the app (now or before), or the site base of the other zone.
     #[cfg_attr(feature = "openapi", schema(example = "stuff.example.org"))]
     pub address: String,
 }
 
-/// The derived names of the site base `base`, by name. `bases` are the site bases of all zones,
-/// disabled ones too; `base` itself among them changes nothing.
+/// The derived names of the site base `base`, by name. `former` are the other addresses of the app
+/// that are still held; `bases` are the site bases of all zones, disabled ones too; `base` itself
+/// among them changes nothing.
 #[must_use]
 pub fn derived_names<'a>(
     base: &str,
     app_host: &'a str,
+    former: impl IntoIterator<Item = &'a str>,
     bases: impl IntoIterator<Item = &'a str>,
 ) -> Vec<DerivedName> {
-    let others = bases
+    let others = former
         .into_iter()
-        .map(|address| (DerivedFrom::Zone, address));
+        .map(|address| (DerivedFrom::FormerApp, address))
+        .chain(
+            bases
+                .into_iter()
+                .map(|address| (DerivedFrom::Zone, address)),
+        );
     let mut names: Vec<DerivedName> = std::iter::once((DerivedFrom::App, app_host))
         .chain(others)
         .filter_map(|(from, address)| {
@@ -258,7 +268,7 @@ pub enum ReservedBy {
     Instance,
     /// The zone.
     Zone,
-    /// The app address or another zone ([`derived_names`]).
+    /// An address of the app or another zone ([`derived_names`]).
     Derived,
 }
 

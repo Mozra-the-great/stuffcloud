@@ -10,6 +10,7 @@ use serde_json::Value;
 use stuffcloud_core::Subdomain;
 use stuffcloud_core::body::{BodyError, MAX_FIELD_ERRORS, Writable, canonical, parse_writable};
 use stuffcloud_core::settings::{MAX_RESERVED_NAMES, ReservedNames};
+use stuffcloud_core::subdomain::SubdomainError;
 
 fuzz_target!(|data: &[u8]| {
     match parse_writable::<ReservedNames>(data) {
@@ -18,10 +19,11 @@ fuzz_target!(|data: &[u8]| {
             assert!(parsed.names.len() <= MAX_RESERVED_NAMES);
             let mut seen = HashSet::new();
             for name in &parsed.names {
-                assert_eq!(
-                    Subdomain::parse(name).map(|s| s.as_str().to_owned()),
-                    Ok(name.clone())
-                );
+                // A built-in name is allowed: it says twice what holds anyway.
+                match Subdomain::parse(name) {
+                    Ok(parsed) => assert_eq!(parsed.as_str(), name),
+                    Err(error) => assert_eq!(error, SubdomainError::Reserved),
+                }
                 assert!(seen.insert(name), "duplicate {name:?} accepted");
             }
             // The canonical form parses back to the same value.

@@ -96,6 +96,8 @@ pub enum ProblemKind {
     ValidationFailed,
     /// 429: too many attempts; the `Retry-After` header says when to try again.
     TooManyRequests,
+    /// 500: the stored document of a resource does not have its shape; a write replaces it (#457).
+    UnreadableDocument,
     /// 500: an internal error (details only in the log).
     Internal,
     /// 503: the service is not ready (database unavailable or not migrated).
@@ -140,7 +142,7 @@ impl ProblemKind {
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::ValidationFailed => StatusCode::UNPROCESSABLE_ENTITY,
-            Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::Internal | Self::UnreadableDocument => StatusCode::INTERNAL_SERVER_ERROR,
             Self::NotReady
             | Self::StillServed
             | Self::Timeout
@@ -186,6 +188,7 @@ impl ProblemKind {
             Self::PayloadTooLarge => Some("payload-too-large"),
             Self::UnsupportedMediaType => Some("unsupported-media-type"),
             Self::ValidationFailed => Some("validation-failed"),
+            Self::UnreadableDocument => Some("unreadable-document"),
             Self::Internal => Some("internal"),
             Self::NotReady => Some("not-ready"),
             Self::StillServed => Some("still-served"),
@@ -238,6 +241,7 @@ impl ProblemKind {
             Self::PayloadTooLarge => "Payload too large",
             Self::UnsupportedMediaType => "Unsupported media type",
             Self::ValidationFailed => "Validation failed",
+            Self::UnreadableDocument => "Unreadable document",
             Self::Internal => "Internal error",
             Self::NotReady => "Not ready",
             Self::StillServed => "Saved, but maybe still served",
@@ -470,6 +474,18 @@ impl Problem {
         Self::new(ProblemKind::Internal)
     }
 
+    /// The stored document of a resource does not have its shape: it was changed outside the app, or by
+    /// another version of it. It is no secret what to do about it, so unlike [`Problem::internal`] the
+    /// answer says that; the cause is only in the log, because some documents are public.
+    #[must_use]
+    pub fn unreadable(cause: &dyn std::fmt::Display) -> Self {
+        tracing::error!(target: "stuffcloud::error", error = %cause, "a stored document cannot be read");
+        Self::with_detail(
+            ProblemKind::UnreadableDocument,
+            "the stored document cannot be read: PUT replaces it, DELETE removes it, and a PUT with dry_run=true shows what of it is lost",
+        )
+    }
+
     /// The answer to an error of the database: 401 when the credential of the request ended while it
     /// ran ([`DbError::CredentialEnded`], the one place that maps it, #327), 403 when its API token
     /// lost a permission meanwhile ([`DbError::PermissionsReduced`], #334), the 401 of a failed login
@@ -566,6 +582,7 @@ mod tests {
         ProblemKind::UnsupportedMediaType,
         ProblemKind::ValidationFailed,
         ProblemKind::TooManyRequests,
+        ProblemKind::UnreadableDocument,
         ProblemKind::Internal,
         ProblemKind::NotReady,
         ProblemKind::StillServed,
@@ -645,6 +662,7 @@ mod tests {
                 (415, "Unsupported media type", t("unsupported-media-type")),
                 (422, "Validation failed", t("validation-failed")),
                 (429, "Too many requests", t("too-many-requests")),
+                (500, "Unreadable document", t("unreadable-document")),
                 (500, "Internal error", t("internal")),
                 (503, "Not ready", t("not-ready")),
                 (503, "Saved, but maybe still served", t("still-served")),

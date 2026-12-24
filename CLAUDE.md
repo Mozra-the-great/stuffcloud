@@ -38,7 +38,7 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
                 queries of lists share: strict, percent-decoded), tool_switches (the settings group `tools` + `TOOL_IDS`, one line
                 per tool; ADR 0038), oidc (the settings group `oidc`, addresses of a provider, roles from groups; ADR 0043), oidc_login (request documents and limits of a login through it),
                 headers and content_type (the tables of docs/security/hosting.md), site_route (the file that switches a site on, what has to change; ADR 0050), caddy (the text of docker/caddy/serving.caddy; ADR 0049),
-                zone (domains, sub-levels, the document of a zone, derived names, the hold of a name; ADR 0047), no I/O
+                zone (domains, sub-levels, the document of a zone, derived names, the hold of a name; ADR 0047), held_name (the query of the held names), no I/O
   tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs, secret_properties.rs, passkey_properties.rs, admin_account_properties.rs, audit_properties.rs, oidc_properties.rs, zone_properties.rs (proptest), regression.rs (attack corpus)
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
                 caller.rs (`acting_as`: every write transaction checks the caller's session or token first; the
@@ -57,7 +57,7 @@ crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, au
                 audit_log.rs (pages of the audit log with filters, the purge by age), account_data.rs (`TABLES`: every column, what the
                 export does with it, whose the row is; a new table or column is added there), account_deletion.rs (deleting a
                 person, cleaning the file afterwards; ADR 0045),
-                zones.rs (zones and what a write would strand), sites.rs (names, visibility and holds of sites; ADR 0047),
+                zones.rs (zones and what a write would strand), sites.rs (names, visibility and holds of sites, names per account; ADR 0047), held_names.rs (the held names for an admin), app_addresses.rs (the hold of former addresses of the app),
                 routes.rs (which route files there should be, hooks that notice writes to zones and sites; ADR 0050),
                 files.rs (database files owner-only on Unix, `exposed_files` for the warning at `serve`)
 crates/mail/    optional mailer, delivery side (lettre): message.rs (the message, injection-proof), transport.rs
@@ -87,7 +87,7 @@ crates/app/     LAN API (axum): config (env + _FILE), resource conventions (reso
                 open_table.rs (the bounded in-memory table behind ceremonies.rs and single_sign_on.rs), provider_client.rs + tls_provider.rs (the only outbound requests besides mail: to the origin of the issuer, bounded), single_sign_on.rs (what is known of the provider, open logins, the exchange of a code),
                 oidc_api.rs (their routes), identities.rs + cli_identities.rs (linked accounts, routes and CLI; operator guide `docs/OIDC.md`),
                 passkeys.rs (relying party, passkey operations shared by routes and CLI), passkey_api.rs (their routes), cli_passkeys.rs, sign_in_changes.rs (what changed about the own login: route + CLI; the mails are sent by mail.rs), admin_accounts.rs (the accounts of persons for an
-                admin, shared by the routes and `cli_user.rs`), audit_api.rs (reading the audit log, shared with `cli_audit.rs`), account_data.rs (the export, sent while it is read), account_deletion.rs (ADR 0045), site_routes.rs (keeps the route files as the database says; ADR 0050), stranded.rs (the answer that lists sites in the way, the check of the app address at the start), zones.rs (the zones, shared by the routes and `cli_zones.rs`; ADR 0047), health/metrics, telemetry, bootstrap (+ the bootstrap token),
+                admin, shared by the routes and `cli_user.rs`), audit_api.rs (reading the audit log, shared with `cli_audit.rs`), account_data.rs (the export, sent while it is read), account_deletion.rs (ADR 0045), site_routes.rs (keeps the route files as the database says; ADR 0050), stranded.rs (the answer that lists sites in the way, the check of the app address at the start), zones.rs (the zones, shared by the routes and `cli_zones.rs`; ADR 0047), held_names.rs (the names held after a deletion, likewise), health/metrics, telemetry, bootstrap (+ the bootstrap token),
                 OpenAPI (utoipa), CLI (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`, `sign-in-changes`,
                 `token ...`, `service-account ...`, `passkey ...`, `identity ...`, `user ...`, `settings get|put|delete <group>`, `zone ...`, `invitation list|create|revoke`, `audit list`, `secrets generate-key|status|rewrap`; cli_token_tests.rs, cli_user_tests.rs: their tests + the CLI/OpenAPI parity of tokens);
                 tests/integration (router, auth: cookies/CSRF of every route, authz: permission matrix of

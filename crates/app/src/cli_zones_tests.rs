@@ -127,9 +127,63 @@ fn a_refusal_reads_like_the_one_of_the_api() {
 }
 
 #[test]
+fn the_operator_releases_a_held_name() {
+    let (_dir, env, db) = instance();
+    crate::stranded::tests::with_a_site(&db);
+    let ctx = operator_context(false);
+    let site = stuffcloud_core::zone::Domain::parse("example.org").unwrap();
+    let name = stuffcloud_core::Subdomain::parse("garden").unwrap();
+    let _site = db.delete_site(&site, &name, &ctx).unwrap().unwrap();
+    let none = Value::Null;
+    let list = ["held-names", "example.org", "--limit", "5"];
+    let held = ok(&list, &env, &none);
+    let entry = &held["held_names"][0];
+    assert_eq!(entry["address"], "garden.example.org");
+    assert_eq!(entry["owner"], "alice");
+    let after = ["held-names", "example.org", "--after", "garden"];
+    assert_eq!(ok(&after, &env, &none), json!({"held_names": []}));
+    assert_eq!(
+        failure(&["held-names", "example.org", "--limit", "0"], &env, &none),
+        "parameter \"limit\" must be a number from 1 to 200"
+    );
+    assert_eq!(
+        failure(&["held-names", "example.net"], &env, &none),
+        "Not found (404): zone \"example.net\" does not exist"
+    );
+    let release = ["release-name", "example.org", "garden"];
+    let planned = ok(
+        &["release-name", "example.org", "garden", "--dry-run"],
+        &env,
+        &none,
+    );
+    assert_eq!(planned, json!({"dry_run": true, "released": entry}));
+    let done = ok(&release, &env, &none);
+    assert_eq!(done, json!({"dry_run": false, "released": entry}));
+    assert_eq!(ok(&list, &env, &none), json!({"held_names": []}));
+    assert_eq!(
+        failure(&release, &env, &none),
+        "Not found (404): the name \"garden\" is not held in a zone \"example.org\""
+    );
+}
+
+/// The commands see a former address of the app as the API does.
+#[test]
+fn a_former_address_of_the_app_is_shown() {
+    let (_dir, env, db) = instance();
+    let now = operator_context(false).now;
+    db.hold_app_address("old.example.org", now).unwrap();
+    let _zone = ok(&["put", "example.org"], &env, &defaults());
+    let old = json!({"name": "old", "from": "former_app", "address": "old.example.org"});
+    let zone = ok(&["get", "example.org"], &env, &Value::Null);
+    assert_eq!(zone["meta"]["derived_names"][0], old);
+    let list = ok(&["list"], &env, &Value::Null);
+    assert_eq!(list["zones"][0]["meta"]["derived_names"][0], old);
+}
+
+#[test]
 fn wrong_arguments_print_the_usage() {
     let (_dir, env, db) = instance();
-    let wrong: [&[&str]; 13] = [
+    let wrong: [&[&str]; 21] = [
         &[],
         &["list", "x"],
         &["list", "--dry-run"],
@@ -143,6 +197,14 @@ fn wrong_arguments_print_the_usage() {
         &["delete"],
         &["delete", "example.org", "--managed", "false"],
         &["rename", "example.org"],
+        &["held-names"],
+        &["held-names", "example.org", "garden"],
+        &["held-names", "example.org", "--dry-run"],
+        &["held-names", "example.org", "--managed", "true"],
+        &["list", "--limit", "5"],
+        &["release-name", "example.org"],
+        &["release-name", "example.org", "garden", "shed"],
+        &["release-name", "example.org", "garden", "--managed", "true"],
     ];
     for args in wrong {
         let (code, out, _err) = call(args, &env, &defaults().to_string());
@@ -171,6 +233,14 @@ fn every_operation_on_zones_has_a_command() {
             "zone put <domain> [--managed <true|false>] [--dry-run] < <document>",
         ),
         ("deleteZone", "zone delete <domain> [--dry-run]"),
+        (
+            "listHeldNames",
+            "zone held-names <domain> [--after <name>] [--limit <n>]",
+        ),
+        (
+            "releaseHeldName",
+            "zone release-name <domain> <name> [--dry-run]",
+        ),
     ];
     let known: BTreeSet<String> = commands.iter().map(|(id, _)| (*id).to_owned()).collect();
     assert_eq!(documented, known);

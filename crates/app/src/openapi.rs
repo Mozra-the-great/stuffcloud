@@ -21,6 +21,7 @@ use crate::admin_accounts::{
 };
 use crate::audit_api::{self, AuditList, AuditRow};
 use crate::health::{self, HealthStatus};
+use crate::held_names::{self, HeldNameDocument, HeldNameList, HeldNameReleased};
 use crate::identities::{IdentityDocument, IdentityList, IdentityRemoved};
 use crate::invitations::{self, InvitationCreated, InvitationList, InvitationView, ResetLink};
 use crate::mail_api::{self, Features};
@@ -157,6 +158,9 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         settings::get_token_settings,
         settings::put_token_settings,
         settings::delete_token_settings,
+        settings::get_quotas,
+        settings::put_quotas,
+        settings::delete_quotas,
         token_api::list_own_tokens,
         token_api::revoke_all_own_tokens,
         token_api::get_own_token,
@@ -178,6 +182,8 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         zones::get_zone,
         zones::put_zone,
         zones::delete_zone,
+        held_names::list_held_names,
+        held_names::release_held_name,
     ),
     components(schemas(
         HealthStatus,
@@ -187,6 +193,9 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         ZoneList,
         ZoneMeta,
         ZoneWritten,
+        HeldNameDocument,
+        HeldNameList,
+        HeldNameReleased,
         DerivedName,
         DerivedFrom,
         AffectedSites,

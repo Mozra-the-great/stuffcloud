@@ -9,7 +9,7 @@ use stuffcloud_core::body::Writable;
 use stuffcloud_core::legal::Legal;
 use stuffcloud_core::list_query::Parameter;
 use stuffcloud_core::oidc::Oidc;
-use stuffcloud_core::settings::{Appearance, ReservedNames, Signup, TokenLimits};
+use stuffcloud_core::settings::{Appearance, Quotas, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
 use stuffcloud_core::tool_switches::ToolSwitches;
 use stuffcloud_db::{DbError, Document, Preconditions};
@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 use crate::cli::{CommandError, Opener, json, operator_context, problem_text};
 use crate::cli_user::arguments;
 use crate::config::DEFAULT_MAX_BODY_BYTES;
-use crate::problem::Problem;
+use crate::problem::{Problem, ProblemKind};
 use crate::resource::{deleted, draft, envelope, not_found, written};
 use crate::secrets::Vault;
 use crate::settings::KIND;
@@ -54,10 +54,11 @@ impl Group {
 }
 
 /// Every settings group (a test compares them with the `OpenAPI` document).
-const GROUPS: [Group; 8] = [
+const GROUPS: [Group; 9] = [
     Group::new::<Appearance>(Appearance::GROUP),
     Group::new::<Legal>(Legal::GROUP),
     Group::new::<Oidc>(Oidc::GROUP),
+    Group::new::<Quotas>(Quotas::GROUP),
     Group::new::<ReservedNames>(ReservedNames::GROUP),
     Group::new::<Signup>(Signup::GROUP),
     Group::new::<Smtp>(Smtp::GROUP),
@@ -78,7 +79,18 @@ fn get<T: Writable + Serialize + ToSchema>(host: &Host<'_>) -> Result<String, Co
         .get_with_secrets(KIND, host.group)
         .map_err(|error| database(&error))?
         .ok_or_else(|| failed(&not_found(KIND, host.group)))?;
-    json(&envelope::<T>(host.vault, &stored, &secrets).map_err(|problem| failed(&problem))?)
+    json(
+        &envelope::<T>(host.vault, &stored, &secrets).map_err(|problem| {
+            if problem.kind() == ProblemKind::UnreadableDocument && T::SECRETS.is_empty() {
+                // The operator sees what has to be entered again. Not for a group with a secret: nobody
+                // knows what a document that was changed outside the app holds.
+                let text = stored.body.replace(char::is_control, "\u{fffd}");
+                CommandError::Failed(format!("{}\n  stored: {text}", problem_text(&problem)))
+            } else {
+                failed(&problem)
+            }
+        })?,
+    )
 }
 
 fn put<T: Writable + Serialize + ToSchema>(

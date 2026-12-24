@@ -104,10 +104,7 @@ impl Scene {
                 },
             )
             .unwrap();
-        assert!(
-            matches!(created, SiteCreation::Created { .. }),
-            "{created:?}"
-        );
+        assert!(matches!(created, SiteCreation::Created { .. }));
     }
 
     /// The audit rows about zones: action and key.

@@ -687,7 +687,7 @@ async fn an_owner_does_not_learn_of_invitations_for_the_address() {
         app.sql(&format!(
             "INSERT INTO invitations (token_hash, email, created_by, created_at, expires_at)
              VALUES (randomblob(32), '{address}', {}, {EPOCH}, {});",
-            root.id,
+            id_of("root"),
             EPOCH + 24 * HOUR_MS
         ));
     };

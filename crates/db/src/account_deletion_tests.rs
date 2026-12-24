@@ -126,7 +126,10 @@ fn nothing_personal_is_left_of_a_deleted_account() {
     }
     assert_eq!(found_in_rows(&db, &texts, &hashes), Vec::<String>::new());
     // The log still has the old pages: this is what the clean-up is for.
-    assert!(!found_in_files(dir.path(), &texts, &hashes).is_empty());
+    assert_ne!(
+        found_in_files(dir.path(), &texts, &hashes),
+        Vec::<String>::new()
+    );
     assert_eq!(db.remove_traces(NOW).unwrap(), Traces::Gone);
     assert_eq!(
         found_in_files(dir.path(), &texts, &hashes),
@@ -501,10 +504,16 @@ fn the_file_is_rebuilt_once_for_all_deletions_and_at_most_once_an_hour() {
         assert_eq!(counts(&db), [3, 2, 2, NOW]);
     }
     let third = ["third-person".to_owned()];
-    assert!(!found_in_files(dir.path(), &third, &[]).is_empty());
+    assert_ne!(
+        found_in_files(dir.path(), &third, &[]),
+        Vec::<String>::new()
+    );
     assert_eq!(db.remove_traces(last + 1).unwrap(), Traces::Gone);
     assert_eq!(counts(&db), [3, 3, 3, last + 1]);
-    assert!(found_in_files(dir.path(), &third, &[]).is_empty());
+    assert_eq!(
+        found_in_files(dir.path(), &third, &[]),
+        Vec::<String>::new()
+    );
     // A rebuild from the future is one before the clock was set back.
     pass_through(&db, "fourth-person");
     assert_eq!(db.remove_traces(NOW).unwrap(), Traces::Gone);
@@ -538,13 +547,19 @@ fn a_log_that_somebody_reads_is_emptied_later_without_another_rebuild() {
     // The log goes, and with it the first one; the second waits for its rebuild.
     assert_eq!(db.remove_traces(NOW + 4).unwrap(), Traces::Waiting);
     assert_eq!(counts(&db), [2, 1, 1, NOW]);
-    assert!(found_in_files(dir.path(), &names[..1], &[]).is_empty());
+    assert_eq!(
+        found_in_files(dir.path(), &names[..1], &[]),
+        Vec::<String>::new()
+    );
     assert_eq!(
         db.remove_traces(NOW + REBUILD_PAUSE_MS).unwrap(),
         Traces::Gone
     );
     assert_eq!(counts(&db), [2, 2, 2, NOW + REBUILD_PAUSE_MS]);
-    assert!(found_in_files(dir.path(), &names, &[]).is_empty());
+    assert_eq!(
+        found_in_files(dir.path(), &names, &[]),
+        Vec::<String>::new()
+    );
 }
 
 /// A rebuild that fails, or takes the process with it, is not the first thing the next run does again.

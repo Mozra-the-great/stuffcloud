@@ -59,7 +59,7 @@ fn foreign(path: &str) -> StorageError {
 }
 
 /// Puts the whole path into an error that knows only the last name of it.
-fn named<T>(path: &str, result: Result<T, StorageError>) -> Result<T, StorageError> {
+pub(super) fn named<T>(path: &str, result: Result<T, StorageError>) -> Result<T, StorageError> {
     result.map_err(|error| match error {
         StorageError::Foreign { .. } => foreign(path),
         other => other,
@@ -124,6 +124,20 @@ pub(super) fn place(
         folder = named(path.as_str(), folder.ensure(parent, FOLDER_MODE))?;
     }
     parts.rename(part, &folder, name)?;
+    folder.sync()
+}
+
+/// Notes on the disk that there is no file at `path` below `root`: writes the innermost directory on the way to it
+/// that is there. Whoever deleted the file or an empty directory changed that one last.
+pub(super) fn note_deleted(root: Folder, path: &SafeRelPath) -> Result<(), StorageError> {
+    let (parents, _) = split(path);
+    let mut folder = root;
+    for parent in parents {
+        let Some(inner) = named(path.as_str(), folder.folder(parent))? else {
+            break;
+        };
+        folder = inner;
+    }
     folder.sync()
 }
 

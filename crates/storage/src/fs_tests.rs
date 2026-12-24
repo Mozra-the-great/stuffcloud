@@ -67,6 +67,9 @@ fn copy(from: &Path, to: &Path) {
         let target = to.join(entry.file_name());
         if entry.file_type().unwrap().is_dir() {
             copy(&entry.path(), &target);
+        } else if entry.file_type().unwrap().is_symlink() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(fs::read_link(entry.path()).unwrap(), target).unwrap();
         } else {
             let _size = fs::copy(entry.path(), target).unwrap();
         }
@@ -571,6 +574,11 @@ async fn a_crash_between_a_failed_publish_and_the_end_of_the_discard_leaves_the_
 /// Publishes draft 2 in two steps, and everything after the first one fails: the old version stays moved away.
 async fn world_without_its_site() -> World {
     let world = world(Way::Two).await;
+    take_the_site_away(&world).await;
+    world
+}
+
+async fn take_the_site_away(world: &World) {
     let renames = AtomicU64::new(0);
     world.script.set(move |step, _| {
         if step == Step::Rename && renames.fetch_add(1, Ordering::Relaxed) > 0 {
@@ -581,7 +589,6 @@ async fn world_without_its_site() -> World {
     let _error = Action::Publish.run(&world.storage).await.unwrap_err();
     world.script.clear();
     assert_eq!(live(world.dir.path()), None);
-    world
 }
 
 /// The directory of the site base looks empty while its only site is moved away. Deleting it costs nothing,
@@ -636,9 +643,8 @@ async fn a_site_whose_place_is_taken_is_kept_until_it_is_free() {
         fs::write(&taken, "").unwrap();
         for _ in 0..2 {
             let error = world.storage.discard(&id(2)).await.unwrap_err();
-            let expected = name.rsplit('/').next().unwrap();
             assert!(
-                matches!(&error, StorageError::Foreign { path } if path == expected),
+                matches!(&error, StorageError::Foreign { path } if path == name),
                 "{error:?}"
             );
         }
@@ -664,8 +670,25 @@ async fn a_replaced_version_does_not_come_back_for_a_new_draft() {
         Ok(())
     });
     Action::Publish.run(&world.storage).await.unwrap();
+    // As long as it is there, no draft comes into being under that id, in neither way.
+    world.script.set(|step, _| match step {
+        Step::Rename => Err(io::Error::other("still broken")),
+        _ => Ok(()),
+    });
+    let other = SiteKey::new("example.org", "other").unwrap();
+    for result in [
+        world.storage.create(&id(2)).await,
+        world.storage.unpublish(&other, &id(2)).await,
+    ] {
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "the storage failed while renaming"
+        );
+        assert!(world.storage.drafts().await.unwrap().is_empty());
+    }
     world.script.clear();
     world.storage.create(&id(2)).await.unwrap();
+    assert_eq!(world.storage.unsettled(), []);
     world.storage.sweep().await.unwrap();
     assert_eq!(live(world.dir.path()), Some(new()));
     assert_clean(&world.storage, world.dir.path()).await;
@@ -720,40 +743,789 @@ async fn the_old_version_stays_until_the_new_one_is_on_the_disk() {
     }
 }
 
-/// `Ok` means that it lasts, also from the call after the one that could not note it on the disk.
+/// `Ok` means that it lasts, also from the call after the one that could not note it on the disk. The same holds for
+/// the errors by which a repeated call says that its work is done.
 #[tokio::test]
-async fn a_repeated_discard_or_remove_notes_it_on_the_disk() {
-    for action in [Action::Discard, Action::Remove] {
-        let world = world(ways()[0]).await;
-        let syncs = Arc::new(AtomicU64::new(0));
-        let broken = Arc::new(AtomicBool::new(true));
-        world.script.set({
-            let (syncs, broken) = (Arc::clone(&syncs), Arc::clone(&broken));
-            move |step, _| {
-                if step == Step::Sync {
-                    if broken.load(Ordering::Relaxed) {
+async fn a_repeated_call_notes_it_on_the_disk() {
+    for way in ways() {
+        // With the directories a repeated call has to write: that of the site base and that of the drafts, or one.
+        for (action, expected) in [
+            (Action::Create, 1),
+            (Action::Delete, 1),
+            (Action::Discard, 1),
+            (Action::Publish, 2),
+            (Action::Unpublish, 2),
+            (Action::Remove, 1),
+        ] {
+            let what = format!("{way:?} {action:?}");
+            let world = world(way).await;
+            let syncs = Arc::new(AtomicU64::new(0));
+            let broken = Arc::new(AtomicBool::new(true));
+            let happened = AtomicBool::new(false);
+            world.script.set({
+                let (syncs, broken) = (Arc::clone(&syncs), Arc::clone(&broken));
+                move |step, name| {
+                    // What does the work. A publish in two steps makes and moves other things before.
+                    let work = match action {
+                        Action::Publish => {
+                            matches!(step, Step::Exchange | Step::Rename) && name == id(2).as_str()
+                        }
+                        _ => matches!(step, Step::Make | Step::Rename | Step::DeleteFile),
+                    };
+                    let _before = happened.fetch_or(work, Ordering::Relaxed);
+                    if step == Step::Sync && happened.load(Ordering::Relaxed) {
+                        if broken.load(Ordering::Relaxed) {
+                            return Err(io::Error::other("broken"));
+                        }
+                        let _before = syncs.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Ok(())
+                }
+            });
+            // Done, but nobody knows whether it lasts; asking again does not help while the disk is broken.
+            for _ in 0..3 {
+                let error = action.run(&world.storage).await.unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    "the storage failed while writing a directory to the disk",
+                    "{what}"
+                );
+                assert_eq!(state(&world.storage).await, action.state(true), "{what}");
+            }
+            broken.store(false, Ordering::Relaxed);
+            let result = action.run(&world.storage).await;
+            let done = match action {
+                Action::Create | Action::Unpublish => {
+                    matches!(result, Err(StorageError::DraftExists))
+                }
+                Action::Publish => matches!(result, Err(StorageError::DraftNotFound)),
+                _ => result.is_ok(),
+            };
+            assert!(done, "{what}: {result:?}");
+            assert_eq!(syncs.load(Ordering::Relaxed), expected, "{what}");
+            world.script.clear();
+        }
+    }
+}
+
+/// The names of the steps, for tests in which it matters where something happens.
+fn record(script: &Script) -> Arc<Mutex<Vec<(Step, String)>>> {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    script.set({
+        let seen = Arc::clone(&seen);
+        move |step, name| {
+            lock(&seen).push((step, name.to_string_lossy().into_owned()));
+            Ok(())
+        }
+    });
+    seen
+}
+
+/// Without the file it is the directory in which something was deleted last that has to be written: the innermost one
+/// that is left.
+#[tokio::test]
+async fn a_repeated_delete_writes_the_directory_that_changed() {
+    let world = world(ways()[0]).await;
+    for name in ["d/e/f/x", "d/b"] {
+        let _size = write(&world.storage, &id(2), name, "x").await.unwrap();
+    }
+    world.script.set(|step, _| match step {
+        Step::Sync => Err(io::Error::other("broken")),
+        _ => Ok(()),
+    });
+    let file = path("d/e/f/x");
+    let _error = world.storage.delete(&id(2), &file).await.unwrap_err();
+    world.script.clear();
+    // Reads the draft from the disk, so that only the directories on the way are opened below.
+    let _error = write(&world.storage, &id(2), "D", "").await.unwrap_err();
+    let seen = record(&world.script);
+    world.storage.delete(&id(2), &file).await.unwrap();
+    world.script.clear();
+    let expected = [
+        (Step::Open, id(2).as_str().to_owned()),
+        (Step::Open, "d".to_owned()),
+        (Step::Sync, String::new()),
+    ];
+    assert_eq!(*lock(&seen), expected);
+}
+
+/// The first site of a base makes its directory. When noting that fails, the next attempt finds the directory and
+/// notes it before the site is moved in.
+#[tokio::test]
+async fn the_directory_of_a_base_lasts_before_its_first_site() {
+    use Step::{Rename, Sync};
+    let world = world(ways()[0]).await;
+    world.script.set(|step, _| match step {
+        Sync => Err(io::Error::other("broken")),
+        _ => Ok(()),
+    });
+    let _error = Action::PublishFirst.run(&world.storage).await.unwrap_err();
+    assert!(world.dir.path().join("example.org").exists());
+    let seen = record(&world.script);
+    Action::PublishFirst.run(&world.storage).await.unwrap();
+    world.script.clear();
+    let mut steps: Vec<Step> = lock(&seen).iter().map(|(step, _)| *step).collect();
+    steps.retain(|step| matches!(step, Step::Make | Rename | Sync));
+    assert_eq!(steps, [Sync, Rename, Sync, Sync]);
+}
+
+/// Who throws the version away that a publish replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cleaner {
+    Sweep,
+    Discard,
+    Open,
+}
+
+/// The publish has happened, but the disk may not know it, and somebody may still be reading the old version. Whoever
+/// throws that away makes the new one last first, and keeps the files for as long as after any other publish.
+#[tokio::test]
+async fn a_version_whose_publish_failed_at_the_end_rests_too() {
+    use Step::{Exchange, Rename, Sync};
+    for way in ways() {
+        for failing in [0, 1] {
+            for cleaner in [Cleaner::Sweep, Cleaner::Discard, Cleaner::Open] {
+                let what = format!("{way:?}, sync {failing} fails, {cleaner:?}");
+                let world = world(way).await;
+                // A second base: after a swap nobody knows in which one it was.
+                fill(&world.storage, &id(4), &new()).await;
+                let first = SiteKey::new("example.org", "first").unwrap();
+                let _done = world
+                    .storage
+                    .publish(&id(4), &first, Limits::NONE)
+                    .await
+                    .unwrap();
+                drop(world.storage);
+                let hour = Duration::from_hours(1);
+                let mut storage = reopen(world.dir.path(), way, hour, &world.script).await;
+                let (moved, syncs) = (AtomicBool::new(false), AtomicU64::new(0));
+                world.script.set(move |step, name| {
+                    if matches!(step, Exchange | Rename) && name == id(2).as_str() {
+                        moved.store(true, Ordering::Relaxed);
+                    }
+                    if step == Sync
+                        && moved.load(Ordering::Relaxed)
+                        && syncs.fetch_add(1, Ordering::Relaxed) == failing
+                    {
                         return Err(io::Error::other("broken"));
                     }
-                    let _before = syncs.fetch_add(1, Ordering::Relaxed);
+                    Ok(())
+                });
+                let _error = Action::Publish.run(&storage).await.unwrap_err();
+                world.script.clear();
+                assert_eq!(live(world.dir.path()), Some(new()), "{what}");
+                assert!(storage.drafts().await.unwrap().is_empty(), "{what}");
+
+                let trash = || on_disk(&world.dir.path().join(".work/trash")).unwrap();
+                let work = |name: &str| {
+                    let name = format!(".work/{name}/{}", id(2));
+                    on_disk(&world.dir.path().join(name))
+                };
+                let kept = || match way {
+                    Way::One => work("drafts") == Some(old()),
+                    Way::Two => work("moved").is_some_and(|files| files.len() == old().len()),
+                };
+                assert!(kept(), "{what}");
+                // It stays where it is while the disk cannot be written.
+                world.script.set(|step, _| match step {
+                    Sync => Err(io::Error::other("still broken")),
+                    _ => Ok(()),
+                });
+                let _error = storage.sweep().await.unwrap_err();
+                let _error = storage.discard(&id(2)).await.unwrap_err();
+                world.script.clear();
+                assert!(kept(), "{what}");
+                assert!(trash().is_empty(), "{what}");
+
+                let seen = record(&world.script);
+                match cleaner {
+                    Cleaner::Sweep => storage.sweep().await.unwrap(),
+                    Cleaner::Discard => storage.discard(&id(2)).await.unwrap(),
+                    Cleaner::Open => {
+                        drop(storage);
+                        storage = FsStorage::open_probed(
+                            world.dir.path().to_owned(),
+                            hour,
+                            world.script.probe(),
+                        )
+                        .await
+                        .unwrap();
+                    }
                 }
+                world.script.clear();
+                let mut steps = lock(&seen).clone();
+                steps.retain(|(step, _)| matches!(step, Sync | Rename));
+                let at = steps
+                    .iter()
+                    .position(|(step, name)| *step == Rename && name == id(2).as_str())
+                    .unwrap();
+                // The base of the site, or both bases; and the drafts.
+                let before = if way == Way::One { 3 } else { 2 };
+                assert!(at >= before, "{what}: {steps:?}");
+                let before = &steps[at - before..at];
+                assert!(
+                    before.iter().all(|(step, _)| *step == Sync),
+                    "{what}: {steps:?}"
+                );
+
+                assert!(!kept(), "{what}");
+                assert_eq!(trash().len(), old().len(), "{what}");
+                assert_eq!(lock(&storage.store.resting).len(), 1, "{what}");
+                storage.sweep().await.unwrap();
+                assert_eq!(trash().len(), old().len(), "{what}");
+                assert_eq!(live(world.dir.path()), Some(new()), "{what}");
+                drop(storage);
+                let storage = reopen(world.dir.path(), way, Duration::ZERO, &world.script).await;
+                assert_clean(&storage, world.dir.path()).await;
+            }
+        }
+    }
+}
+
+/// A sweep that finds nothing writes nothing.
+#[tokio::test]
+async fn a_sweep_without_work_does_not_write() {
+    let world = world(ways()[0]).await;
+    world.storage.sweep().await.unwrap();
+    let seen = record(&world.script);
+    world.storage.sweep().await.unwrap();
+    world.script.clear();
+    // The draft, for its mark.
+    assert_eq!(*lock(&seen), [(Step::Open, id(2).as_str().to_owned())]);
+}
+
+/// One draft that cannot be looked at does not keep the versions that were replaced.
+#[tokio::test]
+#[cfg(target_os = "linux")]
+async fn a_sweep_goes_on_after_a_draft_it_cannot_open() {
+    let world = world(Way::One).await;
+    world.script.set(|step, _| match step {
+        Step::Rename => Err(io::Error::other("broken")),
+        _ => Ok(()),
+    });
+    // Swapped, and the old version not thrown away.
+    Action::Publish.run(&world.storage).await.unwrap();
+    world.script.clear();
+    for number in [3, 4, 5] {
+        world.storage.create(&id(number)).await.unwrap();
+    }
+    world.script.set(|step, name| {
+        if step == Step::Open && name == id(4).as_str() {
+            return Err(io::Error::other("broken"));
+        }
+        Ok(())
+    });
+    let error = world.storage.sweep().await.unwrap_err();
+    world.script.clear();
+    assert_eq!(
+        error.to_string(),
+        "the storage failed while opening a directory"
+    );
+    assert_clean(&world.storage, world.dir.path()).await;
+    assert_eq!(live(world.dir.path()), Some(new()));
+}
+
+/// What stands where the old version of the site has to go back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Obstacle {
+    File,
+    EmptyFolder,
+    Folder,
+    FileAsBase,
+    #[cfg(unix)]
+    Link,
+    #[cfg(unix)]
+    LinkAsBase,
+}
+
+const OBSTACLES: &[Obstacle] = &[
+    Obstacle::File,
+    Obstacle::EmptyFolder,
+    Obstacle::Folder,
+    Obstacle::FileAsBase,
+    #[cfg(unix)]
+    Obstacle::Link,
+    #[cfg(unix)]
+    Obstacle::LinkAsBase,
+];
+
+impl Obstacle {
+    /// Its path below the root, as the store has to name it.
+    fn place(self) -> &'static str {
+        match self {
+            Self::File | Self::EmptyFolder | Self::Folder => "example.com/site",
+            Self::FileAsBase => "example.com",
+            #[cfg(unix)]
+            Self::Link => "example.com/site",
+            #[cfg(unix)]
+            Self::LinkAsBase => "example.com",
+        }
+    }
+
+    fn put(self, root: &Path) {
+        let at = root.join(self.place());
+        if self.place() == "example.com" {
+            fs::remove_dir(&at).unwrap();
+        }
+        match self {
+            Self::File | Self::FileAsBase => fs::write(at, "foreign").unwrap(),
+            Self::EmptyFolder => fs::create_dir(at).unwrap(),
+            Self::Folder => {
+                fs::create_dir(&at).unwrap();
+                fs::write(at.join("foreign"), "").unwrap();
+            }
+            #[cfg(unix)]
+            Self::Link | Self::LinkAsBase => std::os::unix::fs::symlink("nowhere", at).unwrap(),
+        }
+    }
+
+    /// What the operator does.
+    fn take_away(self, root: &Path) {
+        let at = root.join(self.place());
+        match self {
+            Self::EmptyFolder | Self::Folder => fs::remove_dir_all(at).unwrap(),
+            _ => fs::remove_file(at).unwrap(),
+        }
+    }
+
+    /// Another site; below the same base where that is free.
+    fn other(self) -> SiteKey {
+        let base = match self.place() {
+            "example.com" => "example.org",
+            _ => "example.com",
+        };
+        SiteKey::new(base, "other").unwrap()
+    }
+
+    fn unsettled(self) -> Unsettled {
+        Unsettled {
+            draft: id(2).as_str().to_owned(),
+            sites: vec!["example.com/site".to_owned()],
+            in_the_way: Some(self.place().to_owned()),
+        }
+    }
+}
+
+/// The old version of the site cannot go back. Next to it: another site, and draft 4.
+async fn blocked(obstacle: Obstacle) -> World {
+    let world = world(Way::Two).await;
+    fill(&world.storage, &id(5), &old()).await;
+    let _done = world
+        .storage
+        .publish(&id(5), &obstacle.other(), Limits::NONE)
+        .await
+        .unwrap();
+    fill(&world.storage, &id(4), &new()).await;
+    take_the_site_away(&world).await;
+    obstacle.put(world.dir.path());
+    world
+}
+
+fn assert_in_the_way<T: std::fmt::Debug>(result: Result<T, StorageError>, obstacle: Obstacle) {
+    match result {
+        Err(StorageError::Foreign { path }) => assert_eq!(path, obstacle.place(), "{obstacle:?}"),
+        other => panic!("{obstacle:?}: {other:?}"),
+    }
+}
+
+/// Something foreign in the place of one site is the trouble of that site only: the store starts, says what is wrong,
+/// cleans up, and changes and reads all others.
+#[tokio::test]
+async fn something_in_the_place_of_a_site_stops_only_that_site() {
+    for &obstacle in OBSTACLES {
+        let world = blocked(obstacle).await;
+        let storage = &world.storage;
+        let root = world.dir.path();
+
+        // Nothing changes the site, nor takes away what says that the old version has to come back.
+        for _ in 0..2 {
+            assert_in_the_way(
+                storage.publish(&id(2), &site(), Limits::NONE).await,
+                obstacle,
+            );
+            assert_in_the_way(
+                storage.publish(&id(4), &site(), Limits::NONE).await,
+                obstacle,
+            );
+            assert_in_the_way(storage.unpublish(&site(), &id(3)).await, obstacle);
+            assert_in_the_way(storage.remove(&site()).await, obstacle);
+            assert_in_the_way(storage.discard(&id(2)).await, obstacle);
+            assert_in_the_way(
+                storage
+                    .publish(&id(2), &obstacle.other(), Limits::NONE)
+                    .await,
+                obstacle,
+            );
+            assert_eq!(storage.unsettled(), [obstacle.unsettled()]);
+        }
+
+        // Parts and trash go, and the sweep still says what is wrong.
+        fs::write(root.join(".work/parts/77"), "").unwrap();
+        fs::write(root.join(".work/trash/note"), "").unwrap();
+        assert_in_the_way(storage.sweep().await, obstacle);
+        for name in ["parts", "trash"] {
+            let left = fs::read_dir(root.join(WORK).join(name)).unwrap().count();
+            assert_eq!(left, 0, "{obstacle:?} {name}");
+        }
+
+        // The same after a restart, which does not fail.
+        fs::write(root.join(".work/parts/77"), "").unwrap();
+        drop(world.storage);
+        let storage = reopen(root, Way::Two, Duration::ZERO, &world.script).await;
+        assert_eq!(storage.unsettled(), [obstacle.unsettled()]);
+        for name in ["parts", "trash"] {
+            let left = fs::read_dir(root.join(WORK).join(name)).unwrap().count();
+            assert_eq!(left, 0, "{obstacle:?} {name}");
+        }
+
+        // Another site of the same base, and one of the same name below another base.
+        let other = obstacle.other();
+        let same_name = SiteKey::new("example.org", "site").unwrap();
+        assert_eq!(
+            content(&storage, Tree::Site(other.clone())).await,
+            Some(old())
+        );
+        let _size = write(&storage, &id(4), "more", "").await.unwrap();
+        storage.delete(&id(4), &path("more")).await.unwrap();
+        let published = storage.publish(&id(4), &other, Limits::NONE).await.unwrap();
+        assert!(published.replaced);
+        storage.unpublish(&other, &id(3)).await.unwrap();
+        let _done = storage
+            .publish(&id(3), &same_name, Limits::NONE)
+            .await
+            .unwrap();
+        assert_eq!(
+            content(&storage, Tree::Site(same_name.clone())).await,
+            Some(new())
+        );
+        storage.remove(&same_name).await.unwrap();
+        storage.create(&id(6)).await.unwrap();
+        storage.discard(&id(6)).await.unwrap();
+        assert_eq!(storage.drafts().await.unwrap(), [id(2)]);
+        assert_eq!(storage.unsettled(), [obstacle.unsettled()]);
+
+        // Once the place is free, any call that settles brings the old version back.
+        obstacle.take_away(root);
+        storage.sweep().await.unwrap();
+        assert_eq!(storage.unsettled(), []);
+        assert_eq!(live(root), Some(old()), "{obstacle:?}");
+        Action::Publish.run(&storage).await.unwrap();
+        assert_eq!(live(root), Some(new()));
+        storage.sweep().await.unwrap();
+        assert_clean(&storage, root).await;
+    }
+}
+
+/// What happens to other sites while one cannot go back.
+#[derive(Debug, Clone, Copy)]
+enum Beside {
+    Sweep,
+    Create,
+    Discard,
+    Replace,
+    First,
+    Unpublish,
+    Remove,
+    /// Refused, whatever else fails.
+    Refused,
+}
+
+impl Beside {
+    const ALL: [Self; 8] = [
+        Self::Sweep,
+        Self::Create,
+        Self::Discard,
+        Self::Replace,
+        Self::First,
+        Self::Unpublish,
+        Self::Remove,
+        Self::Refused,
+    ];
+
+    async fn run(self, storage: &FsStorage, obstacle: Obstacle) -> Result<(), StorageError> {
+        let other = obstacle.other();
+        match self {
+            Self::Sweep => storage.sweep().await,
+            Self::Create => storage.create(&id(3)).await,
+            Self::Discard => storage.discard(&id(4)).await,
+            Self::Replace => storage
+                .publish(&id(4), &other, Limits::NONE)
+                .await
+                .map(drop),
+            Self::First => {
+                let first = SiteKey::new("example.org", "first").unwrap();
+                storage
+                    .publish(&id(4), &first, Limits::NONE)
+                    .await
+                    .map(drop)
+            }
+            Self::Unpublish => storage.unpublish(&other, &id(3)).await,
+            Self::Remove => storage.remove(&other).await,
+            Self::Refused => {
+                let _error = storage.discard(&id(2)).await.unwrap_err();
+                let _error = storage
+                    .publish(&id(2), &other, Limits::NONE)
+                    .await
+                    .unwrap_err();
+                let _error = storage
+                    .publish(&id(4), &site(), Limits::NONE)
+                    .await
+                    .unwrap_err();
+                let _error = storage.remove(&site()).await.unwrap_err();
                 Ok(())
             }
-        });
-        // Gone, but nobody knows whether it lasts; asking again does not help while the disk is broken.
-        for _ in 0..2 {
-            let error = action.run(&world.storage).await.unwrap_err();
-            assert_eq!(
-                error.to_string(),
-                "the storage failed while writing a directory to the disk",
-                "{action:?}"
-            );
-            assert_eq!(state(&world.storage).await, action.state(true));
         }
-        broken.store(false, Ordering::Relaxed);
-        action.run(&world.storage).await.unwrap();
-        assert_eq!(syncs.load(Ordering::Relaxed), 1, "{action:?}");
-        world.script.clear();
     }
+}
+
+/// The version that was served is there again as soon as its place is free, with the draft that was to replace it.
+/// The other site is a whole version or gone.
+async fn assert_nothing_is_lost(storage: &FsStorage, root: &Path, obstacle: Obstacle, what: &str) {
+    assert_eq!(storage.unsettled(), [obstacle.unsettled()], "{what}");
+    let other = content(storage, Tree::Site(obstacle.other())).await;
+    let whole = [Some(old()), Some(new()), None];
+    assert!(whole.contains(&other), "{what}: {other:?}");
+    obstacle.take_away(root);
+    storage.sweep().await.unwrap();
+    assert_eq!(live(root), Some(old()), "{what}");
+    assert_eq!(
+        content(storage, Tree::Draft(id(2))).await,
+        Some(new()),
+        "{what}"
+    );
+    assert_eq!(storage.unsettled(), [], "{what}");
+    assert_clean(storage, root).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_crash_while_a_site_cannot_go_back_loses_nothing() {
+    for &obstacle in OBSTACLES {
+        for action in Beside::ALL {
+            let world = blocked(obstacle).await;
+            let crashes = tempfile::tempdir().unwrap();
+            let count = Arc::new(AtomicU64::new(0));
+            world.script.set({
+                let (from, to) = (world.dir.path().to_owned(), crashes.path().to_owned());
+                let count = Arc::clone(&count);
+                move |_, _| {
+                    let number = count.fetch_add(1, Ordering::Relaxed);
+                    copy(&from, &to.join(number.to_string()));
+                    Ok(())
+                }
+            });
+            let result = action.run(&world.storage, obstacle).await;
+            world.script.clear();
+            assert_eq!(
+                result.is_err(),
+                matches!(action, Beside::Sweep),
+                "{result:?}"
+            );
+            let count = count.load(Ordering::Relaxed);
+            assert!(count >= 3, "{obstacle:?} {action:?}: {count}");
+            for number in 0..count {
+                let root = crashes.path().join(number.to_string());
+                let what = format!("{obstacle:?} {action:?} before step {number}");
+                let storage = reopen(&root, Way::Two, Duration::ZERO, &Script::default()).await;
+                assert_nothing_is_lost(&storage, &root, obstacle, &what).await;
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failure_while_a_site_cannot_go_back_loses_nothing() {
+    for &obstacle in OBSTACLES {
+        for action in Beside::ALL {
+            for failing in 0.. {
+                let world = blocked(obstacle).await;
+                let what = format!("{obstacle:?} {action:?}, step {failing} fails");
+                let number = Arc::new(AtomicU64::new(0));
+                world.script.set({
+                    let number = Arc::clone(&number);
+                    move |_, _| {
+                        if number.fetch_add(1, Ordering::Relaxed) == failing {
+                            return Err(io::Error::other("broken"));
+                        }
+                        Ok(())
+                    }
+                });
+                let _result = action.run(&world.storage, obstacle).await;
+                world.script.clear();
+                // What was found out last may be the failure.
+                let _error = world.storage.sweep().await.unwrap_err();
+                assert_nothing_is_lost(&world.storage, world.dir.path(), obstacle, &what).await;
+                if number.load(Ordering::Relaxed) <= failing {
+                    assert!(failing >= 3, "{what}");
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// While the new version may not last, the old one is still needed: changes of that site are refused, those of others are
+/// not. Nothing stands in the way, so nothing is named.
+#[tokio::test]
+async fn a_failing_disk_stops_only_the_site_it_concerns() {
+    let world = world(Way::Two).await;
+    fill(&world.storage, &id(4), &new()).await;
+    // Moving to the trash is what fails.
+    world.script.set({
+        let moved = AtomicU64::new(0);
+        move |step, name| {
+            if step == Step::Rename
+                && name == id(2).as_str()
+                && moved.fetch_add(1, Ordering::Relaxed) > 0
+            {
+                return Err(io::Error::other("broken"));
+            }
+            Ok(())
+        }
+    });
+    Action::Publish.run(&world.storage).await.unwrap();
+    let expected = Unsettled {
+        draft: id(2).as_str().to_owned(),
+        sites: vec!["example.com/site".to_owned()],
+        in_the_way: None,
+    };
+    assert_eq!(world.storage.unsettled(), std::slice::from_ref(&expected));
+    for result in [
+        world.storage.remove(&site()).await,
+        world.storage.unpublish(&site(), &id(3)).await,
+        world
+            .storage
+            .publish(&id(4), &site(), Limits::NONE)
+            .await
+            .map(drop),
+        world.storage.sweep().await,
+    ] {
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "the storage failed while renaming"
+        );
+    }
+    let first = SiteKey::new("example.org", "first").unwrap();
+    let _done = world
+        .storage
+        .publish(&id(4), &first, Limits::NONE)
+        .await
+        .unwrap();
+    assert_eq!(world.storage.unsettled(), [expected]);
+    world.script.clear();
+    world.storage.remove(&site()).await.unwrap();
+    assert_eq!(world.storage.unsettled(), []);
+    assert_eq!(world.storage.sites().await.unwrap(), [first]);
+}
+
+/// When it cannot be read whose version was moved away, it may be anybody's.
+#[tokio::test]
+async fn nobody_changes_a_site_while_it_is_unknown_what_was_moved_away() {
+    let world = world(Way::Two).await;
+    let moved = world.dir.path().join(".work/moved").join(id(9).as_str());
+    fs::create_dir_all(moved.join("example.com/gone")).unwrap();
+    world.script.set(|step, name| {
+        if step == Step::Open && name == id(9).as_str() {
+            return Err(io::Error::other("broken"));
+        }
+        Ok(())
+    });
+    let _error = Action::Remove.run(&world.storage).await.unwrap_err();
+    assert_eq!(live(world.dir.path()), Some(old()));
+    let _error = world.storage.sweep().await.unwrap_err();
+    let expected = Unsettled {
+        draft: id(9).as_str().to_owned(),
+        sites: Vec::new(),
+        in_the_way: None,
+    };
+    assert_eq!(world.storage.unsettled(), [expected]);
+    world.script.clear();
+    Action::Remove.run(&world.storage).await.unwrap();
+    assert_eq!(world.storage.unsettled(), []);
+}
+
+/// Of several, each is settled for itself, and one that somebody took away by hand is not reported any more.
+#[tokio::test]
+async fn every_interrupted_publish_is_settled_for_itself() {
+    let world = blocked(Obstacle::File).await;
+    let root = world.dir.path();
+    let moved = |number| root.join(".work/moved").join(id(number).as_str());
+    for number in [6, 7, 8, 9] {
+        world.storage.create(&id(number)).await.unwrap();
+        let away = moved(number).join(format!("example.com/s{number}"));
+        fs::create_dir_all(&away).unwrap();
+        fs::write(away.join("a"), "").unwrap();
+    }
+    fs::write(root.join("example.com/s7"), "").unwrap();
+    let _error = world.storage.sweep().await.unwrap_err();
+    let blocked = Unsettled {
+        draft: id(7).as_str().to_owned(),
+        sites: vec!["example.com/s7".to_owned()],
+        in_the_way: Some("example.com/s7".to_owned()),
+    };
+    assert_eq!(
+        world.storage.unsettled(),
+        [Obstacle::File.unsettled(), blocked]
+    );
+    for number in [6, 8, 9] {
+        assert!(root.join(format!("example.com/s{number}/a")).exists());
+        assert!(!moved(number).exists());
+    }
+    fs::remove_dir_all(moved(7)).unwrap();
+    assert_in_the_way(world.storage.sweep().await, Obstacle::File);
+    assert_eq!(world.storage.unsettled(), [Obstacle::File.unsettled()]);
+}
+
+/// Only the old version is left to throw away: a link where its base was has nothing to do with it.
+#[tokio::test]
+#[cfg(unix)]
+async fn a_link_instead_of_the_base_does_not_keep_a_replaced_version() {
+    let world = world(Way::Two).await;
+    let gone = world.dir.path().join(".work/moved").join(id(9).as_str());
+    fs::create_dir_all(gone.join("example.net/gone")).unwrap();
+    std::os::unix::fs::symlink("nowhere", world.dir.path().join("example.net")).unwrap();
+    world.storage.sweep().await.unwrap();
+    assert_eq!(world.storage.unsettled(), []);
+    assert_clean(&world.storage, world.dir.path()).await;
+}
+
+/// One part that cannot be moved does not keep the others, nor the trash.
+#[tokio::test]
+async fn a_sweep_goes_on_after_a_part_it_cannot_move() {
+    let world = world(ways()[0]).await;
+    let work = world.dir.path().join(WORK);
+    for name in ["parts/a", "parts/b", "parts/c", "trash/note"] {
+        fs::write(work.join(name), "").unwrap();
+    }
+    world.script.set(|step, name| {
+        if step == Step::Rename && name == "b" {
+            return Err(io::Error::other("broken"));
+        }
+        Ok(())
+    });
+    let error = world.storage.sweep().await.unwrap_err();
+    world.script.clear();
+    assert_eq!(error.to_string(), "the storage failed while renaming");
+    assert_eq!(on_disk(&work.join("parts")), Some(files(&[("b", "")])));
+    assert_eq!(on_disk(&work.join("trash")), Some(Files::new()));
+}
+
+/// No draft comes into being while somebody settles under its id.
+#[tokio::test]
+async fn a_draft_is_made_under_the_lock() {
+    let world = world(ways()[0]).await;
+    let held = Arc::new(Mutex::new(Vec::new()));
+    world.script.set({
+        let (store, held) = (Arc::clone(&world.storage.store), Arc::clone(&held));
+        move |step, _| {
+            if step == Step::Make {
+                lock(&held).push(is_locked(&store.switch));
+            }
+            Ok(())
+        }
+    });
+    world.storage.create(&id(3)).await.unwrap();
+    world.script.clear();
+    assert_eq!(*lock(&held), [true]);
 }
 
 /// Nobody settles or clears away between the look at what was moved away and the move of the draft.
@@ -821,7 +1593,8 @@ async fn everything_is_written_to_the_disk_in_the_right_order() {
     );
     assert_eq!(
         order(Way::One, Action::PublishFirst).await,
-        [Make, Sync, Rename, Sync, Sync]
+        // The base twice: it may be there from an attempt that failed at noting it.
+        [Make, Sync, Sync, Rename, Sync, Sync]
     );
     assert_eq!(
         order(Way::One, Action::Unpublish).await,
@@ -924,8 +1697,11 @@ async fn a_removed_site_does_not_come_back() {
     let other = world.dir.path().join(".work/moved").join(id(2).as_str());
     fs::create_dir(&other).unwrap();
     fs::write(other.join("example.net"), "").unwrap();
+    fs::create_dir(other.join("example.org")).unwrap();
+    fs::write(other.join("example.org/note"), "").unwrap();
     world.storage.sweep().await.unwrap();
     assert!(!world.dir.path().join("example.net").exists());
+    assert!(!world.dir.path().join("example.org/note").exists());
     assert_eq!(world.storage.sites().await.unwrap(), [site()]);
     assert_clean(&world.storage, world.dir.path()).await;
     #[cfg(unix)]

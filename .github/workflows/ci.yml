@@ -146,9 +146,11 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
   # ── Rust: unit, property, regression and doc tests ─────────────────────────
-  # Four legs side by side, per profile the tests of `db` (they open a database for every case and take
-  # most of the time) and all others: together they no longer fit into the time of the job. The
-  # aggregate `build` needs all four; scripts/ci/test_rust_test_legs.py checks that no crate is left out.
+  # Six legs side by side, per profile the tests of `db` in two halves (they open a database for every case
+  # and take most of the time) and all others: together they do not fit into the time of the job. `db-1` runs
+  # the tests whose name contains an entry of DB_FIRST, `db-2` skips exactly those, so a new test is always in
+  # one of the two; the list only decides how long each takes. The aggregate `build` needs all six;
+  # scripts/ci/test_rust_test_legs.py checks that nothing is left out.
   test:
     name: test (${{ matrix.profile }}, ${{ matrix.part }})
     runs-on: ubuntu-latest
@@ -157,7 +159,7 @@ jobs:
       fail-fast: false
       matrix:
         profile: [debug, release]
-        part: [db, others]
+        part: [db-1, db-2, others]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -166,7 +168,8 @@ jobs:
         run: rustup toolchain install && rustup show active-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.profile }}-${{ matrix.part }}
+          # Both halves of `db` build the same.
+          key: ${{ matrix.profile }}-${{ startsWith(matrix.part, 'db') && 'db' || matrix.part }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # --locked everywhere: a Cargo.lock that does not match Cargo.toml fails.
       # The release profile too: other optimisations, same overflow checks.
@@ -175,10 +178,13 @@ jobs:
           PROPTEST_CASES: '4096'
           PROFILE: ${{ matrix.profile }}
           PART: ${{ matrix.part }}
+          DB_FIRST: 'account_deletion:: second_factor:: sign_in_changes:: tokens::'
         run: |
+          read -ra first <<< "$DB_FIRST"
           case "$PART" in
-            db) scope=(--package stuffcloud-db) ;;
-            others) scope=(--workspace --exclude stuffcloud-db) ;;
+            db-1) scope=(--package stuffcloud-db); names=("${first[@]}") ;;
+            db-2) scope=(--package stuffcloud-db); names=("${first[@]/#/--skip=}") ;;
+            others) scope=(--workspace --exclude stuffcloud-db); names=() ;;
             *) exit 1 ;;
           esac
           case "$PROFILE" in
@@ -186,7 +192,7 @@ jobs:
             release) scope+=(--release) ;;
             *) exit 1 ;;
           esac
-          cargo test "${scope[@]}" --all-targets --all-features --locked
+          cargo test "${scope[@]}" --all-targets --all-features --locked -- "${names[@]}"
       - name: Doc tests
         if: ${{ matrix.profile == 'debug' && matrix.part == 'others' }}
         run: cargo test --workspace --doc --locked

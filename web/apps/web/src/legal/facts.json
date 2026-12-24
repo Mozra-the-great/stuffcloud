@@ -8,7 +8,7 @@
     "locale": "stuffcloud.locale",
     "season": "stuffcloud.season-decorations",
     "tools": "stuffcloud.tools-off",
-    "provider": "stuffcloud.provider-next"
+    "provider": "stuffcloud.provider-trip"
   },
   "cachePrefix": "stuffcloud-",
   "retention": {

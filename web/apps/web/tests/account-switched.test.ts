@@ -1,6 +1,7 @@
 import { screen, waitFor } from '@testing-library/svelte';
 import { toast } from '@mozra-the-great/kern';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { keepTrip } from '../src/account/provider/trip.ts';
 import { i18n } from '../src/i18n/index.ts';
 import {
   factor,
@@ -10,6 +11,7 @@ import {
   profile,
   signedIn,
   TOKENS,
+  wrongFields,
   type FakeServer,
 } from './account-helpers.ts';
 import { alertText, open, press, type Opened } from './account-page.ts';
@@ -68,6 +70,8 @@ beforeEach(() => {
 
 afterEach(() => {
   toast.clear();
+  window.history.replaceState(null, '', '/');
+  window.sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -113,6 +117,32 @@ describe('somebody else signed in in another tab', () => {
     expect(warned.mock.calls.map(([text]) => text)).toEqual([
       'Somebody signed in as bob in another tab. This browser is signed in as bob now, no longer as alice.',
     ]);
+  });
+
+  it('an account that is known to be still there is not called probably deleted later', async () => {
+    const opened = open('data', (server) => {
+      alice(server);
+      server.on('DELETE /account', json({ login: 'alice', etag: '"a"', deleted: COUNTS }), 'lost');
+    });
+    const { user, server, navigations } = opened;
+    const label = 'To confirm, enter the login name alice';
+    await user.click(await screen.findByRole('button', { name: 'Delete the account' }));
+    await user.type(await screen.findByLabelText(label), 'alice');
+    await press(user, 'Delete the account for good');
+    await screen.findByText(
+      'The server did not answer, and the account is still there. Try again.',
+    );
+    bobSignsIn(server, 'DELETE /account');
+    const field = screen.getByLabelText(label);
+    await user.clear(field);
+    await user.type(field, 'alice');
+    await press(user, 'Delete the account for good');
+    await waitFor(() => {
+      expect(navigations).toEqual([['/login?next=%2Faccount%2Fdata', { replace: true }]]);
+    });
+    expect(screen.queryByRole('heading', { name: 'Your account is probably deleted' })).toBeNull();
+    // The question, the lost one and the one that was held back; none for bob.
+    expect(sent(opened, 'DELETE /account')).toEqual([TOKENS.first, TOKENS.first, TOKENS.first]);
   });
 
   it.each([
@@ -168,5 +198,113 @@ describe('somebody else signed in in another tab', () => {
     // Not the text for a session of alice that another tab has renewed.
     expect(alertText()).toBe('');
     expect(opened.navigations).toEqual([]);
+  });
+});
+
+describe('somebody else signed in in another tab, and the sign-in provider', () => {
+  const ISSUER = 'https://id.example.com/';
+  const BEGIN_LINK = 'POST /account/identities/options';
+  const BEGIN_STEP_UP = 'POST /auth/step-up/oidc/options';
+  const UNLINK = 'DELETE /account/identities/7';
+  const LINK = 'POST /account/identities';
+  const STEP_UP = 'POST /auth/step-up/oidc';
+  const identities = (...issuers: readonly string[]): Response =>
+    json({
+      identities: issuers.map((issuer) => ({
+        id: '7',
+        issuer,
+        usable: true,
+        created_at: '2026-12-20T08:00:00Z',
+        last_login_at: null,
+      })),
+    });
+
+  function openLinks(...issuers: readonly string[]): Opened {
+    return open('links', (server) => {
+      alice(server);
+      server.on('GET /features', json({ mail: false, oidc: 'Example login' }));
+      server.on('GET /account/identities', identities(...issuers));
+    });
+  }
+
+  /** The page shows bob, says so, and has sent `operation` for alice only. */
+  async function showsBob(opened: Opened, operation: string, warned: unknown): Promise<void> {
+    await waitFor(() => {
+      expect(warned).toHaveBeenCalledExactlyOnceWith(CHANGED, { duration: 0 });
+    });
+    expect(sent(opened, operation)).toEqual([TOKENS.first]);
+    expect(opened.navigations).toEqual([]);
+    expect(window.sessionStorage.length).toBe(0);
+  }
+
+  it('begins no link for them', async () => {
+    const warned = vi.spyOn(toast, 'warn');
+    const opened = openLinks();
+    const button = await screen.findByRole('button', { name: 'Link with Example login' });
+    bobSignsIn(opened.server, BEGIN_LINK);
+    await opened.user.click(button);
+    await showsBob(opened, BEGIN_LINK, warned);
+  });
+
+  it('removes no link of theirs', async () => {
+    const warned = vi.spyOn(toast, 'warn');
+    const opened = openLinks(ISSUER);
+    await opened.user.click(await screen.findByRole('button', { name: `Unlink ${ISSUER}` }));
+    bobSignsIn(opened.server, UNLINK);
+    await press(opened.user, 'Unlink');
+    await showsBob(opened, UNLINK, warned);
+  });
+
+  it('begins no confirmation for them', async () => {
+    const warned = vi.spyOn(toast, 'warn');
+    const opened = openLinks(ISSUER);
+    opened.server.on(UNLINK, problem(403, 'step-up-required'));
+    await opened.user.click(await screen.findByRole('button', { name: `Unlink ${ISSUER}` }));
+    await press(opened.user, 'Unlink');
+    const button = await screen.findByRole('button', { name: 'Example login' });
+    bobSignsIn(opened.server, BEGIN_STEP_UP);
+    await opened.user.click(button);
+    await showsBob(opened, BEGIN_STEP_UP, warned);
+  });
+
+  function comeBack(purpose: 'link' | 'step-up', prepare: (server: FakeServer) => void): Opened {
+    keepTrip({ purpose, next: '/account/provider' });
+    window.history.replaceState(null, '', `/login/oidc?state=${'ab'.repeat(32)}&code=c0de`);
+    return open('provider', prepare);
+  }
+
+  // The page load is a new one, so only the server knows that alice began this: it refuses the answer.
+  it.each([
+    ['link', LINK],
+    ['step-up', STEP_UP],
+  ] as const)('says that nothing was changed on the way back: %s', async (purpose, operation) => {
+    const said = vi.spyOn(toast, 'ok');
+    const opened = comeBack(purpose, (server) => {
+      bobSignsIn(server);
+      server.on(operation, wrongFields({ code: 'invalid_value' }));
+    });
+    await waitFor(() => {
+      expect(alertText()).toMatch(/Nothing was changed\..*somebody else has signed in here/);
+    });
+    expect(sent(opened, operation)).toEqual([TOKENS.second]);
+    expect(said).not.toHaveBeenCalled();
+    expect(opened.navigations).toEqual([]);
+  });
+
+  it.each([
+    ['link', LINK],
+    ['step-up', STEP_UP],
+  ] as const)('does not try again for them: %s', async (purpose, operation) => {
+    const opened = comeBack(purpose, (server) => {
+      server.on(SESSION, signedIn(TOKENS.first));
+      server.on(operation, problem(429, 'too-many-requests', { 'retry-after': '5' }));
+    });
+    const button = await screen.findByRole('button', { name: 'Try again' });
+    bobSignsIn(opened.server, operation);
+    await opened.user.click(button);
+    await waitFor(() => {
+      expect(alertText()).toMatch(/^Your session here has ended, and nothing was changed/);
+    });
+    expect(sent(opened, operation)).toEqual([TOKENS.first, TOKENS.first]);
   });
 });

@@ -67,12 +67,21 @@ rounded up to a whole KiB (a budget of 0 stays 0: a tool without a worker that g
 
 | Page                                                   | Measured (KiB gzip) | Budget (KiB) |
 | ------------------------------------------------------ | ------------------- | ------------ |
-| `/account/tokens` (`src/account/tokens/Tokens.svelte`) | 53.26               | 62           |
+| `/account/tokens` (`src/account/tokens/Tokens.svelte`) | 53.26               | 63           |
 | `/account/data` (`src/account/data/Data.svelte`)       | 52.07               | 60           |
 
 The page of the own API tokens (#418) is the first page with a budget of its own, set by the same rule. Most of it is shared with the
 other account pages and the admin area (kern's table and form parts, the API client). A new page may get an entry in `pages`; a page
 that is named there and not in the build fails the check.
+
+Raised with the step-up through the provider (#36): `/account/tokens` from 62 to 63 KiB. The step-up is part of the page, and its offer
+of the provider adds 2.3 KiB to it: the unit-test build measures 61259 B before and 63660 B after, 172 B over the old budget. The
+rule for a raise (the larger build plus 140 B, rounded up to a whole KiB) gives 63.
+
+Raised with the same change, by the same rule: `image-edit` from 41 to 42 KiB and the shell script from 77 to 78 KiB. No code of the
+editor changed. The new pages share parts with it, so the build cuts the common chunks a little differently: 41795 B without them and
+41892 B with them in the unit-test build, 41993 B on the Linux CI build, 9 B over the old budget. The shell measures 78777 B (two routes
+and the title of the page), which leaves 71 B of the old budget, less than the 140 B that the rule keeps for the Linux CI build.
 
 Before T-25 the manifests carried budgets in minified, uncompressed KiB that nobody checked (for example
 `qr` 160, `json-yaml-xml` 150, 50 for most tools); the gzip numbers above replace them. Most tools were

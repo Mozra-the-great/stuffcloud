@@ -87,6 +87,12 @@ export const en = {
   'factor.lostConfirmLogin':
     'The second factor may be on, and its recovery codes were not shown. Sign in, with a code from your app if you are asked for one, and make new recovery codes.',
   'factor.notYet': 'The code did not arrive. Enter the current code of the app.',
+  'factor.confirmProvider':
+    'Or sign in at the sign-in provider once more. You leave this page and come back to it; then start the change again.',
+  'factor.providerSilent':
+    'The sign-in provider does not answer. Try again in a moment, or confirm in another way.',
+  'factor.providerOff':
+    'The sign-in provider cannot confirm this account any more. Confirm in another way.',
   'factor.confirmOr': 'Or without the password:',
   'factor.appOff': 'The authenticator app is off',
   'factor.appOffWhat':
@@ -190,6 +196,12 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'factor.lostConfirmLogin':
     'Der zweite Faktor ist vielleicht an, und seine Wiederherstellungscodes wurden nicht gezeigt. Melde dich an, mit einem Code aus deiner App, wenn danach gefragt wird, und erstelle neue Wiederherstellungscodes.',
   'factor.notYet': 'Der Code ist nicht angekommen. Gib den aktuellen Code der App ein.',
+  'factor.confirmProvider':
+    'Oder melde dich beim Anmeldeanbieter noch einmal an. Du verlässt diese Seite und kommst hierher zurück; beginne die Änderung dann von vorn.',
+  'factor.providerSilent':
+    'Der Anmeldeanbieter antwortet nicht. Versuch es gleich noch einmal, oder bestätige auf andere Weise.',
+  'factor.providerOff':
+    'Der Anmeldeanbieter kann dieses Konto nicht mehr bestätigen. Bestätige auf andere Weise.',
   'factor.confirmOr': 'Oder ohne das Passwort:',
   'factor.appOff': 'Die Authenticator-App ist aus',
   'factor.appOffWhat':

@@ -140,7 +140,7 @@ const en = {
   'privacy.storage.tools':
     'Which tools the operator has switched off, so that the list is right at once. From the first visit on.',
   'privacy.storage.provider':
-    'The page to go on to after a sign-in through a provider. Only when you sign in that way, and only in that tab: it is deleted when you come back, or when you close the tab.',
+    'Why you go to the provider (to sign in, to link your account or to confirm that it is you) and the page to go on to afterwards. Only when you go there, and only in that tab: it is deleted when you come back, or when you close the tab.',
   'privacy.storage.cache':
     'The files of the app itself, so that it starts quickly and works without a network. From the first visit on; a new version replaces them.',
 
@@ -289,7 +289,7 @@ const de: Readonly<Record<keyof typeof en, string>> = {
   'privacy.storage.tools':
     'Welche Tools der Betreiber abgeschaltet hat, damit die Liste sofort stimmt. Ab dem ersten Besuch.',
   'privacy.storage.provider':
-    'Die Seite, auf der es nach einer Anmeldung über einen Anbieter weitergeht. Nur, wenn du dich so anmeldest, und nur in diesem Tab: Der Eintrag wird gelöscht, wenn du zurückkommst oder den Tab schließt.',
+    'Warum du zum Anbieter gehst (um dich anzumelden, dein Konto zu verknüpfen oder zu bestätigen, dass du es bist) und die Seite, auf der es danach weitergeht. Nur wenn du dorthin gehst und nur in diesem Tab: Der Eintrag wird gelöscht, wenn du zurückkommst oder den Tab schließt.',
   'privacy.storage.cache':
     'Die Dateien der App selbst, damit sie schnell startet und ohne Netz funktioniert. Ab dem ersten Besuch; eine neue Version ersetzt sie.',
 

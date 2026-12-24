@@ -88,7 +88,7 @@ Their texts are in `e2e/app/messages.ts`.
 
 ## Account pages and the mocked API
 
-The account pages (`/login`, `/login/oidc`, `/register`, `/password-reset`, `/account`, `/account/password`, `/account/second-factor`, `/account/passkeys`, `/account/tokens`) and the admin area (`/admin` and the pages below it) sign in,
+The account pages (`/login`, `/login/oidc`, `/register`, `/password-reset`, `/account`, `/account/password`, `/account/second-factor`, `/account/passkeys`, `/account/provider`, `/account/tokens`) and the admin area (`/admin` and the pages below it) sign in,
 sign out, register, change a password, manage the second factor and read the session, so they send what a tool never
 may. A spec for them asks for the fixture `api` (`support/account-api.ts`): a mock of the API with one account
 (`ALICE`) that checks the CSRF token of every write. `api.plan('POST /auth/login', problem(429, ...))` puts an answer in

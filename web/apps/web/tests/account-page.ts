@@ -22,6 +22,7 @@ export function open(
   page:
     | 'login'
     | 'provider'
+    | 'links'
     | 'account'
     | 'register'
     | 'reset'

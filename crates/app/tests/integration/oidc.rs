@@ -1393,6 +1393,42 @@ async fn an_answer_cannot_be_used_for_something_else() {
     );
 }
 
+/// Alice goes to the provider, and Bob signs in in another tab before the browser comes back: nothing is linked
+/// or confirmed for him, not even with his own account there, and what she began is over.
+#[tokio::test]
+async fn an_answer_does_nothing_for_whoever_signed_in_meanwhile() {
+    let sso = Sso::new().await;
+    let (_id, alice) = sso.linked("alice", Role::User, "alice").await;
+    let carol = account(&sso.app, "carol", None, Role::User).await;
+    let hers = sso.app.session_for(carol.id);
+    let now = sso.provider.now();
+    // Bob came from the provider, which did not say when he logged in there: his session is not fresh.
+    let bob = sso
+        .enters(&json!({"sub": "bob", "preferred_username": "bob"}))
+        .await;
+    let dave = account(&sso.app, "dave", None, Role::User).await;
+    let his = sso.app.session_for(dave.id);
+    for (options, path, starter, now_here, subject) in [
+        (STEP_UP_OPTIONS, STEP_UP, &alice, &bob, "bob"),
+        (LINK_OPTIONS, IDENTITIES, &hers, &his, "dave"),
+    ] {
+        let claims = json!({"sub": subject, "auth_time": now});
+        let answer = sso.answer_for(options, starter, &claims).await;
+        for browser in [now_here, starter] {
+            post(&sso.app, path, &browser.write_headers(), Some(&answer))
+                .await
+                .assert_problem(422, "validation-failed");
+        }
+    }
+    post(&sso.app, LINK_OPTIONS, &bob.write_headers(), None)
+        .await
+        .assert_problem(403, "step-up-required");
+    for id in [carol.id, dave.id] {
+        assert_eq!(sso.app.db.identities(id).unwrap(), []);
+    }
+    assert_eq!(sso.rows("identity.step_up"), []);
+}
+
 /// A step-up through the provider needs a new login there, by the same person.
 #[tokio::test]
 async fn a_step_up_needs_a_new_login_at_the_provider() {

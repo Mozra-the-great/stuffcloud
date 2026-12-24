@@ -42,7 +42,7 @@ describe('the names on the privacy page', () => {
         LOCALE_STORAGE_KEY,
         SEASON_DECORATIONS_KEY,
         SWITCHED_OFF_KEY,
-        'stuffcloud.provider-next',
+        'stuffcloud.provider-trip',
       ].toSorted(),
     );
     expect(facts.cachePrefix).toBe(CACHE_PREFIX);

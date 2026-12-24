@@ -53,7 +53,7 @@ export async function signInWithPasskey(
   challenge: string | undefined,
   leave: AbortSignal,
 ): Promise<PasskeySignInResult> {
-  const reply = await session.write((client, token) =>
+  const reply = await session.writeAsAnybody((client, token) =>
     client.POST('/api/v1/auth/passkey/options', {
       params: tokenParams(token),
       // Stryker disable next-line ConditionalExpression: a field that is `undefined` is not in the JSON that is sent; only its type asks for this

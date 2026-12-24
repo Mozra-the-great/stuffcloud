@@ -11,7 +11,6 @@ use stuffcloud_core::token::Token;
 use stuffcloud_core::totp::{code_at, step_at};
 
 use super::*;
-use crate::tests::database_cases;
 use crate::{SessionLookup, User, token_hash};
 use rusqlite::TransactionBehavior;
 
@@ -1999,8 +1998,8 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
-proptest! {
-    #![proptest_config(database_cases(24))]
+crate::tests::database_proptest! {
+    #![cases(24)]
 
     /// The stored count only grows (to the lock) until a right second factor resets it; a
     /// right password and a new challenge change nothing; a locked app refuses every code, and
@@ -3215,8 +3214,6 @@ fn migrations_five_and_six_keep_the_rows_of_an_existing_database() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::default())]
-
     /// An entry is the SHA-256 of domain, salt and code, whatever they are; a salt that differs
     /// in any byte, and no salt at all, give another hash.
     #[test]
@@ -3240,8 +3237,8 @@ proptest! {
     }
 }
 
-proptest! {
-    #![proptest_config(database_cases(12))]
+crate::tests::database_proptest! {
+    #![cases(12)]
 
     /// Whatever the salts of a set are (even equal ones), each code works once and only its own
     /// row is used up.
@@ -3903,8 +3900,8 @@ fn a_move() -> impl Strategy<Value = (Move, i64)> {
     )
 }
 
-proptest! {
-    #![proptest_config(database_cases(24))]
+crate::tests::database_proptest! {
+    #![cases(24)]
 
     /// Whatever the owner and the attacker do and whenever, no 24 hours hold more than
     /// `CAP_WRONG_CODES` checked wrong codes of the app; the stored window is exactly the wrong

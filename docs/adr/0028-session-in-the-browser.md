@@ -115,3 +115,30 @@ A login through a provider (ADR 0043) leaves the app and comes back with a page 
 - **`next` never leads to `/login/oidc`**, like it never leads to the login page.
 - **The privacy check knows that address.** A page load of `/login/oidc` may carry exactly those four parameters, each once and of the form the mock
   uses. The provider writes that address, never a page.
+
+## Addendum: another account in another tab (2026-12-24, #453)
+
+"The next request of the other tab finds out" was not enough: when somebody else had signed in in another tab, the repeated write went to
+their account. What is confirmed on a page is meant for the account the page shows. So:
+
+- **The store knows for each CSRF token whose it was.** When a write is refused for its token, the store asks who is signed in. The same
+  account: the write is repeated with the new token, as before. Another one: it is not, and the store keeps the old account and
+  token, because the page still shows them; its next write is refused in the same way.
+- **The page hears that its session has ended**, which is true for its account, and does what it does then: it asks anew, some by way of the
+  sign-in page, which leads back at once. The question that finds another account says so in a message with both names.
+- **A sign-out does not end the session of somebody else.**
+- **What is about no account goes with any session**: signing in (through a provider too), registering, a reset link (`writeAsAnybody`).
+- *Telling the tabs about each other* (a `BroadcastChannel`) would be faster, not safer: a message can come late or never. Not done.
+
+One gap stays: an account that was deleted and made again with the same login name looks the same to the store. For the deletion the
+`ETag` tells them apart ([ADR 0045](0045-export-and-deletion-of-an-account.md)).
+
+## Addendum: why the visitor went to the provider (2026-12-24, #36)
+
+The way back from a provider finishes a link and a confirmation too, so the one entry in the storage of the tab is `stuffcloud.provider-trip`
+now (before: `stuffcloud.provider-next`) and says why the visitor left (`sign-in`, `link` or `step-up`) next to the path to go on to.
+Still nothing else: no `state`, code, ticket or name.
+
+The page load on the way back is a new one: the store does not know whose page began it, so it cannot tell another account from the same
+one. The server does: an open link or confirmation belongs to one session of one account ([ADR 0043](0043-oidc-login.md)), and is
+refused for whoever has signed in meanwhile.

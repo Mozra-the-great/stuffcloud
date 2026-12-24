@@ -316,7 +316,8 @@ test.describe('signing out', () => {
       expect(
         api
           .operations()
-          .filter((one) => !one.startsWith('GET /account'))
+          // Without what the page only reads to show it.
+          .filter((one) => !/^GET \/(?:account|features)/.test(one))
           .slice(1, 6),
       ).toEqual([operation, 'GET /auth/session', operation, 'GET /auth/session', operation]);
     });

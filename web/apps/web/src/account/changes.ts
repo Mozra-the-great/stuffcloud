@@ -28,7 +28,7 @@ export async function register(
   session: SessionStore,
   { login, email, password, invitation }: Registration,
 ): Promise<RegisterResult> {
-  const reply = await session.write((client, token) =>
+  const reply = await session.writeAsAnybody((client, token) =>
     client.POST('/api/v1/auth/register', {
       params: tokenParams(token),
       // Stryker disable next-line ConditionalExpression: a field that is `undefined` is not in the JSON that is sent; only its type asks for this
@@ -57,7 +57,7 @@ export async function requestReset(
   login: string,
   language: 'de' | 'en',
 ): Promise<ResetMailResult> {
-  const reply = await session.write((client, token) =>
+  const reply = await session.writeAsAnybody((client, token) =>
     client.POST('/api/v1/auth/password-reset/request', {
       params: tokenParams(token),
       body: { login, language },
@@ -80,7 +80,7 @@ export async function resetPassword(
   secret: string,
   password: string,
 ): Promise<ResetResult> {
-  const reply = await session.write((client, token) =>
+  const reply = await session.writeAsAnybody((client, token) =>
     client.POST('/api/v1/auth/password-reset', {
       params: tokenParams(token),
       body: { token: secret, password },

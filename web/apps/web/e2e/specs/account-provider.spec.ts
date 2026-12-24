@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import {
   ALICE,
+  IDENTITY,
   NAME_TICKET,
   PROVIDER_CODE,
   PROVIDER_STATE,
@@ -177,5 +178,100 @@ test.describe('signing in through a provider', () => {
     await expect(alert(page)).toContainText('This sign-in has ended');
     await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeFocused();
     await a11y.check(page, 'choice of a name over');
+  });
+});
+
+test.describe('the account and the provider', () => {
+  const PATH = '/account/provider';
+  const list = (page: Page): Locator =>
+    page.getByRole('heading', { level: 2, name: 'Linked accounts' });
+  const UNLINK = `Unlink ${IDENTITY.issuer}`;
+
+  test('linking: from the account page, with the password, to the provider and back', async ({
+    page,
+    api,
+    a11y,
+  }, testInfo) => {
+    api.provider = PROVIDER;
+    api.signedIn = true;
+    await open(page, '/account', 'Account');
+    await page.getByRole('link', { name: 'Manage the sign-in provider' }).click();
+    await expect(page).toHaveURL(PATH);
+    await expect(page.getByText('Your account is not linked.')).toBeVisible();
+    await a11y.check(page, 'not linked');
+    await button(page, `Link with ${PROVIDER}`).click();
+    await expect(page.getByLabel('Current password')).toBeFocused();
+    await a11y.check(page, 'confirm before linking');
+    await page.keyboard.type(ALICE.password);
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Your account is linked.')).toBeVisible();
+    await expect(page).toHaveURL(PATH);
+    await expect(page.getByText('Signs you in.')).toBeVisible();
+    await expectNoTrace(page);
+    await a11y.check(page, 'linked');
+    await attachScreenshot(page, testInfo, 'provider-linked');
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expectNoHorizontalScroll(page);
+  });
+
+  test('unlinking after a confirmation at the provider, with the keyboard alone', async ({
+    page,
+    api,
+    a11y,
+  }) => {
+    api.provider = PROVIDER;
+    api.signedIn = true;
+    api.linked = true;
+    await open(page, PATH, 'Sign-in provider');
+    await expect(button(page, UNLINK)).toBeVisible();
+    await expectKeyboardOnly(page, 'linked');
+    await button(page, UNLINK).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { level: 2, name: `${UNLINK}?` })).toBeFocused();
+    await a11y.check(page, 'question before unlinking');
+    await page.keyboard.press('Tab');
+    await expect(button(page, 'Unlink')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(button(page, PROVIDER)).toBeVisible();
+    await a11y.check(page, 'confirm at the provider');
+    await button(page, PROVIDER).focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Confirmed. Start the change again')).toBeVisible();
+    await expect(page).toHaveURL(PATH);
+    await button(page, UNLINK).click();
+    await button(page, 'Unlink').click();
+    await expect(page.getByText('Unlinked. Your other sessions have ended.')).toBeVisible();
+    await expect(list(page)).toBeFocused();
+    await a11y.check(page, 'unlinked');
+    expect(api.linked).toBe(false);
+  });
+
+  test('the only way in stays, with the reason', async ({ page, api, a11y }) => {
+    api.provider = PROVIDER;
+    api.signedIn = true;
+    api.linked = true;
+    api.hasPassword = false;
+    api.fresh = true;
+    await open(page, PATH, 'Sign-in provider');
+    await button(page, UNLINK).click();
+    await button(page, 'Unlink').click();
+    await expect(alert(page)).toContainText('This is the only way to sign in to your account');
+    await expect(list(page)).toBeFocused();
+    await a11y.check(page, 'the last way in');
+    expect(api.linked).toBe(true);
+  });
+
+  test('a link that was not made says why', async ({ page, api, a11y }) => {
+    api.provider = PROVIDER;
+    api.signedIn = true;
+    api.fresh = true;
+    api.plan('POST /account/identities', problem(409, 'conflict'));
+    await open(page, PATH, 'Sign-in provider');
+    await button(page, `Link with ${PROVIDER}`).click();
+    await expect(alert(page)).toContainText('Nothing was linked');
+    await expect(page).toHaveURL('/login/oidc');
+    await a11y.check(page, 'not linked, with the reason');
+    await page.getByRole('link', { name: 'Back', exact: true }).click();
+    await expect(page.getByText('Your account is not linked.')).toBeVisible();
   });
 });

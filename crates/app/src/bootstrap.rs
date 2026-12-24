@@ -32,6 +32,7 @@ use serde_json::Value;
 use stuffcloud_core::api_token::{DAY_MS, GrantLimits, Issuer, check_grant};
 use stuffcloud_core::body::{Writable, canonical, parse_writable_value};
 use stuffcloud_core::field::{FieldError, FieldErrorCode, JsonPointer};
+use stuffcloud_core::legal::Legal;
 use stuffcloud_core::oidc::Oidc;
 use stuffcloud_core::scope::Permission;
 use stuffcloud_core::secret::{stored_in, values_in};
@@ -218,6 +219,8 @@ pub fn parse_file(bytes: &[u8]) -> Result<Vec<BootstrapWrite>, BootstrapError> {
                             ToolSwitches::GROUP,
                             parse_resource::<ToolSwitches>(document, &group_at),
                         ))
+                    } else if group == Legal::GROUP {
+                        Some((Legal::GROUP, parse_resource::<Legal>(document, &group_at)))
                     } else {
                         None
                     };

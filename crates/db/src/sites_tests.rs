@@ -1083,8 +1083,8 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
-proptest! {
-    #![proptest_config(crate::tests::database_cases(24))]
+crate::tests::database_proptest! {
+    #![cases(24)]
 
     /// In every order of creating, deleting and waiting, a name has one site at most and changes hands only
     /// after 90 days without one.

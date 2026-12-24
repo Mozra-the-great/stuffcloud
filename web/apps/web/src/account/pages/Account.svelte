@@ -9,11 +9,12 @@
   import { t, type AccountKey } from '../../i18n/pages/account.ts';
   import { keepingFocus } from '../focus.ts';
   import { readSecondFactor, type SecondFactor } from '../second-factor/second-factor.ts';
-  import { readProfile, type Profile } from '../offers.ts';
+  import { readFeatures, readProfile, type Profile } from '../offers.ts';
   import {
     ACCOUNT_PATH,
     ADMIN_PATH,
     DATA_PATH,
+    LINKS_PATH,
     LOGIN_PATH,
     loginPath,
     PASSKEYS_PATH,
@@ -42,6 +43,8 @@
   let profileMissing = $state(false);
   let changes = $state.raw<readonly ChangeGroup[] | undefined>();
   let changesMissing = $state(false);
+  /** Whether the server has a provider of single sign-on. */
+  let provider = $state(false);
   let unreachable = $state(false);
   let working = $state<Scope | undefined>();
   let failure = $state<'unreachable' | 'refused' | undefined>();
@@ -65,6 +68,9 @@
       unreachable = true;
     } else if (now.kind === 'signed-in') {
       view = now;
+      void readFeatures(session).then((features) => {
+        provider = features?.provider !== undefined;
+      });
       const [found, second, changed] = await Promise.all([
         readProfile(session),
         readSecondFactor(session),
@@ -114,7 +120,11 @@
     return i18n.date(new Date(time), { dateStyle: 'medium' });
   }
 
-  function report(result: Extract<SignOutResult, { kind: 'signed-out' | 'no-session' }>): void {
+  function report(result: Exclude<SignOutResult, { kind: 'unreachable' | 'refused' }>): void {
+    if (result.kind === 'replaced') {
+      // The next page asks who is signed in, and says it.
+      return;
+    }
     if (result.kind === 'no-session') {
       toast.warn(t('account.noSession'), { duration: 0 });
     } else if (result.ended === undefined) {
@@ -129,7 +139,7 @@
     working = scope;
     await keepingFocus(async () => {
       const result = await session.signOut(scope);
-      if (result.kind === 'signed-out' || result.kind === 'no-session') {
+      if (result.kind !== 'unreachable' && result.kind !== 'refused') {
         // Said even when the visitor has left the page: they asked for it.
         report(result);
         if (open) {
@@ -185,6 +195,9 @@
         <p class="hint"><a href={SECOND_FACTOR_PATH}>{t('account.manageFactor')}</a></p>
       {/if}
       <p class="hint"><a href={PASSKEYS_PATH}>{t('account.managePasskeys')}</a></p>
+      {#if provider}
+        <p class="hint"><a href={LINKS_PATH}>{t('account.manageProvider')}</a></p>
+      {/if}
       <p class="hint"><a href={TOKENS_PATH}>{t('account.manageTokens')}</a></p>
       <p class="hint"><a href={DATA_PATH}>{t('account.manageData')}</a></p>
       {#if profile?.role === 'admin'}

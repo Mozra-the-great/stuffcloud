@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use stuffcloud_core::body::{MAX_FIELD_ERRORS, canonical, parse_writable};
 use stuffcloud_core::etag::{Condition, EntityTag, MAX_TAGS};
 use stuffcloud_core::field::JsonPointer;
+use stuffcloud_core::legal::Legal;
 use stuffcloud_core::query::{QueryError, ResourceQuery, SessionsQuery, WriteQuery};
 use stuffcloud_core::settings::{Appearance, ReservedNames, SeasonChoice};
 use stuffcloud_core::tool_switches::{TOOL_IDS, ToolSwitches};
@@ -195,6 +196,30 @@ proptest! {
                 prop_assert_eq!(named, wrong);
             }
             Err(other) => prop_assert!(false, "{other:?}"),
+        }
+    }
+
+    /// A text of the group `legal` is accepted as it is or not at all, and an accepted one hides nothing.
+    #[test]
+    fn a_legal_text_is_plain_text(
+        text in prop_oneof![
+            any::<String>(),
+            "[ a-z<>&\n\r\t\u{200b}\u{202e}]{0,12}",
+        ],
+    ) {
+        let sent = json!({
+            "imprint": text, "abuse_email": "", "privacy_additions_en": "", "privacy_additions_de": "",
+        });
+        let hidden = text.chars().any(|c| (c.is_control() && c != '\n') || matches!(c, '\u{200b}' | '\u{202e}'));
+        match parse_writable::<Legal>(sent.to_string().as_bytes()) {
+            Ok(document) => {
+                prop_assert!(!hidden);
+                prop_assert_eq!(document.imprint.trim(), &text);
+                prop_assert_eq!(serde_json::to_value(&document).unwrap(), sent);
+            }
+            Err(_) => prop_assert!(
+                hidden || text.trim() != text || !text.is_ascii(),
+            ),
         }
     }
 

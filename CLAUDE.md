@@ -11,7 +11,7 @@ Greenfield project (public, GPL-3.0).
 Rust backend (Cargo workspace: `axum`, `tokio`, SQLite) + Svelte/Vite frontend
 (TypeScript strict), Caddy, Docker Compose. See `docs/SPEC.md` sections 4 and 14.
 Exists so far: `crates/core` (validation, no I/O), `crates/db` (SQLite, migrations),
-`crates/mail` (SMTP transport and message builder), `crates/passkey` (check of WebAuthn answers), `crates/oidc` (check of what an OpenID provider answers), `crates/app` (LAN API), `fuzz/` and the `web/` scaffold. `edge` and `cli` are added in the
+`crates/mail` (SMTP transport and message builder), `crates/passkey` (check of WebAuthn answers), `crates/oidc` (check of what an OpenID provider answers), `crates/storage` (files of hosted sites), `crates/app` (LAN API), `fuzz/` and the `web/` scaffold. `edge` and `cli` are added in the
 phase that needs them; each new crate inherits `[workspace.lints]` (`[lints] workspace = true`).
 
 ## Structure
@@ -37,6 +37,7 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
                 last usable admin; ADR 0033), audit (the query of the audit log, its retention; ADR 0035), list_query (what the
                 queries of lists share: strict, percent-decoded), tool_switches (the settings group `tools` + `TOOL_IDS`, one line
                 per tool; ADR 0038), oidc (the settings group `oidc`, addresses of a provider, roles from groups; ADR 0043), oidc_login (request documents and limits of a login through it),
+                headers and content_type (the tables of docs/security/hosting.md), site_route (the file that switches a site on), caddy (the text of docker/caddy/serving.caddy; ADR 0049),
                 zone (domains, sub-levels, the document of a zone, derived names, the hold of a name; ADR 0047), held_name (the query of the held names), no I/O
   tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs, secret_properties.rs, passkey_properties.rs, admin_account_properties.rs, audit_properties.rs, oidc_properties.rs, zone_properties.rs (proptest), regression.rs (attack corpus)
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
@@ -66,6 +67,10 @@ crates/passkey/ check of WebAuthn answers (`webauthn-rs-core` behind one seam, p
                 tests/authenticator: software authenticator, shared with app
 crates/oidc/    check of what an OpenID provider answers (ADR 0043): discovery, keys, ID token, the texts of the two requests; `jsonwebtoken`
                 checks the signature only; no connection, clock, randomness or storage; tests/provider: software provider
+crates/storage/ files of hosted sites (ADR 0048): backend.rs (the trait `StorageBackend`: drafts, publish, limits), index.rs (name collisions,
+                usage), fs/ (the file system: folder.rs, the only place that touches the disk, opens names relative to directory handles and never through a
+                link; mod.rs drafts, the swap, recovery, trash; upload.rs one file on its way in; tree.rs walks); src/fs_tests.rs crashes and fails every single step;
+                tests/contract (the suite for every backend), tests/hostile (planted links, pipes, races)
 crates/app/     LAN API (axum): config (env + _FILE), resource conventions (resource.rs), problem
                 details, access.rs (every route is registered with its requirement; guard, startup
                 check against OpenAPI, permissions document), auth.rs (session cookie + CSRF middleware, the only place that sets
@@ -92,14 +97,14 @@ web/            pnpm workspace (Node 24, own lockfile; the backend never depends
   apps/web/     Svelte + Vite SPA (static build): src/styles (fonts.css, theme.css: base styles; every token is kern's `--k-*`, an app-local `--sc-*` token exists only while it waits for a kern issue),
                 src/app (app shell, router, pages, mascot and sticker art URLs read from kern's package,
                 tool registry + `ToolFrame`; `shown-tools.svelte.ts` the tools without the switched-off ones, `tool-switches.ts` (lazy) asks the server, ADR 0038), src/sw (offline service worker `/sw.js`, ADR 0017; emitted by scripts/service-worker.ts), src/tools/<id>/ (one directory per tool: manifest.ts + Tool.svelte),
-                src/account (login, second step, registration, password reset and change, account page; `step-up.ts`: the confirmation of an older session, shared; `second-factor/`: set-up, recovery codes, turning off, with the QR code of `src/tools/qr`, #347; `session.ts`: the session store on the API client; read only on these pages, ADR 0028; `fragment.ts`: the secret of a link leaves the address first, ADR 0030; passkeys: `webauthn.ts` the browser prompt and byte conversion, `ceremony.ts` and `passkey.ts` sign-in and step-up, `passkey-text.ts` what went wrong and what to do next, `PasskeyOffer.svelte` the button or the reason there is none, `passkeys/` the page `/account/passkeys`; `provider/`: the sign-in through a provider, `trip.ts` the way there and back, `Return.svelte` the page `/login/oidc`; `data/`: the page `/account/data`, the copy and the deletion of the account, #41, and the question that the admin area shares; `tokens/` the page `/account/tokens` of the own API tokens (#418) and what the admin area shares with it: `tokens.ts` (`TokenApi`: whose tokens), `token-form.ts` (rights in words, which a role can give), `TokenDesk.svelte`; `desk/` what every page with a list shares: `desk.svelte.ts` its state (what an answer that changed nothing says, lost answers, focus), `lists.ts` reading a list and why a write changed nothing, `DeskFrame.svelte`, `Step.svelte`, `Ask.svelte` the question, `Once.svelte` a link or secret shown once; nothing here imports `src/admin` (a test checks it); its `.ts` files are mutated like src/tools; never imported by a tool),
+                src/account (login, second step, registration, password reset and change, account page; `step-up.ts`: the confirmation of an older session, shared; `second-factor/`: set-up, recovery codes, turning off, with the QR code of `src/tools/qr`, #347; `session.ts`: the session store on the API client; read only on these pages, ADR 0028; `fragment.ts`: the secret of a link leaves the address first, ADR 0030; passkeys: `webauthn.ts` the browser prompt and byte conversion, `ceremony.ts` and `passkey.ts` sign-in and step-up, `passkey-text.ts` what went wrong and what to do next, `PasskeyOffer.svelte` the button or the reason there is none, `passkeys/` the page `/account/passkeys`; `provider/`: the sign-in through a provider, `trip.ts` the way there and back, `Return.svelte` the page `/login/oidc`, `Links.svelte` and `links.ts` the page `/account/provider`; `data/`: the page `/account/data`, the copy and the deletion of the account, #41, and the question that the admin area shares; `tokens/` the page `/account/tokens` of the own API tokens (#418) and what the admin area shares with it: `tokens.ts` (`TokenApi`: whose tokens), `token-form.ts` (rights in words, which a role can give), `TokenDesk.svelte`; `desk/` what every page with a list shares: `desk.svelte.ts` its state (what an answer that changed nothing says, lost answers, focus), `lists.ts` reading a list and why a write changed nothing, `DeskFrame.svelte`, `Step.svelte`, `Ask.svelte` the question, `Once.svelte` a link or secret shown once; nothing here imports `src/admin` (a test checks it); its `.ts` files are mutated like src/tools; never imported by a tool),
                 src/admin (the admin area, #39: `Admin.svelte` the frame, `pages.ts` the pages, each a lazy chunk; `settings.ts` reads and writes a settings group with ETag, dry run and conflict, `groups.ts` and `smtp.ts` describe the groups, `SettingsForm.svelte` is the one form for all of them, `secrets.ts` the state of the stored secrets, `people.ts` the accounts of persons, `tools.ts` the tool switches, `zones.ts` and `zones/` the zones (#46), `audit.ts` the audit log and the names of its actions (a test compares them with the Rust sources: a new action needs a name there), `actor.ts` who acted; the pages with a list are built on `src/account/desk` and `src/account/tokens`; `Finder.svelte` and `filters.ts` the filters of a long list, closed at first; `resources.ts`, `links.ts`, `service-accounts.ts`, `tokens.ts` the tokens of one or of all accounts; a new page is also added to `ACCOUNT_PAGES` of the e2e privacy check; mutated like src/tools, never imported by a tool),
                 src/pdf (what the PDF tools share: engine on pdf-lib, workers + pools, pictures on pdf.js,
                 page grid on kern's SelectGrid, ZIP writer; ADR 0013; the network scan covers it like src/tools),
                 src/images (what the image tools share: sniffing the header, formats, limits, the RGBA `Raster`, the browser codec; ADR 0019; the AVIF header reader and encoder, the PNG optimiser (jSquash WASM) and the per-format metadata filters `strip.ts`; ADR 0021; author and copyright kept on request: `metadata-blocks.ts` finds the blocks, `*-credits.ts` read them, `attach-exif.ts` writes a new EXIF block; ADR 0029; scanned and mutated like src/tools),
                 tools.config.json (disabled tools), perf-budgets.json (budgets of the shell and of `pages`, Lighthouse minimums), scripts/ (check-tools, new-tool, perf-budget + check-budgets, lighthouse),
                 stryker.config.mjs + vitest.stryker.config.ts (mutation testing; shared options and the scope helper in web/stryker.shared.mjs),
-                src/i18n (shell catalogues messages/{de,en}.ts: app chrome, shared strings and `tool.<id>.name|description|keywords`; scope.ts `defineMessages`; tools/<id>.ts = the tool's own texts, de + en, typed keys, loaded with the tool's lazy chunk; shared/pdf.ts = what the PDF tools share; pages/account.ts = the texts of the account pages, pages/passkeys.ts = of the passkey page, pages/provider.ts = of the way back from a provider, pages/data.ts = of the copy and the deletion of an account, pages/tokens.ts = of the own API tokens and of every page with a list, pages/admin.ts = of the admin area, pages/audit.ts = of the audit log, pages/zones.ts = of the zones; CI check), src/gallery (component gallery),
+                src/i18n (shell catalogues messages/{de,en}.ts: app chrome, shared strings and `tool.<id>.name|description|keywords`; scope.ts `defineMessages`; tools/<id>.ts = the tool's own texts, de + en, typed keys, loaded with the tool's lazy chunk; shared/pdf.ts = what the PDF tools share; pages/account.ts = the texts of the account pages, pages/passkeys.ts = of the passkey page, pages/provider.ts = of the way back from a provider and of the linked account, pages/data.ts = of the copy and the deletion of an account, pages/tokens.ts = of the own API tokens and of every page with a list, pages/admin.ts = of the admin area, pages/audit.ts = of the audit log, pages/zones.ts = of the zones; CI check), src/gallery (component gallery),
                 src/assets/fonts (self-hosted), src/assets/models (the U²-Netp model of `image-background` with its Apache-2.0 text, ADR 0024; fetched by the worker at the first cut), bench/ (animation benchmark: `node bench/run.ts bench|verify|size`),
                 perf/ (large-file measurements: `pnpm e2e:build && node perf/pdf-large.ts` and `node perf/image-large.ts`; the memory of two 50-megapixel edits: `node perf/image-memory.ts`; the picture kinds of `pdf-compress` (CCITT, JBIG2, JPEG 2000, indexed, CMYK; ADR 0022 addendum), about a minute: `node perf/pdf-compress-kinds.ts`, grey ones with a profile: `node perf/pdf-compress-grey.ts`; the background-removal spike: `node perf/background-models.ts --model <file> --kind u2netp|birefnet-lite` on the generated set `perf/background-set.ts`),
                 e2e/ (Playwright: specs/, support/ privacy check + axe gate + keyboard helpers + passkeys (virtual authenticator, stub), app/ test-only tools; README.md)
@@ -114,7 +119,7 @@ rust-toolchain.toml  pinned stable (same as rust-version in Cargo.toml)
 scripts/ci/     label script (opt-in via LABELS_ENABLED), npm license gate (license_gate.py,
                 license-policy.toml), THIRD-PARTY.md generator (third_party.py), container
                 hardening gate (check_container_hardening.py), dev stack smoke test
-                (dev_stack_smoke.py), cookie scope gate (check_cookies.py: Rust, Cargo.toml, Caddyfiles, web/),
+                (dev_stack_smoke.py), login through a real authentik (authentik_login.py), cookie scope gate (check_cookies.py: Rust, Cargo.toml, Caddyfiles, web/),
                 crypto misuse gate (check_crypto.py: reviewed call sites of salts, literal keys, SHA-2;
                 SHA-1 only for the HMAC of TOTP; no MD5), operator-domain gate (check_operator_domains.py: domains and e-mail addresses
                 from the Actions secret/variable STUFFCLOUD_FORBIDDEN_DOMAINS, reduced check without it), mutation
@@ -122,7 +127,10 @@ scripts/ci/     label script (opt-in via LABELS_ENABLED), npm license gate (lice
                 the root pyproject.toml), changelog fragments (changelog.py: check + collect), tests
 changelog.d/    one changelog fragment per PR, collected into CHANGELOG.md at a release; README.md: format and rules
 compose.dev.yml local dev stack (Caddy, app, Mailpit; `edge` joins with H-19); docker/caddy/
-                Caddyfile.dev, placeholder site, Dockerfile (web build baked in); .env.example
+                Caddyfile.dev, serving.caddy (generated: what Caddy serves and with which headers, ADR 0049), sites/ (three made-up sites), Dockerfile (web build baked in); .env.example
+compose.authentik.yml  the login against a real authentik (app, authentik, its database, a proxy; no way out, secrets made for the run); docker/authentik/
+                blueprints, Caddyfile, bootstrap.json; driven by scripts/ci/authentik_login.py (docs/OIDC.md)
+tests/serving/  headers, content types and isolation of the serving layer against a real Caddy (Python, job `dev-stack`)
 docs/           SPEC.md, ACCOUNT-DATA.md (what is stored about an account, table by table; a test compares it), ACCESSIBILITY.md (a11y gate, keyboard map), adr/ (architecture decision
                 records), api/ (openapi.json generated from `app`, problems.md: the problem types),
                 security/hosting.md (threat model, header sets and content-type table; a change there changes code and tests in the same PR),
@@ -152,6 +160,8 @@ python scripts/ci/changelog.py collect --dry-run   # what is unreleased; without
 python scripts/ci/license_gate.py             # npm license gate (needs pnpm; installs into a temp dir)
 python scripts/ci/third_party.py --write      # regenerate docs/THIRD-PARTY.md after a lockfile change
 cargo run -q -p stuffcloud-app -- permissions > docs/api/permissions.md   # after a route or matrix change (a test fails when stale)
+STUFFCLOUD_CADDY=/path/to/caddy python3 -m unittest discover -s tests/serving   # the serving layer against a real Caddy (Linux, WSL)
+cargo run -q -p stuffcloud-app -- caddyfile > docker/caddy/serving.caddy   # after a change of headers.rs, content_type.rs, site_route.rs or caddy.rs in crates/core/src (a test fails when stale)
 cargo run -q -p stuffcloud-app -- openapi > docs/api/openapi.json   # after a handler change, then:
 (cd web && pnpm --filter @stuffcloud/api-client generate -- --input ../../../docs/api/openapi.json)
 docker compose -f compose.dev.yml up --build  # local dev stack (README, "Local development stack")
@@ -196,12 +206,12 @@ Tests are part of the security design; err on the side of too many (SPEC section
 
 ## CI
 
-`ci.yml` job `build` is the required check: an aggregate over fmt, clippy, test (four legs: debug and release, each `db` and the other crates),
+`ci.yml` job `build` is the required check: an aggregate over fmt, clippy, test (six legs: debug and release, each `db` in two halves (`db-1`, `db-2`) and the other crates),
 docs, coverage, mutants (6 shards on the diff of a pull request, 16 on a push to main; round-robin; built with the profile `mutants`, `.cargo/mutants.toml`), mutation-python (mutmut over `scripts/ci/*.py`, gate in `mutation_gate.py`), web-mutants (StrykerJS over the scoped `.ts` files the PR changes, 5 legs: four shares of `apps/web`, split by size, and `packages/tools`; no report of an earlier run; `scripts/ci/test_web_mutants_legs.py` checks that the legs are the whole split), fuzz, web (lint, typecheck, test, build of `web/`), e2e (Playwright +
 axe a11y gate, no retries; three parallel legs, `e2e (chromium)`, `e2e (firefox-1)` and `e2e (firefox-2)`, each 20 minutes at most; `scripts/ci/test_e2e_legs.py` checks that they are the whole suite in both browsers), perf-budgets (gzip size of the shell and every tool against `perf-budgets.json` and the manifests' `budget`, `docs/PERFORMANCE.md`), lighthouse (median of 5 runs on the shell: performance, accessibility, best practices >= 95), openapi (committed OpenAPI document and generated TS client match the
 handlers), licenses (npm
 license gate + THIRD-PARTY.md freshness), dev-stack (container hardening gate on every compose file
-and Dockerfile, Caddyfile check, smoke test of the dev stack), supply-chain, codeql and repo-checks (add new jobs to its `needs`; no job skips itself on changed
+and Dockerfile, Caddyfile check, smoke test of the dev stack), authentik (the login against a real authentik, `compose.authentik.yml`), supply-chain, codeql and repo-checks (add new jobs to its `needs`; no job skips itself on changed
 paths, because the aggregate counts a skipped job as a failure). `deep-tests.yml` runs nightly: long fuzzing (grows the cached corpus),
 full mutants, full mutmut run (with report artifact), the full StrykerJS run (`web-mutants-full`, report artifacts; nightly, on demand too), Miri, 500k proptest cases, fresh advisories, beta toolchain.
 Toolchain bump: `rust-toolchain.toml` + `rust-version` in `Cargo.toml` + the `rust:` image in
@@ -248,7 +258,7 @@ content anywhere: `fileContent: 'stays-in-browser'`, no network API in tool sour
 them). Heavy work runs in a worker through `createWorkerPool`/`serveWorker`. New generic pieces
 go to kern; the base components come from `@mozra-the-great/kern` (ADR 0014; #121 and its follow-up #202 are done, the last addendum lists what stays local; only the two diff tables are still plain markup) and `src/ui` is gone. A tool gets an e2e spec in `web/apps/web/e2e/specs/` (import `test`
 from `../support/fixtures.ts`: it fails the test when the page sends anything but `GET`s of its own
-assets (plus the three narrow exemptions of the offline service worker `/sw.js`, ADR 0017, the page's reads of the season setting and of the tool switches, and the calls of the account pages to the mocked API (fixture `api`, ADR 0028); its own requests are
+assets (plus the three narrow exemptions of the offline service worker `/sw.js`, ADR 0017, the page's reads of the season setting and of the tool switches, the reads of `/api/v1/settings/legal` and `/api/v1/features` by `/privacy` and `/imprint` (ADR 0044), and the calls of the account pages to the mocked API (fixture `api`, ADR 0028); its own requests are
 recorded in Chromium); call `net.watch(file)` so a piece of an uploaded file in any request fails it too, and
 `a11y.check(page, '<state>')` after each state: that runs axe).
 

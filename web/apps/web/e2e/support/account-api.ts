@@ -18,6 +18,13 @@ export const ALICE = {
   email: 'alice@example.com',
 } as const;
 
+/** Somebody else who can sign in in the same browser. */
+export const BOB = {
+  login: 'bob',
+  password: 'staple battery horse',
+  email: 'bob@example.com',
+} as const;
+
 /** The secrets of an invitation and of a reset link, once each. */
 export const INVITATION = 'ab'.repeat(32);
 export const RESET_LINK = 'cd'.repeat(32);
@@ -25,6 +32,14 @@ export const RESET_LINK = 'cd'.repeat(32);
 /** What the provider of single sign-on sends back: the state of the mock's one open sign-in, and a code. */
 export const PROVIDER_STATE = '5a'.repeat(32);
 export const PROVIDER_CODE = 'c0de_from-the-provider';
+/** The account at the provider that the one of alice can be linked with. */
+export const IDENTITY = {
+  id: '7',
+  issuer: 'https://id.example.com/',
+  usable: true,
+  created_at: '2026-12-20T08:00:00Z',
+  last_login_at: null,
+} as const satisfies components['schemas']['IdentityDocument'];
 /** The ticket of somebody who has to choose a login name. */
 export const NAME_TICKET = '6b'.repeat(32);
 
@@ -102,10 +117,17 @@ export function wrongField(field: string, code = 'invalid_value'): Answer {
 
 /** The settings groups the admin area writes; for some a write needs a fresh step-up (ADR 0026). */
 export type Group =
-  'signup' | 'smtp' | 'reserved-names' | 'tokens' | 'quotas' | 'appearance' | 'tools';
+  'signup' | 'smtp' | 'reserved-names' | 'tokens' | 'quotas' | 'appearance' | 'tools' | 'legal';
 const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>(['signup', 'smtp']);
 const SETTINGS =
-  /^(GET|PUT|DELETE) \/settings\/(signup|smtp|reserved-names|tokens|quotas|appearance|tools)$/;
+  /^(GET|PUT|DELETE) \/settings\/(signup|smtp|reserved-names|tokens|quotas|appearance|tools|legal)$/;
+
+/** The periods of the mocked server: other ones than the defaults. */
+export const RETENTION = {
+  audit_log_days: 180,
+  session_idle_minutes: 90,
+  session_max_minutes: 1440,
+} as const;
 
 interface Stored {
   readonly value: Readonly<Record<string, unknown>>;
@@ -188,6 +210,10 @@ interface NewPasskey {
 export class AccountApi {
   /** Whether the browser has a session. */
   signedIn = false;
+  /** Whose session it is. All tabs of the browser share it. */
+  who: typeof ALICE | typeof BOB = ALICE;
+  /** The accounts that were deleted by their owners. */
+  readonly deleted: string[] = [];
   /** Whether the account has a second factor. */
   secondFactor = false;
   /** Whether a set-up of one was started and not finished. */
@@ -257,6 +283,8 @@ export class AccountApi {
   /** Whether a sign-in through the provider is open; an answer uses it up. */
   providerOpen = false;
   #nameTries = 0;
+  /** Whether the account of alice is linked with one at the provider. */
+  linked = false;
   /** Whether the account can sign in without its passkeys. */
   hasPassword = true;
   /** The ceremonies that were started, with the challenge of those that are still open. */
@@ -390,6 +418,7 @@ export class AccountApi {
             mail: this.mail,
             password_min_length: 12,
             passkeys: this.passkeysOffered,
+            retention: RETENTION,
             ...(this.provider === undefined ? {} : { oidc: this.provider }),
           } satisfies Body<'Features'>,
         };
@@ -420,6 +449,13 @@ export class AccountApi {
         return this.#change(
           request.postDataJSON() as { current_password: string; new_password: string },
         );
+      case 'GET /account/identities':
+      case 'POST /account/identities/options':
+      case 'POST /account/identities':
+      case `DELETE /account/identities/${IDENTITY.id}`:
+      case 'POST /auth/step-up/oidc/options':
+      case 'POST /auth/step-up/oidc':
+        return this.#identities(operation, request);
       case 'POST /auth/oidc/options':
       case 'POST /auth/oidc':
       case 'POST /auth/oidc/account':
@@ -451,13 +487,28 @@ export class AccountApi {
     if (operation === 'POST /account/export') {
       return { status: 200, body: ACCOUNT_COPY };
     }
-    const others = this.people.filter(({ login }) => login !== ALICE.login);
+    const { login: owner, email } = this.who;
+    const others = this.people.filter(({ login }) => login !== owner);
     if (this.role === 'admin' && !others.some(({ role }) => role === 'admin')) {
       return problem(409, 'last-admin');
     }
     const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
-    const body = this.#gone(ALICE.login, ALICE.email, 1, dry);
-    return dry ? { status: 200, body } : this.#leave({ status: 200, body });
+    const etag = `"account-${owner}"`;
+    if (dry) {
+      return {
+        status: 200,
+        body: { etag, ...this.#gone(owner, email, 1, dry) },
+        headers: { etag },
+      };
+    }
+    const based = request.headers()['if-match'];
+    if (based !== etag) {
+      return based === undefined
+        ? problem(428, 'precondition-required')
+        : problem(412, 'precondition-failed');
+    }
+    this.deleted.push(owner);
+    return this.#leave({ status: 200, body: this.#gone(owner, email, 1, dry) });
   }
 
   /** What goes with an account, before or after its deletion. */
@@ -483,6 +534,7 @@ export class AccountApi {
         reset_links: 0,
         sign_in_changes: own ? this.changes.length : 0,
         sites: 0,
+        held_names: 0,
       } satisfies Body<'DeletedData'>,
       ...(tokens.length === 0 ? {} : { affected_tokens: tokens.map((one) => this.#token(one)) }),
     };
@@ -1291,9 +1343,14 @@ export class AccountApi {
   }
 
   #login({ login, password }: components['schemas']['LoginRequest']): Answer {
+    if (login === BOB.login && password === BOB.password) {
+      this.who = BOB;
+      return this.#enter({});
+    }
     if (login !== ALICE.login || password !== this.password) {
       return problem(401, 'invalid-credentials');
     }
+    this.who = ALICE;
     if (this.secondFactor || this.passkeys.length > 0) {
       return {
         status: 202,
@@ -1312,25 +1369,101 @@ export class AccountApi {
     return this.#enter({});
   }
 
+  /** The way to the provider, which has answered at once: the address is the way back. */
+  #toProvider(): Answer {
+    this.providerOpen = true;
+    const query = new URLSearchParams({
+      state: PROVIDER_STATE,
+      code: PROVIDER_CODE,
+      iss: 'https://id.example.com/',
+    });
+    return {
+      status: 200,
+      body: {
+        authorization_url: `${this.#origin}/login/oidc?${query.toString()}`,
+        expires_at: '2026-12-22T12:10:00Z',
+      } satisfies Body<'ProviderRedirect'>,
+    };
+  }
+
+  /** Whether this is the answer of the provider to the one open trip, which it uses up. */
+  #fromProvider(request: Request): boolean {
+    const { state, code } = request.postDataJSON() as Body<'ProviderAnswer'>;
+    const open = this.providerOpen;
+    this.providerOpen = false;
+    return open && state === PROVIDER_STATE && code === PROVIDER_CODE;
+  }
+
+  /** The link with an account at the provider, and the confirmation through it. */
+  #identities(operation: string, request: Request): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    if (operation === 'GET /account/identities') {
+      return {
+        status: 200,
+        body: { identities: this.linked ? [IDENTITY] : [] } satisfies Body<'IdentityList'>,
+      };
+    }
+    const confirming = operation.startsWith('POST /auth/');
+    if (!confirming && operation !== 'POST /account/identities' && !this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    if (operation.startsWith('DELETE ')) {
+      if (!this.linked) {
+        return problem(404, 'not-found');
+      }
+      if (!this.hasPassword && this.passkeys.length === 0) {
+        return problem(409, 'last-login-method');
+      }
+      this.linked = false;
+      this.#generation += 1;
+      return {
+        status: 200,
+        body: {
+          result: 'deleted',
+          dry_run: false,
+          csrf_token: this.token,
+        } satisfies Body<'IdentityRemoved'>,
+      };
+    }
+    if (this.provider === undefined) {
+      return problem(409, 'oidc-not-configured');
+    }
+    if (this.linked !== confirming) {
+      return problem(409, 'conflict');
+    }
+    if (operation.endsWith('/options')) {
+      return this.#toProvider();
+    }
+    if (!this.#fromProvider(request)) {
+      return wrongField('code');
+    }
+    this.#generation += 1;
+    if (confirming) {
+      this.fresh = true;
+      return {
+        status: 200,
+        body: {
+          expires_at: '2026-12-22T12:05:00Z',
+          csrf_token: this.token,
+        } satisfies Body<'StepUpState'>,
+      };
+    }
+    this.linked = true;
+    return {
+      status: 201,
+      body: { identity: IDENTITY, csrf_token: this.token } satisfies Body<'IdentityLinked'>,
+    };
+  }
+
   /** The sign-in through a provider (ADR 0043). The address it names is the way back, as if the provider had answered at once. */
   #throughProvider(operation: string, request: Request): Answer {
     if (this.provider === undefined) {
       return problem(409, 'oidc-not-configured');
     }
     if (operation === 'POST /auth/oidc/options') {
-      this.providerOpen = true;
-      const query = new URLSearchParams({
-        state: PROVIDER_STATE,
-        code: PROVIDER_CODE,
-        iss: 'https://id.example.com/',
-      });
-      return {
-        status: 200,
-        body: {
-          authorization_url: `${this.#origin}/login/oidc?${query.toString()}`,
-          expires_at: '2026-12-22T12:10:00Z',
-        } satisfies Body<'ProviderRedirect'>,
-      };
+      return this.#toProvider();
     }
     if (operation === 'POST /auth/oidc/account') {
       const { ticket, login } = request.postDataJSON() as Body<'ProviderAccountRequest'>;
@@ -1343,10 +1476,7 @@ export class AccountApi {
       this.#nameTries -= 1;
       return login === ALICE.login ? wrongField('login', 'taken') : this.#enter({});
     }
-    const { state, code } = request.postDataJSON() as Body<'ProviderAnswer'>;
-    const open = this.providerOpen;
-    this.providerOpen = false;
-    if (!open || state !== PROVIDER_STATE || code !== PROVIDER_CODE) {
+    if (!this.#fromProvider(request)) {
       return problem(401, 'invalid-credentials');
     }
     if (!this.newcomer) {
@@ -1370,8 +1500,8 @@ export class AccountApi {
     return {
       status: 200,
       body: {
-        login: ALICE.login,
-        email: ALICE.email,
+        login: this.who.login,
+        email: this.who.email,
         role: this.role,
         kind: 'person',
         created_at: '2026-01-05T12:00:00Z',
@@ -1723,7 +1853,7 @@ export class AccountApi {
     return {
       authenticated: true,
       csrf_token: this.token,
-      user: { login: ALICE.login, role: this.role, kind: 'person' },
+      user: { login: this.who.login, role: this.role, kind: 'person' },
       session: {
         created_at: '2026-12-22T09:30:00Z',
         idle_expires_at: '2026-12-29T09:30:00Z',

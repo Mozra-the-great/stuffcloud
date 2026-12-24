@@ -19,6 +19,7 @@ import {
   type RecordedRequest,
   type Rule,
 } from '../e2e/support/network.ts';
+import { unnamed } from '../e2e/support/storage.ts';
 import { ADMIN_PAGES, adminPath } from '../src/admin/pages.ts';
 import type { ServedRequest } from '../scripts/static-server.ts';
 
@@ -624,6 +625,80 @@ describe.each([
   });
 });
 
+describe('the exemption for the pages about the server (A-12, ADR 0044)', () => {
+  const read = (overrides: Partial<RecordedRequest> = {}): Rule[] =>
+    rules(
+      inspect(
+        request({
+          url: `${ORIGIN}/api/v1/settings/legal`,
+          resourceType: 'fetch',
+          page: `${ORIGIN}/privacy`,
+          ...overrides,
+        }),
+        ORIGIN,
+      ),
+    );
+
+  it('lets the two pages read two addresses', () => {
+    for (const page of ['/privacy', '/imprint']) {
+      for (const url of ['/api/v1/settings/legal', '/api/v1/features']) {
+        expect(read({ page: `${ORIGIN}${page}`, url: `${ORIGIN}${url}` }), page + url).toEqual([]);
+      }
+    }
+  });
+
+  it('is no wider', () => {
+    for (const page of [
+      `${ORIGIN}/`,
+      `${ORIGIN}/tools/base64`,
+      `${ORIGIN}/privacy/x`,
+      'https://other.example/privacy',
+      undefined,
+    ]) {
+      expect(read({ page }), String(page)).toEqual(['path']);
+    }
+    for (const url of [
+      '/api/v1/settings/legal?x=1',
+      '/api/v1/settings/smtp',
+      '/api/v1/featuresx',
+    ]) {
+      expect(read({ url: `${ORIGIN}${url}` }), url).toEqual(['path']);
+    }
+    expect(read({ serviceWorker: true })).toEqual(['path']);
+    expect(read({ resourceType: 'xhr' })).toEqual(['path']);
+    expect(read({ method: 'PUT', body: Buffer.from('{}') })).toEqual(['method', 'body']);
+    expect(read({ url: 'https://other.example/api/v1/features' })).toContain('origin');
+  });
+});
+
+describe('what the pages leave in the browser (A-12)', () => {
+  const known = {
+    cookies: { session: '__Host-a' },
+    storage: { locale: 'app.locale' },
+    cachePrefix: 'app-',
+  };
+  const nothing = { cookies: [], storage: [], caches: [], databases: [] };
+
+  it('is fine when the privacy page names it', () => {
+    expect(unnamed(nothing, known)).toEqual([]);
+    expect(
+      unnamed(
+        { cookies: ['__Host-a'], storage: ['app.locale'], caches: ['app-1'], databases: [] },
+        known,
+      ),
+    ).toEqual([]);
+  });
+
+  it('is reported by its kind and name otherwise', () => {
+    expect(
+      unnamed(
+        { cookies: ['b'], storage: ['app.locale2'], caches: ['x-app-1'], databases: ['db'] },
+        known,
+      ),
+    ).toEqual(['cookie b', 'storage app.locale2', 'cache x-app-1', 'database db']);
+  });
+});
+
 describe('the exemption for the account pages (#141, ADR 0028)', () => {
   const call = (overrides: Partial<RecordedRequest> = {}): RecordedRequest =>
     request({
@@ -647,6 +722,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/account/password',
       '/account/second-factor',
       '/account/passkeys',
+      '/account/provider',
       '/account/tokens',
       '/account/data',
       '/admin',
@@ -663,6 +739,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/admin/tokens',
       '/admin/token-limits',
       '/admin/tools',
+      '/admin/legal',
       '/admin/audit',
       '/admin/season',
     ]);

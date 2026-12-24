@@ -5,7 +5,7 @@
 
 use rusqlite::Connection;
 use stuffcloud_core::session::{Role, UserKind};
-use stuffcloud_db::store::WriteContext;
+use stuffcloud_db::store::{Preconditions, WriteContext};
 use stuffcloud_db::{Database, PersonDeletion, Traces};
 
 /// How big the database gets, and what the rebuild may take of it.
@@ -47,7 +47,9 @@ fn a_rebuild_does_not_copy_the_database_into_memory() {
         actor: None,
         dry_run: false,
     };
-    let deleted = db.delete_own_account(person.id, &context).unwrap();
+    let deleted = db
+        .delete_own_account(person.id, &Preconditions::default(), &context)
+        .unwrap();
     assert!(matches!(deleted, PersonDeletion::Deleted(_)));
     let before = peak();
     assert_eq!(db.remove_traces(NOW).unwrap(), Traces::Gone);

@@ -127,6 +127,31 @@ fn provider_request(path: &str, method: &str) -> (Option<&'static str>, Option<V
     }
 }
 
+/// A document that the settings group at `path` takes; `oidc` has its own above.
+fn settings_document(path: &str) -> Value {
+    match path {
+        "/api/v1/settings/tokens" => json!({"admin_max_days": 30}),
+        "/api/v1/settings/quotas" => json!({"sites_per_account": 5}),
+        "/api/v1/settings/appearance" => json!({"season": "off"}),
+        "/api/v1/settings/legal" => json!({
+            "imprint": "a", "abuse_email": "", "privacy_additions_en": "", "privacy_additions_de": ""
+        }),
+        "/api/v1/settings/tools" => json!({"disabled": ["jwt"]}),
+        "/api/v1/settings/reserved-names" => json!({"names": ["intranet"]}),
+        "/api/v1/settings/signup" => json!({"mode": "open"}),
+        "/api/v1/settings/smtp" => json!({
+            "host": "smtp.example.com",
+            "port": 25,
+            "security": "none",
+            "username": null,
+            "password": null,
+            "from": "noreply@example.com",
+            "from_name": "stuffcloud",
+        }),
+        _ => panic!("PUT {path} writes: say here what it takes"),
+    }
+}
+
 /// Every declared route that changes something for an authenticated caller, as a request that would
 /// succeed or conflict: the declared path, the method, the path to ask and the body.
 fn write_request(route: &Declared) -> (String, Option<Value>) {
@@ -203,24 +228,9 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ("/api/v1/tokens/{name}", "PUT") => (Some("/api/v1/tokens/new"), Some(token)),
         ("/api/v1/tokens/{name}", "DELETE") => (Some("/api/v1/tokens/own"), None),
         ("/api/v1/tokens/{name}/rotate", "POST") => (Some("/api/v1/tokens/own/rotate"), None),
-        ("/api/v1/settings/tokens", "PUT") => (None, Some(json!({"admin_max_days": 30}))),
-        ("/api/v1/settings/quotas", "PUT") => (None, Some(json!({"sites_per_account": 5}))),
-        ("/api/v1/settings/appearance", "PUT") => (None, Some(json!({"season": "off"}))),
-        ("/api/v1/settings/tools", "PUT") => (None, Some(json!({"disabled": ["jwt"]}))),
-        ("/api/v1/settings/reserved-names", "PUT") => (None, Some(json!({"names": ["intranet"]}))),
-        ("/api/v1/settings/signup", "PUT") => (None, Some(json!({"mode": "open"}))),
-        ("/api/v1/settings/smtp", "PUT") => (
-            None,
-            Some(json!({
-                "host": "smtp.example.com",
-                "port": 25,
-                "security": "none",
-                "username": null,
-                "password": null,
-                "from": "noreply@example.com",
-                "from_name": "stuffcloud",
-            })),
-        ),
+        (path, "PUT") if path.starts_with("/api/v1/settings/") => {
+            (None, Some(settings_document(path)))
+        }
         (path, "DELETE") if path.starts_with("/api/v1/settings/") => (None, None),
         (path, method) => panic!("{method} {path} writes: say here how to ask it"),
     };
@@ -332,10 +342,15 @@ async fn ask(
     dry_run: bool,
 ) -> (u16, String) {
     let query = if dry_run { "?dry_run=true" } else { "" };
-    let request = Request::builder()
+    let mut request = Request::builder()
         .method(method.clone())
         .uri(format!("{path}{query}"))
-        .header("content-type", "application/json")
+        .header("content-type", "application/json");
+    if path == "/api/v1/account" {
+        // Its deletion says which account it means; whether the session is there is asked before that is compared.
+        request = request.header("if-match", "\"some-account\"");
+    }
+    let request = request
         .body(body.map_or_else(Body::empty, |json| Body::from(json.to_string())))
         .unwrap();
     let reply = router_for(app, caller.clone())

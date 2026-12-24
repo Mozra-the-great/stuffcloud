@@ -335,7 +335,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 101] = [
+const REQUIREMENTS: [(&str, &str, &str); 104] = [
     // A copy of the account, and its end: never for a token (ADR 0045).
     ("/api/v1/account", "DELETE", "account:write (step-up)"),
     ("/api/v1/account/identities", "GET", "account:read"),
@@ -481,6 +481,9 @@ const REQUIREMENTS: [(&str, &str, &str); 101] = [
         "POST",
         "admin:tokens:write (step-up for a session)",
     ),
+    ("/api/v1/settings/legal", "DELETE", "admin:settings:write"),
+    ("/api/v1/settings/legal", "GET", "public"),
+    ("/api/v1/settings/legal", "PUT", "admin:settings:write"),
     ("/api/v1/zones", "GET", "admin:zones:read"),
     ("/api/v1/zones/{domain}", "DELETE", "admin:zones:write"),
     ("/api/v1/zones/{domain}", "GET", "admin:zones:read"),

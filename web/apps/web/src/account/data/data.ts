@@ -57,6 +57,7 @@ const COUNTS = [
   ['invitations', 'data.goes.invitations'],
   ['reset_links', 'data.goes.resetLinks'],
   ['sign_in_changes', 'data.goes.signInChanges'],
+  ['sites', 'data.goes.sites'],
 ] as const;
 
 type Counted = (typeof COUNTS)[number][0];
@@ -161,11 +162,12 @@ export function goesLines({ login, email, password, authenticatorApp, counts }: 
 }
 
 /** What stays, line by line. */
-export function staysLines({ toCheck }: Goes): string[] {
+export function staysLines({ counts, toCheck }: Goes): string[] {
   return [
     t('data.stays.audit'),
     t('data.stays.backups'),
     t('data.stays.file'),
+    ...(counts.sites > 0 ? [t('data.stays.siteNames')] : []),
     ...(toCheck.length === 0
       ? []
       : [

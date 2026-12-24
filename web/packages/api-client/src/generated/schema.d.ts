@@ -1245,7 +1245,8 @@ export interface components {
             readonly identities: number;
             /**
              * Format: int64
-             * @description Pending invitations: those the account or one of its tokens made, and those for its address.
+             * @description Pending invitations: those the account or one of its tokens made and, for an admin, those of others for
+             *     its address.
              */
             readonly invitations: number;
             /**

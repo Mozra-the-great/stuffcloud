@@ -13,6 +13,7 @@ use stuffcloud_app::config::{Limits, MapEnvironment};
 use stuffcloud_app::mail::{Delivery, Mailer, NOTICE_INTERVAL, QUEUE_CAPACITY, Worker};
 use stuffcloud_app::secrets::{KEY_FILE_VARIABLE, Vault};
 use stuffcloud_app::server::router;
+use stuffcloud_app::single_sign_on::SingleSignOn;
 use stuffcloud_app::state::{AppState, Clock};
 use stuffcloud_core::account::Login;
 use stuffcloud_core::admin_account::{AccountState, AdminAccountSpec};
@@ -413,6 +414,16 @@ impl TestApp {
             state,
             mail,
             _stalled: stalled,
+        }
+    }
+
+    /// The same app with this connection to a sign-in provider.
+    pub(crate) fn with_single_sign_on(self, single_sign_on: SingleSignOn) -> Self {
+        let state = self.state.clone().with_single_sign_on(single_sign_on);
+        Self {
+            router: router(state.clone()),
+            state,
+            ..self
         }
     }
 

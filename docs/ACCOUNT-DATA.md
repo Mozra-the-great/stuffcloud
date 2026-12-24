@@ -34,7 +34,7 @@ answer names those to look at.
 | `second_factor_failures` | the times of wrong codes | 24 hours | gone |
 | `second_factor_challenges` | the hash of an open second step | 5 minutes | gone |
 | `passkeys` | public key, name, times, whether it is synced | removed | gone |
-| `oidc_identities` | the account at an identity provider (not used yet) | removed | gone |
+| `oidc_identities` | the account at an identity provider: its address, the number it has there, when it was linked and last used | unlinked | gone |
 | `sessions` | hashes of the tokens, times; no address and no browser | the session ends: 8 hours without use, 7 days at most (the defaults of `STUFFCLOUD_SESSION_IDLE_MINUTES`, 5 minutes to 7 days, and `STUFFCLOUD_SESSION_ABSOLUTE_HOURS`, 1 hour to 90 days) | gone |
 | `api_tokens` | name, first 12 characters, hash, scopes, times | revoked or expired | gone, with the tokens they made |
 | `password_resets` | the hash of the link | used, or 60 minutes | gone, also those an admin made for others |
@@ -59,6 +59,7 @@ What is over is removed every 10 minutes.
 | Where | What | Until |
 |---|---|---|
 | Memory of the app | client addresses: failed logins 1 hour, registrations and requests for a reset link 6 hours; up to 16 addresses an account logged in from, 30 days | those times, a restart, or for the known addresses the deletion |
+| Memory of the app | an open login through the provider; name, address and number there of a person who still has to choose a login name | 10 minutes, or the deletion |
 | Memory of the app | how often a copy of the account was asked for | 6 hours after the last one, or the deletion |
 | Memory of the app | counts per account: failed logins, also under a hash of the name that was typed; failed confirmations in a session; codes that could not be checked; started set-ups of an authenticator app | 1 hour after the last one, or the deletion |
 | Memory of the app | open passkey sign-ins, set-ups and confirmations: a random number, and the account where it is known | 5 minutes, used, or the deletion |

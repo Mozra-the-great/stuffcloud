@@ -5,7 +5,7 @@
 //! out of the login throttles ([`crate::throttle::Throttles::sweep`]), so a full throttle table
 //! rarely has to make room under its lock, the idle keys out of the per-token rate limits
 //! ([`crate::tokens::TokenPaces::sweep`]), and the passkey ceremonies nobody finished
-//! ([`crate::ceremonies::Ceremonies::sweep`]). It also says how many audit rows are missing, when that was not
+//! ([`crate::ceremonies::Ceremonies::sweep`]) and logins through the provider ([`crate::single_sign_on::Flows::sweep`]). It also says how many audit rows are missing, when that was not
 //! said yet (#395).
 //!
 //! After the deletion of an account the same run takes what is left of it out of the free space of the database
@@ -52,6 +52,7 @@ async fn purge_with<F: AsyncFn()>(state: &AppState, between: F) -> usize {
     let _swept = state.accounts().throttles().sweep(now);
     let _idle = state.token_paces().sweep(now);
     let _unfinished = state.passkeys().ceremonies().sweep(now);
+    let _unfinished = state.single_sign_on().flows().sweep(now);
     let mut purged = state
         .db(move |db| {
             let sessions = db.purge_expired_sessions(&timeouts, now)?;

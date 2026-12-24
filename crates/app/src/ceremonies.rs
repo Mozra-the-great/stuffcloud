@@ -7,8 +7,8 @@
 //! - It says what it is for ([`Purpose`]), so an answer to a login is none to a step-up, and one
 //!   started by a session is finished by that session only.
 //! - Its age is checked with the clock of the app; one that seems to be from the future (the clock
-//!   was set back) is dropped, never kept longer than [`CEREMONY_TTL_MS`].
-//! - Their number is bounded, for each client address, session and account and in all. The oldest
+//!   was set back) cannot be answered, and the next [`Ceremonies::sweep`] drops it.
+//! - Their number is bounded (`open_table.rs`), for each client address, session and account and in all. The oldest
 //!   goes for a new one, never the new one: a full table refuses nobody. The ceremonies of strangers
 //!   (the logins) and those of sessions are in **separate** tables, so a flood of logins that nobody
 //!   finishes cannot push out the registration or step-up of a person who is logged in. Nor can one
@@ -18,11 +18,12 @@
 //!   session ended, or when it expires.
 
 use std::fmt;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use stuffcloud_core::client_ip::Bucket;
 use stuffcloud_core::passkey::{CEREMONY_TTL_MS, CHALLENGE_BYTES, USER_HANDLE_BYTES};
 use stuffcloud_db::TokenHash;
+
+use crate::open_table::{Entry, Share, Table};
 
 /// Most open logins of one client address. High enough for an office behind one address.
 pub const LOGINS_PER_CLIENT: usize = 64;
@@ -94,13 +95,10 @@ pub struct Starter {
     pub session_id: i64,
 }
 
-/// Whether two owners share a number of places, and how many.
-type Share<K> = (fn(&K, &K) -> bool, usize);
-
 /// The places of a client address.
-const LOGIN_SHARES: &[Share<Bucket>] = &[(|one, other| one == other, LOGINS_PER_CLIENT)];
+pub(crate) const LOGIN_SHARES: &[Share<Bucket>] = &[(|one, other| one == other, LOGINS_PER_CLIENT)];
 /// The places of a session, then those of its account.
-const SESSION_SHARES: &[Share<Starter>] = &[
+pub(crate) const SESSION_SHARES: &[Share<Starter>] = &[
     (|one, other| one == other, CEREMONIES_PER_SESSION),
     (
         |one, other| one.user_id == other.user_id,
@@ -108,82 +106,11 @@ const SESSION_SHARES: &[Share<Starter>] = &[
     ),
 ];
 
-#[derive(Debug)]
-struct Entry<K> {
-    token: TokenHash,
-    owner: K,
-    opened_at: i64,
-    ceremony: Ceremony,
-}
-
-/// Whether a ceremony opened at `opened_at` can be finished at `now`.
-fn is_open(opened_at: i64, now: i64) -> bool {
-    (0..CEREMONY_TTL_MS).contains(&now.saturating_sub(opened_at))
-}
-
-/// The ceremonies of one kind of owner, oldest first.
-#[derive(Debug)]
-struct Table<K: 'static> {
-    entries: Mutex<Vec<Entry<K>>>,
-    shares: &'static [Share<K>],
-    capacity: usize,
-}
-
-impl<K> Table<K> {
-    const fn new(shares: &'static [Share<K>], capacity: usize) -> Self {
-        Self {
-            entries: Mutex::new(Vec::new()),
-            shares,
-            capacity,
-        }
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Vec<Entry<K>>> {
-        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Opens a ceremony, after dropping the expired ones and those of the owners that `is_over`.
-    fn open(&self, new: Entry<K>, is_over: impl Fn(&K) -> bool) {
-        let mut entries = self.lock();
-        entries.retain(|entry| is_open(entry.opened_at, new.opened_at) && !is_over(&entry.owner));
-        let crowded = self.shares.iter().find_map(|(same, places)| {
-            let mut own = (0..)
-                .zip(entries.iter())
-                .filter_map(|(at, entry): (usize, _)| same(&entry.owner, &new.owner).then_some(at));
-            let oldest = own.next()?;
-            (own.count().saturating_add(1) >= *places).then_some(oldest)
-        });
-        let oldest = crowded.or_else(|| (entries.len() >= self.capacity).then_some(0));
-        if let Some(oldest) = oldest {
-            let _evicted = entries.remove(oldest);
-        }
-        entries.push(new);
-    }
-
-    fn take(&self, token: &TokenHash, now: i64) -> Option<Entry<K>> {
-        let mut entries = self.lock();
-        let at = entries.iter().position(|entry| entry.token == *token)?;
-        let entry = entries.remove(at);
-        is_open(entry.opened_at, now).then_some(entry)
-    }
-
-    fn forget(&self, is_over: impl Fn(&Entry<K>) -> bool) {
-        self.lock().retain(|entry| !is_over(entry));
-    }
-
-    fn sweep(&self, now: i64) -> usize {
-        let mut entries = self.lock();
-        let before = entries.len();
-        entries.retain(|entry| is_open(entry.opened_at, now));
-        before.saturating_sub(entries.len())
-    }
-}
-
 /// Every open ceremony of the process.
 #[derive(Debug)]
 pub struct Ceremonies {
-    logins: Table<Bucket>,
-    sessions: Table<Starter>,
+    logins: Table<Bucket, Ceremony>,
+    sessions: Table<Starter, Ceremony>,
 }
 
 impl Default for Ceremonies {
@@ -197,8 +124,8 @@ impl Ceremonies {
     #[must_use]
     pub const fn with_capacity(capacity: usize) -> Self {
         Self {
-            logins: Table::new(LOGIN_SHARES, capacity),
-            sessions: Table::new(SESSION_SHARES, capacity),
+            logins: Table::new(LOGIN_SHARES, capacity, CEREMONY_TTL_MS),
+            sessions: Table::new(SESSION_SHARES, capacity, CEREMONY_TTL_MS),
         }
     }
 
@@ -208,7 +135,7 @@ impl Ceremonies {
             token,
             owner: client,
             opened_at: now,
-            ceremony,
+            value: ceremony,
         };
         self.logins.open(new, |_client| false);
     }
@@ -227,7 +154,7 @@ impl Ceremonies {
             token,
             owner: starter,
             opened_at: now,
-            ceremony,
+            value: ceremony,
         };
         self.sessions.open(new, |owner| {
             owner.user_id == starter.user_id && !live.contains(&owner.session_id)
@@ -236,7 +163,7 @@ impl Ceremonies {
 
     /// Takes an open login out: it cannot be answered again.
     pub fn take_login(&self, token: &TokenHash, now: i64) -> Option<Ceremony> {
-        self.logins.take(token, now).map(|entry| entry.ceremony)
+        self.logins.take(token, now).map(|entry| entry.value)
     }
 
     /// Takes an open step-up out: it cannot be answered again. `None`, and it is gone all the same,
@@ -270,13 +197,13 @@ impl Ceremonies {
         self.sessions
             .take(token, now)
             .filter(|entry| entry.owner == starter)
-            .map(|entry| entry.ceremony)
+            .map(|entry| entry.value)
     }
 
     /// Forgets the ceremonies of an account that is deleted.
     pub fn forget_account(&self, user_id: i64) {
         self.logins.forget(|entry| {
-            matches!(entry.ceremony.purpose, Purpose::SecondStep { user_id: owner, .. } if owner == user_id)
+            matches!(entry.value.purpose, Purpose::SecondStep { user_id: owner, .. } if owner == user_id)
         });
         self.sessions.forget(|entry| entry.owner.user_id == user_id);
     }
@@ -291,7 +218,7 @@ impl Ceremonies {
     /// How many logins and how many ceremonies of sessions are open or not swept yet.
     #[must_use]
     pub fn sizes(&self) -> [usize; 2] {
-        [self.logins.lock().len(), self.sessions.lock().len()]
+        [self.logins.len(), self.sessions.len()]
     }
 }
 

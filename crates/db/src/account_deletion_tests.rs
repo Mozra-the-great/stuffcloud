@@ -147,6 +147,8 @@ fn a_deletion_says_what_went() {
     let wanda = fill(&db, WANDA, Role::User, 1);
     let account = db.person(&login(WANDA)).unwrap().unwrap();
     let tokens = db.tokens_of(wanda.id, NOW).unwrap();
+    let linked = identities(&db.lock().unwrap(), wanda.id).unwrap();
+    assert_eq!(linked.len(), 1);
     let skip = db.audit_log().unwrap().len();
     let expected = DeletedPerson {
         account,
@@ -161,7 +163,7 @@ fn a_deletion_says_what_went() {
         passkeys: 1,
         authenticator_app: true,
         recovery_codes: 1,
-        identities: 1,
+        identities: linked,
         sign_in_changes: 1,
         sites: 1,
         service_accounts_to_check: Vec::new(),

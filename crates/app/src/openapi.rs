@@ -21,9 +21,11 @@ use crate::admin_accounts::{
 };
 use crate::audit_api::{self, AuditList, AuditRow};
 use crate::health::{self, HealthStatus};
+use crate::identities::{IdentityDocument, IdentityList, IdentityRemoved};
 use crate::invitations::{self, InvitationCreated, InvitationList, InvitationView, ResetLink};
 use crate::mail_api::{self, Features};
 use crate::metrics;
+use crate::oidc_api::{self, IdentityLinked, NameRequired, ProviderRedirect};
 use crate::passkey_api::{self, PasskeyAdded, PasskeyRegistrationOptions, PasskeyRequestOptions};
 use crate::passkeys::{
     AuthenticatorRequirements, CreationOptions, CredentialReference, KeyParameters,
@@ -57,6 +59,7 @@ use stuffcloud_core::admin_account::{AccountState, AdminAccountSpec};
 use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
 use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::mail::ResetMailRequest;
+use stuffcloud_core::oidc_login::{ProviderAccountRequest, ProviderAnswer};
 use stuffcloud_core::passkey::{
     AssertionAnswer, AttestationAnswer, NewCredential, PasskeyAssertionRequest,
     PasskeyLoginOptionsRequest, PasskeyRegistrationRequest, PasskeySpec, SignedCredential,
@@ -108,6 +111,15 @@ use stuffcloud_core::sign_in_change::SignInChange;
         passkey_api::get_passkey,
         passkey_api::put_passkey,
         passkey_api::delete_passkey,
+        oidc_api::begin_oidc_login,
+        oidc_api::login_oidc,
+        oidc_api::create_oidc_account,
+        oidc_api::begin_oidc_step_up,
+        oidc_api::step_up_oidc,
+        oidc_api::begin_identity_link,
+        oidc_api::link_identity,
+        oidc_api::list_identities,
+        oidc_api::unlink_identity,
         invitations::create_invitation,
         invitations::list_invitations,
         invitations::revoke_invitation,
@@ -126,6 +138,9 @@ use stuffcloud_core::sign_in_change::SignInChange;
         settings::get_smtp,
         settings::put_smtp,
         settings::delete_smtp,
+        settings::get_oidc,
+        settings::put_oidc,
+        settings::delete_oidc,
         secrets_api::get_secrets_status,
         secrets_api::rewrap_secrets,
         settings::get_appearance,
@@ -232,6 +247,14 @@ use stuffcloud_core::sign_in_change::SignInChange;
         PasskeyList,
         PasskeyAdded,
         PasskeyWritten,
+        ProviderRedirect,
+        ProviderAnswer,
+        NameRequired,
+        ProviderAccountRequest,
+        IdentityDocument,
+        IdentityList,
+        IdentityLinked,
+        IdentityRemoved,
         InvitationRequest,
         InvitationCreated,
         InvitationView,

@@ -226,6 +226,360 @@
         }
       }
     },
+    "/api/v1/account/identities": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`GET /api/v1/account/identities`.",
+        "operationId": "listIdentities",
+        "responses": {
+          "200": {
+            "description": "The accounts of the provider the caller's account is linked with, oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the scope account:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`POST /api/v1/account/identities`.",
+        "operationId": "linkIdentity",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The parameters state, code and iss the provider sent the browser back with",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Linked: that account of the provider logs in to this account from now on. Every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityLinked"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated, or the session ended while the request was handled (nothing was changed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session is needed (not an API token), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The account of the provider belongs to another account here, this account is linked already, or this instance has no single sign-on (oidc-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields, or an answer that was refused or belongs to a login that is unknown, used, expired or of another session (field `code`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts; see Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until the next attempt is checked"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The provider does not answer as it should (provider-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/identities/options": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`POST /api/v1/account/identities/options`.",
+        "operationId": "beginIdentityLink",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where the browser goes to log in to the account of the provider that is to be linked. Only this session can finish it, once, within ten minutes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderRedirect"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The account is linked already, or this instance has no single sign-on (oidc-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The provider does not answer as it should (provider-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/identities/{id}": {
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`DELETE /api/v1/account/identities/{id}`.",
+        "operationId": "unlinkIdentity",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The id of the link",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Check and report, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unlinked (or a dry run). Every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityRemoved"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated, or the session ended while the request was handled (nothing was changed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The account has no link with this id",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is the only way left to log in (last-login-method)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/account/passkeys": {
       "get": {
         "tags": [
@@ -3728,6 +4082,354 @@
         }
       }
     },
+    "/api/v1/auth/oidc": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`POST /api/v1/auth/oidc`.",
+        "operationId": "loginOidc",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The parameters state, code and iss the provider sent the browser back with",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Logged in, no further step: the new session and its CSRF token (sets both cookies; the previous session of the browser has ended). The role is the one the groups give, if groups are mapped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionState"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The person is new here and has to choose a login name, because the one at the provider is taken or cannot be one. If the account with that name is theirs, they log in to it and link it instead",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NameRequired"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The answer was refused, the login is unknown, used, expired or of another browser, or the person has no account here that may log in: the same answer for all of them",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This instance has no single sign-on (oidc-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts; see Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until the next attempt is checked"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The provider does not answer as it should (provider-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/oidc/account": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`POST /api/v1/auth/oidc/account`.",
+        "operationId": "createOidcAccount",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The ticket of the 202 answer and a login name",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderAccountRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The account is made and logged in: the new session and its CSRF token (sets both cookies)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The ticket is unknown, used, expired or of another browser, or the settings have changed. Log in to the provider again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This instance has no single sign-on (oidc-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields, or the login name is taken: the ticket works for four more names",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts; see Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until the next attempt is checked"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/oidc/options": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`POST /api/v1/auth/oidc/options`.",
+        "operationId": "beginOidcLogin",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where the browser goes to log in to the provider. It comes back to the page /login/oidc of the app address. Sets a cookie, so only this browser can finish the login, once, within ten minutes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderRedirect"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This instance has no single sign-on (oidc-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The provider does not answer as it should (provider-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/passkey": {
       "post": {
         "tags": [
@@ -4553,6 +5255,221 @@
         }
       }
     },
+    "/api/v1/auth/step-up/oidc": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`POST /api/v1/auth/step-up/oidc`.",
+        "operationId": "stepUpOidc",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The parameters state, code and iss the provider sent the browser back with",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderAnswer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The session counts as freshly authenticated until `expires_at`, counted from the login at the provider, and it got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated, or the session ended while the request was handled (nothing was changed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session is needed (not an API token), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This instance has no single sign-on (oidc-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields, or an answer that was refused, shows no new login, is of another person, or belongs to a login that is unknown, used or expired (field `code`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed attempts; see Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Seconds until the next attempt is checked"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The provider does not answer as it should (provider-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/step-up/oidc/options": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "`POST /api/v1/auth/step-up/oidc/options`.",
+        "operationId": "beginOidcStepUp",
+        "parameters": [
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Where the browser goes: the provider is asked for a new login, whatever session the person has there. Only this session can finish it, once, within ten minutes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderRedirect"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session is needed (not an API token), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The account is not linked, or this instance has no single sign-on (oidc-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The provider does not answer as it should (provider-unavailable)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/step-up/passkey": {
       "post": {
         "tags": [
@@ -5044,6 +5961,321 @@
           },
           "403": {
             "description": "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Never written",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/oidc": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`GET /api/v1/settings/oidc`.",
+        "operationId": "getOidc",
+        "responses": {
+          "200": {
+            "description": "How people log in through the operator's OpenID provider. The client secret is a reference to the deployment configuration or says only that a value is stored; `meta.secrets.client_secret` has when it was set and whether it can be used",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag, for If-Match"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_Oidc"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account or token lacks the permission admin:settings:read (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Never written: there is no single sign-on",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`PUT /api/v1/settings/oidc`.",
+        "operationId": "putOidc",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Validate and report the diff, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "managed",
+            "in": "query",
+            "description": "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "`*`: create only",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The full writable shape; a `meta` member is ignored. The client secret is null (a public client) or an object with exactly one member: `ref` (the name of a STUFFCLOUD_SECRET_ variable of the deployment), `value` (write-only: stored encrypted, never returned) or `stored`: true (keep the stored value; refused with secret-needs-reentry when the issuer changes)",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Oidc"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated or unchanged (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_Oidc"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_Oidc"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A value, but the instance has no usable secrets key (secrets-not-configured); or the stored client secret is kept while the issuer changes (secret-needs-reentry)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields, all of them listed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`DELETE /api/v1/settings/oidc` (single sign-on is off again; linked accounts stay linked).",
+        "operationId": "deleteOidc",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Report what would be deleted, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Delete only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_Oidc"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8095,6 +9327,94 @@
         ],
         "description": "A resource as `GET` returns it: the writable shape plus `meta`."
       },
+      "Envelope_Oidc": {
+        "allOf": [
+          {
+            "type": "object",
+            "description": "Settings group `oidc`. A group that was never written means there is no single sign-on.",
+            "required": [
+              "name",
+              "issuer",
+              "client_id",
+              "scopes",
+              "provisioning",
+              "roles"
+            ],
+            "properties": {
+              "client_id": {
+                "type": "string",
+                "description": "The client id the provider gave this instance.",
+                "example": "stuffcloud"
+              },
+              "client_secret": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SecretField",
+                    "description": "The client secret: a reference to the deployment configuration, a write-only value or the\nstored value; `null` for a public client."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "groups_claim": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The claim that lists the groups of a person; `null` when the provider gives no roles.",
+                "example": "groups"
+              },
+              "issuer": {
+                "type": "string",
+                "description": "The issuer, letter by letter as the provider writes it (a slash at the end counts).",
+                "example": "https://id.example.com/application/o/stuffcloud/"
+              },
+              "name": {
+                "type": "string",
+                "description": "What the provider is called on the login page.",
+                "example": "Single sign-on"
+              },
+              "provisioning": {
+                "$ref": "#/components/schemas/Provisioning",
+                "description": "What happens when somebody logs in whom no account is linked to."
+              },
+              "roles": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/GroupRole"
+                },
+                "description": "Which group gives which role. With at least one, every login through the provider sets the\nrole: the highest of the groups, `user` without one. Empty: roles are given here."
+              },
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The scopes to ask for besides `openid`.",
+                "example": [
+                  "profile",
+                  "email"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "meta"
+            ],
+            "properties": {
+              "meta": {
+                "$ref": "#/components/schemas/ResourceMeta",
+                "description": "Read-only facts; ignored when the document is sent back with `PUT`."
+              }
+            }
+          }
+        ],
+        "description": "A resource as `GET` returns it: the writable shape plus `meta`."
+      },
       "Envelope_ReservedNames": {
         "allOf": [
           {
@@ -8321,6 +9641,7 @@
         "enum": [
           "account",
           "api_token",
+          "provider",
           "somebody_else",
           "server"
         ]
@@ -8630,6 +9951,14 @@
             "type": "boolean",
             "description": "Whether the instance can send mail (the settings group `smtp` exists and a\nstored password can be opened): with it an account\ncan ask for a password reset link itself, without it an admin issues the link."
           },
+          "oidc": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the button of the login through the OpenID provider says; missing when there is no such login\n(no settings group `oidc`, or its stored client secret cannot be opened).",
+            "example": "Single sign-on"
+          },
           "passkeys": {
             "type": "boolean",
             "description": "Whether passkeys work at the app address: not when it is an IP address, or `http` anywhere\nbut on localhost.\nAlways sent; optional in the schema because it came later (a client reads a missing one as\nno passkeys)."
@@ -8699,6 +10028,26 @@
           "taken"
         ]
       },
+      "GroupRole": {
+        "type": "object",
+        "description": "The role that a group of the provider gives.",
+        "required": [
+          "group",
+          "role"
+        ],
+        "properties": {
+          "group": {
+            "type": "string",
+            "description": "The group, letter by letter as the provider names it.",
+            "example": "stuffcloud-admins"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "The role of its members."
+          }
+        },
+        "additionalProperties": false
+      },
       "HealthStatus": {
         "type": "object",
         "description": "Answer of the probes.",
@@ -8709,6 +10058,103 @@
           "status": {
             "type": "string",
             "description": "`ok` (liveness) or `ready` (readiness)."
+          }
+        }
+      },
+      "IdentityDocument": {
+        "type": "object",
+        "description": "A linked account of the provider. Who it is there is not told: it is a name for machines.",
+        "required": [
+          "id",
+          "issuer",
+          "usable",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "When it was linked (RFC 3339, UTC)."
+          },
+          "id": {
+            "type": "string",
+            "description": "The id here (also in the audit log).",
+            "example": "7"
+          },
+          "issuer": {
+            "type": "string",
+            "description": "The issuer that vouches for it.",
+            "example": "https://id.example.com/application/o/stuffcloud/"
+          },
+          "last_login_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it last logged in (RFC 3339, UTC)."
+          },
+          "usable": {
+            "type": "boolean",
+            "description": "Whether it logs in: only while the settings name this issuer."
+          }
+        }
+      },
+      "IdentityLinked": {
+        "type": "object",
+        "description": "`POST /api/v1/account/identities`: the link and the new CSRF token of the session.",
+        "required": [
+          "identity",
+          "csrf_token"
+        ],
+        "properties": {
+          "csrf_token": {
+            "type": "string",
+            "description": "Send this in the `X-CSRF-Token` header of every write from now on; the matching cookie\nis set by this answer. The CSRF token of the request no longer works.",
+            "example": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+          },
+          "identity": {
+            "$ref": "#/components/schemas/IdentityDocument",
+            "description": "The linked account."
+          }
+        }
+      },
+      "IdentityList": {
+        "type": "object",
+        "description": "`GET /api/v1/account/identities`.",
+        "required": [
+          "identities"
+        ],
+        "properties": {
+          "identities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IdentityDocument"
+            },
+            "description": "The linked accounts, oldest first."
+          }
+        }
+      },
+      "IdentityRemoved": {
+        "type": "object",
+        "description": "The answer to a removal.",
+        "required": [
+          "result",
+          "dry_run"
+        ],
+        "properties": {
+          "csrf_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Send this in the `X-CSRF-Token` header of every write from now on; the matching cookie is set\nby the answer. The CSRF token of the request no longer works. Absent in a dry run."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether nothing was changed because it was a dry run."
+          },
+          "result": {
+            "$ref": "#/components/schemas/WriteChange",
+            "description": "What happened (or would, in a dry run)."
           }
         }
       },
@@ -8897,6 +10343,33 @@
         },
         "additionalProperties": false
       },
+      "NameRequired": {
+        "type": "object",
+        "description": "The answer to somebody whose account needs a login name.",
+        "required": [
+          "ticket",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "description": "Until when the ticket works (RFC 3339, UTC)."
+          },
+          "taken": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name at the provider, which is taken here; absent when it cannot be a login name.",
+            "example": "alice"
+          },
+          "ticket": {
+            "type": "string",
+            "description": "Send it with the name to `POST /api/v1/auth/oidc/account`.",
+            "example": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+          }
+        }
+      },
       "NewCredential": {
         "type": "object",
         "description": "A new passkey as `PublicKeyCredential.toJSON()` returns it; other members are ignored.",
@@ -8920,6 +10393,77 @@
             "example": "public-key"
           }
         }
+      },
+      "Oidc": {
+        "type": "object",
+        "description": "Settings group `oidc`. A group that was never written means there is no single sign-on.",
+        "required": [
+          "name",
+          "issuer",
+          "client_id",
+          "scopes",
+          "provisioning",
+          "roles"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "The client id the provider gave this instance.",
+            "example": "stuffcloud"
+          },
+          "client_secret": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SecretField",
+                "description": "The client secret: a reference to the deployment configuration, a write-only value or the\nstored value; `null` for a public client."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "groups_claim": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The claim that lists the groups of a person; `null` when the provider gives no roles.",
+            "example": "groups"
+          },
+          "issuer": {
+            "type": "string",
+            "description": "The issuer, letter by letter as the provider writes it (a slash at the end counts).",
+            "example": "https://id.example.com/application/o/stuffcloud/"
+          },
+          "name": {
+            "type": "string",
+            "description": "What the provider is called on the login page.",
+            "example": "Single sign-on"
+          },
+          "provisioning": {
+            "$ref": "#/components/schemas/Provisioning",
+            "description": "What happens when somebody logs in whom no account is linked to."
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupRole"
+            },
+            "description": "Which group gives which role. With at least one, every login through the provider sets the\nrole: the highest of the groups, `user` without one. Empty: roles are given here."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The scopes to ask for besides `openid`.",
+            "example": [
+              "profile",
+              "email"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "PasskeyAdded": {
         "type": "object",
@@ -9315,6 +10859,81 @@
             "description": "Stable identifier of the kind of problem (a URI)."
           }
         }
+      },
+      "ProviderAccountRequest": {
+        "type": "object",
+        "description": "The login name somebody chose whose own name at the provider is taken here, or is no login name.",
+        "required": [
+          "ticket",
+          "login"
+        ],
+        "properties": {
+          "login": {
+            "type": "string",
+            "description": "The login name.",
+            "example": "alice"
+          },
+          "ticket": {
+            "type": "string",
+            "description": "The `ticket` of the answer that asked for a name.",
+            "example": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProviderAnswer": {
+        "type": "object",
+        "description": "What the provider sent back to the page `/login/oidc`, as it is posted to the API.",
+        "required": [
+          "state",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The parameter `code`."
+          },
+          "iss": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The parameter `iss`, when there is one."
+          },
+          "state": {
+            "type": "string",
+            "description": "The parameter `state`.",
+            "example": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProviderRedirect": {
+        "type": "object",
+        "description": "Where the browser goes.",
+        "required": [
+          "authorization_url",
+          "expires_at"
+        ],
+        "properties": {
+          "authorization_url": {
+            "type": "string",
+            "description": "The address at the provider. It works once and only for this browser.",
+            "example": "https://id.example.com/application/o/authorize/?response_type=code&client_id=stuffcloud"
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "Until when the answer is taken (RFC 3339, UTC)."
+          }
+        }
+      },
+      "Provisioning": {
+        "type": "string",
+        "description": "What happens when somebody logs in whom no account is linked to.",
+        "enum": [
+          "create",
+          "linked-only"
+        ]
       },
       "RecoveryCodes": {
         "type": "object",
@@ -10910,6 +12529,50 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Envelope_Appearance",
+                "description": "The resource after the write; absent after a delete."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "$ref": "#/components/schemas/WriteChange",
+            "description": "What happened."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretFieldChange"
+            },
+            "description": "What happened (or would happen) to each stored secret; absent when none was touched. A new\nvalue is always `set` or `replaced`, never compared with the stored one."
+          }
+        }
+      },
+      "WriteResult_Oidc": {
+        "type": "object",
+        "description": "The answer to a write.",
+        "required": [
+          "result",
+          "dry_run",
+          "diff"
+        ],
+        "properties": {
+          "diff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            },
+            "description": "Every field that changed (or would change)."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "resource": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Envelope_Oidc",
                 "description": "The resource after the write; absent after a delete."
               },
               {

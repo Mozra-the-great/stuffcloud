@@ -1,5 +1,5 @@
 import { isProblem, isRecord } from '../answers.ts';
-import { every, stopOf, type Stop } from '../desk/lists.ts';
+import { every, stillServedOf, stopOf, type StillServed, type Stop } from '../desk/lists.ts';
 import type { Reply, SessionStore } from '../session.ts';
 import { tokenOf, type ApiToken } from '../tokens/tokens.ts';
 import { i18n } from '../../i18n/index.ts';
@@ -66,10 +66,14 @@ type Counted = (typeof COUNTS)[number][0];
 export interface Goes {
   readonly kind: 'done';
   readonly login: string;
+  /** Which account the answer is about, for the deletion after a dry run; empty after a deletion. */
+  readonly etag: string;
   readonly email: string | undefined;
   readonly password: boolean;
   readonly authenticatorApp: boolean;
   readonly counts: Readonly<Record<Counted, number>>;
+  /** Names that were chosen for sites, also for deleted ones: they stay, for nobody. */
+  readonly heldNames: number;
   /** The API tokens in the count. */
   readonly tokens: readonly ApiToken[];
   /** When it was an admin: the service accounts with more rights, which stay. */
@@ -89,17 +93,23 @@ function goesOf(data: unknown): Goes | undefined {
   // Missing when there are none.
   const tokens = every(data['affected_tokens'] ?? [], tokenOf);
   const counts = COUNTS.map(([name]) => [name, deleted[name]] as const);
-  if (tokens === undefined || counts.some(([, count]) => typeof count !== 'number')) {
+  const { email, held_names: heldNames } = deleted;
+  if (
+    tokens === undefined ||
+    typeof heldNames !== 'number' ||
+    counts.some(([, count]) => typeof count !== 'number')
+  ) {
     return undefined;
   }
-  const { email } = deleted;
   return {
     kind: 'done',
     login,
+    etag: typeof data['etag'] === 'string' ? data['etag'] : '',
     email: typeof email === 'string' ? email : undefined,
     password: deleted['password'] === true,
     authenticatorApp: deleted['authenticator_app'] === true,
     counts: Object.fromEntries(counts) as Readonly<Record<Counted, number>>,
+    heldNames,
     tokens,
     toCheck: Array.isArray(toCheck) ? toCheck.map(String) : [],
   };
@@ -112,17 +122,28 @@ export function deletionOf(reply: Reply | undefined): DeletionResult {
   );
 }
 
-/** Deletes the account of the session; `dryRun` only asks what would go. */
-export async function deleteAccount(
-  session: SessionStore,
-  dryRun: boolean,
-): Promise<DeletionResult> {
-  const result = deletionOf(
+/** Asks what would go with the account of the session. */
+export async function askDeletion(session: SessionStore): Promise<DeletionResult> {
+  return deletionOf(
     await session.write((client) =>
-      client.DELETE('/api/v1/account', dryRun ? { params: { query: { dry_run: true } } } : {}),
+      client.DELETE('/api/v1/account', { params: { query: { dry_run: true } } }),
     ),
   );
-  if (result.kind === 'done' && !dryRun) {
+}
+
+/**
+ * Deletes the account that `asked` is about; the server refuses it for any other (`changed`). `still-served`: the
+ * account is deleted, and one of its sites may still be up.
+ */
+export async function deleteAccount(
+  session: SessionStore,
+  asked: Goes,
+): Promise<DeletionResult | StillServed> {
+  const reply = await session.write((client) =>
+    client.DELETE('/api/v1/account', { params: { header: { 'If-Match': asked.etag } } }),
+  );
+  const result = stillServedOf(reply) ?? deletionOf(reply);
+  if (result.kind === 'done' || result.kind === 'still-served') {
     session.left();
   }
   return result;
@@ -162,12 +183,12 @@ export function goesLines({ login, email, password, authenticatorApp, counts }: 
 }
 
 /** What stays, line by line. */
-export function staysLines({ counts, toCheck }: Goes): string[] {
+export function staysLines({ heldNames, toCheck }: Goes): string[] {
   return [
     t('data.stays.audit'),
     t('data.stays.backups'),
     t('data.stays.file'),
-    ...(counts.sites > 0 ? [t('data.stays.siteNames')] : []),
+    ...(heldNames > 0 ? [t('data.stays.siteNames')] : []),
     ...(toCheck.length === 0
       ? []
       : [

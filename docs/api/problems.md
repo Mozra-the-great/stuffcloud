@@ -128,7 +128,8 @@ request (no `Authorization: Bearer` header; an `Authorization` header of another
 `detail` names the rule. Clients get the token from `GET /api/v1/auth/session` (field
 `csrf_token`; the response also sets the cookie) and send it on every write; the generated client
 does this when given the token, and with `refreshCsrfToken` repeats a write once with a fresh token
-when the detail says the token is missing, malformed or does not match. API clients that
+when the detail says the token is missing, malformed or does not match. The web app does not when the session
+belongs to another account by then: the write was not meant for that one. API clients that
 authenticate with a `Bearer` token in the `Authorization` header (A-08, #38) are not subject to
 these checks. Every refusal is counted in `stuffcloud_auth_rejections_total{reason}`.
 
@@ -257,6 +258,13 @@ The route exists but not with this method; the `Allow` header lists the methods 
 `If-Match` did not match the resource's current `ETag` (it changed since it was read, or it
 does not exist), or `If-None-Match: *` was sent for a resource that exists. Read it again and
 retry; the CLI exits with code 3.
+
+<a id="precondition-required"></a>
+## precondition-required (428)
+
+`DELETE /api/v1/account` without `If-Match`, or with `*`. The path does not say which account is meant, and the session of a
+browser can be another one than when its owner confirmed, so the request has to: ask with `?dry_run=true` first and send the
+`etag` of that answer. Nothing was deleted.
 
 <a id="payload-too-large"></a>
 ## payload-too-large (413)

@@ -18,6 +18,13 @@ export const ALICE = {
   email: 'alice@example.com',
 } as const;
 
+/** Somebody else who can sign in in the same browser. */
+export const BOB = {
+  login: 'bob',
+  password: 'staple battery horse',
+  email: 'bob@example.com',
+} as const;
+
 /** The secrets of an invitation and of a reset link, once each. */
 export const INVITATION = 'ab'.repeat(32);
 export const RESET_LINK = 'cd'.repeat(32);
@@ -185,6 +192,10 @@ interface NewPasskey {
 export class AccountApi {
   /** Whether the browser has a session. */
   signedIn = false;
+  /** Whose session it is. All tabs of the browser share it. */
+  who: typeof ALICE | typeof BOB = ALICE;
+  /** The accounts that were deleted by their owners. */
+  readonly deleted: string[] = [];
   /** Whether the account has a second factor. */
   secondFactor = false;
   /** Whether a set-up of one was started and not finished. */
@@ -446,13 +457,28 @@ export class AccountApi {
     if (operation === 'POST /account/export') {
       return { status: 200, body: ACCOUNT_COPY };
     }
-    const others = this.people.filter(({ login }) => login !== ALICE.login);
+    const { login: owner, email } = this.who;
+    const others = this.people.filter(({ login }) => login !== owner);
     if (this.role === 'admin' && !others.some(({ role }) => role === 'admin')) {
       return problem(409, 'last-admin');
     }
     const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
-    const body = this.#gone(ALICE.login, ALICE.email, 1, dry);
-    return dry ? { status: 200, body } : this.#leave({ status: 200, body });
+    const etag = `"account-${owner}"`;
+    if (dry) {
+      return {
+        status: 200,
+        body: { etag, ...this.#gone(owner, email, 1, dry) },
+        headers: { etag },
+      };
+    }
+    const based = request.headers()['if-match'];
+    if (based !== etag) {
+      return based === undefined
+        ? problem(428, 'precondition-required')
+        : problem(412, 'precondition-failed');
+    }
+    this.deleted.push(owner);
+    return this.#leave({ status: 200, body: this.#gone(owner, email, 1, dry) });
   }
 
   /** What goes with an account, before or after its deletion. */
@@ -478,6 +504,7 @@ export class AccountApi {
         reset_links: 0,
         sign_in_changes: own ? this.changes.length : 0,
         sites: 0,
+        held_names: 0,
       } satisfies Body<'DeletedData'>,
       ...(tokens.length === 0 ? {} : { affected_tokens: tokens.map((one) => this.#token(one)) }),
     };
@@ -1244,9 +1271,14 @@ export class AccountApi {
   }
 
   #login({ login, password }: components['schemas']['LoginRequest']): Answer {
+    if (login === BOB.login && password === BOB.password) {
+      this.who = BOB;
+      return this.#enter({});
+    }
     if (login !== ALICE.login || password !== this.password) {
       return problem(401, 'invalid-credentials');
     }
+    this.who = ALICE;
     if (this.secondFactor || this.passkeys.length > 0) {
       return {
         status: 202,
@@ -1323,8 +1355,8 @@ export class AccountApi {
     return {
       status: 200,
       body: {
-        login: ALICE.login,
-        email: ALICE.email,
+        login: this.who.login,
+        email: this.who.email,
         role: this.role,
         kind: 'person',
         created_at: '2026-01-05T12:00:00Z',
@@ -1676,7 +1708,7 @@ export class AccountApi {
     return {
       authenticated: true,
       csrf_token: this.token,
-      user: { login: ALICE.login, role: this.role, kind: 'person' },
+      user: { login: this.who.login, role: this.role, kind: 'person' },
       session: {
         created_at: '2026-12-22T09:30:00Z',
         idle_expires_at: '2026-12-29T09:30:00Z',

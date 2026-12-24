@@ -446,7 +446,8 @@ Authentication
   uses the same parts for the tokens of others, on the routes below `/api/v1/admin`.
 - Web page of the own data (#41, ADR 0045): `/account/data`, linked from the account page. It downloads the copy of the account and checks that it
   is whole before the browser saves it; the page keeps nothing of it. Before the deletion a dry run shows what goes, the page adds what
-  stays (log, backups, remains in the file), and the login name is typed. The last usable admin gets the reason and the way to the
+  stays (log, backups, remains in the file), and the login name is typed. The deletion names the account of that answer (`If-Match`), so it
+  never hits the one that somebody signed in to in another tab meanwhile (#453). The last usable admin gets the reason and the way to the
   people. After a lost answer the session says what became of the account. The page of the people in the admin area deletes with the same step.
 - Admin area, part 1 (#39, #152): `/admin` leads to a page per settings group (`/admin/sign-up`, `/admin/mail`,
   `/admin/reserved-names`, `/admin/token-limits`, `/admin/season`) and to the stored secrets (`/admin/secrets`). Every write

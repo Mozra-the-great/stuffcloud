@@ -5,6 +5,7 @@
   `..._unchecked` count what is wrong (ADR 0050).
 - The sites of a disabled account are offline and come back as they were when it is enabled. The answer to the change, also of a dry run, and
   the question in the admin area say how many (`sites_offline`, `sites_online`; ADR 0050, #47).
+- Somebody who deletes their account hears it when one of its sites could not be taken down yet (#47).
 - The warning page before public sites can be switched off for a zone (`interstitial`), from the next request on (#47).
 
 ### Changed

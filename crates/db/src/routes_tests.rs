@@ -265,7 +265,9 @@ fn only_a_committed_write_to_zones_or_sites_counts() {
     assert_eq!(counted(|| public(false)), 1);
     assert_eq!(counted(|| assert!(!db.routes().unwrap().is_empty())), 0);
     let gone = || {
-        let deleted = db.delete_own_account(alice, &ctx(false)).unwrap();
+        let deleted = db
+            .delete_own_account(alice, &Preconditions::default(), &ctx(false))
+            .unwrap();
         assert!(matches!(deleted, PersonDeletion::Deleted(_)));
     };
     assert_eq!(counted(gone), 1);

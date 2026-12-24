@@ -20,6 +20,7 @@ struct Scene {
     app: TestApp,
     admin: Browser,
     alice: i64,
+    owner: Browser,
 }
 
 impl Scene {
@@ -31,8 +32,14 @@ impl Scene {
         app.state = app.state.clone().with_site_routes(Arc::new(routes));
         app.router = router(app.state.clone());
         let admin = app.login("root", Role::Admin);
-        let alice = app.login("alice", Role::User).session.user.id;
-        Self { app, admin, alice }
+        let owner = app.login("alice", Role::User);
+        let alice = owner.session.user.id;
+        Self {
+            app,
+            admin,
+            alice,
+            owner,
+        }
     }
 
     fn root(&self) -> PathBuf {
@@ -278,4 +285,46 @@ async fn the_sites_of_a_disabled_account_are_offline() {
     assert_eq!(back["sites_online"], 2);
     assert!(back.get("sites_offline").is_none(), "{back}");
     assert_eq!(scene.files(), sites);
+}
+
+/// The owner deletes the account while a site cannot be taken down: only the deletion of the right account counts, and
+/// it is done although it is no success.
+#[tokio::test]
+async fn an_owner_who_deletes_the_account_hears_that_a_site_may_be_up() {
+    let scene = Scene::new();
+    scene.put_ok("example.org", &json!({})).await;
+    scene.site("garden", Visibility::Public).await;
+    let sites = ["example.org/garden.public-account"];
+    let delete = async |query: &str, tag: Option<&str>| {
+        let mut headers = scene.owner.write_headers();
+        headers.extend(tag.map(|tag| ("if-match".to_owned(), tag.to_owned())));
+        let path = format!("/api/v1/account{query}");
+        scene.app.call(Method::DELETE, &path, &headers, None).await
+    };
+    let away = scene.app.dir.path().join("away");
+    std::fs::rename(scene.root(), &away).unwrap();
+
+    let asked = delete("?dry_run=true", None).await;
+    assert_eq!(asked.status.as_u16(), 200, "{}", asked.text());
+    let tag = asked.header("etag").unwrap();
+    // Refusals say nothing about the sites.
+    assert_eq!(delete("", None).await.status.as_u16(), 428);
+    let other = delete("", Some("\"another\"")).await;
+    assert_eq!(other.status.as_u16(), 412, "{}", other.text());
+
+    let reply = delete("", Some(tag)).await;
+    assert_eq!(reply.status.as_u16(), 503, "{}", reply.text());
+    let problem = reply.json();
+    assert!(problem["type"].as_str().unwrap().ends_with("#still-served"));
+    let said = problem["detail"].as_str().unwrap();
+    assert!(
+        said.starts_with("the change is saved, but a site may"),
+        "{said}"
+    );
+    assert_eq!(delete("", Some(tag)).await.status.as_u16(), 401, "gone");
+
+    std::fs::rename(&away, scene.root()).unwrap();
+    assert_eq!(scene.files(), sites, "still there");
+    scene.put_ok("example.org", &json!({})).await;
+    assert_eq!(scene.files(), Vec::<String>::new());
 }

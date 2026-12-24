@@ -827,6 +827,7 @@ describe('changing an account on the page', () => {
       reset_links: 0,
       sign_in_changes: 0,
       sites: 1,
+      held_names: 0,
     };
     const opened = await page(
       (server) => {

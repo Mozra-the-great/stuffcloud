@@ -181,6 +181,7 @@ mod tests {
         let _gone = state_db(&state)
             .delete_own_account(
                 user,
+                &stuffcloud_db::Preconditions::default(),
                 &stuffcloud_db::store::WriteContext {
                     now: 1,
                     actor: None,

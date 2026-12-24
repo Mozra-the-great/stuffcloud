@@ -105,7 +105,8 @@ function groupsWith(role: Role, roles: readonly GroupRole[]): readonly string[] 
 
 function toDraft(value: OidcState | undefined): OidcDraft {
   const secret = value?.client_secret ?? null;
-  const lines = (role: Role): string => groupsWith(role, value?.roles ?? []).join('\n');
+  const lines = (role: Role): string =>
+    value === undefined ? '' : groupsWith(role, value.roles).join('\n');
   return {
     name: value?.name ?? '',
     issuer: value?.issuer ?? '',

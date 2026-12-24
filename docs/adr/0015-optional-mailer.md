@@ -86,7 +86,7 @@ accounts exist and a way to send mail to a stranger. And the app has to run with
    (RFC 3834) keeps vacation replies out.
 8. **Logs and metrics name no one.** A line says `sent`, `retry` or `failed`, the kind of failure and
    the SMTP status code; never an address, a name, a token or what the server said (that text may
-   repeat the recipient). `stuffcloud_mail_deliveries_total{result}` counts the same words. The
+   repeat the recipient). `stuffcloud_mail_deliveries_total{result}` counts the same words (and `expired`, ADR 0046). The
    counters can be correlated with a request on a quiet instance; `/metrics` is not routed to the
    public listener (Caddyfile) and must stay that way.
 9. **Test mode** is Mailpit in the dev compose (`mailpit:1025`, UI at `mail.localhost`): the dev

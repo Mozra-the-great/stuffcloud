@@ -7,7 +7,8 @@
 //! - `/api/v1/admin/tokens` and `/api/v1/admin/users/{login}/tokens[/{name}]`: every account's
 //!   tokens with `admin:tokens:read` / `admin:tokens:write`; issuing only for service accounts.
 //! - `/api/v1/admin/service-accounts[/{login}]`: service accounts with `admin:users:read` /
-//!   `admin:users:write`.
+//!   `admin:users:write`; a `PUT` also needs a fresh step-up of a browser session, because a higher role
+//!   wakes tokens (`Requirement::Issue`, ADR 0046).
 //!
 //! - `DELETE /api/v1/tokens` and `DELETE /api/v1/admin/users/{login}/tokens`: revoke every
 //!   token of the caller's account, or of the named account (`tokens:write`,
@@ -746,7 +747,7 @@ async fn put_service_inner(
         (status = 201, description = "Created", body = ServiceAccountWritten),
         (status = 400, description = "Malformed body, header, query or login name", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 403, description = "The account or token lacks the permission admin:users:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission admin:users:write, the browser session needs a step-up first (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "A person's account has this login name (conflict)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),

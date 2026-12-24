@@ -152,6 +152,7 @@ test('a new service account, with the keyboard alone', async ({ page, api, a11y 
   const login = box(page, 'Login name');
   await login.fill('bob');
   await page.keyboard.press('Enter');
+  await confirm(page);
   await expect(page.getByText('The account of a person has this name.')).toBeVisible();
   await expect(login).toBeFocused();
   await a11y.check(page, 'service accounts, taken');
@@ -304,6 +305,9 @@ test('the role of a service account and its end, with the keyboard alone', async
   await a11y.check(page, 'service accounts, role');
   await role.selectOption({ label: 'Moderator' });
   await hit(page, 'Continue');
+  await expect(page.getByLabel('Current password', { exact: true })).toBeFocused();
+  await a11y.check(page, 'service accounts, step-up');
+  await confirm(page);
   await expect(step(page, 'Give backup-bot the role Moderator?')).toBeFocused();
   await hit(page, 'Change role');
   await expect(status(page)).toHaveText('The role of backup-bot is changed.');

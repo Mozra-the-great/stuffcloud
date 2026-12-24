@@ -127,7 +127,8 @@ def app_header_set() -> dict[str, str]:
 
 def check_app_headers(name: str, reply: Response) -> None:
     """Exactly the set of the app, next to headers that say nothing about security."""
-    neutral = {"content-type", "content-length", "date", "etag", "last-modified", "accept-ranges", "vary", "cache-control"}
+    # `connection`: urllib asks for `close`, and Caddy repeats it.
+    neutral = {"connection", "content-type", "content-length", "date", "etag", "last-modified", "accept-ranges", "vary", "cache-control"}
     found = {header: value for header, value in reply.headers.items() if header not in neutral}
     check(f"{name} has the header set of the app", found == app_header_set(), str(found))
 

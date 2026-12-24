@@ -7289,7 +7289,7 @@
               "string",
               "null"
             ],
-            "description": "Who acted: `user:<id>`, with `/session` or `/token:<id>` when that is known, or `bootstrap`.\nAbsent: the operator on the host, the app itself, or\na request nobody was signed in for (somebody asked for a reset link)."
+            "description": "Who acted: `user:<id>`, with `/session` or `/token:<id>` when that is known, `/provider` for a\nrole that a login through the provider set, or `bootstrap`. Absent: the operator on the host, the\napp itself, or a request nobody was signed in for (somebody asked for a reset link)."
           },
           "after": {
             "type": [
@@ -9226,7 +9226,9 @@
           "password_reset",
           "second_factor_reset",
           "api_token_created",
-          "api_token_changed"
+          "api_token_changed",
+          "provider_linked",
+          "provider_unlinked"
         ]
       },
       "SignInChangeEntry": {

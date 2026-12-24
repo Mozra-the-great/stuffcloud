@@ -35,11 +35,15 @@ pub enum SignInChange {
     ApiTokenCreated,
     /// An API token got a new secret, more scopes or a later end that way.
     ApiTokenChanged,
+    /// An account of the provider was linked: whoever has it logs in without the password (ADR 0043).
+    ProviderLinked,
+    /// An account of the provider was unlinked.
+    ProviderUnlinked,
 }
 
 impl SignInChange {
     /// Every kind.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::PasskeyAdded,
         Self::PasskeyRemoved,
         Self::TotpOn,
@@ -50,6 +54,8 @@ impl SignInChange {
         Self::SecondFactorReset,
         Self::ApiTokenCreated,
         Self::ApiTokenChanged,
+        Self::ProviderLinked,
+        Self::ProviderUnlinked,
     ];
 
     /// The name in the API and in the database.
@@ -66,6 +72,8 @@ impl SignInChange {
             Self::SecondFactorReset => "second_factor_reset",
             Self::ApiTokenCreated => "api_token_created",
             Self::ApiTokenChanged => "api_token_changed",
+            Self::ProviderLinked => "provider_linked",
+            Self::ProviderUnlinked => "provider_unlinked",
         }
     }
 
@@ -142,6 +150,8 @@ mod tests {
                 "second_factor_reset",
                 "api_token_created",
                 "api_token_changed",
+                "provider_linked",
+                "provider_unlinked",
             ]
         );
         for kind in SignInChange::ALL {

@@ -11,7 +11,11 @@ use serde_json::{Value, json};
 use stuffcloud_core::second_factor::STEP_UP_MS;
 use stuffcloud_core::session::Role;
 use stuffcloud_core::sign_in_change::SignInChange;
-use stuffcloud_db::Round;
+use stuffcloud_core::token::Token;
+use stuffcloud_db::{
+    IdentityLink, IdentityUnlink, Preconditions, ProviderPerson, Rotation, Round, WriteContext,
+    token_hash,
+};
 use stuffcloud_mail::{FailureKind, SendError};
 
 use crate::authenticator::Authenticator;
@@ -99,6 +103,50 @@ async fn tokens_by_session(app: &TestApp, browser: &Browser) -> [String; 2] {
     let second = rotated.json()["secret"].as_str().unwrap().to_owned();
     assert!(subject(app, 12).await.contains("API token was changed / "));
     [first, second]
+}
+
+/// Links an account of a provider and removes it again, on the database: mails thirteen and fourteen.
+async fn provider_on_the_database(app: &TestApp, user_id: i64) {
+    let now = stuffcloud_app::state::Clock::now_millis(&*app.clock);
+    let ctx = WriteContext {
+        now,
+        actor: None,
+        dry_run: false,
+    };
+    let issuer = "https://id.example.com";
+    let settings = json!({"issuer": issuer}).to_string();
+    let nothing = Preconditions::default();
+    let _written = app
+        .db
+        .put("settings", "oidc", &settings, &nothing, &ctx)
+        .unwrap();
+    let _browser = app.session_for(user_id);
+    let session = app.db.session_ids(user_id).unwrap()[0];
+    let person = ProviderPerson {
+        issuer,
+        subject: "alice-at-the-provider",
+        role: None,
+        proven_at: None,
+    };
+    let hash = |byte| token_hash(&Token::from_bytes([byte; 32]));
+    let rotation = Rotation {
+        token_hash: hash(1),
+        csrf_hash: hash(2),
+    };
+    let linked = app
+        .db
+        .link_identity(user_id, &person, session, &rotation, now)
+        .unwrap();
+    let IdentityLink::Linked(identity) = linked else {
+        panic!("not linked");
+    };
+    assert!(subject(app, 13).await.contains("was linked / "));
+    let removed = app
+        .db
+        .unlink_identity(user_id, identity.id, &|_passkey| true, None, &ctx)
+        .unwrap();
+    assert!(matches!(removed, IdentityUnlink::Unlinked(_)));
+    assert!(subject(app, 14).await.contains("was unlinked / "));
 }
 
 /// Every mail but the reset mail goes to the owner in both languages, without a secret, the name or
@@ -193,7 +241,9 @@ async fn every_change_is_listed_and_mailed() {
 
     let browser = app.session_for(alice.id);
     codes.extend(tokens_by_session(&app, &browser).await);
+    provider_on_the_database(&app, alice.id).await;
 
+    let browser = app.session_for(alice.id);
     let list = changes(&app, &browser).await;
     let listed: Vec<&str> = list
         .iter()
@@ -202,6 +252,8 @@ async fn every_change_is_listed_and_mailed() {
     assert_eq!(
         listed,
         [
+            "provider_unlinked",
+            "provider_linked",
             "api_token_changed",
             "api_token_created",
             "password_reset",

@@ -335,6 +335,8 @@ describe('the words of a row', () => {
     for (const [actor, text] of [
       ['user:70', 'Account 70'],
       ['user:7/token:31', 'Account 7, with API token 31'],
+      ['user:7/provider', 'Account 7, by a login through the provider'],
+      ['user:7/provider:1', 'user:7/provider:1'],
       ['bootstrap', 'The first set-up of the server'],
       ['user:7/device:3', 'user:7/device:3'],
       ['xuser:7', 'xuser:7'],

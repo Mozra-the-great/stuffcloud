@@ -195,6 +195,9 @@ pub enum MailedReset {
     AdminAccount,
     /// The account is disabled.
     Disabled,
+    /// The account has no password: it logs in through the provider, and a mailbox must not become a
+    /// second way in (ADR 0043). An admin or the operator can still issue a link.
+    NoPassword,
     /// The account has no e-mail address.
     NoAddress,
     /// The account gets no mail now, and nothing is changed: a token was issued for it less than
@@ -379,7 +382,7 @@ pub(crate) fn read_record(
 }
 
 /// Whether a value of a `users` column is taken.
-fn taken(conn: &Connection, column: &str, value: &str) -> Result<bool, DbError> {
+pub(crate) fn taken(conn: &Connection, column: &str, value: &str) -> Result<bool, DbError> {
     Ok(conn.query_row(
         &format!("SELECT EXISTS (SELECT 1 FROM users WHERE {column} = ?1)"),
         [value],
@@ -395,21 +398,36 @@ pub(crate) fn insert_account(
     actor_override: Option<&str>,
     now: i64,
 ) -> Result<User, DbError> {
+    let user = insert_person(
+        tx,
+        account.login,
+        account.email,
+        account.role,
+        actor_override,
+        now,
+    )?;
+    let _rows = tx.execute(
+        "INSERT INTO credentials (user_id, kind, data, created_at) VALUES (?1, 'password', ?2, ?3)",
+        params![user.id, account.password_hash, now],
+    )?;
+    Ok(user)
+}
+
+/// Inserts an account without a password, audited as [`insert_account`] does.
+pub(crate) fn insert_person(
+    tx: &Transaction<'_>,
+    login: &Login,
+    email: Option<&Email>,
+    role: Role,
+    actor_override: Option<&str>,
+    now: i64,
+) -> Result<User, DbError> {
     let _rows = tx.execute(
         "INSERT INTO users (login, kind, role, email, created_at, updated_at)
          VALUES (?1, 'person', ?2, ?3, ?4, ?4)",
-        params![
-            account.login.as_str(),
-            account.role.as_str(),
-            account.email.map(Email::as_str),
-            now
-        ],
+        params![login.as_str(), role.as_str(), email.map(Email::as_str), now],
     )?;
     let id = tx.last_insert_rowid();
-    let _rows = tx.execute(
-        "INSERT INTO credentials (user_id, kind, data, created_at) VALUES (?1, 'password', ?2, ?3)",
-        params![id, account.password_hash, now],
-    )?;
     let own = actor(id);
     audit(
         tx,
@@ -421,9 +439,9 @@ pub(crate) fn insert_account(
     )?;
     Ok(User {
         id,
-        login: account.login.as_str().to_owned(),
+        login: login.as_str().to_owned(),
         kind: UserKind::Person,
-        role: account.role,
+        role,
         created_at: now,
     })
 }
@@ -971,6 +989,9 @@ impl Database {
         let Some(email) = email else {
             return Ok(MailedReset::NoAddress);
         };
+        if !has_password(&tx, user.id)? {
+            return Ok(MailedReset::NoPassword);
+        }
         let recent: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM password_resets WHERE user_id = ?1 AND created_at > ?2)",
             params![user.id, now.saturating_sub(cooldown_ms)],

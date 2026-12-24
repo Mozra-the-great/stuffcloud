@@ -11,7 +11,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 |---|---|---|---|
 | [0001](0001-stack.md) | Stack: Rust backend, Svelte/Vite SPA frontend | Accepted (SQLite driver: rusqlite, addendum 2026-11-19) | 2026-11-14 |
 | [0002](0002-static-hosting-and-origin-isolation.md) | Static-only hosting and origin isolation | Partly superseded by ADR 0009 (sessions and CSRF: addendum 2026-11-19) | 2026-11-05 |
-| [0003](0003-storage-abstraction.md) | Storage abstraction with a filesystem default | Accepted | 2026-11-05 |
+| [0003](0003-storage-abstraction.md) | Storage abstraction with a filesystem default | Accepted (the trait, the layout: ADR 0048) | 2026-11-05 |
 | [0004](0004-client-side-tools.md) | Client-side-first tool execution and asset loading | Accepted | 2026-11-05 |
 | [0005](0005-auth-model.md) | Auth model: local accounts, passkeys, TOTP and OIDC | Partly superseded by ADR 0009 and ADR 0036 (the actor of a refused API token) (sessions and CSRF, authorisation, local accounts, A-03 hardening: addenda 2026-11-19; which answers clear the session cookie, login and accounts after the ultrareview: addenda 2026-12-19; a credential has to hold when its write runs: addendum 2026-12-22; and a token what it was let in with, the session cap after a clock change, a lookup that never waits for a lock, where a refused write is recorded, uses from the future, an audit row that could not be written, a gap in the audit log: addenda 2026-12-23; the WebAuthn library: ADR 0031) | 2026-11-05 |
 | [0006](0006-edge-and-core.md) | Public surface: the minimal `edge` process and the shared `core` crate | Accepted | 2026-11-14 |
@@ -55,6 +55,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0045](0045-export-and-deletion-of-an-account.md) | A copy of an account as one JSON document, and its deletion: one list of every column, audit rows stay with a number that leads to nobody, the login name is free at once | Accepted; the cost of the clean-up of the file, invitations for the address, which account is deleted: addenda 2026-12-24 | 2026-12-24 |
 | [0046](0046-waking-tokens-is-widening-them.md) | Waking the tokens of a service account counts as widening them: its role needs a step-up from a session, and the person behind it is told; tokens of service accounts have notices of their own | Accepted | 2026-12-24 |
 | [0047](0047-zones-and-names-of-sites.md) | Zones and the names of sites: a table with a unique site base, writes that would strand sites are refused with their list, a chosen name is held for 90 days | Accepted | 2026-12-24 |
+| [0048](0048-filesystem-storage.md) | How sites lie on the disk, and how one is replaced | Accepted | 2026-12-24 |
 | [0049](0049-how-caddy-learns-which-sites-exist.md) | One generated Caddy configuration for every instance; one empty file per site says that it is served, to whom and how, read at every request; plain HTTP from the tunnel connector | Partly superseded by ADR 0050 (decision 6, the order of the steps) | 2026-12-24 |
 | [0050](0050-routes-follow-the-database.md) | The routes of the sites follow the database: commit first, then the files, then the answer; one pass that compares everything, closing before opening; a site that stays is a 503 and an instance that is not ready | Accepted | 2026-12-24 |
 

@@ -1,0 +1,805 @@
+//! The filesystem backend.
+//!
+//! ```text
+//! <root>/<site base>/<name>/...    the published sites, what the web server serves
+//! <root>/.work/lock                held while a process uses the store
+//! <root>/.work/drafts/<id>/...     drafts
+//! <root>/.work/parts/<n>           files that are being received
+//! <root>/.work/moved/<id>/<base>/<name>/   the old version during a publish in two steps
+//! <root>/.work/trash/<n>           what is being deleted
+//! ```
+//!
+//! `.work` lies inside the root because a tree is published by renaming it, which works within one file system
+//! only. It is no DNS name, so no request can ask for it, and only the owner may look inside.
+//!
+//! Everything that touches the disk runs on the blocking threads of the runtime. A closure there runs to
+//! its end even when the caller gives up, so a change is never left halfway by a dropped request.
+
+mod folder;
+mod tree;
+mod upload;
+
+use std::collections::{HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
+use std::fs::TryLockError;
+use std::io;
+use std::num::NonZeroUsize;
+use std::panic::resume_unwind;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::time::{Duration, Instant};
+
+use stuffcloud_core::path::SafeRelPath;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+use crate::backend::{BoxFuture, FileEntry, Object, Published, Source, StorageBackend, Tree};
+use crate::error::{During as _, StorageError};
+use crate::index::Index;
+use crate::key::{DraftId, SiteKey};
+use crate::usage::{Limits, Usage};
+use folder::{FOLDER_MODE, Folder, Kind, PRIVATE_MODE, Probe, Step};
+use upload::Upload;
+
+/// The store's own directory. A site base cannot start with a dot.
+const WORK: &str = ".work";
+
+/// How much of a file is in memory at a time.
+const CHUNK_BYTES: usize = 65_536;
+
+/// How long the files of a site stay after it was replaced or removed. A web server looks a path up and then
+/// opens it; whoever has started with the old version finds its files for this long.
+pub const DEFAULT_GRACE: Duration = Duration::from_secs(10);
+
+/// Sites as directories of the local file system.
+///
+/// One process at a time: a second one is refused ([`StorageError::InUse`]). Cheap to clone; the clones
+/// share the store.
+#[derive(Debug, Clone)]
+pub struct FsStorage {
+    store: Arc<Store>,
+}
+
+/// What is known about a draft while it is used.
+#[derive(Debug, Default)]
+struct Draft {
+    /// The names it holds; `None` until they are read from the disk, and again after a failure that may have
+    /// left the disk different. Locked for as long as an operation changes or walks the draft, so only on
+    /// blocking threads.
+    index: Mutex<Option<Index>>,
+    /// Bytes, for the check while a file is received. Locked for a moment only.
+    ledger: Mutex<Ledger>,
+}
+
+/// The bytes of a draft.
+#[derive(Debug, Default)]
+struct Ledger {
+    /// Of the files it holds.
+    stored: u64,
+    /// Of the files that are being received.
+    arriving: u64,
+}
+
+#[derive(Debug)]
+struct Store {
+    /// Closing the file releases the lock.
+    _lock: std::fs::File,
+    probe: Probe,
+    root: Folder,
+    drafts: Folder,
+    parts: Folder,
+    moved: Folder,
+    trash: Folder,
+    /// Whether two directories can be swapped in one step here.
+    swaps: bool,
+    grace: Duration,
+    /// Names for parts and trash.
+    next: AtomicU64,
+    known: Mutex<HashMap<DraftId, Arc<Draft>>>,
+    /// Parts that are being received.
+    active: Mutex<HashSet<String>>,
+    /// Trash that was served a moment ago, and since when it is not.
+    resting: Mutex<HashMap<OsString, Instant>>,
+    /// Held while the directory of a site is moved: one publish at a time.
+    switch: Mutex<()>,
+    /// Shared by everybody who reads a site, alone by whoever deletes trash: a site that is replaced while
+    /// it is read is read to its end.
+    reading: RwLock<()>,
+}
+
+/// A panic while a lock was held is a bug; what the locks guard is read from the disk again when in doubt.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether trash that nobody serves since `age` may be deleted.
+fn is_due(age: Duration, grace: Duration) -> bool {
+    age >= grace
+}
+
+/// Whether an error of [`Folder::exchange`] says that it does not exist here.
+fn cannot_exchange(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::Unsupported | io::ErrorKind::InvalidInput
+    )
+}
+
+impl FsStorage {
+    /// Opens the store in an existing directory and clears away what an interrupted process left behind. A
+    /// publish that was cut off is undone or done, never half.
+    ///
+    /// `grace` is how long a replaced site stays readable for whoever has started to read it, normally
+    /// [`DEFAULT_GRACE`]; [`sweep`](StorageBackend::sweep) deletes it after that.
+    ///
+    /// # Errors
+    ///
+    /// [`StorageError::InUse`] when another process has it open; [`StorageError::Foreign`] when something
+    /// stands where the store keeps its own directories; [`StorageError::Io`] when the directory does not
+    /// exist or cannot be written.
+    pub async fn open(root: impl Into<PathBuf>, grace: Duration) -> Result<Self, StorageError> {
+        Self::open_probed(root.into(), grace, Probe::default()).await
+    }
+
+    async fn open_probed(
+        root: PathBuf,
+        grace: Duration,
+        probe: Probe,
+    ) -> Result<Self, StorageError> {
+        let store = run(move || Store::open(&root, grace, probe)).await?;
+        Ok(Self {
+            store: Arc::new(store),
+        })
+    }
+
+    /// Whether a site is replaced in one step here.
+    ///
+    /// Linux swaps two directories on ext4, XFS, Btrfs, tmpfs and ZFS (from 2.2). Where that is missing (other
+    /// systems, some network file systems) the old version is moved away and the new one moved in: for a moment
+    /// between the two the site does not exist. A crash in that moment brings the old version back at the next
+    /// [`open`](Self::open). Worth a warning at the start.
+    #[must_use]
+    pub fn replaces_in_one_step(&self) -> bool {
+        self.store.swaps
+    }
+
+    fn blocking<'a, T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Arc<Store>) -> Result<T, StorageError> + Send + 'static,
+    ) -> BoxFuture<'a, T> {
+        let store = Arc::clone(&self.store);
+        Box::pin(run(move || work(&store)))
+    }
+
+    async fn receive(
+        &self,
+        draft: &DraftId,
+        path: &SafeRelPath,
+        limits: Limits,
+        source: Source<'_>,
+    ) -> Result<u64, StorageError> {
+        let (draft, path) = (draft.clone(), path.clone());
+        let mut upload = self
+            .blocking(move |store| Upload::begin(store, draft, path, limits))
+            .await?;
+        let mut file = tokio::fs::File::from_std(upload.file()?);
+        file.set_max_buf_size(CHUNK_BYTES);
+        let mut buffer = vec![0; CHUNK_BYTES];
+        loop {
+            let read = source
+                .read(&mut buffer)
+                .await
+                .map_err(StorageError::Source)?;
+            // Nothing read is the end; every other round has a chunk that is not empty.
+            let chunk = NonZeroUsize::new(read).and_then(|read| buffer.get(..read.get()));
+            let Some(chunk) = chunk else {
+                break;
+            };
+            upload.reserve(chunk.len())?;
+            self.store
+                .probe
+                .before(Step::Write, "")
+                .during("writing a file")?;
+            file.write_all(chunk).await.during("writing a file")?;
+        }
+        file.flush().await.during("writing a file")?;
+        file.sync_all().await.during("writing a file")?;
+        // Closed before it is renamed: Windows renames no open file.
+        drop(file.into_std().await);
+        run(move || upload.finish()).await
+    }
+}
+
+/// Runs `work` on a blocking thread, to its end.
+async fn run<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, StorageError> + Send + 'static,
+) -> Result<T, StorageError> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => result,
+        Err(error) => match error.try_into_panic() {
+            Ok(panic) => resume_unwind(panic),
+            Err(error) => Err(io::Error::other(error)).during("shutting down"),
+        },
+    }
+}
+
+impl StorageBackend for FsStorage {
+    fn create<'a>(&'a self, draft: &'a DraftId) -> BoxFuture<'a, ()> {
+        let draft = draft.clone();
+        self.blocking(move |store| store.create(&draft))
+    }
+
+    fn put<'a>(
+        &'a self,
+        draft: &'a DraftId,
+        path: &'a SafeRelPath,
+        limits: Limits,
+        source: Source<'a>,
+    ) -> BoxFuture<'a, u64> {
+        Box::pin(self.receive(draft, path, limits, source))
+    }
+
+    fn delete<'a>(&'a self, draft: &'a DraftId, path: &'a SafeRelPath) -> BoxFuture<'a, ()> {
+        let (draft, path) = (draft.clone(), path.clone());
+        self.blocking(move |store| store.delete(&draft, &path))
+    }
+
+    fn discard<'a>(&'a self, draft: &'a DraftId) -> BoxFuture<'a, ()> {
+        let draft = draft.clone();
+        self.blocking(move |store| store.discard(&draft))
+    }
+
+    fn publish<'a>(
+        &'a self,
+        draft: &'a DraftId,
+        site: &'a SiteKey,
+        limits: Limits,
+    ) -> BoxFuture<'a, Published> {
+        let (draft, site) = (draft.clone(), site.clone());
+        self.blocking(move |store| store.publish(&draft, &site, limits))
+    }
+
+    fn unpublish<'a>(&'a self, site: &'a SiteKey, into: &'a DraftId) -> BoxFuture<'a, ()> {
+        let (site, into) = (site.clone(), into.clone());
+        self.blocking(move |store| store.unpublish(&site, &into))
+    }
+
+    fn remove<'a>(&'a self, site: &'a SiteKey) -> BoxFuture<'a, ()> {
+        let site = site.clone();
+        self.blocking(move |store| store.remove(&site))
+    }
+
+    fn get<'a>(&'a self, tree: &'a Tree, path: &'a SafeRelPath) -> BoxFuture<'a, Object> {
+        let (tree, path) = (tree.clone(), path.clone());
+        self.blocking(move |store| {
+            let (file, size) = store.read(&tree, |folder| tree::find(folder, &path))?;
+            let mut file = tokio::fs::File::from_std(file);
+            file.set_max_buf_size(CHUNK_BYTES);
+            Ok(Object {
+                size,
+                reader: Box::new(file),
+            })
+        })
+    }
+
+    fn stat<'a>(&'a self, tree: &'a Tree, path: &'a SafeRelPath) -> BoxFuture<'a, FileEntry> {
+        let (tree, path) = (tree.clone(), path.clone());
+        self.blocking(move |store| {
+            let (_file, size) = store.read(&tree, |folder| tree::find(folder, &path))?;
+            Ok(FileEntry { path, size })
+        })
+    }
+
+    fn list<'a>(&'a self, tree: &'a Tree) -> BoxFuture<'a, Vec<FileEntry>> {
+        let tree = tree.clone();
+        self.blocking(move |store| {
+            let mut files = store.read(&tree, tree::files)?;
+            files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+            Ok(files)
+        })
+    }
+
+    fn usage<'a>(&'a self, tree: &'a Tree) -> BoxFuture<'a, Usage> {
+        let tree = tree.clone();
+        self.blocking(move |store| {
+            let files = store.read(&tree, tree::files)?;
+            Ok(tree::index(files)?.usage())
+        })
+    }
+
+    fn drafts(&self) -> BoxFuture<'_, Vec<DraftId>> {
+        self.blocking(|store| store.draft_ids())
+    }
+
+    fn sites(&self) -> BoxFuture<'_, Vec<SiteKey>> {
+        self.blocking(|store| store.site_keys())
+    }
+
+    fn sweep(&self) -> BoxFuture<'_, ()> {
+        self.blocking(|store| store.sweep())
+    }
+}
+
+impl Store {
+    fn open(root: &std::path::Path, grace: Duration, probe: Probe) -> Result<Self, StorageError> {
+        let root = Folder::root(root, probe.clone())?;
+        let work = root.ensure(WORK, PRIVATE_MODE)?;
+        let held = work.lock_file("lock")?;
+        match held.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Err(StorageError::InUse),
+            Err(TryLockError::Error(error)) => return Err(error).during("locking the store"),
+        }
+        let trash = work.ensure("trash", PRIVATE_MODE)?;
+        // Above every name that is there, so that nothing is ever renamed onto something else.
+        let highest = trash
+            .names()?
+            .iter()
+            .filter_map(|(name, _)| name.to_str()?.parse::<u64>().ok())
+            .max();
+        let next = highest.map_or(0, |number| number.saturating_add(1));
+        // Nobody receives a file now, so every part is a leftover.
+        if work.kind("parts")?.is_some() {
+            work.rename("parts", &trash, next.to_string())?;
+        }
+        let mut store = Self {
+            _lock: held,
+            probe,
+            drafts: work.ensure("drafts", PRIVATE_MODE)?,
+            parts: work.ensure("parts", PRIVATE_MODE)?,
+            moved: work.ensure("moved", PRIVATE_MODE)?,
+            root,
+            trash,
+            swaps: false,
+            grace,
+            next: AtomicU64::new(next.saturating_add(1)),
+            known: Mutex::default(),
+            active: Mutex::default(),
+            resting: Mutex::default(),
+            switch: Mutex::default(),
+            reading: RwLock::default(),
+        };
+        store.swaps = store.can_swap()?;
+        store.recover(&lock(&store.switch))?;
+        // What cannot be deleted now is no reason not to start: the next sweep tries again and reports it.
+        let _leftover = store.empty_trash();
+        Ok(store)
+    }
+
+    fn number(&self) -> String {
+        self.next.fetch_add(1, Ordering::Relaxed).to_string()
+    }
+
+    /// Tries a swap on two empty directories: whether it works depends on the file system, not only on the
+    /// system. A file system without modes cannot keep the mark, and without the mark a swap that was cut
+    /// off could not be told from one that never happened.
+    fn can_swap(&self) -> Result<bool, StorageError> {
+        let (a, b) = (self.number(), self.number());
+        let marked = self.trash.make(&a, FOLDER_MODE)?;
+        drop(self.trash.make(&b, FOLDER_MODE)?);
+        marked.mark()?;
+        if !marked.is_marked()? {
+            return Ok(false);
+        }
+        match self.trash.exchange(&a, &self.trash, &b) {
+            Ok(()) => Ok(true),
+            Err(error) if cannot_exchange(&error) => Ok(false),
+            Err(error) => Err(error).during("trying to swap two directories"),
+        }
+    }
+
+    // ---- drafts ----
+
+    fn known(&self, id: &DraftId) -> Arc<Draft> {
+        Arc::clone(lock(&self.known).entry(id.clone()).or_default())
+    }
+
+    /// Forgets a draft that has no index (it is gone, or nothing was changed) and that nobody else uses.
+    fn release(&self, id: &DraftId, draft: &Arc<Draft>) {
+        let mut known = lock(&self.known);
+        // Two: the map and the caller.
+        if Arc::strong_count(draft) == 2 && lock(&draft.index).is_none() {
+            let _draft = known.remove(id);
+        }
+    }
+
+    /// The directory of a draft.
+    fn draft_folder(&self, id: &DraftId) -> Result<Folder, StorageError> {
+        match self.drafts.folder(id.as_str())? {
+            Some(folder) if !folder.is_marked()? => Ok(folder),
+            _ => Err(StorageError::DraftNotFound),
+        }
+    }
+
+    /// Changes a draft: nobody else changes it or walks through it meanwhile. After an error the disk is asked
+    /// again what the draft holds.
+    fn change<T>(
+        &self,
+        id: &DraftId,
+        work: impl FnOnce(&mut Index, &Draft) -> Result<T, StorageError>,
+    ) -> Result<T, StorageError> {
+        let draft = self.known(id);
+        let mut slot = lock(&draft.index);
+        let result = self
+            .loaded(&mut slot, id, &draft)
+            .and_then(|index| work(index, &draft));
+        // These two are found out before anything is touched.
+        let untouched = matches!(
+            result,
+            Ok(_) | Err(StorageError::Collision { .. } | StorageError::Limit(_))
+        );
+        if !untouched {
+            *slot = None;
+        }
+        drop(slot);
+        self.release(id, &draft);
+        result
+    }
+
+    /// The names a draft holds, read from the disk when they are not known.
+    fn loaded<'a>(
+        &self,
+        slot: &'a mut Option<Index>,
+        id: &DraftId,
+        draft: &Draft,
+    ) -> Result<&'a mut Index, StorageError> {
+        let index = if let Some(index) = slot.take() {
+            index
+        } else {
+            let index = tree::index(tree::repair(&self.draft_folder(id)?)?)?;
+            lock(&draft.ledger).stored = index.usage().bytes;
+            index
+        };
+        Ok(slot.insert(index))
+    }
+
+    fn create(&self, id: &DraftId) -> Result<(), StorageError> {
+        if self.drafts.kind(id.as_str())?.is_some() {
+            return Err(StorageError::DraftExists);
+        }
+        let _folder = self.drafts.make(id.as_str(), FOLDER_MODE)?;
+        Ok(())
+    }
+
+    fn delete(&self, id: &DraftId, path: &SafeRelPath) -> Result<(), StorageError> {
+        self.change(id, |index, draft| {
+            if let Some(emptied) = index.remove(path) {
+                tree::delete(self.draft_folder(id)?, path, emptied)?;
+                lock(&draft.ledger).stored = index.usage().bytes;
+            }
+            Ok(())
+        })
+    }
+
+    fn discard(&self, id: &DraftId) -> Result<(), StorageError> {
+        let draft = self.known(id);
+        let mut slot = lock(&draft.index);
+        *slot = None;
+        let result = self.drafts.kind(id.as_str()).and_then(|kind| {
+            kind.map_or(Ok(()), |_| {
+                self.discard_folder(&self.drafts, id.as_str(), false)
+            })
+        });
+        drop(slot);
+        self.release(id, &draft);
+        result?;
+        self.empty_trash()
+    }
+
+    // ---- sites ----
+
+    fn publish(
+        &self,
+        id: &DraftId,
+        site: &SiteKey,
+        limits: Limits,
+    ) -> Result<Published, StorageError> {
+        let draft = self.known(id);
+        let mut slot = lock(&draft.index);
+        // Not what is remembered: what is served has to be looked at, file by file.
+        *slot = None;
+        let result = self.loaded(&mut slot, id, &draft).and_then(|index| {
+            let usage = index.usage();
+            limits.check(usage).map_err(StorageError::Limit)?;
+            let replaced = self.switch(id, site)?;
+            Ok(Published { usage, replaced })
+        });
+        // Gone, or to be looked at again.
+        *slot = None;
+        drop(slot);
+        self.release(id, &draft);
+        result
+    }
+
+    /// Puts the directory of a draft where the site is; says whether there was one.
+    fn switch(&self, id: &DraftId, site: &SiteKey) -> Result<bool, StorageError> {
+        let guard = lock(&self.switch);
+        self.settle(&guard)?;
+        let base = self.root.ensure(site.base(), FOLDER_MODE)?;
+        let live = base.folder(site.name())?;
+        let replaced = match live {
+            None if base.kind(site.name())?.is_some() => {
+                return Err(StorageError::Foreign {
+                    path: site.name().to_owned(),
+                });
+            }
+            None => {
+                self.drafts.rename(id.as_str(), &base, site.name())?;
+                false
+            }
+            Some(live) if self.swaps => {
+                live.mark()?;
+                live.sync()?;
+                drop(live);
+                self.drafts
+                    .exchange(id.as_str(), &base, site.name())
+                    .during("swapping two directories")?;
+                true
+            }
+            Some(live) => {
+                drop(live);
+                self.switch_in_two_steps(id, site, &base)?;
+                true
+            }
+        };
+        base.sync()?;
+        self.drafts.sync()?;
+        if replaced && self.swaps {
+            // Marked, so it is no draft any more; when this fails, the next sweep moves it.
+            let _later = self.discard_folder(&self.drafts, id.as_str(), true);
+        }
+        Ok(replaced)
+    }
+
+    /// Moves the old version away and the new one in. In between there is no site; [`settle`](Self::settle)
+    /// repairs a crash there.
+    fn switch_in_two_steps(
+        &self,
+        id: &DraftId,
+        site: &SiteKey,
+        base: &Folder,
+    ) -> Result<(), StorageError> {
+        let outer = self.moved.ensure(id.as_str(), PRIVATE_MODE)?;
+        let away = outer.ensure(site.base(), PRIVATE_MODE)?;
+        base.rename(site.name(), &away, site.name())?;
+        away.sync()?;
+        if let Err(error) = self.drafts.rename(id.as_str(), base, site.name()) {
+            // When this fails too, `settle` does it before the next change of a site.
+            let _back = away.rename(site.name(), base, site.name());
+            return Err(error);
+        }
+        drop((outer, away));
+        let _later = self.discard_folder(&self.moved, id.as_str(), true);
+        Ok(())
+    }
+
+    /// Finishes what a publish in two steps left halfway: while the draft exists, it has not happened, and
+    /// the old version comes back.
+    fn settle(&self, _switch: &MutexGuard<'_, ()>) -> Result<(), StorageError> {
+        for (id, kind) in self.moved.names()? {
+            if kind == Kind::Folder
+                && self.drafts.kind(&id)?.is_some()
+                && let Some(outer) = self.moved.folder(&id)?
+            {
+                for (base, _) in outer.names()? {
+                    let (Some(away), Some(to)) = (outer.folder(&base)?, self.root.folder(&base)?)
+                    else {
+                        continue;
+                    };
+                    for (name, _) in away.names()? {
+                        if to.kind(&name)?.is_none() {
+                            away.rename(&name, &to, &name)?;
+                            to.sync()?;
+                        }
+                    }
+                }
+            }
+            self.discard_folder(&self.moved, &id, true)?;
+        }
+        Ok(())
+    }
+
+    fn unpublish(&self, site: &SiteKey, into: &DraftId) -> Result<(), StorageError> {
+        let guard = lock(&self.switch);
+        self.settle(&guard)?;
+        if self.drafts.kind(into.as_str())?.is_some() {
+            return Err(StorageError::DraftExists);
+        }
+        let base = self
+            .root
+            .folder(site.base())?
+            .ok_or(StorageError::SiteNotFound)?;
+        let live = base
+            .folder(site.name())?
+            .ok_or(StorageError::SiteNotFound)?;
+        // A publish that failed may have marked it. A draft with the mark is thrown away, so the disk has to
+        // know that it is gone before the site becomes a draft.
+        live.set_mode(FOLDER_MODE)?;
+        live.sync()?;
+        drop(live);
+        base.rename(site.name(), &self.drafts, into.as_str())?;
+        self.drafts.sync()?;
+        base.sync()
+    }
+
+    fn remove(&self, site: &SiteKey) -> Result<(), StorageError> {
+        let guard = lock(&self.switch);
+        self.settle(&guard)?;
+        let Some(base) = self.root.folder(site.base())? else {
+            return Ok(());
+        };
+        if base.kind(site.name())?.is_none() {
+            return Ok(());
+        }
+        self.discard_folder(&base, site.name(), true)?;
+        base.sync()
+    }
+
+    /// Reads a tree that does not change until `work` is done.
+    fn read<T>(
+        &self,
+        tree: &Tree,
+        work: impl FnOnce(&Folder) -> Result<T, StorageError>,
+    ) -> Result<T, StorageError> {
+        match tree {
+            Tree::Draft(id) => {
+                let draft = self.known(id);
+                let slot = lock(&draft.index);
+                let result = self.draft_folder(id).and_then(|folder| work(&folder));
+                drop(slot);
+                self.release(id, &draft);
+                result
+            }
+            Tree::Site(site) => {
+                let _reading = self.reading.read().unwrap_or_else(PoisonError::into_inner);
+                let live = match self.root.folder(site.base())? {
+                    Some(base) => base.folder(site.name())?,
+                    None => None,
+                };
+                work(&live.ok_or(StorageError::SiteNotFound)?)
+            }
+        }
+    }
+
+    fn draft_ids(&self) -> Result<Vec<DraftId>, StorageError> {
+        let _switch = lock(&self.switch);
+        let mut ids = Vec::new();
+        for (name, _) in self.drafts.names()? {
+            let Some(id) = name.to_str().and_then(|name| DraftId::parse(name).ok()) else {
+                continue;
+            };
+            match self.draft_folder(&id) {
+                Ok(_) => ids.push(id),
+                Err(StorageError::DraftNotFound) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        ids.sort_unstable();
+        Ok(ids)
+    }
+
+    /// Names that are no site are skipped: a volume has a `lost+found`.
+    fn site_keys(&self) -> Result<Vec<SiteKey>, StorageError> {
+        let _switch = lock(&self.switch);
+        let mut keys = Vec::new();
+        for (base, kind) in self.root.names()? {
+            let Some(base) = base.to_str().filter(|base| SiteKey::new(base, "x").is_ok()) else {
+                continue;
+            };
+            if kind != Kind::Folder {
+                continue;
+            }
+            let Some(folder) = self.root.folder(base)? else {
+                continue;
+            };
+            for (name, kind) in folder.names()? {
+                let key = name.to_str().map(|name| SiteKey::new(base, name));
+                if let (Some(Ok(key)), Kind::Folder) = (key, kind) {
+                    keys.push(key);
+                }
+            }
+        }
+        keys.sort_unstable();
+        Ok(keys)
+    }
+
+    // ---- cleaning up ----
+
+    /// Moves a directory, or whatever stands there, to the trash. `served` says that somebody may be reading
+    /// it: it rests before it is deleted.
+    fn discard_folder(
+        &self,
+        from: &Folder,
+        name: impl AsRef<OsStr>,
+        served: bool,
+    ) -> Result<(), StorageError> {
+        let number = self.number();
+        if served {
+            // Before the move: nobody may find it in the trash and take it for something nobody reads.
+            let _new = lock(&self.resting).insert(number.clone().into(), Instant::now());
+        }
+        let result = from.rename(name, &self.trash, &number);
+        if result.is_err() {
+            let _since = lock(&self.resting).remove(OsStr::new(&number));
+        }
+        result
+    }
+
+    /// Settles interrupted publishes and throws replaced versions away.
+    fn recover(&self, switch: &MutexGuard<'_, ()>) -> Result<(), StorageError> {
+        self.settle(switch)?;
+        for (name, kind) in self.drafts.names()? {
+            if kind == Kind::Folder
+                && let Some(folder) = self.drafts.folder(&name)?
+                && folder.is_marked()?
+            {
+                drop(folder);
+                self.discard_folder(&self.drafts, &name, true)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn sweep(&self) -> Result<(), StorageError> {
+        self.recover(&lock(&self.switch))?;
+        for (name, _) in self.parts.names()? {
+            let active = name
+                .to_str()
+                .is_some_and(|name| lock(&self.active).contains(name));
+            // One that is not active any more was stored or deleted already, or its deletion failed.
+            if !active && self.parts.kind(&name)?.is_some() {
+                self.discard_folder(&self.parts, &name, false)?;
+            }
+        }
+        self.empty_trash()
+    }
+
+    /// Deletes the trash, except what still rests. Goes on after an error and returns the first one.
+    fn empty_trash(&self) -> Result<(), StorageError> {
+        let _alone = self.reading.write().unwrap_or_else(PoisonError::into_inner);
+        let mut names: Vec<OsString> = Vec::new();
+        for (name, _) in self.trash.names()? {
+            let mut resting = lock(&self.resting);
+            if let Some(since) = resting.get(&name) {
+                if !is_due(since.elapsed(), self.grace) {
+                    continue;
+                }
+                let _since = resting.remove(&name);
+            }
+            names.push(name);
+        }
+        let mut result = Ok(());
+        while let Some(name) = names.pop() {
+            result = result.and(self.destroy(&name, &mut names));
+        }
+        result
+    }
+
+    /// Deletes one name of the trash. The directories in it become names of the trash themselves, so
+    /// neither the stack nor the number of open directories grows with the depth.
+    fn destroy(&self, name: &OsStr, more: &mut Vec<OsString>) -> Result<(), StorageError> {
+        match self.trash.kind(name)? {
+            None => return Ok(()),
+            Some(Kind::Folder) => {}
+            Some(_) => return self.trash.delete_file(name),
+        }
+        let Some(folder) = self.trash.folder(name)? else {
+            return Ok(());
+        };
+        for (child, kind) in folder.names()? {
+            if kind == Kind::Folder {
+                let number = self.number();
+                folder.rename(&child, &self.trash, &number)?;
+                more.push(number.into());
+            } else {
+                folder.delete_file(&child)?;
+            }
+        }
+        drop(folder);
+        self.trash.delete_folder(name)
+    }
+}
+
+#[cfg(test)]
+#[path = "../fs_tests.rs"]
+mod tests;

@@ -224,6 +224,9 @@
             {/each}
           </dl>
           <p class="hint">{t('changes.hint')}</p>
+          {#if changes.some(({ text }) => text.startsWith('changes.serviceToken'))}
+            <p class="hint">{t('changes.serviceHint')}</p>
+          {/if}
         {/if}
       {/if}
     {:else}

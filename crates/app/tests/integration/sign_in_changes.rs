@@ -320,8 +320,8 @@ async fn an_admin_is_told_of_the_tokens_of_a_service_account() {
     // The role goes down and up again: the token sleeps and wakes, and only that is told.
     let lower = put(robot, json!({"role": "user"})).await;
     assert!(lower.get("woken_tokens").is_none());
-    let raised = put(robot, json!({"role": "admin"})).await;
-    assert_eq!(raised["woken_tokens"][0]["meta"]["name"], "ci");
+    let higher = put(robot, json!({"role": "admin"})).await;
+    assert_eq!(higher["woken_tokens"][0]["meta"]["name"], "ci");
     assert!(
         subject(&app, 2)
             .await

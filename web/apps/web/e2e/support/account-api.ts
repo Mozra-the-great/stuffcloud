@@ -633,6 +633,10 @@ export class AccountApi {
     if (method === 'PUT' && (login === ALICE.login || login === 'bob')) {
       return problem(409, 'conflict');
     }
+    // A higher role wakes tokens (ADR 0046); taking an account away needs no confirmation.
+    if (method === 'PUT' && !this.fresh) {
+      return problem(403, 'step-up-required');
+    }
     if (!this.#basedOn(request, stored?.version)) {
       return problem(412, 'precondition-failed');
     }

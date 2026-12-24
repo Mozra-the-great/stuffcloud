@@ -584,6 +584,21 @@ describe('the account page', () => {
     ]);
     expect(screen.getByText(/^If you do not recognise one, somebody else can use/)).toBeTruthy();
     expect(screen.queryByText('The last changes could not be loaded.')).toBeNull();
+    expect(screen.queryByText(/^A token of a service account is none of yours/)).toBeNull();
+  });
+
+  it.each([
+    ['service_token_created', 'API token of a service account created'],
+    [
+      'service_token_changed',
+      'API token of a service account: new secret, more rights or a longer life',
+    ],
+  ])('says for %s where such a token is revoked', async (kind, name) => {
+    await openAccount((server) => {
+      server.on(CHANGES, json({ changes: [change(kind, '2026-12-23T10:00:00Z')] }));
+    });
+    expect(await screen.findByText(name)).toBeTruthy();
+    expect(screen.getByText(/look at the service accounts in the admin area/)).toBeTruthy();
   });
 
   it.each([

@@ -151,7 +151,8 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   zone is a DNS zone the operator controls, for example `example.com`.
 - Optional **sub-level** per zone: one label (for example `web`), so sites are
   `<name>.web.example.com` while the rest of the domain stays untouched. The *site base* is
-  `<zone>` or `<sub-level>.<zone>`; the site base itself is never a site.
+  `<zone>` or `<sub-level>.<zone>`; the site base itself is never a site. No two zones have the same. A domain has at
+  least two labels, and at most 189 characters with the sub-level, so that every name fits in front (ADR 0047).
 - Per-zone settings (each has a default; none is a special case in code):
 
   | Setting | Default | Meaning |
@@ -191,7 +192,8 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   `openpgpkey`, ...), the instance-wide list (admin settings), the zone's own list, and the
   app address's label when the app lies inside that site base.
 - The label of another zone's site base is reserved in the same way when that base lies inside
-  this one. A chosen name that was deleted stays reserved for its last owner for 90 days.
+  this one. A chosen name that was deleted stays reserved for its last owner for 90 days, also when the zone is deleted
+  and made again; without the account nobody can take it until then (ADR 0047).
 - A name is unique per site base. Each site is its own origin.
 
 ### 5.4 Listeners, split-horizon DNS and the tunnel
@@ -636,7 +638,7 @@ Rate limits per IP (in memory, not persisted) and per account.
 `recovery_codes` (hashes), `sessions` (token and CSRF token as hashes, timestamps),
 `invitations` and `password_resets` (token hashes, expiry, single use),
 `api_tokens` (owner, name, scopes, expiry), `sites` (id, owner?, zone, name, kind, expires_at, visibility,
-password_hash?, burn_after_read, size_bytes, status), `site_files`, `pastes`
+password_hash?, burn_after_read, size_bytes, status), `site_name_holds` (chosen names of deleted sites), `site_files`, `pastes`
 (edit mode, token hash), `builder_projects`, `reports`, `blocklist`, `zones` (domain,
 sub-level?, enabled, hosting roles, anonymous allowed, public allowed, interstitial,
 DNS provider reference), `zone_reserved_names`, `zone_hosters` (allow-list of accounts),
@@ -720,7 +722,10 @@ configuration can be managed as code.
   derived and shown in `meta`.
 - A write that would strand sites is refused with a problem detail listing them, so a plan
   shows it first: changing `sub_level` of a zone with sites, switching `public_sites` off
-  while public sites exist, reserving a name in use. Disabling a zone is allowed.
+  while public sites exist, reserving a name in use (in the zone or in the instance-wide list), a zone whose site base is
+  the address of a site or lies below one, and deleting a zone with sites. Disabling a zone is allowed.
+- `hosting_accounts` names existing accounts; `null` leaves the decision to the roles, an empty list lets nobody host. An
+  account that is deleted leaves the lists. The lists are sets: another order is no change.
 - A site's visibility is a field of the site resource and passes the same `core` policy as
   in the UI; anonymous sites stay internal (section 5.3).
 - Instance-wide settings (sign-up mode, OIDC, SMTP, quota defaults, tool toggles, reserved

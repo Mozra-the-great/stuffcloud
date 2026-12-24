@@ -1,0 +1,862 @@
+//! Tests of [`crate::sites`].
+
+use proptest::prelude::*;
+use stuffcloud_core::account::Login;
+use stuffcloud_core::policy::Denial;
+use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_core::zone::{NAME_HOLD_DAYS, Zone};
+
+use super::*;
+use crate::store::Preconditions;
+use crate::zones::ZoneWrite;
+
+const NOW: i64 = 1_800_000_000_000;
+const DAY: i64 = 86_400_000;
+/// 90 days, written out a second time.
+const HOLD: i64 = 7_776_000_000;
+const APP: &str = "stuffing.example.org";
+
+fn db() -> (tempfile::TempDir, Database) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("sites.sqlite3")).unwrap();
+    let _ = db.migrate().unwrap();
+    (dir, db)
+}
+
+fn ctx(now: i64) -> WriteContext {
+    WriteContext {
+        now,
+        actor: Some("user:1/session".to_owned()),
+        dry_run: false,
+    }
+}
+
+fn org() -> Domain {
+    Domain::parse("example.org").unwrap()
+}
+
+fn label(text: &str) -> Subdomain {
+    Subdomain::parse(text).unwrap()
+}
+
+fn user(db: &Database, login: &str, role: Role) -> SiteHost<'static> {
+    let user = db
+        .create_user(login, UserKind::Person, role, None, 1)
+        .unwrap();
+    SiteHost::Session { user_id: user.id }
+}
+
+fn put(db: &Database, domain: &str, zone: &Zone) {
+    let outcome = db
+        .put_zone(
+            &Domain::parse(domain).unwrap(),
+            zone,
+            None,
+            &Preconditions::default(),
+            &ctx(NOW),
+        )
+        .unwrap();
+    assert!(matches!(outcome, ZoneWrite::Written(_)), "{outcome:?}");
+}
+
+fn create(
+    db: &Database,
+    name: SiteName<'_>,
+    visibility: Visibility,
+    host: &SiteHost<'_>,
+    now: i64,
+) -> SiteCreation {
+    db.create_site(
+        &NewSite {
+            zone: &org(),
+            name,
+            visibility,
+            app_host: APP,
+        },
+        host,
+        &ctx(now),
+    )
+    .unwrap()
+}
+
+fn choose(db: &Database, name: &str, host: &SiteHost<'_>, now: i64) -> SiteCreation {
+    create(
+        db,
+        SiteName::Chosen(&label(name)),
+        Visibility::Internal,
+        host,
+        now,
+    )
+}
+
+fn created(outcome: SiteCreation) -> Site {
+    match outcome {
+        SiteCreation::Created { site, .. } => site,
+        other => panic!("refused: {other:?}"),
+    }
+}
+
+/// The bytes that draw `name` (10 symbols of the alphabet of generated names).
+fn drawing(name: &str) -> [u8; RANDOM_LEN] {
+    let alphabet = stuffcloud_core::subdomain::RANDOM_ALPHABET;
+    let bytes: Vec<u8> = name
+        .bytes()
+        .map(|byte| u8::try_from(alphabet.iter().position(|at| *at == byte).unwrap()).unwrap())
+        .collect();
+    bytes.try_into().unwrap()
+}
+
+/// What an anonymous client may do: internal at most, whatever the zone says.
+fn anonymous_expected(
+    enabled: bool,
+    anonymous: bool,
+    wants_public: bool,
+) -> Result<HostingGrant, HostingDenial> {
+    if !enabled {
+        Err(HostingDenial::ZoneDisabled)
+    } else if !anonymous {
+        Err(HostingDenial::AnonymousNotAllowed)
+    } else if wants_public {
+        Err(HostingDenial::AnonymousPublic)
+    } else {
+        Ok(HostingGrant {
+            permanent: false,
+            javascript: false,
+            public: false,
+        })
+    }
+}
+
+/// The policy matrix of H-02, through the database: every role and list, every setting of the zone and
+/// both visibilities, against the rules written out a second time.
+#[test]
+fn who_may_host_what_in_a_stored_zone() {
+    let (_dir, db) = db();
+    let accounts: Vec<(SiteHost<'_>, &str, Role)> = [
+        ("alice", Role::User),
+        ("bob", Role::User),
+        ("mod", Role::Moderator),
+        ("boss", Role::Admin),
+    ]
+    .into_iter()
+    .map(|(login, role)| (user(&db, login, role), login, role))
+    .collect();
+    let service = db
+        .create_user("deploy", UserKind::Service, Role::User, None, 1)
+        .unwrap()
+        .id;
+    let (write, read) = (
+        Scopes::parse(["sites:write"]).unwrap(),
+        Scopes::parse(["sites:read"]).unwrap(),
+    );
+    let mut callers: Vec<(SiteHost<'_>, &str, Role, Option<Denial>)> = accounts
+        .iter()
+        .map(|(host, login, role)| (*host, *login, *role, None))
+        .collect();
+    let token = |user_id, scopes| SiteHost::Token { user_id, scopes };
+    callers.extend([
+        (token(service, &write), "deploy", Role::User, None),
+        (
+            token(service, &read),
+            "deploy",
+            Role::User,
+            Some(Denial::MissingScope),
+        ),
+        (
+            SiteHost::Session { user_id: service },
+            "deploy",
+            Role::User,
+            Some(Denial::ServiceSession),
+        ),
+    ]);
+    let role_lists: [&[Role]; 5] = [
+        &[],
+        &[Role::User],
+        &[Role::Moderator, Role::Admin],
+        &[Role::Admin],
+        &Role::ALL,
+    ];
+    let allow_lists: [Option<&[&str]>; 4] =
+        [None, Some(&[]), Some(&["alice"]), Some(&["boss", "deploy"])];
+    let mut decided = 0;
+    for roles in role_lists {
+        for list in allow_lists {
+            for switches in 0..8_u8 {
+                let [enabled, anonymous, public] = [1, 2, 4].map(|bit| switches & bit != 0);
+                put(
+                    &db,
+                    "example.org",
+                    &Zone {
+                        enabled,
+                        hosting_roles: roles.to_vec(),
+                        hosting_accounts: list
+                            .map(|logins| logins.iter().map(|l| (*l).to_owned()).collect()),
+                        anonymous_hosting: anonymous,
+                        public_sites: public,
+                        ..Zone::default()
+                    },
+                );
+                for visibility in Visibility::ALL {
+                    let ask = |host: &SiteHost<'_>| {
+                        db.may_host(&org(), host, visibility).unwrap().unwrap()
+                    };
+                    let wants_public = visibility == Visibility::Public;
+                    assert_eq!(
+                        ask(&SiteHost::Anonymous),
+                        anonymous_expected(enabled, anonymous, wants_public)
+                    );
+                    for (host, login, role, matrix) in &callers {
+                        let listed =
+                            list.map_or_else(|| roles.contains(role), |list| list.contains(login));
+                        let expected = if let Some(denial) = matrix {
+                            Err(HostingDenial::Unauthorized(*denial))
+                        } else if !enabled {
+                            Err(HostingDenial::ZoneDisabled)
+                        } else if !listed {
+                            Err(HostingDenial::NotAllowedHere)
+                        } else if wants_public && !public {
+                            Err(HostingDenial::PublicNotAllowed)
+                        } else {
+                            Ok(HostingGrant {
+                                permanent: true,
+                                javascript: true,
+                                public,
+                            })
+                        };
+                        assert_eq!(ask(host), expected, "{login} {role:?} {list:?} {switches}");
+                        decided += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(decided, 5 * 4 * 8 * 2 * 7);
+}
+
+#[test]
+fn a_site_is_created_as_the_policy_says() {
+    let (_dir, db) = db();
+    let alice = user(&db, "alice", Role::User);
+    let new = |visibility| {
+        create(
+            &db,
+            SiteName::Chosen(&label("garden")),
+            visibility,
+            &alice,
+            NOW,
+        )
+    };
+    assert_eq!(new(Visibility::Internal), SiteCreation::UnknownZone);
+    assert_eq!(
+        db.may_host(&org(), &alice, Visibility::Internal).unwrap(),
+        None
+    );
+    put(&db, "example.org", &Zone::default());
+    assert_eq!(
+        new(Visibility::Public),
+        SiteCreation::Refused(HostingDenial::PublicNotAllowed)
+    );
+    assert_eq!(db.site(&org(), &label("garden")).unwrap(), None);
+    let SiteCreation::Created { site, grant } = new(Visibility::Internal) else {
+        panic!("refused");
+    };
+    assert!(grant.permanent && !grant.public);
+    assert_eq!(
+        site,
+        Site {
+            id: site.id,
+            zone: "example.org".to_owned(),
+            name: "garden".to_owned(),
+            address: "garden.example.org".to_owned(),
+            chosen: true,
+            owner_id: alice.user_id(),
+            visibility: Visibility::Internal,
+            created_at: NOW,
+            updated_at: NOW,
+        }
+    );
+    assert_eq!(
+        db.site(&org(), &label("garden")).unwrap(),
+        Some(site.clone())
+    );
+    let log = db.audit_log().unwrap();
+    let row = log.last().unwrap();
+    assert_eq!(
+        (row.action.as_str(), row.kind.as_str(), row.key.as_str()),
+        ("created", SITE_KIND, site.id.to_string().as_str())
+    );
+    assert_eq!(row.actor.as_deref(), Some("user:1/session"));
+}
+
+#[test]
+fn a_dry_run_creates_changes_and_deletes_nothing() {
+    let (_dir, db) = db();
+    let alice = user(&db, "alice", Role::User);
+    put(
+        &db,
+        "example.org",
+        &Zone {
+            public_sites: true,
+            ..Zone::default()
+        },
+    );
+    let dry = WriteContext {
+        dry_run: true,
+        ..ctx(NOW)
+    };
+    let name = label("garden");
+    let new = NewSite {
+        zone: &org(),
+        name: SiteName::Chosen(&name),
+        visibility: Visibility::Internal,
+        app_host: APP,
+    };
+    let _planned = created(db.create_site(&new, &alice, &dry).unwrap());
+    assert_eq!(db.site(&org(), &name).unwrap(), None);
+    let site = created(db.create_site(&new, &alice, &ctx(NOW)).unwrap());
+    let rows = db.audit_log().unwrap().len();
+    let outcome = db
+        .change_visibility(&org(), &name, &alice, Visibility::Public, &dry)
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        VisibilityChange::Done(Change::Updated, _)
+    ));
+    assert_eq!(
+        db.delete_site(&org(), &name, &dry).unwrap(),
+        Some(site.clone())
+    );
+    assert_eq!(db.site(&org(), &name).unwrap(), Some(site));
+    assert_eq!(db.audit_log().unwrap().len(), rows);
+}
+
+/// ZT-11 of the threat model: one name per layer, and the free ones next to them.
+#[test]
+fn a_reserved_name_is_refused_in_every_layer() {
+    let (_dir, db) = db();
+    let alice = user(&db, "alice", Role::User);
+    put(
+        &db,
+        "example.org",
+        &Zone {
+            reserved_names: vec!["vault".to_owned()],
+            ..Zone::default()
+        },
+    );
+    put(&db, "deep.web.example.org", &Zone::default());
+    let _ = db
+        .put(
+            "settings",
+            "reserved-names",
+            r#"{"names":["intranet"]}"#,
+            &Preconditions::default(),
+            &ctx(NOW),
+        )
+        .unwrap();
+    for (name, layer) in [
+        ("intranet", ReservedBy::Instance),
+        ("vault", ReservedBy::Zone),
+        ("stuffing", ReservedBy::Derived),
+        ("web", ReservedBy::Derived),
+    ] {
+        assert_eq!(
+            choose(&db, name, &alice, NOW),
+            SiteCreation::NameReserved(layer),
+            "{name}"
+        );
+    }
+    let _ = created(choose(&db, "deep", &alice, NOW));
+}
+
+#[test]
+fn a_name_belongs_to_one_site_of_a_zone() {
+    let (_dir, db) = db();
+    let (alice, bob) = (user(&db, "alice", Role::User), user(&db, "bob", Role::User));
+    put(&db, "example.org", &Zone::default());
+    put(&db, "example.com", &Zone::default());
+    let _ = created(choose(&db, "garden", &alice, NOW));
+    for host in [&alice, &bob] {
+        assert_eq!(choose(&db, "garden", host, NOW), SiteCreation::NameTaken);
+    }
+    let elsewhere = db
+        .create_site(
+            &NewSite {
+                zone: &Domain::parse("example.com").unwrap(),
+                name: SiteName::Chosen(&label("garden")),
+                visibility: Visibility::Internal,
+                app_host: APP,
+            },
+            &bob,
+            &ctx(NOW),
+        )
+        .unwrap();
+    assert_eq!(created(elsewhere).address, "garden.example.com");
+    // The table refuses it as well.
+    let again =
+        "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at)
+                 SELECT zone_id, name, chosen, owner_id, visibility, 1, 1 FROM sites LIMIT 1";
+    assert!(db.lock().unwrap().execute(again, []).is_err());
+}
+
+#[test]
+fn a_drawn_name_is_the_first_free_one() {
+    let (_dir, db) = db();
+    let (alice, bob) = (user(&db, "alice", Role::User), user(&db, "bob", Role::User));
+    put(
+        &db,
+        "example.org",
+        &Zone {
+            anonymous_hosting: true,
+            reserved_names: vec!["reservedaa".to_owned()],
+            ..Zone::default()
+        },
+    );
+    let random = |names: &[&str], host: &SiteHost<'_>| {
+        let draws: Vec<_> = names.iter().map(|name| drawing(name)).collect();
+        create(
+            &db,
+            SiteName::Random(&draws),
+            Visibility::Internal,
+            host,
+            NOW,
+        )
+    };
+    let _taken = created(choose(&db, "takenabcde", &alice, NOW));
+    let _gone = created(choose(&db, "heyabcdefg", &alice, NOW));
+    let _ = db
+        .delete_site(&org(), &label("heyabcdefg"), &ctx(NOW))
+        .unwrap();
+    let unusable = ["reservedaa", "takenabcde", "heyabcdefg"];
+    for host in [&bob, &SiteHost::Anonymous] {
+        assert_eq!(random(&unusable, host), SiteCreation::NoFreeDraw);
+    }
+    assert_eq!(random(&[], &bob), SiteCreation::NoFreeDraw);
+    let site = created(random(
+        &["reservedaa", "takenabcde", "freeabcdef", "neverneeds"],
+        &SiteHost::Anonymous,
+    ));
+    assert_eq!(site.name, "freeabcdef");
+    assert!(!site.chosen);
+    assert_eq!(site.owner_id, None);
+    assert_eq!(site.visibility, Visibility::Internal);
+}
+
+#[test]
+fn an_anonymous_client_chooses_no_name() {
+    let (_dir, db) = db();
+    put(
+        &db,
+        "example.org",
+        &Zone {
+            anonymous_hosting: true,
+            ..Zone::default()
+        },
+    );
+    assert_eq!(
+        choose(&db, "garden", &SiteHost::Anonymous, NOW),
+        SiteCreation::ChoiceNeedsAccount
+    );
+}
+
+/// ZT-10: the table itself refuses a site that is public without an owner, or anonymous with a chosen name.
+#[test]
+fn the_table_has_no_anonymous_public_site() {
+    let (_dir, db) = db();
+    put(&db, "example.org", &Zone::default());
+    let insert = |visibility: &str, chosen: i64| {
+        db.lock().unwrap().execute(
+            "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at)
+             VALUES (1, 'garden', ?2, NULL, ?1, 1, 1)",
+            params![visibility, chosen],
+        )
+    };
+    assert!(insert("public", 0).is_err());
+    assert!(insert("internal", 1).is_err());
+    assert!(insert("secret", 0).is_err());
+    assert!(insert("internal", 0).is_ok());
+}
+
+#[test]
+fn the_owner_changes_the_visibility_within_the_policy() {
+    let (_dir, db) = db();
+    let (alice, bob) = (
+        user(&db, "alice", Role::User),
+        user(&db, "bob", Role::Admin),
+    );
+    let public = Zone {
+        public_sites: true,
+        anonymous_hosting: true,
+        ..Zone::default()
+    };
+    put(&db, "example.org", &public);
+    let site = created(choose(&db, "garden", &alice, NOW));
+    let switch = |name: &str, host: &SiteHost<'_>, visibility| {
+        db.change_visibility(&org(), &label(name), host, visibility, &ctx(NOW + 1))
+            .unwrap()
+    };
+    // Not somebody else's, whatever the role, and none that does not exist.
+    assert_eq!(
+        switch("garden", &bob, Visibility::Public),
+        VisibilityChange::NotFound
+    );
+    assert_eq!(
+        switch("garden", &SiteHost::Anonymous, Visibility::Public),
+        VisibilityChange::NotFound
+    );
+    assert_eq!(
+        switch("other", &alice, Visibility::Public),
+        VisibilityChange::NotFound
+    );
+    let open = Site {
+        visibility: Visibility::Public,
+        updated_at: NOW + 1,
+        ..site.clone()
+    };
+    assert_eq!(
+        switch("garden", &alice, Visibility::Public),
+        VisibilityChange::Done(Change::Updated, open.clone())
+    );
+    assert_eq!(
+        db.site(&org(), &label("garden")).unwrap(),
+        Some(open.clone())
+    );
+    let row = db.audit_log().unwrap().pop().unwrap();
+    assert_eq!(
+        (
+            row.action.as_str(),
+            row.kind.as_str(),
+            row.category.as_str()
+        ),
+        ("updated", "site", "resource")
+    );
+    assert_eq!(row.key, site.id.to_string());
+    assert_eq!(row.actor.as_deref(), Some("user:1/session"));
+    assert_eq!(
+        (row.before.as_deref(), row.after.as_deref()),
+        (Some("internal"), Some("public"))
+    );
+    assert_eq!(
+        switch("garden", &alice, Visibility::Public),
+        VisibilityChange::Done(Change::Unchanged, open)
+    );
+    // Switched off: it can still be withdrawn, and not published again.
+    put(
+        &db,
+        "example.org",
+        &Zone {
+            enabled: false,
+            ..public
+        },
+    );
+    assert_eq!(
+        switch("garden", &alice, Visibility::Internal),
+        VisibilityChange::Done(
+            Change::Updated,
+            Site {
+                updated_at: NOW + 1,
+                ..site
+            }
+        )
+    );
+    assert_eq!(
+        switch("garden", &alice, Visibility::Public),
+        VisibilityChange::Refused(HostingDenial::ZoneDisabled)
+    );
+}
+
+/// An anonymous site has no owner that could make it public, not even another anonymous client.
+#[test]
+fn nobody_changes_an_anonymous_site() {
+    let (_dir, db) = db();
+    put(
+        &db,
+        "example.org",
+        &Zone {
+            public_sites: true,
+            anonymous_hosting: true,
+            ..Zone::default()
+        },
+    );
+    let draws = [drawing("abcdefghij")];
+    let _ = created(create(
+        &db,
+        SiteName::Random(&draws),
+        Visibility::Internal,
+        &SiteHost::Anonymous,
+        NOW,
+    ));
+    for visibility in Visibility::ALL {
+        assert_eq!(
+            db.change_visibility(
+                &org(),
+                &label("abcdefghij"),
+                &SiteHost::Anonymous,
+                visibility,
+                &ctx(NOW)
+            )
+            .unwrap(),
+            VisibilityChange::NotFound
+        );
+    }
+}
+
+#[test]
+fn an_account_that_is_gone_or_disabled_hosts_nothing() {
+    let (_dir, db) = db();
+    put(&db, "example.org", &Zone::default());
+    let alice = user(&db, "alice", Role::User);
+    let ask = |host: &SiteHost<'_>| db.may_host(&org(), host, Visibility::Internal);
+    assert!(matches!(
+        ask(&SiteHost::Session { user_id: 999 }),
+        Err(DbError::UnknownUser(999))
+    ));
+    assert!(ask(&alice).unwrap().unwrap().is_ok());
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute("UPDATE users SET disabled_at = 5", [])
+        .unwrap();
+    assert!(matches!(ask(&alice), Err(DbError::AccountDisabled(_))));
+}
+
+/// HT-16: a deleted chosen name is free for its last owner and for nobody else, for exactly 90 days.
+#[test]
+fn a_deleted_name_waits_for_its_owner() {
+    let (_dir, db) = db();
+    let (alice, bob) = (
+        user(&db, "alice", Role::User),
+        user(&db, "bob", Role::Admin),
+    );
+    put(&db, "example.org", &Zone::default());
+    let first = created(choose(&db, "garden", &alice, NOW));
+    let delete = |now| db.delete_site(&org(), &label("garden"), &ctx(now)).unwrap();
+    assert_eq!(delete(NOW), Some(first.clone()));
+    assert_eq!(delete(NOW), None);
+    let end = NOW + NAME_HOLD_DAYS * DAY;
+    assert_eq!(choose(&db, "garden", &bob, end - 1), SiteCreation::NameHeld);
+    // Its owner takes it back; the next deletion starts a new hold.
+    let second = created(choose(&db, "garden", &alice, NOW + DAY));
+    assert!(second.id > first.id, "an id is not used again");
+    let holds = || -> i64 {
+        db.lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM site_name_holds", [], |row| row.get(0))
+            .unwrap()
+    };
+    assert_eq!(holds(), 0);
+    let _ = delete(NOW + 2 * DAY);
+    assert_eq!(choose(&db, "garden", &bob, end), SiteCreation::NameHeld);
+    let end = end + 2 * DAY;
+    assert_eq!(db.purge_ended_name_holds(end - 1).unwrap(), 0);
+    assert_eq!(choose(&db, "garden", &bob, end - 1), SiteCreation::NameHeld);
+    // Free at the end, whether or not the purge ran.
+    let theirs = created(choose(&db, "garden", &bob, end));
+    assert_eq!(theirs.owner_id, bob.user_id());
+    let _ = delete(end);
+    assert_eq!(
+        choose(&db, "garden", &alice, end + 1),
+        SiteCreation::NameHeld,
+        "the last owner is somebody else now"
+    );
+    assert_eq!(
+        db.purge_ended_name_holds(end + NAME_HOLD_DAYS * DAY)
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn a_drawn_name_is_not_held() {
+    let (_dir, db) = db();
+    let (alice, bob) = (user(&db, "alice", Role::User), user(&db, "bob", Role::User));
+    put(&db, "example.org", &Zone::default());
+    let draws = [drawing("abcdefghij")];
+    let _ = created(create(
+        &db,
+        SiteName::Random(&draws),
+        Visibility::Internal,
+        &alice,
+        NOW,
+    ));
+    let _ = db
+        .delete_site(&org(), &label("abcdefghij"), &ctx(NOW))
+        .unwrap();
+    let _ = created(choose(&db, "abcdefghij", &bob, NOW));
+}
+
+/// A zone that is deleted and made again does not free the names of its last owners.
+#[test]
+fn a_hold_outlives_its_zone() {
+    let (_dir, db) = db();
+    let (alice, bob) = (user(&db, "alice", Role::User), user(&db, "bob", Role::User));
+    put(&db, "example.org", &Zone::default());
+    let _ = created(choose(&db, "garden", &alice, NOW));
+    let _ = db.delete_site(&org(), &label("garden"), &ctx(NOW)).unwrap();
+    let _ = db
+        .delete_zone(&org(), &Preconditions::default(), &ctx(NOW))
+        .unwrap();
+    put(&db, "example.org", &Zone::default());
+    assert_eq!(choose(&db, "garden", &bob, NOW), SiteCreation::NameHeld);
+    let _ = created(choose(&db, "garden", &alice, NOW));
+}
+
+/// The sites of an account go with it; its names then stop everybody, also a new account with the login.
+#[test]
+fn the_sites_of_a_deleted_account_go() {
+    let (_dir, db) = db();
+    let bob = user(&db, "bob", Role::User);
+    put(&db, "example.org", &Zone::default());
+    let login = Login::parse("deploy").unwrap();
+    let write = Scopes::parse(["sites:write"]).unwrap();
+    let account = || {
+        let _ = db
+            .put_service_account(&login, Role::User, &Preconditions::default(), &ctx(NOW))
+            .unwrap();
+        db.service_account(&login).unwrap().unwrap().id
+    };
+    let host = |user_id| SiteHost::Token {
+        user_id,
+        scopes: &write,
+    };
+    let first = account();
+    let site = created(choose(&db, "garden", &host(first), NOW));
+    let kept = created(choose(&db, "shed", &bob, NOW));
+    let _ = db
+        .delete_service_account(&login, &Preconditions::default(), &ctx(NOW))
+        .unwrap();
+    assert_eq!(db.site(&org(), &label("garden")).unwrap(), None);
+    assert_eq!(db.site(&org(), &label("shed")).unwrap(), Some(kept));
+    assert!(db.audit_log().unwrap().iter().any(|row| {
+        row.kind == SITE_KIND && row.action == "deleted" && row.key == site.id.to_string()
+    }));
+    let again = account();
+    for host in [&bob, &host(again)] {
+        assert_eq!(choose(&db, "garden", host, NOW), SiteCreation::NameHeld);
+    }
+}
+
+/// The same for a person: the site goes, its chosen name is held for nobody until the end of the hold.
+#[test]
+fn the_sites_of_a_deleted_person_go() {
+    let (_dir, db) = db();
+    let (alice, bob) = (user(&db, "alice", Role::User), user(&db, "bob", Role::User));
+    put(&db, "example.org", &Zone::default());
+    let _ = created(choose(&db, "garden", &alice, NOW));
+    let outcome = db
+        .delete_person(
+            &Login::parse("alice").unwrap(),
+            None,
+            &Preconditions::default(),
+            &ctx(NOW),
+        )
+        .unwrap();
+    assert!(matches!(outcome, crate::PersonDeletion::Deleted(gone) if gone.sites == 1));
+    assert_eq!(db.site(&org(), &label("garden")).unwrap(), None);
+    let owner: Option<i64> = db
+        .lock()
+        .unwrap()
+        .query_row("SELECT owner_id FROM site_name_holds", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(owner, None);
+    let end = NOW + NAME_HOLD_DAYS * DAY;
+    assert_eq!(choose(&db, "garden", &bob, end - 1), SiteCreation::NameHeld);
+    let _ = created(choose(&db, "garden", &bob, end));
+}
+
+#[test]
+fn a_new_app_address_finds_the_sites_in_its_way() {
+    let (_dir, db) = db();
+    let alice = user(&db, "alice", Role::User);
+    put(&db, "example.org", &Zone::default());
+    let _ = created(choose(&db, "garden", &alice, NOW));
+    for free in [
+        "example.org",
+        APP,
+        "garden.example.com",
+        "xgarden.example.org",
+    ] {
+        assert_eq!(db.sites_at_app_address(free).unwrap(), None, "{free}");
+    }
+    for taken in ["garden.example.org", "app.garden.example.org"] {
+        let found = db.sites_at_app_address(taken).unwrap().unwrap();
+        assert_eq!(found.total, 1);
+        assert_eq!(found.sites[0].reason, Stranding::AppAddress);
+        assert_eq!(found.sites[0].site.address, "garden.example.org");
+    }
+}
+
+#[test]
+fn an_impossible_visibility_is_an_error() {
+    let (_dir, db) = db();
+    let alice = user(&db, "alice", Role::User);
+    put(&db, "example.org", &Zone::default());
+    let _ = created(choose(&db, "garden", &alice, NOW));
+    let conn = db.lock().unwrap();
+    conn.execute_batch("PRAGMA ignore_check_constraints = ON; UPDATE sites SET visibility = 'x';")
+        .unwrap();
+    drop(conn);
+    assert!(matches!(
+        db.site(&org(), &label("garden")),
+        Err(DbError::Corrupt("a site has an unknown visibility"))
+    ));
+}
+
+/// What a random step does.
+#[derive(Debug, Clone)]
+enum Step {
+    Create(usize, usize),
+    Delete(usize),
+    Wait(i64),
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        3 => (0..3_usize, 0..2_usize).prop_map(|(name, owner)| Step::Create(name, owner)),
+        2 => (0..3_usize).prop_map(Step::Delete),
+        1 => (0..=60_i64).prop_map(Step::Wait),
+    ]
+}
+
+proptest! {
+    #![proptest_config(crate::tests::database_cases(24))]
+
+    /// In every order of creating, deleting and waiting, a name has one site at most and changes hands only
+    /// after 90 days without one.
+    #[test]
+    fn a_name_changes_hands_only_after_the_hold(steps in prop::collection::vec(step(), 1..24)) {
+        const NAMES: [&str; 3] = ["garden", "shed", "notes"];
+        let (_dir, db) = db();
+        let hosts = [user(&db, "alice", Role::User), user(&db, "bob", Role::User)];
+        put(&db, "example.org", &Zone::default());
+        let mut now = NOW;
+        // For each name: who has it, and who had it until when.
+        let mut owners: [Option<usize>; 3] = [None; 3];
+        let mut last: [Option<(usize, i64)>; 3] = [None; 3];
+        for step in steps {
+            match step {
+                Step::Wait(days) => now = now.saturating_add(days.saturating_mul(DAY)),
+                Step::Delete(name) => {
+                    let gone = db.delete_site(&org(), &label(NAMES[name]), &ctx(now)).unwrap();
+                    prop_assert_eq!(gone.is_some(), owners[name].is_some());
+                    if let Some(owner) = owners[name].take() {
+                        last[name] = Some((owner, now));
+                    }
+                }
+                Step::Create(name, owner) => {
+                    let outcome = choose(&db, NAMES[name], &hosts[owner], now);
+                    let held = last[name]
+                        .is_some_and(|(before, at)| before != owner && now.saturating_sub(at) < HOLD);
+                    if owners[name].is_some() {
+                        prop_assert_eq!(outcome, SiteCreation::NameTaken);
+                    } else if held {
+                        prop_assert_eq!(outcome, SiteCreation::NameHeld);
+                    } else {
+                        let _ = created(outcome);
+                        owners[name] = Some(owner);
+                        last[name] = None;
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,7 +1,7 @@
 //! Deleting the account of a person (A-11, ADR 0045), by its owner, by an admin or on the host.
 //!
 //! - **One transaction takes everything**: the sessions, the tokens with what they made, the invitations and
-//!   reset links, and with the row of the account whatever refers to it. A package that stores something of
+//!   reset links, the sites, and with the row of the account whatever refers to it. A package that stores something of
 //!   an account in a table refers to `users` with `ON DELETE CASCADE`, or deletes it in `erase`; what lies
 //!   outside the database (files) is written down there to be removed. [`crate::account_data::TABLES`] and
 //!   its tests see to it.
@@ -21,6 +21,7 @@ use stuffcloud_core::session::{Role, UserKind};
 use crate::accounts::{INVITATION_KIND, read_record};
 use crate::admin_accounts::{another_usable_admin, close, live_links, read_details};
 use crate::auth::{USER_KIND, audit};
+use crate::sites::delete_sites_of;
 use crate::store::{Preconditions, WriteContext, finish};
 use crate::tokens::service_accounts_to_check;
 use crate::{AccountDetails, ApiToken, Database, DbError, Ended};
@@ -53,6 +54,8 @@ pub struct DeletedPerson {
     pub identities: u64,
     /// The recorded changes to its ways to log in.
     pub sign_in_changes: u64,
+    /// Its sites. The names it chose are held without an owner now, so nobody gets them for a while.
+    pub sites: u64,
     /// When it was an admin: the service accounts to look at. They stay, also those it made.
     pub service_accounts_to_check: Vec<String>,
 }
@@ -137,11 +140,17 @@ fn erase(
         "SELECT COUNT(*) FROM sign_in_changes WHERE user_id = ?1",
         user_id,
     )?;
+    let sites = count(
+        tx,
+        "SELECT COUNT(*) FROM sites WHERE owner_id = ?1",
+        user_id,
+    )?;
     let (invitations, reset_links) = live_links(tx, ctx.now)?;
     let (sessions, revoked) = close(tx, user_id, actor, SESSIONS_ENDED, ctx.now)?;
     if let Some(email) = &account.email {
         revoke_invitations_for(tx, email, ctx)?;
     }
+    delete_sites_of(tx, user_id, ctx)?;
     let (invitations_left, reset_links_left) = live_links(tx, ctx.now)?;
     // Whatever else refers to the account goes with this row.
     let _rows = tx.execute("DELETE FROM users WHERE id = ?1", [user_id])?;
@@ -170,6 +179,7 @@ fn erase(
         recovery_codes,
         identities,
         sign_in_changes,
+        sites,
         service_accounts_to_check,
     })
 }

@@ -36,8 +36,9 @@ crates/core/    domain types + validation (SafeRelPath, Subdomain), API building
                 account administration (admin_account: role + state of a person, the query of the list, the rule of the
                 last usable admin; ADR 0033), audit (the query of the audit log, its retention; ADR 0035), list_query (what the
                 queries of lists share: strict, percent-decoded), tool_switches (the settings group `tools` + `TOOL_IDS`, one line
-                per tool; ADR 0038), oidc (the settings group `oidc`, addresses of a provider, roles from groups; ADR 0043), no I/O
-  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs, secret_properties.rs, passkey_properties.rs, admin_account_properties.rs, audit_properties.rs, oidc_properties.rs (proptest), regression.rs (attack corpus)
+                per tool; ADR 0038), oidc (the settings group `oidc`, addresses of a provider, roles from groups; ADR 0043),
+                zone (domains, sub-levels, the document of a zone, derived names, the hold of a name; ADR 0047), no I/O
+  tests/        properties.rs, api_properties.rs, auth_properties.rs, policy_properties.rs, account_properties.rs, mail_properties.rs, second_factor_properties.rs, api_token_properties.rs, secret_properties.rs, passkey_properties.rs, admin_account_properties.rs, audit_properties.rs, oidc_properties.rs, zone_properties.rs (proptest), regression.rs (attack corpus)
 crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, audit log, bootstrap,
                 caller.rs (`acting_as`: every write transaction checks the caller's session or token first; the
                 one place that opens them), auth.rs (users, hashed sessions, timeouts, rotation, session cap, security audit events),
@@ -55,6 +56,7 @@ crates/db/      SQLite (rusqlite, WAL): migrations/ + runner, resource store, au
                 audit_log.rs (pages of the audit log with filters, the purge by age), account_data.rs (`TABLES`: every column, what the
                 export does with it, whose the row is; a new table or column is added there), account_deletion.rs (deleting a
                 person, cleaning the file afterwards; ADR 0045),
+                zones.rs (zones and what a write would strand), sites.rs (names, visibility and holds of sites; ADR 0047),
                 files.rs (database files owner-only on Unix, `exposed_files` for the warning at `serve`)
 crates/mail/    optional mailer, delivery side (lettre): message.rs (the message, injection-proof), transport.rs
                 (`Transport` seam, errors without server text, `Recording` for tests), smtp.rs (STARTTLS/TLS with
@@ -77,7 +79,7 @@ crates/app/     LAN API (axum): config (env + _FILE), resource conventions (reso
                 the routes and the CLI), token_api.rs (their routes), secrets.rs (the vault: the only place that reads the
                 secrets key, draws a nonce and decrypts), secrets_api.rs (status, rewrap), ceremonies.rs (open passkey ceremonies, in memory, each answered once),
                 passkeys.rs (relying party, passkey operations shared by routes and CLI), passkey_api.rs (their routes), cli_passkeys.rs, sign_in_changes.rs (what changed about the own login: route + CLI; the mails are sent by mail.rs), admin_accounts.rs (the accounts of persons for an
-                admin, shared by the routes and `cli_user.rs`), audit_api.rs (reading the audit log, shared with `cli_audit.rs`), account_data.rs (the export, sent while it is read), account_deletion.rs (ADR 0045), health/metrics, telemetry, bootstrap (+ the bootstrap token),
+                admin, shared by the routes and `cli_user.rs`), audit_api.rs (reading the audit log, shared with `cli_audit.rs`), account_data.rs (the export, sent while it is read), account_deletion.rs (ADR 0045), stranded.rs (the answer that lists sites in the way, the check of the app address at the start), health/metrics, telemetry, bootstrap (+ the bootstrap token),
                 OpenAPI (utoipa), CLI (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`, `sign-in-changes`,
                 `token ...`, `service-account ...`, `passkey ...`, `user ...`, `settings get|put|delete <group>`, `invitation list|create|revoke`, `audit list`, `secrets generate-key|status|rewrap`; cli_token_tests.rs, cli_user_tests.rs: their tests + the CLI/OpenAPI parity of tokens);
                 tests/integration (router, auth: cookies/CSRF of every route, authz: permission matrix of

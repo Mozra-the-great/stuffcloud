@@ -1,4 +1,4 @@
-//! Periodic housekeeping (A-03): expired sessions, invitations, reset tokens and API tokens are deleted
+//! Periodic housekeeping (A-03): expired sessions, invitations, reset tokens, API tokens and holds of site names (ADR 0047) are deleted
 //! every [`PURGE_INTERVAL`], not only when a login or a lookup happens to see them, so the
 //! tables do not grow with sessions nobody returns to. The API tokens go in batches with a
 //! [`BATCH_PAUSE`] after each, because the whole server shares one connection (#337). The same run sweeps the forgotten keys
@@ -36,7 +36,7 @@ const fn worth_logging(purged: usize) -> bool {
     purged > 0
 }
 
-/// One purge: expired sessions (one audit row each) and expired tokens, and the throttles'
+/// One purge: expired sessions (one audit row each), expired tokens and ended holds of names, and the throttles'
 /// forgotten keys. Returns how many rows went; a failure is logged and the next run tries
 /// again.
 pub async fn purge_once(state: &AppState) -> usize {
@@ -54,7 +54,8 @@ async fn purge_with<F: AsyncFn()>(state: &AppState, between: F) -> usize {
         .db(move |db| {
             let sessions = db.purge_expired_sessions(&timeouts, now)?;
             let tokens = db.purge_expired_tokens(now)?;
-            Ok(sessions.saturating_add(tokens))
+            let names = db.purge_ended_name_holds(now)?;
+            Ok(sessions.saturating_add(tokens).saturating_add(names))
         })
         .await
         .unwrap_or(0);
@@ -70,7 +71,7 @@ async fn purge_with<F: AsyncFn()>(state: &AppState, between: F) -> usize {
         between().await;
     }
     if worth_logging(purged) {
-        tracing::info!(target: "stuffcloud::maintenance", purged, "expired sessions and tokens purged");
+        tracing::info!(target: "stuffcloud::maintenance", purged, "expired sessions, tokens and name holds purged");
     }
     purged
 }
@@ -179,6 +180,28 @@ mod tests {
             .unwrap();
         assert!(!clean_file(&state).await);
         assert!(!state_db(&state).remove_traces().unwrap());
+    }
+
+    /// The names of deleted sites are free again after 90 days, and the rows go (ADR 0047).
+    #[tokio::test]
+    async fn a_purge_forgets_ended_holds_of_names() {
+        let state = crate::state::tests::state();
+        crate::stranded::tests::with_a_site(&state_db(&state));
+        let ctx = stuffcloud_db::store::WriteContext {
+            now: state.now_millis() - 90 * 24 * 60 * 60 * 1000,
+            actor: None,
+            dry_run: false,
+        };
+        let deleted = state_db(&state)
+            .delete_site(
+                &stuffcloud_core::zone::Domain::parse("example.org").unwrap(),
+                &stuffcloud_core::Subdomain::parse("garden").unwrap(),
+                &ctx,
+            )
+            .unwrap();
+        assert!(deleted.is_some());
+        assert_eq!(purge_once(&state).await, 1);
+        assert_eq!(purge_once(&state).await, 0);
     }
 
     #[tokio::test]

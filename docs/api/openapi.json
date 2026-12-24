@@ -7262,6 +7262,9 @@
           "api_tokens",
           "sign_in_changes",
           "invitations",
+          "sites",
+          "held_site_names",
+          "hosting_zones",
           "audit_log"
         ],
         "properties": {
@@ -7296,6 +7299,20 @@
             "description": "The version of this document.",
             "example": 1,
             "minimum": 0
+          },
+          "held_site_names": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportedHeldName"
+            },
+            "description": "The names of deleted sites that are held for the account."
+          },
+          "hosting_zones": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The domains of the zones that name the account among those who may host there."
           },
           "identities": {
             "type": "array",
@@ -7350,6 +7367,13 @@
               "$ref": "#/components/schemas/SignInChangeEntry"
             },
             "description": "The last changes to the ways to log in."
+          },
+          "sites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportedSite"
+            },
+            "description": "The sites."
           }
         }
       },
@@ -7612,6 +7636,64 @@
               "type": "string"
             },
             "description": "When an admin is demoted or disabled: the login names of the service accounts with more than\nthe role `user`, or with a live token that has a scope beyond the role (it works again when the\nrole is raised). They and their tokens stay, also when this admin made them, so check them if\nthe account may have leaked. Absent when there are none, and for every other change."
+          }
+        }
+      },
+      "AffectedSiteDocument": {
+        "type": "object",
+        "description": "A site that is in the way of a change.",
+        "required": [
+          "address",
+          "zone",
+          "name",
+          "visibility",
+          "reason"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Where the site is.",
+            "example": "garden.example.org"
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name in the zone.",
+            "example": "garden"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/StrandingReason",
+            "description": "What the change would do to it."
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/Visibility",
+            "description": "Who may see it."
+          },
+          "zone": {
+            "type": "string",
+            "description": "The domain of its zone.",
+            "example": "example.org"
+          }
+        }
+      },
+      "AffectedSites": {
+        "type": "object",
+        "description": "The sites that a refused change would strand.",
+        "required": [
+          "total",
+          "sites"
+        ],
+        "properties": {
+          "sites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AffectedSiteDocument"
+            },
+            "description": "The first 100 of them."
+          },
+          "total": {
+            "type": "integer",
+            "description": "How many there are. A site counts once for each reason.",
+            "minimum": 0
           }
         }
       },
@@ -7885,7 +7967,8 @@
           "tokens",
           "invitations",
           "reset_links",
-          "sign_in_changes"
+          "sign_in_changes",
+          "sites"
         ],
         "properties": {
           "authenticator_app": {
@@ -7943,6 +8026,12 @@
             "type": "integer",
             "format": "int64",
             "description": "The recorded changes to the ways to log in.",
+            "minimum": 0
+          },
+          "sites": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sites. The names the account chose stay held for 90 days, for nobody.",
             "minimum": 0
           },
           "tokens": {
@@ -8278,6 +8367,25 @@
           }
         }
       },
+      "ExportedHeldName": {
+        "type": "object",
+        "description": "The name of a deleted site that only the account can take until then.",
+        "required": [
+          "address",
+          "held_until"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Where the site was.",
+            "example": "garden.example.org"
+          },
+          "held_until": {
+            "type": "string",
+            "description": "When everybody can have it."
+          }
+        }
+      },
       "ExportedIdentity": {
         "type": "object",
         "description": "An account at an identity provider that logs in to this one.",
@@ -8467,6 +8575,46 @@
               "null"
             ],
             "description": "When its owner last confirmed it."
+          }
+        }
+      },
+      "ExportedSite": {
+        "type": "object",
+        "description": "A site of the account.",
+        "required": [
+          "address",
+          "zone",
+          "chosen_name",
+          "visibility",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Where it is.",
+            "example": "garden.example.org"
+          },
+          "chosen_name": {
+            "type": "boolean",
+            "description": "Whether the account chose the name; otherwise it was drawn."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "When it was made."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "When it changed last."
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/Visibility",
+            "description": "Who may see it."
+          },
+          "zone": {
+            "type": "string",
+            "description": "The domain of its zone.",
+            "example": "example.org"
           }
         }
       },
@@ -9127,6 +9275,17 @@
           "status"
         ],
         "properties": {
+          "affected_sites": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AffectedSites",
+                "description": "The sites that are in the way of the change (`stranded-sites` only)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "detail": {
             "type": [
               "string",
@@ -10197,6 +10356,18 @@
           }
         }
       },
+      "StrandingReason": {
+        "type": "string",
+        "description": "What the change would do to a site.",
+        "enum": [
+          "sub_level",
+          "public_sites",
+          "reserved_name",
+          "nested_zone",
+          "zone_deleted",
+          "app_address"
+        ]
+      },
       "TokenDocument": {
         "allOf": [
           {
@@ -10693,6 +10864,14 @@
         "enum": [
           "person",
           "service"
+        ]
+      },
+      "Visibility": {
+        "type": "string",
+        "description": "Who may see a site (ADR 0009 decision 2).",
+        "enum": [
+          "internal",
+          "public"
         ]
       },
       "WriteChange": {

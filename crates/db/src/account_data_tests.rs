@@ -49,6 +49,7 @@ pub(crate) fn texts(name: &str) -> Vec<String> {
         format!("{name}-password"),
         format!("{name}-totp"),
         format!("{name}-label"),
+        format!("{name}-site"),
     ];
     texts.push(format!("sct_{name:0>8.8}"));
     texts
@@ -174,6 +175,27 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
         "INSERT INTO sign_in_changes (user_id, kind, at, mail) VALUES (?1, 'passkey_added', ?2, 1)",
         &[&id, &(NOW + 26)],
     );
+    run(
+        "INSERT OR IGNORE INTO zones (id, dns_name, enabled, hosting_roles, accounts_only, anonymous_hosting,
+                                      public_sites, interstitial, managed, created_at, updated_at)
+         VALUES (1, 'example.org', 1, 'user', 1, 0, 1, 1, 0, 1, 1)",
+        &[],
+    );
+    run(
+        "INSERT INTO zone_hosters (zone_id, user_id) VALUES (1, ?1)",
+        &[&id],
+    );
+    // Not a chosen name: the hold that a deletion leaves of one is looked at in `sites_tests.rs`.
+    run(
+        "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at)
+         VALUES (1, ?1, 0, ?2, 'public', ?3, ?4)",
+        &[&format!("{name}-site"), &id, &(NOW + 27), &(NOW + 28)],
+    );
+    run(
+        "INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
+         VALUES ('example.org', ?1, ?2, ?3)",
+        &[&format!("held{first}"), &id, &(NOW + 1_000_029)],
+    );
     user
 }
 
@@ -222,7 +244,7 @@ fn schema(conn: &Connection) -> Vec<(String, Vec<String>)> {
         .into_iter()
         .map(|table| {
             let columns = conn
-                .prepare("SELECT name FROM pragma_table_info(?1) ORDER BY cid")
+                .prepare("SELECT name FROM pragma_table_xinfo(?1) ORDER BY cid")
                 .unwrap()
                 .query_map([&table], |row| row.get(0))
                 .unwrap()
@@ -365,6 +387,18 @@ fn an_account_is_read_with_all_that_is_stored_about_it() {
             expires_at: NOW + 1_000_016,
         })
     );
+    let site = &data.sites[0];
+    assert_eq!(data.sites.len(), 1);
+    assert_eq!(site.address, "personal-wanda-site.example.org");
+    assert_eq!((site.created_at, site.updated_at), (NOW + 27, NOW + 28));
+    assert_eq!(
+        data.held_names,
+        [HeldName {
+            address: "held1.example.org".to_owned(),
+            held_until: NOW + 1_000_029,
+        }]
+    );
+    assert_eq!(data.hosting_zones, ["example.org"]);
     // The export is on record, and the last row it shows.
     let row = db.audit_log().unwrap().pop().unwrap();
     assert_eq!(
@@ -392,6 +426,11 @@ fn what_no_longer_works_is_not_read() {
     };
     let data = db.export_account(user.id, &late).unwrap().unwrap();
     assert_eq!(data.invitations, []);
+    for (now, held) in [(NOW + 1_000_028, 1), (NOW + 1_000_029, 0)] {
+        let ctx = WriteContext { now, ..ctx(false) };
+        let data = db.export_account(user.id, &ctx).unwrap().unwrap();
+        assert_eq!(data.held_names.len(), held);
+    }
 }
 
 #[test]

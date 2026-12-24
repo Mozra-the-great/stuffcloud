@@ -83,6 +83,7 @@ pub mod sessions;
 pub mod settings;
 pub mod sign_in_changes;
 pub mod state;
+pub mod stranded;
 pub mod telemetry;
 pub mod throttle;
 pub mod token_api;

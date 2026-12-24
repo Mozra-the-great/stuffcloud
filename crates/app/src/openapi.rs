@@ -10,8 +10,8 @@ use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as Document;
 
 use crate::account_data::{
-    self, AccountExport, ExportedActor, ExportedEvent, ExportedIdentity, ExportedLink,
-    ExportedPasskey, ExportedProfile, ExportedSession,
+    self, AccountExport, ExportedActor, ExportedEvent, ExportedHeldName, ExportedIdentity,
+    ExportedLink, ExportedPasskey, ExportedProfile, ExportedSession, ExportedSite,
 };
 use crate::account_deletion::{self, AccountDeleted, DeletedData};
 use crate::accounts::{self, AccountProfile};
@@ -44,6 +44,7 @@ use crate::secrets_api;
 use crate::sessions::{self, EndedSessions, SessionState, SessionTimes, SessionUser};
 use crate::settings;
 use crate::sign_in_changes::{self, SignInChangeEntry, SignInChanges};
+use crate::stranded::{AffectedSiteDocument, AffectedSites, StrandingReason};
 use crate::token_api;
 use crate::tokens::{
     ServiceAccountDocument, ServiceAccountList, ServiceAccountMeta, ServiceAccountWritten,
@@ -54,6 +55,7 @@ use stuffcloud_core::account::{
 };
 use stuffcloud_core::admin_account::{AccountState, AdminAccountSpec};
 use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
+use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::mail::ResetMailRequest;
 use stuffcloud_core::passkey::{
     AssertionAnswer, AttestationAnswer, NewCredential, PasskeyAssertionRequest,
@@ -156,6 +158,10 @@ use stuffcloud_core::sign_in_change::SignInChange;
     components(schemas(
         HealthStatus,
         ProblemBody,
+        AffectedSites,
+        AffectedSiteDocument,
+        StrandingReason,
+        Visibility,
         ResourceMeta,
         FieldChange,
         WriteChange,
@@ -189,6 +195,8 @@ use stuffcloud_core::sign_in_change::SignInChange;
         ExportedIdentity,
         ExportedSession,
         ExportedLink,
+        ExportedSite,
+        ExportedHeldName,
         ExportedEvent,
         ExportedActor,
         SignInChanges,

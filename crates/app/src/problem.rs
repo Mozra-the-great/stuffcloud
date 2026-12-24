@@ -15,6 +15,7 @@ use utoipa::ToSchema;
 
 use crate::accounts::INVALID_CREDENTIALS;
 use crate::auth::{session_ended, token_ended, token_reduced};
+use crate::stranded::AffectedSites;
 
 /// Media type of problem documents.
 pub const PROBLEM_JSON: &str = "application/problem+json";
@@ -75,6 +76,8 @@ pub enum ProblemKind {
     /// 409: a stored secret is kept while a field it is bound to changes; it has to be entered again
     /// (#152).
     SecretNeedsReentry,
+    /// 409: sites are in the way of the change; the answer lists them (H-02).
+    StrandedSites,
     /// 405: the route exists but not with this method.
     MethodNotAllowed,
     /// 412: an `If-Match` / `If-None-Match` precondition failed.
@@ -119,7 +122,8 @@ impl ProblemKind {
             | Self::LastLoginMethod
             | Self::LastSecondFactor
             | Self::SecretsNotConfigured
-            | Self::SecretNeedsReentry => StatusCode::CONFLICT,
+            | Self::SecretNeedsReentry
+            | Self::StrandedSites => StatusCode::CONFLICT,
             Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
@@ -156,6 +160,7 @@ impl ProblemKind {
             Self::LastSecondFactor => Some("last-second-factor"),
             Self::SecretsNotConfigured => Some("secrets-not-configured"),
             Self::SecretNeedsReentry => Some("secret-needs-reentry"),
+            Self::StrandedSites => Some("stranded-sites"),
             Self::TooManyRequests => Some("too-many-requests"),
             Self::Forbidden => Some("forbidden"),
             Self::StepUpRequired => Some("step-up-required"),
@@ -203,6 +208,7 @@ impl ProblemKind {
             Self::LastSecondFactor => "Last second factor",
             Self::SecretsNotConfigured => "Secrets not configured",
             Self::SecretNeedsReentry => "Secret has to be entered again",
+            Self::StrandedSites => "Sites in the way",
             Self::TooManyRequests => "Too many requests",
             Self::Forbidden => "Forbidden",
             Self::StepUpRequired => "Step-up required",
@@ -238,6 +244,9 @@ pub struct ProblemBody {
     /// Every invalid field (validation problems only).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<FieldError>,
+    /// The sites that are in the way of the change (`stranded-sites` only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub affected_sites: Option<AffectedSites>,
 }
 
 /// An error response of the API.
@@ -248,6 +257,7 @@ pub struct Problem {
     errors: Vec<FieldError>,
     retry_after: Option<u64>,
     refusal: Option<&'static str>,
+    sites: Option<AffectedSites>,
 }
 
 impl Problem {
@@ -260,6 +270,7 @@ impl Problem {
             errors: Vec::new(),
             retry_after: None,
             refusal: None,
+            sites: None,
         }
     }
 
@@ -272,6 +283,7 @@ impl Problem {
             errors: Vec::new(),
             retry_after: None,
             refusal: None,
+            sites: None,
         }
     }
 
@@ -288,6 +300,7 @@ impl Problem {
             errors,
             retry_after: None,
             refusal: None,
+            sites: None,
         }
     }
 
@@ -399,6 +412,7 @@ impl Problem {
             errors: Vec::new(),
             retry_after: Some(seconds),
             refusal: None,
+            sites: None,
         }
     }
 
@@ -407,6 +421,13 @@ impl Problem {
     #[must_use]
     pub const fn refused_by(mut self, rule: &'static str) -> Self {
         self.refusal = Some(rule);
+        self
+    }
+
+    /// The same answer with the sites that are in the way ([`crate::stranded`]).
+    #[must_use]
+    pub fn with_sites(mut self, sites: AffectedSites) -> Self {
+        self.sites = Some(sites);
         self
     }
 
@@ -462,6 +483,7 @@ impl Problem {
             status: self.kind.status().as_u16(),
             detail: self.detail.clone(),
             errors: self.errors.clone(),
+            affected_sites: self.sites.clone(),
         }
     }
 }
@@ -492,7 +514,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 31] = [
+    const ALL: [ProblemKind; 32] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -514,6 +536,7 @@ mod tests {
         ProblemKind::LastSecondFactor,
         ProblemKind::SecretsNotConfigured,
         ProblemKind::SecretNeedsReentry,
+        ProblemKind::StrandedSites,
         ProblemKind::MethodNotAllowed,
         ProblemKind::PreconditionFailed,
         ProblemKind::PayloadTooLarge,
@@ -580,6 +603,7 @@ mod tests {
                     "Secret has to be entered again",
                     t("secret-needs-reentry")
                 ),
+                (409, "Sites in the way", t("stranded-sites")),
                 (405, "Method not allowed", t("method-not-allowed")),
                 (412, "Precondition failed", t("precondition-failed")),
                 (413, "Payload too large", t("payload-too-large")),

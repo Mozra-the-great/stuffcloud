@@ -56,6 +56,8 @@ pub struct DeletedData {
     pub reset_links: u64,
     /// The recorded changes to the ways to log in.
     pub sign_in_changes: u64,
+    /// Sites. The names the account chose stay held for 90 days, for nobody.
+    pub sites: u64,
 }
 
 /// The answer to the deletion of an account.
@@ -96,6 +98,7 @@ fn document(deleted: &DeletedPerson, dry_run: bool) -> Result<AccountDeleted, Pr
             invitations: count(deleted.ended.invitations),
             reset_links: count(deleted.ended.reset_links),
             sign_in_changes: deleted.sign_in_changes,
+            sites: deleted.sites,
         },
         affected_tokens: cascaded(&deleted.revoked)?,
         service_accounts_to_check: deleted.service_accounts_to_check.clone(),

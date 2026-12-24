@@ -223,6 +223,15 @@ The write keeps a stored secret (`{"stored": true}`) but changes a field that sa
 presented and how, for the SMTP password `host`, `port` or `security`. The `detail` names the fields. Send the secret
 again as a `value`, or use a `ref`: a stored secret is never sent to another server on its own.
 
+<a id="stranded-sites"></a>
+## stranded-sites (409)
+
+Sites are in the way of the change, and nothing was written: a name is to be reserved that a site has, or a zone is to
+change or go under its sites. `affected_sites` has the `total` and lists the first 100 with their address, zone,
+name, visibility and the `reason`: `sub_level` (the address of the site would change), `public_sites` (it is public, and the
+zone would allow none), `reserved_name`, `nested_zone` (a zone would take its address or lie below it), `zone_deleted`.
+Delete those sites or make them internal first. A dry run gives the same answer.
+
 <a id="method-not-allowed"></a>
 ## method-not-allowed (405)
 

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "settings": {
+    "oidc": {
+      "name": "Login of the example",
+      "issuer": "https://id.example.test:8443/application/o/stuffcloud/",
+      "client_id": "stuffcloud",
+      "client_secret": { "ref": "STUFFCLOUD_SECRET_OIDC" },
+      "scopes": ["profile", "email"],
+      "provisioning": "create",
+      "groups_claim": "groups",
+      "roles": [{ "group": "stuffcloud-admins", "role": "admin" }]
+    }
+  }
+}

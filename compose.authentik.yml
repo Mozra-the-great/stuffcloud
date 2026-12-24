@@ -1,0 +1,216 @@
+# End-to-end test of the login through an OpenID provider against a real authentik (#36). Not part of the
+# development stack: nobody needs it for daily work. `docs/OIDC.md`, section "Test against a real authentik":
+#
+#     python3 scripts/ci/authentik_login.py prepare
+#     docker compose -f compose.authentik.yml up --build --wait
+#     python3 scripts/ci/authentik_login.py check
+#     docker compose -f compose.authentik.yml down --volumes
+#
+# Services
+#   proxy      Caddy with a certificate made for the run: https://app.example.test:8443 is the app,
+#              https://id.example.test:8443 is authentik. The app talks to authentik through it too, so the
+#              issuer is the same address for the browser and for the server
+#   app        the API as in compose.dev.yml
+#   authentik  the identity provider, `worker` its background tasks, `postgres` its database
+#
+# Everything but the proxy is on a network without a way out, and the proxy publishes one port on the
+# loopback address. Every secret and the certificate are made by `prepare` in /secrets/authentik (git-ignored);
+# nothing here is a value that counts anywhere else. All data is in memory: each `up` starts from nothing.
+# The hardening rules are those of compose.dev.yml (scripts/ci/check_container_hardening.py). There are no
+# variables on purpose.
+
+name: stuffcloud-authentik
+
+x-hardened: &hardened
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+x-authentik: &authentik
+  <<: *hardened
+  image: ghcr.io/goauthentik/server:2026.11.1@sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d
+  user: "1000:1000"
+  shm_size: 512mb
+  networks:
+    - inside
+  environment:
+    AUTHENTIK_POSTGRESQL__HOST: postgres
+    AUTHENTIK_POSTGRESQL__NAME: authentik
+    AUTHENTIK_POSTGRESQL__USER: authentik
+    AUTHENTIK_POSTGRESQL__PASSWORD: file:///run/secrets/postgres_password
+    AUTHENTIK_SECRET_KEY: file:///run/secrets/authentik_secret_key
+    # The proxy below; the default knows the private ranges only.
+    AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: 203.0.113.10/32
+    AUTHENTIK_DISABLE_UPDATE_CHECK: "true"
+    AUTHENTIK_DISABLE_STARTUP_ANALYTICS: "true"
+    AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+  secrets:
+    - postgres_password
+    - authentik_secret_key
+    - client_secret
+    - changed_client_secret
+    - person_password
+  volumes:
+    - type: bind
+      source: ./docker/authentik/blueprints
+      target: /blueprints/stuffcloud
+      read_only: true
+  tmpfs:
+    - /tmp
+    - /data:uid=1000,gid=1000,mode=0700
+  healthcheck:
+    test: ["CMD", "ak", "healthcheck"]
+    interval: 5s
+    timeout: 30s
+    retries: 12
+    # The first start makes the whole database.
+    start_period: 300s
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  proxy:
+    <<: *hardened
+    build:
+      context: .
+      dockerfile: docker/caddy/Dockerfile
+      target: proxy
+    image: stuffcloud-authentik-proxy:local
+    user: "65532:65532"
+    networks:
+      outside:
+      inside:
+        # Fixed, because the app and authentik trust this address as their proxy.
+        ipv4_address: 203.0.113.10
+        aliases:
+          - app.example.test
+          - id.example.test
+    ports:
+      - target: 8443
+        published: "8443"
+        host_ip: 127.0.0.1
+        protocol: tcp
+    secrets:
+      - tls_certificate
+      - tls_private
+    volumes:
+      - type: bind
+        source: ./docker/authentik/Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+    tmpfs:
+      - /data
+      - /config
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8081/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  app:
+    <<: *hardened
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+    image: stuffcloud-authentik-app:local
+    user: "65532:65532"
+    networks:
+      - inside
+    environment:
+      STUFFCLOUD_APP_URL: https://app.example.test:8443
+      STUFFCLOUD_LISTEN: 0.0.0.0:8000
+      STUFFCLOUD_DATA_DIR: /data
+      STUFFCLOUD_BOOTSTRAP_CONFIG: /etc/stuffcloud/bootstrap.json
+      STUFFCLOUD_BOOTSTRAP_ADMIN_LOGIN: root
+      STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      STUFFCLOUD_SECRET_OIDC_FILE: /run/secrets/client_secret
+      STUFFCLOUD_TRUSTED_PROXIES: 203.0.113.10
+      # The certificate authority of the run instead of the public ones (docs/OIDC.md).
+      SSL_CERT_FILE: /run/secrets/tls_authority
+    secrets:
+      - admin_password
+      - client_secret
+      - tls_authority
+    volumes:
+      - type: bind
+        source: ./docker/authentik/bootstrap.json
+        target: /etc/stuffcloud/bootstrap.json
+        read_only: true
+    tmpfs:
+      # A tmpfs takes the mode of the directory in the image, but not its owner.
+      - /data:uid=65532,gid=65532,mode=0700
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/stuffcloud-app", "healthcheck"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  authentik:
+    <<: *authentik
+    command: server
+
+  worker:
+    <<: *authentik
+    command: worker
+
+  postgres:
+    <<: *hardened
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    # The user `postgres` of the image.
+    user: "70:70"
+    networks:
+      - inside
+    environment:
+      POSTGRES_DB: authentik
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    tmpfs:
+      - /var/lib/postgresql
+      - /var/run/postgresql
+      - /tmp
+    healthcheck:
+      # Over TCP: while the image sets the database up, it answers on the socket only.
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=authentik", "--dbname=authentik"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+# `inside` has no way out: nothing in this test can reach a real service. A documentation range (RFC 5737)
+# other than the one of compose.dev.yml, so both stacks can run at once.
+networks:
+  outside:
+  inside:
+    internal: true
+    ipam:
+      config:
+        - subnet: 203.0.113.0/24
+          gateway: 203.0.113.1
+          ip_range: 203.0.113.128/25
+
+secrets:
+  postgres_password:
+    file: ./secrets/authentik/postgres_password
+  authentik_secret_key:
+    file: ./secrets/authentik/authentik_secret_key
+  client_secret:
+    file: ./secrets/authentik/client_secret
+  changed_client_secret:
+    file: ./secrets/authentik/changed_client_secret
+  person_password:
+    file: ./secrets/authentik/person_password
+  admin_password:
+    file: ./secrets/authentik/admin_password
+  tls_authority:
+    file: ./secrets/authentik/tls_authority
+  tls_certificate:
+    file: ./secrets/authentik/tls_certificate
+  tls_private:
+    file: ./secrets/authentik/tls_private

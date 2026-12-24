@@ -25,12 +25,18 @@ RUN pnpm install --frozen-lockfile --ignore-scripts \
  && pnpm --filter "@stuffcloud/web..." build
 
 # ── Stage 2: Caddy ─────────────────────────────────────────────────────────────────────────
-FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+# Alone it is the proxy of compose.authentik.yml, which needs no web build.
+FROM caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 AS proxy
 
 # The image gives the binary the right to bind ports below 1024 (a file capability). The
 # stack listens on 8080/8090 only, so remove it: a process that has dropped every capability
 # then cannot gain one back through the file either.
 RUN setcap -r /usr/bin/caddy
+
+USER 65532:65532
+
+# ── Stage 3: Caddy with the web build ──────────────────────────────────────────────────────
+FROM proxy
 
 COPY --from=web-build /repo/web/apps/web/dist/ /srv/app/
 

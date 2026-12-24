@@ -231,6 +231,9 @@ deletes its named volumes: the database of `app` (volume `app-data`, so the boot
 applied again on the next start). Caddy's state and Mailpit's messages live on tmpfs mounts and
 are gone whenever a container is recreated.
 
+**Login through authentik.** `compose.authentik.yml` is a stack of its own that tests the login against a real authentik;
+[`docs/OIDC.md`](docs/OIDC.md#test-against-a-real-authentik) says how to run it.
+
 **Hardening is enforced.** Every service runs as an unprivileged user with a read-only root
 filesystem, all capabilities dropped and `no-new-privileges`, has a health check, and every image
 is pinned by tag and digest; published ports bind to the loopback address. CI job `dev-stack`

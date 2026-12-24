@@ -162,6 +162,12 @@ export async function fateOf(session: SessionStore, login: string): Promise<Fate
   return view.login === login ? 'there' : 'left';
 }
 
+/** Whether the browser is signed in now, but not as `login`. */
+export async function signedInAsAnother(session: SessionStore, login: string): Promise<boolean> {
+  const view = await session.read();
+  return view?.kind === 'signed-in' && view.login !== login;
+}
+
 /** What goes, line by line; nothing about what there is none of. */
 export function goesLines({ login, email, password, authenticatorApp, counts }: Goes): string[] {
   return [

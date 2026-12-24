@@ -204,7 +204,11 @@ fn an_unknown_kind_is_left_out_and_stops_nobody() {
     note(&db, bob, SignInChange::TotpOn, NOW);
     assert_eq!(listed(&db, alice), [(SignInChange::PasskeyAdded, NOW)]);
     // It takes no place, neither among all nor among those of its account.
-    for (limit, expected) in [(1, vec![alice]), (2, vec![alice, bob]), (9, vec![alice, bob])] {
+    for (limit, expected) in [
+        (1, vec![alice]),
+        (2, vec![alice, bob]),
+        (9, vec![alice, bob]),
+    ] {
         let due = db.due_notices(Round::First, limit, NOW).unwrap();
         assert_eq!(users(&due), expected, "{limit}");
     }

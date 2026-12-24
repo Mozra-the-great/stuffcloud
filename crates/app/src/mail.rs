@@ -2151,7 +2151,7 @@ mod tests {
 
     /// Two changes that are just too old for a mail.
     fn too_old(state: &AppState) {
-        let at = state.now_millis() - NOTICE_MAX_AGE_MS;
+        let at = state.now_millis().saturating_sub(NOTICE_MAX_AGE_MS);
         for name in ["alice", "bob"] {
             change_at(state, person(state, name, "example.org"), at);
         }

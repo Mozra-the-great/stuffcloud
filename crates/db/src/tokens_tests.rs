@@ -4103,7 +4103,10 @@ fn the_audit_log_names_the_tokens_a_role_wakes() {
     let robot = db
         .create_user("robot", UserKind::Service, Role::User, None, 1)
         .unwrap();
-    let (audit, all) = (fields(&["admin:audit:read"], None), fields(&["tokens:write"], None));
+    let (audit, all) = (
+        fields(&["admin:audit:read"], None),
+        fields(&["tokens:write"], None),
+    );
     let ids = [("one", &audit, 1), ("awake", &all, 2), ("two", &audit, 3)]
         .map(|(name, scopes, byte)| put(&db, &robot, name, scopes, byte, NOW).2.id.to_string());
     let skip = db.audit_log().unwrap().len();
@@ -4116,11 +4119,11 @@ fn the_audit_log_names_the_tokens_a_role_wakes() {
         );
         assert!(matches!(written, Ok(ServiceWrite::Written { .. })));
         let rows = db.audit_log().unwrap().into_iter().skip(skip);
-        rows.map(|row| (row.action, row.kind, row.key)).collect::<Vec<_>>()
+        rows.map(|row| (row.action, row.kind, row.key))
+            .collect::<Vec<_>>()
     };
-    let row = |action: &str, kind: &str, key: &str| {
-        (action.to_owned(), kind.to_owned(), key.to_owned())
-    };
+    let row =
+        |action: &str, kind: &str, key: &str| (action.to_owned(), kind.to_owned(), key.to_owned());
     assert_eq!(set(Role::Admin, true), []);
     let role = row("user.role_changed", "user", &robot.id.to_string());
     let expected = [

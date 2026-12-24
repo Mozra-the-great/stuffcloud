@@ -525,14 +525,14 @@ async fn the_last_mail_says_that_service_accounts_stay() {
             assert!(reply.status.is_success(), "{}", reply.text());
         };
         // Its role and its token are those of anybody, so it is not one of the accounts to check.
-        let robot = format!("robot{n}");
+        let service = format!("robot{n}");
         put(
-            &format!("/api/v1/admin/service-accounts/{robot}"),
+            &format!("/api/v1/admin/service-accounts/{service}"),
             json!({"role": "user"}),
         )
         .await;
         put(
-            &format!("{USERS}/{robot}/tokens/ci"),
+            &format!("{USERS}/{service}/tokens/ci"),
             json!({"scopes": ["sites:write"], "expires_at": null}),
         )
         .await;

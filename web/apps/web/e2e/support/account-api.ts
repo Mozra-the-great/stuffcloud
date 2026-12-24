@@ -441,6 +441,7 @@ export class AccountApi {
         invitations: 0,
         reset_links: 0,
         sign_in_changes: own ? this.changes.length : 0,
+        sites: 0,
       } satisfies Body<'DeletedData'>,
       ...(tokens.length === 0 ? {} : { affected_tokens: tokens.map((one) => this.#token(one)) }),
     };

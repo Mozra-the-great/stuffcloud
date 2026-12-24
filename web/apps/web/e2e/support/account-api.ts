@@ -117,10 +117,18 @@ export function wrongField(field: string, code = 'invalid_value'): Answer {
 
 /** The settings groups the admin area writes; for some a write needs a fresh step-up (ADR 0026). */
 export type Group =
-  'signup' | 'smtp' | 'reserved-names' | 'tokens' | 'quotas' | 'appearance' | 'tools' | 'legal';
-const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>(['signup', 'smtp']);
+  | 'signup'
+  | 'smtp'
+  | 'oidc'
+  | 'reserved-names'
+  | 'tokens'
+  | 'quotas'
+  | 'appearance'
+  | 'tools'
+  | 'legal';
+const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>(['signup', 'smtp', 'oidc']);
 const SETTINGS =
-  /^(GET|PUT|DELETE) \/settings\/(signup|smtp|reserved-names|tokens|quotas|appearance|tools|legal)$/;
+  /^(GET|PUT|DELETE) \/settings\/(signup|smtp|oidc|reserved-names|tokens|quotas|appearance|tools|legal)$/;
 
 /** The periods of the mocked server: other ones than the defaults. */
 export const RETENTION = {
@@ -147,6 +155,28 @@ export const SMTP = {
   from: 'noreply@example.com',
   from_name: null,
 } as const;
+
+/** The client secret of the provider, as somebody types it into the form. */
+export const CLIENT_SECRET = 'PROVIDERS'.repeat(3);
+
+/** Single sign-on with a stored secret. */
+export const OIDC = {
+  name: 'Example login',
+  issuer: 'https://id.example.com/',
+  client_id: 'stuffcloud',
+  client_secret: { stored: true },
+  scopes: ['profile', 'email'],
+  provisioning: 'create',
+  groups_claim: 'groups',
+  roles: [{ group: 'cloud admins', role: 'admin' }],
+} as const;
+
+/** The secret field of a group, and the fields it belongs to. */
+function secretField(group: Group): { readonly name: string; readonly binding: readonly string[] } {
+  return group === 'oidc'
+    ? { name: 'client_secret', binding: ['issuer'] }
+    : { name: 'password', binding: ['host', 'port', 'security'] };
+}
 
 function isStored(secret: unknown): boolean {
   return typeof secret === 'object' && secret !== null && 'stored' in secret;
@@ -1241,13 +1271,14 @@ export class AccountApi {
   /** A settings group (SPEC 10.2): conditional writes, dry runs and what they answer. */
   #setting(method: string, group: Group, request: Request): Answer {
     const stored = this.#settings.get(group);
+    const { name: secretName, binding } = secretField(group);
     const answer = (value: Stored): Record<string, unknown> => ({
       ...value.value,
       meta: {
-        ...(isStored(value.value['password'])
+        ...(isStored(value.value[secretName])
           ? {
               secrets: {
-                password: {
+                [secretName]: {
                   state: this.#reason() === undefined ? 'available' : 'unavailable',
                   set_at: '2026-12-18T10:00:00Z',
                   key_id: this.smtpKey,
@@ -1263,7 +1294,7 @@ export class AccountApi {
         updated_at: '2026-12-20T08:00:00Z',
       },
     });
-    if (group === 'smtp' && (!this.signedIn || this.role !== 'admin')) {
+    if ((group === 'smtp' || group === 'oidc') && (!this.signedIn || this.role !== 'admin')) {
       return this.signedIn ? problem(403, 'forbidden') : problem(401, 'unauthenticated');
     }
     if (method === 'GET') {
@@ -1299,8 +1330,8 @@ export class AccountApi {
       return { status: 200, body: { result: 'deleted', dry_run: dry, diff } };
     }
     let value = request.postDataJSON() as Readonly<Record<string, unknown>>;
-    const secret = value['password'];
-    const moved = ['host', 'port', 'security'].some((name) => stored?.value[name] !== value[name]);
+    const secret = value[secretName];
+    const moved = binding.some((name) => stored?.value[name] !== value[name]);
     if (isStored(secret) && stored !== undefined && moved) {
       return problem(409, 'secret-needs-reentry');
     }
@@ -1310,7 +1341,7 @@ export class AccountApi {
         return problem(409, 'secrets-not-configured');
       }
       // The value goes in and never comes out.
-      value = { ...value, password: { stored: true } };
+      value = { ...value, [secretName]: { stored: true } };
       if (!dry) {
         this.smtpKey = this.keys[0];
         this.smtpMoved = false;

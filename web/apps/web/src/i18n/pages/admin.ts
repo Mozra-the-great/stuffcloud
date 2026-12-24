@@ -176,6 +176,74 @@ export const en = {
   'admin.smtp.fromNameHint': 'Shown next to the address. Can stay empty.',
   'admin.smtp.fromNameInvalid':
     'At most 64 characters, without quotation marks, angle brackets and backslashes.',
+  'admin.sso.title': 'Single sign-on',
+  'admin.sso.about': 'Let people sign in through your own sign-in provider (OpenID Connect).',
+  'admin.sso.reset':
+    'Then nobody can sign in through the provider. A stored secret is deleted. The links of the accounts stay and work again with the same issuer.',
+  'admin.sso.callback': 'Enter this address at the provider as the redirect URI, exactly:',
+  'admin.sso.emergency':
+    'The sign-in with a password always stays. Keep one admin account with a password for the case that the provider is down.',
+  'admin.sso.name': 'Text of the button',
+  'admin.sso.nameHint': 'On the login page, for everybody to read. At most 64 characters.',
+  'admin.sso.nameInvalid':
+    'Enter 1 to 64 characters, without quotation marks, angle brackets and backslashes.',
+  'admin.sso.issuer': 'Issuer',
+  'admin.sso.issuerHint':
+    'Exactly as the provider writes it, with or without the slash at the end. When it changes, everybody has to link their account again.',
+  'admin.sso.issuerInvalid':
+    'Enter an address that begins with https://, without a query. Only localhost can do without encryption.',
+  'admin.sso.clientId': 'Client ID',
+  'admin.sso.clientIdHint': 'The provider gives it to this server.',
+  'admin.sso.clientIdInvalid': 'Enter the client ID, without spaces, at most 256 characters.',
+  'admin.sso.secret': 'Client secret',
+  'admin.sso.secretInvalid':
+    'The server cannot take this secret. Choose again where it comes from.',
+  'admin.sso.keep': 'Keep the stored secret',
+  'admin.sso.new': 'Enter a secret',
+  'admin.sso.noSecret': 'No secret',
+  'admin.sso.noSecretHint': 'For a public client at the provider.',
+  'admin.sso.noSecretStored':
+    'For a public client at the provider. The stored secret is deleted when you save.',
+  'admin.sso.value': 'New secret',
+  'admin.sso.valueHint': 'This secret is sent to {issuer}. Check first that this is your provider.',
+  'admin.sso.valueInvalid': 'Enter the secret, at most 1024 bytes and without line breaks.',
+  'admin.sso.refHint': 'The secret stays in the configuration of the deployment.',
+  'admin.sso.refNameHint': 'It begins with {prefix}. Only the name is stored, not the secret.',
+  'admin.sso.storedText': 'The stored secret',
+  'admin.sso.valueText': 'A new secret',
+  'admin.sso.noKey':
+    'This server has no key to encrypt a secret with, so nothing was stored. Use a variable of the server, or have the operator set up a key.',
+  'admin.sso.reentry':
+    'The stored secret belongs to the issuer it was entered for and is not sent to another one. Enter it again, or use a variable.',
+  'admin.sso.unusable':
+    'The stored secret cannot be used, so nobody can sign in through the provider. {reason}',
+  'admin.sso.scopes': 'Scopes',
+  'admin.sso.scopesHint':
+    'What this server asks the provider for, separated by spaces: “profile” for the login name, “email” for the address. “openid” is always asked for.',
+  'admin.sso.scopesInvalid':
+    'At most 16 different scopes, without quotation marks and backslashes, and without “openid”.',
+  'admin.sso.provisioning': 'Who can sign in',
+  'admin.sso.provisioningInvalid': 'Choose one of the two.',
+  'admin.sso.linkedOnly': 'Only accounts that are linked',
+  'admin.sso.linkedOnlyHint': 'People link their account on their account page first.',
+  'admin.sso.create': 'Everybody the provider lets in',
+  'admin.sso.createHint':
+    'Whoever has no account here gets one at the first sign-in, whatever the setting for the registration says.',
+  'admin.sso.rolesAbout':
+    'The groups of the provider can set the roles here. Then every sign-in through the provider sets the role again, and what you changed by hand is lost. Leave the next fields empty to give the roles here.',
+  'admin.sso.claim': 'Claim with the groups',
+  'admin.sso.claimHint': 'Often “groups”.',
+  'admin.sso.claimInvalid':
+    'Enter the name of the claim that lists the groups, without spaces, or remove the groups below.',
+  'admin.sso.admins': 'Groups of the admins',
+  'admin.sso.moderators': 'Groups of the moderators',
+  'admin.sso.users': 'Groups of the users',
+  'admin.sso.groupsHint': 'One per line, exactly as the provider names them.',
+  'admin.sso.usersHint': 'Usually empty: whoever is in no group of these fields is a user.',
+  'admin.sso.rolesMissing':
+    'Enter at least one group for a role, at most 100 in all, or leave the claim empty.',
+  'admin.sso.rolesInvalid':
+    'The server does not take these groups, counted from the top through all three fields: {places}. They are too long, have characters that cannot be seen, or are there twice.',
   'admin.secrets.title': 'Stored secrets',
   'admin.secrets.about':
     'Passwords this server keeps encrypted, and the keys it does that with. A secret itself is never shown.',
@@ -190,7 +258,7 @@ export const en = {
     'The key file of this server is not valid. The log of the server says which line is wrong.',
   'admin.secrets.keyMissing': 'The key it was encrypted with is not in the key file any more.',
   'admin.secrets.cannotDecrypt':
-    'It cannot be decrypted: its key or the settings of the mail server were changed, perhaps by a stranger. First check host, port and encryption there. Enter the password again only when they are right.',
+    'It cannot be decrypted: its key or the settings it belongs to were changed, perhaps by a stranger. First check where it would be sent: host, port and encryption of the mail server, the issuer of the sign-in provider. Enter it again only when they are right.',
   'admin.secrets.unusable': 'The server does not say why in a way this page knows.',
   'admin.secrets.keys': 'Keys',
   'admin.secrets.key': 'Key',
@@ -200,6 +268,7 @@ export const en = {
   'admin.secrets.old': 'Only for reading',
   'admin.secrets.missing': 'Not in the key file',
   'admin.secrets.unavailable': 'Not usable',
+  'admin.secrets.oidc': 'Client secret of the sign-in provider',
   'admin.secrets.smtp': 'Password of the mail server',
   'admin.secrets.outdated': {
     one: '{count} secret is still encrypted with an older key.',
@@ -590,6 +659,77 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.smtp.fromNameHint': 'Steht neben der Adresse. Kann leer bleiben.',
   'admin.smtp.fromNameInvalid':
     'Höchstens 64 Zeichen, ohne Anführungszeichen, spitze Klammern und umgekehrte Schrägstriche.',
+  'admin.sso.title': 'Single Sign-on',
+  'admin.sso.about':
+    'Lass Leute sich über deinen eigenen Anmeldeanbieter anmelden (OpenID Connect).',
+  'admin.sso.reset':
+    'Dann kann sich niemand mehr über den Anbieter anmelden. Ein gespeichertes Geheimnis wird gelöscht. Die Verknüpfungen der Konten bleiben und gelten mit demselben Aussteller wieder.',
+  'admin.sso.callback': 'Trag diese Adresse beim Anbieter als Redirect-URI ein, genau so:',
+  'admin.sso.emergency':
+    'Die Anmeldung mit Passwort bleibt immer. Behalte ein Admin-Konto mit Passwort für den Fall, dass der Anbieter ausfällt.',
+  'admin.sso.name': 'Text des Knopfs',
+  'admin.sso.nameHint': 'Auf der Anmeldeseite, für alle lesbar. Höchstens 64 Zeichen.',
+  'admin.sso.nameInvalid':
+    'Gib 1 bis 64 Zeichen ein, ohne Anführungszeichen, spitze Klammern und Backslashes.',
+  'admin.sso.issuer': 'Aussteller (Issuer)',
+  'admin.sso.issuerHint':
+    'Genau so, wie der Anbieter ihn schreibt, mit oder ohne Schrägstrich am Ende. Ändert er sich, müssen alle ihr Konto neu verknüpfen.',
+  'admin.sso.issuerInvalid':
+    'Gib eine Adresse ein, die mit https:// beginnt, ohne Abfrage. Nur localhost geht ohne Verschlüsselung.',
+  'admin.sso.clientId': 'Client-ID',
+  'admin.sso.clientIdHint': 'Der Anbieter gibt sie diesem Server.',
+  'admin.sso.clientIdInvalid': 'Gib die Client-ID ein, ohne Leerzeichen, höchstens 256 Zeichen.',
+  'admin.sso.secret': 'Client-Geheimnis',
+  'admin.sso.secretInvalid':
+    'Der Server kann dieses Geheimnis nicht annehmen. Wähle noch einmal, woher es kommt.',
+  'admin.sso.keep': 'Das gespeicherte Geheimnis behalten',
+  'admin.sso.new': 'Ein Geheimnis eingeben',
+  'admin.sso.noSecret': 'Kein Geheimnis',
+  'admin.sso.noSecretHint': 'Für einen öffentlichen Client beim Anbieter.',
+  'admin.sso.noSecretStored':
+    'Für einen öffentlichen Client beim Anbieter. Das gespeicherte Geheimnis wird beim Speichern gelöscht.',
+  'admin.sso.value': 'Neues Geheimnis',
+  'admin.sso.valueHint':
+    'Dieses Geheimnis wird an {issuer} geschickt. Prüfe zuerst, ob das dein Anbieter ist.',
+  'admin.sso.valueInvalid': 'Gib das Geheimnis ein, höchstens 1024 Bytes und ohne Zeilenumbrüche.',
+  'admin.sso.refHint': 'Das Geheimnis bleibt in der Konfiguration der Installation.',
+  'admin.sso.refNameHint':
+    'Er beginnt mit {prefix}. Nur der Name wird gespeichert, nicht das Geheimnis.',
+  'admin.sso.storedText': 'Das gespeicherte Geheimnis',
+  'admin.sso.valueText': 'Ein neues Geheimnis',
+  'admin.sso.noKey':
+    'Dieser Server hat keinen Schlüssel, um ein Geheimnis zu verschlüsseln, deshalb wurde nichts gespeichert. Nimm eine Variable des Servers, oder lass einen Schlüssel einrichten.',
+  'admin.sso.reentry':
+    'Das gespeicherte Geheimnis gehört zu dem Aussteller, für den es eingegeben wurde, und wird keinem anderen geschickt. Gib es noch einmal ein, oder nimm eine Variable.',
+  'admin.sso.unusable':
+    'Das gespeicherte Geheimnis lässt sich nicht benutzen, deshalb kann sich niemand über den Anbieter anmelden. {reason}',
+  'admin.sso.scopes': 'Scopes',
+  'admin.sso.scopesHint':
+    'Wonach dieser Server den Anbieter fragt, durch Leerzeichen getrennt: „profile“ für den Anmeldenamen, „email“ für die Adresse. Nach „openid“ fragt er immer.',
+  'admin.sso.scopesInvalid':
+    'Höchstens 16 verschiedene Scopes, ohne Anführungszeichen und Backslashes, und ohne „openid“.',
+  'admin.sso.provisioning': 'Wer sich anmelden kann',
+  'admin.sso.provisioningInvalid': 'Wähle eins von beiden.',
+  'admin.sso.linkedOnly': 'Nur verknüpfte Konten',
+  'admin.sso.linkedOnlyHint': 'Die Leute verknüpfen ihr Konto zuerst auf ihrer Kontoseite.',
+  'admin.sso.create': 'Alle, die der Anbieter hereinlässt',
+  'admin.sso.createHint':
+    'Wer hier noch kein Konto hat, bekommt bei der ersten Anmeldung eines, egal wie die Registrierung eingestellt ist.',
+  'admin.sso.rolesAbout':
+    'Die Gruppen des Anbieters können hier die Rollen bestimmen. Dann setzt jede Anmeldung über den Anbieter die Rolle neu, und was du von Hand geändert hast, geht verloren. Lass die nächsten Felder leer, um die Rollen hier zu vergeben.',
+  'admin.sso.claim': 'Claim mit den Gruppen',
+  'admin.sso.claimHint': 'Oft „groups“.',
+  'admin.sso.claimInvalid':
+    'Gib den Namen des Claims ein, der die Gruppen nennt, ohne Leerzeichen, oder entferne die Gruppen darunter.',
+  'admin.sso.admins': 'Gruppen der Admins',
+  'admin.sso.moderators': 'Gruppen der Moderatoren',
+  'admin.sso.users': 'Gruppen der Benutzer',
+  'admin.sso.groupsHint': 'Eine pro Zeile, genau so, wie der Anbieter sie nennt.',
+  'admin.sso.usersHint': 'Meistens leer: Wer in keiner Gruppe dieser Felder ist, ist Benutzer.',
+  'admin.sso.rolesMissing':
+    'Gib mindestens eine Gruppe für eine Rolle ein, höchstens 100 insgesamt, oder lass den Claim leer.',
+  'admin.sso.rolesInvalid':
+    'Der Server nimmt diese Gruppen nicht an, von oben durch alle drei Felder gezählt: {places}. Sie sind zu lang, haben unsichtbare Zeichen oder stehen doppelt da.',
   'admin.secrets.title': 'Gespeicherte Geheimnisse',
   'admin.secrets.about':
     'Passwörter, die dieser Server verschlüsselt aufbewahrt, und die Schlüssel dafür. Ein Geheimnis selbst wird nie angezeigt.',
@@ -605,7 +745,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.secrets.keyMissing':
     'Der Schlüssel, mit dem es verschlüsselt wurde, steht nicht mehr in der Schlüsseldatei.',
   'admin.secrets.cannotDecrypt':
-    'Es lässt sich nicht entschlüsseln: Sein Schlüssel oder die Einstellungen des Mail-Servers wurden geändert, vielleicht von Fremden. Prüfe dort zuerst Host, Port und Verschlüsselung. Gib das Passwort erst dann noch einmal ein, wenn sie stimmen.',
+    'Es lässt sich nicht entschlüsseln: Sein Schlüssel oder die Einstellungen, zu denen es gehört, wurden geändert, vielleicht von Fremden. Prüfe zuerst, wohin es geschickt würde: Host, Port und Verschlüsselung des Mail-Servers, den Aussteller des Anmeldeanbieters. Gib es erst dann noch einmal ein, wenn sie stimmen.',
   'admin.secrets.unusable': 'Der Server nennt keinen Grund, den diese Seite kennt.',
   'admin.secrets.keys': 'Schlüssel',
   'admin.secrets.key': 'Schlüssel',
@@ -615,6 +755,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.secrets.old': 'Nur zum Lesen',
   'admin.secrets.missing': 'Nicht in der Schlüsseldatei',
   'admin.secrets.unavailable': 'Nicht benutzbar',
+  'admin.secrets.oidc': 'Client-Geheimnis des Anmeldeanbieters',
   'admin.secrets.smtp': 'Passwort des Mail-Servers',
   'admin.secrets.outdated': {
     one: '{count} Geheimnis ist noch mit einem älteren Schlüssel verschlüsselt.',

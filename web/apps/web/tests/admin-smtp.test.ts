@@ -298,7 +298,7 @@ describe('what is known about a secret', () => {
       'This server has no key for secrets',
       'The key file of this server is not valid',
       'The key it was encrypted with is not in the key file any more',
-      'It cannot be decrypted: its key or the settings of the mail server were changed, perhaps by a stranger',
+      'It cannot be decrypted: its key or the settings it belongs to were changed, perhaps by a stranger',
       'The server does not say why in a way this page knows',
       'The server does not say why in a way this page knows',
     ]);
@@ -307,6 +307,9 @@ describe('what is known about a secret', () => {
   it('names the place of a secret', () => {
     const place = { kind: 'settings', key: 'smtp', field: 'password', reason: 'x' as never };
     expect(placeText(place)).toBe('Password of the mail server');
+    expect(placeText({ ...place, key: 'oidc', field: 'client_secret' })).toBe(
+      'Client secret of the sign-in provider',
+    );
     expect(placeText({ ...place, kind: 'user' })).toBe('user / smtp / password');
     expect(placeText({ ...place, key: 'oidc' })).toBe('settings / oidc / password');
     expect(placeText({ ...place, field: 'token' })).toBe('settings / smtp / token');
@@ -544,7 +547,9 @@ describe('the page of the mail server', () => {
   it('sends to check the server first when the password does not open', async () => {
     const moved = { state: 'unavailable', set_at: SET, reason: 'cannot_decrypt' };
     const opened = await mail(answer({ host: 'mail.attacker.test', security: 'none' }, moved));
-    expect(pageText()).toMatch(/perhaps by a stranger\. First check host, port and encryption/);
+    expect(pageText()).toMatch(
+      /perhaps by a stranger\. First check where it would be sent: host, port and encryption/,
+    );
     await opened.user.click(radio(/^Enter a password/));
     const receiver = (): string | undefined =>
       screen.getByText(/^This password is sent to /).textContent;

@@ -226,6 +226,7 @@ describe('the pages of the admin area', () => {
     expect(ADMIN_PAGES.map(adminPath)).toEqual([
       '/admin/users',
       '/admin/sign-up',
+      '/admin/single-sign-on',
       '/admin/invitations',
       '/admin/reset-link',
       '/admin/mail',
@@ -245,6 +246,7 @@ describe('the pages of the admin area', () => {
       [
         'people',
         'signup',
+        'sso',
         'invite',
         'resetLink',
         'smtp',

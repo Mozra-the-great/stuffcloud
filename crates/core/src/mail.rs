@@ -532,13 +532,31 @@ pub struct DeletedMail<'a> {
     pub app: &'a str,
     /// The login name the account had.
     pub login: &'a str,
+    /// Whether service accounts stay that somebody should look at.
+    pub service_accounts: bool,
 }
 
 impl DeletedMail<'_> {
+    /// What "everything stored about it" leaves out. No names: the mailbox may be read by somebody else.
+    const fn stays(&self, language: Language) -> &'static str {
+        match (self.service_accounts, language) {
+            (false, _) => "",
+            (true, Language::En) => {
+                "Service accounts and their API tokens are not part of it and stay, also those made\n\
+                 with this account. An admin of this instance should look at them.\n\n"
+            }
+            (true, Language::De) => {
+                "Dienstkonten und ihre API-Tokens geh\u{f6}ren nicht dazu und bleiben, auch die, die mit\n\
+                 diesem Konto erstellt wurden. Ein Admin dieser Instanz sollte sie sich ansehen.\n\n"
+            }
+        }
+    }
+
     /// The subject and the text of the mail.
     #[must_use]
     pub fn render(&self, language: Language) -> Rendered {
-        let Self { at, app, login } = self;
+        let Self { at, app, login, .. } = self;
+        let stays = self.stays(language);
         match language {
             Language::En => Rendered {
                 subject: "stuffcloud: your account was deleted".to_owned(),
@@ -550,7 +568,7 @@ impl DeletedMail<'_> {
                      was deleted at {at}, with everything stored about it.\n\
                      Nobody can bring it back. This is the last mail about it.\n\
                      \n\
-                     If you did not want this, ask the operator of this instance.\n\
+                     {stays}If you did not want this, ask the operator of this instance.\n\
                      \n\
                      -- \n\
                      stuffcloud on {app}\n"
@@ -566,7 +584,7 @@ impl DeletedMail<'_> {
                      wurde am {at} gel\u{f6}scht, mit allem, was dazu gespeichert war.\n\
                      Niemand kann es zur\u{fc}ckholen. Das ist die letzte Mail dazu.\n\
                      \n\
-                     Wolltest du das nicht, frage den Betreiber dieser Instanz.\n\
+                     {stays}Wolltest du das nicht, frage den Betreiber dieser Instanz.\n\
                      \n\
                      -- \n\
                      stuffcloud auf {app}\n"
@@ -863,6 +881,7 @@ mod tests {
             at: "2026-12-24T10:00:00Z",
             app: "https://app.example.com",
             login: "alice",
+            service_accounts: false,
         };
         let english = mail.render(Language::En);
         assert_eq!(english.subject, "stuffcloud: your account was deleted");
@@ -903,6 +922,40 @@ mod tests {
                 text: format!("{}\n==========\n\n{}", english.text, german.text),
             }
         );
+    }
+
+    /// #445: "with everything stored about it" was all the mail said, although a token somebody else had made for a
+    /// service account stays.
+    #[test]
+    fn the_mail_about_a_deleted_account_names_what_stays() {
+        let mail = |service_accounts| DeletedMail {
+            at: "2026-12-24T10:00:00Z",
+            app: "https://app.example.com",
+            login: "alice",
+            service_accounts,
+        };
+        for (language, stays, next) in [
+            (
+                Language::En,
+                "Service accounts and their API tokens are not part of it and stay, also those made\n\
+                 with this account. An admin of this instance should look at them.\n\n",
+                "If you did not want this",
+            ),
+            (
+                Language::De,
+                "Dienstkonten und ihre API-Tokens geh\u{f6}ren nicht dazu und bleiben, auch die, die mit\n\
+                 diesem Konto erstellt wurden. Ein Admin dieser Instanz sollte sie sich ansehen.\n\n",
+                "Wolltest du das nicht",
+            ),
+        ] {
+            let (without, with) = (mail(false).render(language), mail(true).render(language));
+            assert_eq!(with.subject, without.subject);
+            assert_eq!(
+                with.text,
+                without.text.replace(next, &format!("{stays}{next}"))
+            );
+            assert_ne!(with.text, without.text);
+        }
     }
 
     #[test]

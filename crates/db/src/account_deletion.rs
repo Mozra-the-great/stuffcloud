@@ -1,7 +1,7 @@
 //! Deleting the account of a person (A-11, ADR 0045), by its owner, by an admin or on the host.
 //!
 //! - **One transaction takes everything**: the sessions, the tokens with what they made, the invitations and
-//!   reset links, and with the row of the account whatever refers to it. A package that stores something of
+//!   reset links, the sites, and with the row of the account whatever refers to it. A package that stores something of
 //!   an account in a table refers to `users` with `ON DELETE CASCADE`, or deletes it in `erase`; what lies
 //!   outside the database (files) is written down there to be removed. [`crate::account_data::TABLES`] and
 //!   its tests see to it.
@@ -23,6 +23,8 @@ use crate::account_data::identities;
 use crate::accounts::{INVITATION_KIND, read_record};
 use crate::admin_accounts::{another_usable_admin, close, live_links, read_details};
 use crate::auth::{USER_KIND, audit};
+use crate::sign_in_changes::service_token_untold;
+use crate::sites::{delete_sites_of, names_held_for};
 use crate::store::{Preconditions, WriteContext, finish};
 use crate::tokens::service_accounts_to_check;
 use crate::totp_secrets::empty_log;
@@ -78,8 +80,25 @@ pub struct DeletedPerson {
     pub identities: Vec<LinkedIdentity>,
     /// The recorded changes to its ways to log in.
     pub sign_in_changes: u64,
+    /// Its sites.
+    pub sites: u64,
+    /// The names it chose for sites, also for those it deleted before. They are held without an owner now, so
+    /// nobody gets them for a while.
+    pub held_names: usize,
     /// When it was an admin: the service accounts to look at. They stay, also those it made.
     pub service_accounts_to_check: Vec<String>,
+    /// Whether a mail about a token of a service account had not been sent yet. It went with the account, and the
+    /// token stays.
+    pub service_token_untold: bool,
+}
+
+impl DeletedPerson {
+    /// Whether somebody should look at the service accounts: what is left there may be the work of an intruder,
+    /// and the owner of the account cannot see it any more.
+    #[must_use]
+    pub const fn leaves_service_accounts(&self) -> bool {
+        self.service_token_untold || !self.service_accounts_to_check.is_empty()
+    }
 }
 
 /// Result of a deletion.
@@ -159,12 +178,20 @@ fn erase(
         "SELECT COUNT(*) FROM sign_in_changes WHERE user_id = ?1",
         user_id,
     )?;
+    let service_token_untold = service_token_untold(tx, user_id)?;
+    let sites = count(
+        tx,
+        "SELECT COUNT(*) FROM sites WHERE owner_id = ?1",
+        user_id,
+    )?;
     let (invitations, reset_links) = live_links(tx, ctx.now)?;
     let (sessions, revoked) = close(tx, user_id, actor, SESSIONS_ENDED, ctx.now)?;
     let (invitations_of_others, _links) = live_links(tx, ctx.now)?;
     if let Some(email) = &account.email {
         revoke_invitations_for(tx, email, ctx)?;
     }
+    delete_sites_of(tx, user_id, ctx)?;
+    let held_names = names_held_for(tx, user_id, ctx.now)?.len();
     let (invitations_left, reset_links_left) = live_links(tx, ctx.now)?;
     // Whatever else refers to the account goes with this row.
     let _rows = tx.execute("DELETE FROM users WHERE id = ?1", [user_id])?;
@@ -194,7 +221,10 @@ fn erase(
         recovery_codes,
         identities,
         sign_in_changes,
+        sites,
+        held_names,
         service_accounts_to_check,
+        service_token_untold,
     })
 }
 
@@ -214,6 +244,11 @@ fn delete(
     let deleted = erase(&tx, account, ctx)?;
     finish(tx, ctx.dry_run)?;
     Ok(PersonDeletion::Deleted(Box::new(deleted)))
+}
+
+/// Whether the preconditions are about this account as it is now.
+fn allowed(account: &AccountDetails, preconditions: &Preconditions) -> bool {
+    preconditions.allow(EntityTag::strong(&account.etag()).ok().as_ref())
 }
 
 /// A number in `instance_state`; 0 when it is not there.
@@ -263,8 +298,7 @@ impl Database {
             return Ok(PersonDeletion::ServiceAccount);
         }
         let account = read_details(&tx, record.user.id)?;
-        let tag = EntityTag::strong(&account.etag()).ok();
-        if !preconditions.allow(tag.as_ref()) {
+        if !allowed(&account, preconditions) {
             return Ok(PersonDeletion::PreconditionFailed);
         }
         if own_id == Some(account.user.id) {
@@ -273,7 +307,8 @@ impl Database {
         delete(tx, account, ctx)
     }
 
-    /// Deletes the account of the person who asks.
+    /// Deletes the account of the person who asks. `preconditions` say which account they mean: a browser can have
+    /// the session of another one by now.
     ///
     /// # Errors
     ///
@@ -281,6 +316,7 @@ impl Database {
     pub fn delete_own_account(
         &self,
         user_id: i64,
+        preconditions: &Preconditions,
         ctx: &WriteContext,
     ) -> Result<PersonDeletion, DbError> {
         let mut conn = self.lock()?;
@@ -288,6 +324,9 @@ impl Database {
         let account = read_details(&tx, user_id)?;
         if account.user.kind != UserKind::Person {
             return Ok(PersonDeletion::ServiceAccount);
+        }
+        if !allowed(&account, preconditions) {
+            return Ok(PersonDeletion::PreconditionFailed);
         }
         delete(tx, account, ctx)
     }

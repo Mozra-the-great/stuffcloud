@@ -30,6 +30,7 @@ export function open(
     | 'factor'
     | 'passkeys'
     | 'tokens'
+    | 'data'
     | 'admin',
   prepare: (server: FakeServer) => void,
   query = '',

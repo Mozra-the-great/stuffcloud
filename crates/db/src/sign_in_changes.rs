@@ -57,8 +57,28 @@ const fn code(mailing: Mailing) -> i64 {
     }
 }
 
-fn kind_of(name: &str) -> Result<SignInChange, DbError> {
-    SignInChange::parse(name).ok_or(DbError::Corrupt("a sign-in change has an unknown kind"))
+/// The kinds this release knows, as a JSON list to bind. A newer release may have written others before a step
+/// back; they are left out here, as unknown scopes of a token are, so that one row does not stop every mail (#445).
+fn known_kinds() -> String {
+    // Fixed names of letters and underscores: nothing in them needs escaping.
+    format!(
+        "[\"{}\"]",
+        SignInChange::ALL.map(SignInChange::as_str).join("\",\"")
+    )
+}
+
+/// Whether the mail about a new or changed token of a service account is still to be sent to this account.
+pub(crate) fn service_token_untold(conn: &Connection, user_id: i64) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sign_in_changes
+                        WHERE user_id = ?1 AND mail IN (1, 2) AND kind IN (?2, ?3))",
+        params![
+            user_id,
+            SignInChange::ServiceTokenCreated.as_str(),
+            SignInChange::ServiceTokenChanged.as_str(),
+        ],
+        |row| row.get(0),
+    )?)
 }
 
 /// Records a change in the transaction that makes it, and forgets the older ones of its kind. Those
@@ -91,21 +111,19 @@ pub(crate) fn record(
     Ok(())
 }
 
-/// The last changes to the ways an account is logged in to, newest first.
+/// The last changes to the ways an account is logged in to, newest first, without those of an unknown kind.
 pub(crate) fn read(conn: &Connection, user_id: i64) -> Result<Vec<RecordedChange>, DbError> {
     let mut statement =
         conn.prepare("SELECT kind, at FROM sign_in_changes WHERE user_id = ?1 ORDER BY id DESC")?;
     let rows = statement.query_map([user_id], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
     })?;
-    rows.map(|row| {
+    let mut changes = Vec::new();
+    for row in rows {
         let (kind, at) = row?;
-        Ok(RecordedChange {
-            kind: kind_of(&kind)?,
-            at,
-        })
-    })
-    .collect()
+        changes.extend(SignInChange::parse(&kind).map(|kind| RecordedChange { kind, at }));
+    }
+    Ok(changes)
 }
 
 impl Database {
@@ -113,7 +131,7 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn sign_in_changes(&self, user_id: i64) -> Result<Vec<RecordedChange>, DbError> {
         read(&*self.lock()?, user_id)
     }
@@ -147,11 +165,11 @@ impl Database {
     /// At most `limit` changes whose first mail (or next retry) is due. The accounts take turns, each with its
     /// oldest one, so that one with many changes delays nobody. Nothing is marked: whoever makes an attempt
     /// says so when it starts ([`Database::begin_notice`]). A change that is older than
-    /// [`NOTICE_MAX_AGE_MS`] is mailed no more.
+    /// [`NOTICE_MAX_AGE_MS`] is mailed no more, and one of an unknown kind takes nobody's turn.
     ///
     /// # Errors
     ///
-    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn due_notices(
         &self,
         round: Round,
@@ -164,7 +182,8 @@ impl Database {
                 "SELECT id, user_id, kind, at, mail, failures FROM (
                      SELECT *, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY id) AS turn
                      FROM sign_in_changes
-                     WHERE mail IN (1, 2) AND next_at <= ?1 AND at > ?2 AND (failures > 0) = ?3)
+                     WHERE mail IN (1, 2) AND next_at <= ?1 AND at > ?2 AND (failures > 0) = ?3
+                       AND kind IN (SELECT value FROM json_each(?5)))
                  ORDER BY turn, id LIMIT ?4",
             )?
             .query_map(
@@ -172,7 +191,8 @@ impl Database {
                     now,
                     now.saturating_sub(NOTICE_MAX_AGE_MS),
                     round == Round::Again,
-                    i64::try_from(limit).unwrap_or(i64::MAX)
+                    i64::try_from(limit).unwrap_or(i64::MAX),
+                    known_kinds(),
                 ],
                 |row| {
                     Ok((
@@ -186,20 +206,21 @@ impl Database {
                 },
             )?
             .collect::<Result<_, _>>()?;
-        due.into_iter()
-            .map(|(id, user_id, kind, at, mail, failures)| {
-                Ok(DueNotice {
+        Ok(due
+            .into_iter()
+            .filter_map(|(id, user_id, kind, at, mail, failures)| {
+                Some(DueNotice {
                     id,
                     user_id,
                     change: RecordedChange {
-                        kind: kind_of(&kind)?,
+                        kind: SignInChange::parse(&kind)?,
                         at,
                     },
                     last: mail == code(Mailing::SendLast),
                     failures: usize::try_from(failures).unwrap_or(usize::MAX),
                 })
             })
-            .collect()
+            .collect())
     }
 
     /// Marks that an attempt starts now: nobody else makes it for [`NOTICE_ATTEMPT_MS`], and the caller says what

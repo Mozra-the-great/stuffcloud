@@ -16,7 +16,7 @@ use tracing_subscriber::fmt::MakeWriter;
 
 use crate::common::{Browser, Policy, Reply, TestApp, bearer, csrf_headers};
 use crate::fake_provider::{CLIENT_SECRET, FakeProvider, Instead, Script};
-use crate::mail::{FEATURES, METRICS, account};
+use crate::mail::{FEATURES, METRICS, account, configure, until};
 use crate::provider::{Key, b64, signed};
 use crate::second_factor::{PASSWORD, post, rotated};
 
@@ -96,20 +96,34 @@ fn kept_cookie(reply: &Reply) -> String {
     set.split(';').next().unwrap().to_owned()
 }
 
+/// A connection to the provider that knows the client secret.
+fn connection(timeout: Duration) -> SingleSignOn {
+    let env = MapEnvironment::default().with("STUFFCLOUD_SECRET_OIDC", CLIENT_SECRET);
+    let client = ProviderClient::with_limits(timeout, Vec::new());
+    SingleSignOn::new(client, Arc::new(env))
+}
+
+/// What the token endpoint says to a client secret that was changed there.
+fn wrong_secret() -> Instead {
+    Instead::Status(401, "{\"error\":\"invalid_client\"}".to_owned())
+}
+
 impl Sso {
     /// With the settings changed by `change` and an answer awaited for `timeout`.
     async fn with(timeout: Duration, change: impl FnOnce(&mut Value)) -> Self {
+        Self::on(TestApp::frozen(Policy::Production), timeout, change).await
+    }
+
+    /// The same on this app.
+    async fn on(app: TestApp, timeout: Duration, change: impl FnOnce(&mut Value)) -> Self {
         let log = Log::default();
         let listening = tracing::subscriber::set_default(stuffcloud_app::telemetry::subscriber(
             LogLevel::Debug,
             LogFormat::Json,
             log.clone(),
         ));
-        let app = TestApp::frozen(Policy::Production);
         let provider = FakeProvider::start(Arc::clone(&app.clock)).await;
-        let env = MapEnvironment::default().with("STUFFCLOUD_SECRET_OIDC", CLIENT_SECRET);
-        let client = ProviderClient::with_limits(timeout, Vec::new());
-        let app = app.with_single_sign_on(SingleSignOn::new(client, Arc::new(env)));
+        let app = app.with_single_sign_on(connection(timeout));
         let root = account(&app, "root", None, Role::Admin).await;
         let admin = app.session_for(root.id);
         let sso = Self {
@@ -608,6 +622,12 @@ async fn a_token_endpoint_that_fails_is_no_refusal() {
             Instead::Status(400, "{\"error\":\"invalid_grant\"}".to_owned()),
             401,
         ),
+        (wrong_secret(), 503),
+        (
+            Instead::Status(400, "{\"error\":\"unauthorized_client\"}".to_owned()),
+            503,
+        ),
+        (Instead::Status(429, "busy".to_owned()), 503),
         (Instead::Status(200, "{}".to_owned()), 401),
         (Instead::Huge(64 * 1024), 401),
     ] {
@@ -673,6 +693,136 @@ async fn a_stranger_cannot_have_the_provider_asked_without_a_bound() {
             "{attempt}"
         );
     }
+    // The last one was not sent, and once the provider works the address waits a minute at most.
+    assert_eq!(sso.provider.asked("token/"), 21);
+}
+
+/// #448: a client secret that was changed at the provider is nobody's guess. It holds back no login with a
+/// password, which is the way in for that case, and the log says what is wrong.
+#[tokio::test]
+async fn a_wrong_client_secret_does_not_lock_the_login_with_a_password() {
+    let sso = Sso::new().await;
+    let _before = sso
+        .provider
+        .script()
+        .instead
+        .insert("token/", wrong_secret());
+    let alice = json!({"preferred_username": "alice"});
+    for attempt in 0..40 {
+        let (_begun, reply) = sso.log_in(&alice).await;
+        if attempt < 21 {
+            reply.assert_problem(503, "provider-unavailable");
+        } else {
+            reply.assert_problem(429, "too-many-requests");
+        }
+    }
+    // Every guess that the address has free is still there: twenty, and the right password after them.
+    for guess in 0..20 {
+        let body = json!({"login": format!("nobody-{guess}"), "password": "not the passphrase"});
+        post(&sso.app, "/api/v1/auth/login", &csrf_headers(), Some(&body))
+            .await
+            .assert_problem(401, "invalid-credentials");
+    }
+    assert_eq!(password_login(&sso.app, "root").await.status, 200);
+    let log = sso.logged();
+    assert!(log.contains("\"reason\":\"invalid_client\""), "no cause");
+    assert!(!log.contains("canary-7b1e"), "the log has the secret");
+
+    // The secret is right again: after a second the first login that is judged ends the count.
+    sso.provider.script().instead.clear();
+    sso.app.clock.advance(1000);
+    let _alice = sso.enters(&alice).await;
+    let _before = sso
+        .provider
+        .script()
+        .instead
+        .insert("token/", wrong_secret());
+    for _attempt in 0..21 {
+        let (_begun, reply) = sso.log_in(&alice).await;
+        reply.assert_problem(503, "provider-unavailable");
+    }
+}
+
+/// The same for a session that wants to confirm itself: its password still does.
+#[tokio::test]
+async fn a_wrong_client_secret_does_not_lock_the_step_up_with_a_password() {
+    let sso = Sso::new().await;
+    let (_id, alice) = sso.linked("alice", Role::User, "alice").await;
+    let _before = sso
+        .provider
+        .script()
+        .instead
+        .insert("token/", wrong_secret());
+    for attempt in 0..25 {
+        let answer = sso
+            .answer_for(STEP_UP_OPTIONS, &alice, &json!({"sub": "alice"}))
+            .await;
+        let reply = post(&sso.app, STEP_UP, &alice.write_headers(), Some(&answer)).await;
+        assert_eq!(
+            reply.status,
+            if attempt < 21 { 503 } else { 429 },
+            "{attempt}"
+        );
+    }
+    assert_eq!(sso.rows("access.denied"), []);
+    let password = json!({"password": PASSPHRASE});
+    let path = "/api/v1/auth/step-up";
+    let reply = post(&sso.app, path, &alice.write_headers(), Some(&password)).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(password_login(&sso.app, "root").await.status, 200);
+}
+
+/// Whoever closes the page while a slow provider is asked has guessed nothing. The provider was asked, so it
+/// is not free either.
+#[tokio::test]
+async fn a_hang_up_is_no_guess() {
+    let sso = Sso::new().await;
+    let slow = Instead::Slow(Duration::from_mins(1));
+    let _before = sso.provider.script().instead.insert("token/", slow);
+    for attempt in 1..=21 {
+        let begun = sso.begin().await;
+        let answer = sso.provider.log_in(&begun.address, &json!({}));
+        tokio::select! {
+            reply = post(&sso.app, LOGIN, &begun.headers, Some(&answer)) => {
+                panic!("the provider never answers: {}", reply.status)
+            }
+            () = async {
+                while sso.provider.asked("token/") < attempt {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            } => {}
+        }
+    }
+    let (_begun, reply) = sso.log_in(&json!({})).await;
+    reply.assert_problem(429, "too-many-requests");
+    assert_eq!(sso.provider.asked("token/"), 21);
+    assert_eq!(password_login(&sso.app, "root").await.status, 200);
+}
+
+/// A key the provider took back is in the memory of the app for up to an hour (`docs/OIDC.md`). A restart
+/// ends that at once.
+#[tokio::test]
+async fn a_restart_forgets_a_key_that_was_taken_back() {
+    let mut sso = Sso::new().await;
+    let alice = json!({"preferred_username": "alice"});
+    let _first = sso.enters(&alice).await;
+    // The provider shows another key only, and somebody signs with the old one.
+    let others = json!({"keys": [Key::es256().jwk("key-2")]}).to_string();
+    let _before = sso
+        .provider
+        .script()
+        .instead
+        .insert("jwks/", Instead::Status(200, others));
+    sso.app.clock.advance(KNOWN_FOR_MS - 1);
+    let _known = sso.enters(&alice).await;
+    let timeout = Duration::from_secs(5);
+    let keys = crate::common::vault(&[("k1", 1)]);
+    sso.app = sso
+        .app
+        .restarted(keys)
+        .with_single_sign_on(connection(timeout));
+    sso.refused(&alice).await;
+    assert!(sso.logged().contains("\"reason\":\"unknown_key\""));
 }
 
 /// One address begins as often as it likes: only its own last logins stay open, and those of sessions are
@@ -872,7 +1022,7 @@ async fn a_disabled_account_stays_out() {
         .await;
     assert_eq!(sso.role(id), Role::User);
     assert_eq!(sso.app.db.session_ids(id).unwrap(), before);
-    crate::mail::until(|| sso.rows("login.failed").len() == 1).await;
+    until(|| sso.rows("login.failed").len() == 1).await;
     assert_eq!(sso.rows("login.failed")[0].2, id.to_string());
 }
 
@@ -904,16 +1054,20 @@ async fn a_deleted_account_comes_back_only_as_a_new_one() {
     assert_eq!(flows.len(), [0, 1, 1]);
 
     // An admin without a password is not the one who has to stay; the one with a password is.
-    let delete = async |browser: &Browser, query: &str| {
+    let delete = async |browser: &Browser, query: &str, tag: Option<&str>| {
         let path = format!("/api/v1/account{query}");
-        let headers = browser.write_headers();
+        let mut headers = browser.write_headers();
+        headers.extend(tag.map(|tag| ("if-match".to_owned(), tag.to_owned())));
         sso.app.call(Method::DELETE, &path, &headers, None).await
     };
     let root = sso.app.session_for(sso.admin.session.user.id);
-    delete(&root, "").await.assert_problem(409, "last-admin");
-    assert_eq!(delete(&browser, "?dry_run=true").await.status, 200);
+    delete(&root, "?dry_run=true", None)
+        .await
+        .assert_problem(409, "last-admin");
+    let asked = delete(&browser, "?dry_run=true", None).await;
+    assert_eq!(asked.status, 200);
     assert_eq!(flows.len(), [0, 1, 1]);
-    let gone = delete(&browser, "").await;
+    let gone = delete(&browser, "", asked.header("etag")).await;
     assert_eq!(gone.status, 200, "{}", gone.text());
     assert_eq!(gone.json()["deleted"]["identities"], 1);
     assert_eq!(gone.json()["deleted"]["password"], false);
@@ -927,6 +1081,49 @@ async fn a_deleted_account_comes_back_only_as_a_new_one() {
     assert_eq!((new.login.as_str(), new.role), ("alice-2", Role::User));
     assert_ne!(new.id, old.id);
     assert_eq!(sso.app.db.identities(new.id).unwrap().len(), 1);
+}
+
+/// #448: an account that has nothing but the provider gets its last mail too, at the address from there.
+#[tokio::test]
+async fn an_account_of_the_provider_gets_a_last_mail() {
+    // Its clock stands still, unlike the one of `with_mail`.
+    let app = TestApp::with_notices(Policy::Production);
+    let sso = Sso::on(app, Duration::from_secs(5), |_settings| {}).await;
+    let admin = sso.app.session_for(sso.admin.session.user.id);
+    configure(&sso.app, &admin).await;
+    let claims = json!({
+        "preferred_username": "alice", "email": "alice@example.org", "email_verified": true,
+    });
+    let alice = sso.enters(&claims).await.session.user;
+    let browser = sso.app.session_for(alice.id);
+    let mut headers = browser.write_headers();
+    let asked = sso
+        .app
+        .call(
+            Method::DELETE,
+            "/api/v1/account?dry_run=true",
+            &headers,
+            None,
+        )
+        .await;
+    let tag = asked.json()["etag"].as_str().unwrap().to_owned();
+    headers.push(("if-match".to_owned(), tag));
+    let gone = sso
+        .app
+        .call(Method::DELETE, "/api/v1/account", &headers, None)
+        .await;
+    assert_eq!(gone.status, 200, "{}", gone.text());
+    assert_eq!(gone.json()["deleted"]["password"], false);
+    let last = || {
+        let sent = sso.app.mail.sent().into_iter();
+        sent.filter(|mail| mail.subject.contains("your account was deleted"))
+            .collect::<Vec<_>>()
+    };
+    until(|| !last().is_empty()).await;
+    let mails = last();
+    assert_eq!(mails.len(), 1);
+    assert_eq!(mails[0].to.as_str(), "alice@example.org");
+    assert!(mails[0].text.contains("the account \"alice\" on"));
 }
 
 /// A name that is taken or is none is never the way into somebody's account: the person chooses another.
@@ -1023,6 +1220,31 @@ async fn a_ticket_for_a_name_is_for_one_browser_and_five_tries() {
     is_refusal(&choose(&headers, &ticket, "new").await);
     sso.refused(&json!({"preferred_username": "new"})).await;
     assert_eq!(sso.rows("identity.linked").len(), 0);
+}
+
+/// #448: a person who got two tickets while they were in the group of the admins, and used one, does not become
+/// an admin again with the other one once they have left the group.
+#[tokio::test]
+async fn an_old_ticket_brings_no_role_back() {
+    let sso = Sso::with_roles().await;
+    let _taken = account(&sso.app, "alice", None, Role::User).await;
+    let claims = json!({"preferred_username": "alice", "groups": ["admins"]});
+    let (first, asked) = sso.log_in(&claims).await;
+    let (second, waiting) = sso.log_in(&claims).await;
+    assert_eq!((asked.status.as_u16(), waiting.status.as_u16()), (202, 202));
+    let choose = async |headers: &[(String, String)], reply: &Reply, name: &str| {
+        let form = json!({"ticket": reply.json()["ticket"], "login": name});
+        post(&sso.app, ACCOUNT, headers, Some(&form)).await
+    };
+    let made = choose(&first.headers, &asked, "alice-2").await;
+    assert_eq!(made.status, 200, "{}", made.text());
+    let id = browser_of(&sso.app, &made).await.session.user.id;
+    assert_eq!(sso.role(id), Role::Admin);
+    let left = json!({"preferred_username": "alice", "groups": []});
+    let _lowered = sso.enters(&left).await;
+    assert_eq!(sso.role(id), Role::User);
+    is_refusal(&choose(&second.headers, &waiting, "alice-3").await);
+    assert_eq!(sso.role(id), Role::User);
 }
 
 /// An account made here is linked by whoever has a fresh session of it, and then logs in with it.
@@ -1169,6 +1391,42 @@ async fn an_answer_cannot_be_used_for_something_else() {
         keys.contains(&"step_up:provider_failed".to_owned()),
         "{keys:?}"
     );
+}
+
+/// Alice goes to the provider, and Bob signs in in another tab before the browser comes back: nothing is linked
+/// or confirmed for him, not even with his own account there, and what she began is over.
+#[tokio::test]
+async fn an_answer_does_nothing_for_whoever_signed_in_meanwhile() {
+    let sso = Sso::new().await;
+    let (_id, alice) = sso.linked("alice", Role::User, "alice").await;
+    let carol = account(&sso.app, "carol", None, Role::User).await;
+    let hers = sso.app.session_for(carol.id);
+    let now = sso.provider.now();
+    // Bob came from the provider, which did not say when he logged in there: his session is not fresh.
+    let bob = sso
+        .enters(&json!({"sub": "bob", "preferred_username": "bob"}))
+        .await;
+    let dave = account(&sso.app, "dave", None, Role::User).await;
+    let his = sso.app.session_for(dave.id);
+    for (options, path, starter, now_here, subject) in [
+        (STEP_UP_OPTIONS, STEP_UP, &alice, &bob, "bob"),
+        (LINK_OPTIONS, IDENTITIES, &hers, &his, "dave"),
+    ] {
+        let claims = json!({"sub": subject, "auth_time": now});
+        let answer = sso.answer_for(options, starter, &claims).await;
+        for browser in [now_here, starter] {
+            post(&sso.app, path, &browser.write_headers(), Some(&answer))
+                .await
+                .assert_problem(422, "validation-failed");
+        }
+    }
+    post(&sso.app, LINK_OPTIONS, &bob.write_headers(), None)
+        .await
+        .assert_problem(403, "step-up-required");
+    for id in [carol.id, dave.id] {
+        assert_eq!(sso.app.db.identities(id).unwrap(), []);
+    }
+    assert_eq!(sso.rows("identity.step_up"), []);
 }
 
 /// A step-up through the provider needs a new login there, by the same person.

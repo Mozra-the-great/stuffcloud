@@ -59,6 +59,18 @@
 - **Revoking sleeping tokens instead**, as for persons: ADR 0037 decided against it, for a tool that sets a role and sets it back. Rejected.
 - **A longer time for an attempt**: moves the number and leaves the fault. Rejected.
 
+## Addendum: unknown kinds, no mail and the audit log (2026-12-24, #445)
+
+- **A kind this release does not know is left out** of the mails, of the list and of the copy of an account, as an unknown scope is
+  ([ADR 0023](0023-api-tokens.md)). After a step back to an older release one such row stopped the notices of all accounts for an hour. It is given
+  up when it is too old, like any other. This helps steps back to this release and later ones only.
+- **What counts as expired (decision 6)**: with the `smtp` settings, also while their stored password does not open, a notice that is too old is
+  counted at the next look. Without them it goes uncounted at once, not when mail is set up. Who sets up mail while the
+  server is stopped can still see the changes from the hour before the stop counted at the next start.
+- **The audit log names each token that a role wakes**: a row `token.woken` right after `user.role_changed`, in the same transaction, as
+  `token.revoked` does for the other direction. The number of rows is the number of tokens. *A count in the row of the role* was
+  weighed: it needs a column of its own or a value that is no role any more, and says less. Rejected.
+
 ## Links
 
 - `crates/app/src/server.rs`, `crates/db/src/tokens.rs`, `crates/db/src/caller.rs`, `crates/db/src/sign_in_changes.rs`,

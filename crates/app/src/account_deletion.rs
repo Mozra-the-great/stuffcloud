@@ -4,7 +4,9 @@
 //!
 //! - Both routes are `Requirement::StepUp`: a deletion cannot be undone, so no API token may ask for one, and a
 //!   session only right after its owner confirmed it.
-//! - `?dry_run=true` answers with what would go.
+//! - `?dry_run=true` answers with what would go, and with the entity tag of the account.
+//! - The owner's route deletes only with that tag in `If-Match`. It has no name of the account in its path, so
+//!   the tag is what says which one was confirmed: the browser can have another session by then.
 //! - `forget` takes what the process remembers of the account (open ceremonies and provider logins, known addresses, counts) and
 //!   sends the last mail, in the job of the deletion, so a client that hangs up changes nothing about it. The
 //!   host command is another process: there these things run out by themselves, and no mail is sent.
@@ -12,10 +14,11 @@
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::Request;
+use axum::http::{Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use stuffcloud_core::account::{Email, Login};
+use stuffcloud_core::etag::Condition;
 use stuffcloud_db::{
     Database, DbError, DeletedPerson, PersonDeletion, Preconditions, WriteContext,
 };
@@ -27,7 +30,7 @@ use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::preconditions;
 use crate::sessions::clear_cookies;
 use crate::state::AppState;
-use crate::token_api::{caller, write, write_context};
+use crate::token_api::{caller, with_etag, write, write_context};
 use crate::tokens::{TokenDocument, cascaded, precondition_failed};
 
 /// What went with an account.
@@ -57,6 +60,11 @@ pub struct DeletedData {
     pub reset_links: u64,
     /// The recorded changes to the ways to log in.
     pub sign_in_changes: u64,
+    /// Sites.
+    pub sites: u64,
+    /// Names the account chose for sites, also for those it deleted before. They do not go: nobody can take
+    /// them until 90 days after their site was deleted.
+    pub held_names: u64,
 }
 
 /// The answer to the deletion of an account.
@@ -66,6 +74,10 @@ pub struct AccountDeleted {
     pub dry_run: bool,
     /// The login name of the account. It is free again.
     pub login: String,
+    /// The entity tag of the account, for `If-Match` of the deletion that this dry run was for. Only in a dry
+    /// run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
     /// What went with it (or would go). The rows of the audit log stay until they are old; they name the
     /// account only by a number that leads to nobody any more.
     pub deleted: DeletedData,
@@ -102,6 +114,7 @@ fn document(
     Ok(AccountDeleted {
         dry_run,
         login: deleted.account.user.login.clone(),
+        etag: dry_run.then(|| format!("\"{}\"", deleted.account.etag())),
         deleted: DeletedData {
             email: deleted.account.email.clone(),
             password: deleted.account.has_password,
@@ -114,6 +127,8 @@ fn document(
             invitations: count(deleted.ended.invitations.saturating_add(of_others)),
             reset_links: count(deleted.ended.reset_links),
             sign_in_changes: deleted.sign_in_changes,
+            sites: deleted.sites,
+            held_names: count(deleted.held_names),
         },
         affected_tokens: cascaded(&deleted.revoked)?,
         service_accounts_to_check: deleted.service_accounts_to_check.clone(),
@@ -187,6 +202,16 @@ fn forget(state: &AppState, deleted: &DeletedPerson, now: i64) {
     state.passkeys().ceremonies().forget_account(user.id);
     let flows = state.single_sign_on().flows();
     flows.forget_account(user.id, &deleted.identities);
+    let service_accounts = deleted.leaves_service_accounts();
+    if service_accounts {
+        // The mail may not arrive, or somebody else reads it. The names are in the answer, not here.
+        tracing::warn!(
+            target: "stuffcloud::security",
+            to_check = deleted.service_accounts_to_check.len(),
+            token_untold = deleted.service_token_untold,
+            "an account was deleted that could manage service accounts: they and their API tokens stay, have a look at them"
+        );
+    }
     // An address nobody confirmed can belong to anybody: whoever makes and deletes accounts with it must not
     // be able to fill a mailbox.
     let Some(to) = email.and_then(|email| Email::parse(email).ok()) else {
@@ -199,8 +224,24 @@ fn forget(state: &AppState, deleted: &DeletedPerson, now: i64) {
             to,
             login: user.login.clone(),
             at: now,
+            service_accounts,
         });
     }
+}
+
+/// The preconditions of a deletion by the owner. One that is no dry run has to name the account by its tag; `*` names
+/// none.
+fn naming_the_account(
+    preconditions: Preconditions,
+    dry_run: bool,
+) -> Result<Preconditions, Problem> {
+    if dry_run || matches!(preconditions.if_match, Some(Condition::Tags(_))) {
+        return Ok(preconditions);
+    }
+    Err(Problem::with_detail(
+        ProblemKind::PreconditionRequired,
+        "send the etag of the dry run (?dry_run=true) as If-Match: it says which account you mean",
+    ))
 }
 
 async fn delete_own_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
@@ -208,9 +249,10 @@ async fn delete_own_inner(state: &AppState, request: Request<Body>) -> Result<Re
     let user = caller(&parts)?;
     let ctx = write_context(state, &parts)?;
     let dry_run = ctx.dry_run;
+    let preconditions = naming_the_account(preconditions(&parts.headers)?, dry_run)?;
     let in_job = state.clone();
     let deleted = write(state, &parts, move |db| {
-        let outcome = db.delete_own_account(user.id, &ctx);
+        let outcome = db.delete_own_account(user.id, &preconditions, &ctx);
         answer(
             outcome,
             &user.login,
@@ -222,10 +264,11 @@ async fn delete_own_inner(state: &AppState, request: Request<Body>) -> Result<Re
         )
     })
     .await?;
-    let mut response = Json(deleted).into_response();
-    if !dry_run {
-        clear_cookies(&mut response);
+    if let Some(etag) = deleted.etag.clone() {
+        return Ok(with_etag(StatusCode::OK, deleted, &etag));
     }
+    let mut response = Json(deleted).into_response();
+    clear_cookies(&mut response);
     Ok(response)
 }
 
@@ -237,14 +280,18 @@ async fn delete_own_inner(state: &AppState, request: Request<Body>) -> Result<Re
     operation_id = "deleteAccount",
     params(
         ("dry_run" = Option<bool>, Query, description = "Report what would go, delete nothing"),
+        ("If-Match" = Option<String>, Header, description = "The etag of the dry run: which account to delete. Required unless this is a dry run; * is refused"),
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
     ),
     responses(
-        (status = 200, description = "The account and everything stored about it is gone, for good (or a dry run); both cookies are deleted. A last mail says so when the instance sends mail. Copies in backups are the operator's", body = AccountDeleted),
-        (status = 400, description = "Malformed query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 200, description = "The account and everything stored about it is gone, for good (or a dry run); both cookies are deleted. A last mail says so when the instance sends mail. Copies in backups are the operator's", body = AccountDeleted,
+            headers(("ETag" = String, description = "Only for a dry run: the strong entity tag of the account, for If-Match; the same as etag in the body"))),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The account is the last usable admin (last-admin)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match is about another account, or this one has another role or state now; nothing was deleted", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 428, description = "Not a dry run, and If-Match does not say which account (precondition-required); nothing was deleted", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn delete_account(State(state): State<AppState>, request: Request<Body>) -> Response {
@@ -301,4 +348,105 @@ pub async fn delete_user(
     delete_user_inner(&state, login, request)
         .await
         .unwrap_or_else(IntoResponse::into_response)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::sync::{Arc, Mutex};
+
+    use stuffcloud_core::session::{Role, UserKind};
+    use stuffcloud_db::{NewAccount, Registration};
+    use tracing_subscriber::fmt::MakeWriter;
+
+    use super::*;
+    use crate::config::{LogFormat, LogLevel};
+    use crate::mail::Mailer;
+    use crate::state::tests::{accounts, state_with_mailer};
+
+    #[derive(Debug, Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl MakeWriter<'_> for Log {
+        type Writer = Self;
+
+        fn make_writer(&self) -> Self {
+            self.clone()
+        }
+    }
+
+    impl Log {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+    }
+
+    /// #445: without an address there is no mail, and the audit log was all that was left of it. No other unit test
+    /// reaches that line, so none without a subscriber can hide it (`tests/callsite_interest.rs`).
+    #[test]
+    fn service_accounts_that_stay_are_in_the_log_without_a_name() {
+        let log = Log::default();
+        let _capture = tracing::subscriber::set_default(crate::telemetry::subscriber(
+            LogLevel::Warn,
+            LogFormat::Text,
+            log.clone(),
+        ));
+        let state = state_with_mailer(accounts(), Mailer::disabled());
+        let db = state.database();
+        let ctx = WriteContext {
+            now: 5,
+            actor: None,
+            dry_run: false,
+        };
+        let delete = |name: &str| {
+            let account = NewAccount {
+                login: &Login::parse(name).unwrap(),
+                email: None,
+                role: Role::Admin,
+                password_hash: "stored-password",
+            };
+            let Registration::Created(user) = db.register(&account, None, 1).unwrap() else {
+                panic!("the account was not created");
+            };
+            let PersonDeletion::Deleted(gone) = db
+                .delete_own_account(user.id, &Preconditions::default(), &ctx)
+                .unwrap()
+            else {
+                panic!("the account was not deleted");
+            };
+            forget(&state, &gone, ctx.now);
+        };
+        let root = NewAccount {
+            login: &Login::parse("root").unwrap(),
+            email: None,
+            role: Role::Admin,
+            password_hash: "stored-password",
+        };
+        assert!(matches!(
+            db.register(&root, None, 1).unwrap(),
+            Registration::Created(_)
+        ));
+        delete("wanda");
+        assert_eq!(log.text(), "");
+        let _robot = db
+            .create_user("robot", UserKind::Service, Role::Admin, None, 1)
+            .unwrap();
+        delete("wendy");
+        let text = log.text();
+        assert_eq!(text.matches("they and their API tokens stay").count(), 1);
+        assert!(text.contains("to_check=1"), "{text}");
+        assert!(text.contains("token_untold=false"), "{text}");
+        assert!(!text.contains("wendy") && !text.contains("robot"), "{text}");
+    }
 }

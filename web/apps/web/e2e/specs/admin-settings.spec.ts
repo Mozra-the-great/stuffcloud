@@ -32,6 +32,12 @@ test.beforeEach(({ api }) => {
   api.role = 'admin';
 });
 
+test('the sign-up mode page can be used with the keyboard alone', async ({ page }) => {
+  await page.goto('/admin/sign-up');
+  await expect(button(page, 'Save')).toBeVisible();
+  await expectKeyboardOnly(page, 'sign-up mode');
+});
+
 test('from the account to the sign-up mode, with the keyboard alone', async ({
   page,
   api,
@@ -55,7 +61,6 @@ test('from the account to the sign-up mode, with the keyboard alone', async ({
   await a11y.check(page, 'sign-up mode');
   await page.goto('/admin/sign-up');
   await expect(button(page, 'Save')).toBeVisible();
-  await expectKeyboardOnly(page, 'sign-up mode');
 
   const invited = page.getByRole('radio', { name: /^Only people with an invitation/ });
   await expect(invited).toBeChecked();

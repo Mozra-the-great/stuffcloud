@@ -27,7 +27,7 @@ export const en = {
   'provider.confirmTitle': 'Confirm that it is you',
   'provider.confirmed': 'Confirmed. Start the change again within the next five minutes.',
   'provider.invalidHere':
-    'The answer of the sign-in provider was not accepted. It may have taken more than ten minutes, been used already, or belong to somebody else. Go back and start again.',
+    'The answer of the sign-in provider was not accepted. Nothing was changed. It may have taken more than ten minutes, been used already or belong to somebody else, or somebody else has signed in here in the meantime. Go back and start again.',
   'provider.offHere': 'This server does not use a sign-in provider now.',
   'provider.silentHere': 'The sign-in provider does not answer this server. Try again in a moment.',
   'provider.lostHere':
@@ -99,7 +99,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'provider.confirmTitle': 'Bestätige, dass du es bist',
   'provider.confirmed': 'Bestätigt. Beginne die Änderung in den nächsten fünf Minuten noch einmal.',
   'provider.invalidHere':
-    'Die Antwort des Anmeldeanbieters wurde nicht angenommen. Vielleicht hat es länger als zehn Minuten gedauert, sie wurde schon benutzt, oder sie gehört zu jemand anderem. Geh zurück und beginne von vorn.',
+    'Die Antwort des Anmeldeanbieters wurde nicht angenommen. Es wurde nichts geändert. Vielleicht hat es länger als zehn Minuten gedauert, sie wurde schon benutzt, sie gehört zu jemand anderem, oder hier hat sich inzwischen jemand anderes angemeldet. Geh zurück und beginne von vorn.',
   'provider.offHere': 'Dieser Server benutzt zurzeit keinen Anmeldeanbieter.',
   'provider.silentHere':
     'Der Anmeldeanbieter antwortet diesem Server nicht. Versuch es gleich noch einmal.',

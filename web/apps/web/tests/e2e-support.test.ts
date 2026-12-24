@@ -649,6 +649,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/account/passkeys',
       '/account/provider',
       '/account/tokens',
+      '/account/data',
       '/admin',
       '/admin/users',
       '/admin/sign-up',
@@ -658,6 +659,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/admin/mail',
       '/admin/secrets',
       '/admin/reserved-names',
+      '/admin/zones',
       '/admin/service-accounts',
       '/admin/tokens',
       '/admin/token-limits',
@@ -734,6 +736,18 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       expect(check(call({ page: tokens, url: dry.replace('?', '/x/y?') }))).toEqual(strict);
       expect(check(call({ page: tokens, url: dry.replace('v1/', 'v1/x/') }))).toEqual(strict);
       expect(check(call({ page: tokens, url: dry, method: 'GET', body: null }))).toEqual(['path']);
+    }
+    const zone = `${ORIGIN}/api/v1/zones/web-1.example.org?dry_run=true`;
+    const zones = `${ORIGIN}/admin/zones`;
+    expect(check(call({ page: zones, url: zone, method: 'PUT' }))).toEqual([]);
+    expect(check(call({ page: `${ORIGIN}/account`, url: zone, method: 'PUT' }))).toEqual(strict);
+    for (const other of [
+      zone.replace('?', '/x?'),
+      zone.replace('zones/', 'x/zones/'),
+      zone.replace('web-1.example.org', ''),
+      zone.replace('web', 'web%20'),
+    ]) {
+      expect(check(call({ page: zones, url: other, method: 'PUT' })), other).toEqual(strict);
     }
     for (const path of ['/rotate/x', '/other', '%20x', '/']) {
       expect(check(call({ page: tokens, url: `${token}${path}?dry_run=true` })), path).toEqual(

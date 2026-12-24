@@ -258,6 +258,7 @@ export const ACTION_TEXTS = {
   'token.revoked': 'audit.action.tokenRevoked',
   'token.rotated': 'audit.action.tokenRotated',
   'token.updated': 'audit.action.tokenUpdated',
+  'token.woken': 'audit.action.tokenWoken',
   'totp.disabled': 'audit.action.totpDisabled',
   'totp.enabled': 'audit.action.totpEnabled',
   'totp.enrolment_started': 'audit.action.totpStarted',
@@ -274,6 +275,8 @@ export const ACTION_TEXTS = {
 /** What a row can be about. A refused request is about the right it lacked: those have the names of the scopes. */
 export const KIND_TEXTS = {
   settings: 'audit.kind.settings',
+  zone: 'audit.kind.zone',
+  site: 'audit.kind.site',
   user: 'audit.kind.user',
   session: 'audit.kind.session',
   token: 'audit.kind.token',

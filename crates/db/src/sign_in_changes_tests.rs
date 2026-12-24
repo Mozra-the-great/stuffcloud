@@ -184,23 +184,59 @@ fn a_change_that_is_rolled_back_leaves_nothing() {
     assert_eq!(taken(&db, 10, NOW), []);
 }
 
+/// #445: after a step back to an older release, one row of a newer kind stopped the mails of all accounts, and
+/// the list of its own.
 #[test]
-fn an_unknown_kind_is_a_damaged_database() {
+fn an_unknown_kind_is_left_out_and_stops_nobody() {
     let (_dir, db, alice) = database();
+    let bob = person(&db, "bob");
+    // It is the oldest row, so it would have the first turn of all.
     let _rows = db
         .lock()
         .unwrap()
         .execute(
-            "INSERT INTO sign_in_changes (user_id, kind, at, mail) VALUES (?1, 'x', 1, 1)",
-            [alice],
+            "INSERT INTO sign_in_changes (user_id, kind, at, mail) VALUES (?1, 'x', ?2, 1)",
+            params![alice, NOW],
         )
         .unwrap();
-    let error = db.sign_in_changes(alice).unwrap_err().to_string();
-    assert!(error.contains("a sign-in change has an unknown kind"));
-    assert!(matches!(
-        db.due_notices(Round::First, 1, 1),
-        Err(DbError::Corrupt(_))
-    ));
+    assert_eq!(listed(&db, alice), []);
+    note(&db, alice, SignInChange::PasskeyAdded, NOW);
+    note(&db, bob, SignInChange::TotpOn, NOW);
+    assert_eq!(listed(&db, alice), [(SignInChange::PasskeyAdded, NOW)]);
+    // It takes no place, neither among all nor among those of its account.
+    for (limit, expected) in [
+        (1, vec![alice]),
+        (2, vec![alice, bob]),
+        (9, vec![alice, bob]),
+    ] {
+        let due = db.due_notices(Round::First, limit, NOW).unwrap();
+        assert_eq!(users(&due), expected, "{limit}");
+    }
+}
+
+#[test]
+fn a_token_of_a_service_account_is_untold_until_its_mail_is_done() {
+    let (_dir, db, alice) = database();
+    let bob = person(&db, "bob");
+    let untold = |user_id| service_token_untold(&db.lock().unwrap(), user_id).unwrap();
+    for (n, kind) in (0_i64..).zip([
+        SignInChange::ServiceTokenCreated,
+        SignInChange::ServiceTokenChanged,
+    ]) {
+        let now = NOW + n;
+        note(&db, alice, SignInChange::ApiTokenCreated, now);
+        assert!(!untold(alice), "{kind}");
+        note(&db, alice, kind, now);
+        assert!(untold(alice), "{kind}");
+        assert!(!untold(bob), "{kind}");
+        for one in db.due_notices(Round::First, 9, now).unwrap() {
+            db.finish_notice(one.id, None).unwrap();
+        }
+        while let Some(one) = db.due_notices(Round::First, 9, now).unwrap().first() {
+            db.finish_notice(one.id, None).unwrap();
+        }
+        assert!(!untold(alice), "{kind}");
+    }
 }
 
 fn users(due: &[DueNotice]) -> Vec<i64> {

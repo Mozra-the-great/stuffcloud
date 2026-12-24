@@ -75,6 +75,12 @@ export const ADMIN_PAGES: readonly AdminPage[] = [
     load: () => import('./pages/ReservedNames.svelte'),
   },
   {
+    id: 'zones',
+    title: 'admin.zones.title',
+    about: 'admin.zones.about',
+    load: () => import('./pages/Zones.svelte'),
+  },
+  {
     id: 'service-accounts',
     title: 'admin.service.title',
     about: 'admin.service.about',

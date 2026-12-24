@@ -12,11 +12,27 @@ provider; others work when they meet the [requirements](#what-the-provider-must-
 | Redirect URI | `https://app.example.com/login/oidc`, exactly: your `STUFFCLOUD_APP_URL` and `/login/oidc`, strict matching |
 | Grant | authorization code; PKCE with `S256` |
 | Signing key | an RSA key of 2048 to 4096 bits (`RS256`) or a P-256 key (`ES256`). Without one authentik signs with the client secret (`HS256`), which is refused |
+| Subject (`sub`) | a fixed id that is never given to somebody else, see [below](#which-id-the-provider-sends). In authentik the subject mode "Based on the Hashed User ID" (the default) or "Based on user UUID" |
 | Scopes | `openid`, and `profile` and `email` for the login name and the address |
 
 The issuer is what the provider's discovery document says as `issuer`, letter by letter, with or without the slash at
 the end. For authentik it is `https://id.example.com/application/o/<slug>/` (issuer mode "each provider has a different
 issuer").
+
+### Which id the provider sends
+
+Whoever comes with the `sub` of an account here gets that account. So the provider must send an id that it **never gives to a second
+person**, not even after the first one is gone, and that stays when somebody is renamed. OpenID Connect demands this of `sub`, but
+providers can be set up otherwise.
+
+- **authentik**: the subject mode of the provider, in its advanced protocol settings. Use "Based on the Hashed User ID" (the default),
+  "Based on user ID" or "Based on user UUID". Never use the modes with the username, the email or the UPN: the next person who gets that
+  name or address gets the account here as well.
+- **Another provider**: look for the setting or the mapping of the claim `sub` (subject, user identifier, name id). It has to be the
+  internal number or UUID of the user, not the login name and not the address. To check it, look at the ID token of a test user (many
+  providers show one as a preview): `sub` must not be something a person can choose, and must stay the same after you rename the user.
+
+Decide this before the first login. When the `sub` of the people changes later, every link is worth nothing, as with a new issuer.
 
 ## 2. Write the settings
 
@@ -88,12 +104,20 @@ the second factor) where you find it without the provider. On the host, `stuffcl
 ## What the provider must do
 
 - Every endpoint (`authorization_endpoint`, `token_endpoint`, `jwks_uri`) is on the origin of the issuer; `https`,
-  except on `localhost`. No redirects.
+  except on this machine (`localhost`, a name below `.localhost`, a loopback address), and then the name must stand for a loopback
+  address: `http` never leaves the machine. No redirects.
 - The server reaches the provider itself, within seconds. No proxy is used.
 - Its certificate is trusted by the system of the container. For a certificate authority of your own, mount its
   certificate together with the public ones and point `SSL_CERT_FILE` at the file.
 - For a step-up through the provider it says `auth_time` and honours `prompt=login`.
 - The clocks agree within a minute.
+
+## When a key of the provider is no longer to be trusted
+
+The app keeps the signing keys in memory for up to 60 minutes. A new key is found at once, but one that the provider took back is
+accepted until the keys are read again. When a key was stolen, change it at the provider and then **restart the app**: it keeps no
+key on disk and reads them again at the next login. Sessions that were started with a false token go on; end them by disabling the account,
+or by a password reset.
 
 ## When a login fails
 
@@ -102,10 +126,12 @@ People see one message whatever is wrong with the answer of the provider. The lo
 | Reason | Look at |
 |---|---|
 | `provider_connect`, `provider_tls`, `provider_timeout` | the network, the certificate |
+| `provider_not_local` | an issuer with `http`: its name does not stand for this machine |
 | `provider_redirect`, `provider_status`, `provider_http`, `provider_too_large` | whether the issuer is the provider's |
 | `issuer`, `answer_issuer` | the issuer, letter by letter |
 | `algorithm` | the signing key of the provider |
-| `invalid_client` | client id and secret |
+| `invalid_client`, `unauthorized_client` | client id and secret: was the secret changed at the provider? People see that the provider is not available |
+| `unsupported_grant_type`, `invalid_scope` | the grants and scopes the provider allows this client |
 | `invalid_grant` | the redirect URI; a code that was used or is old |
 | `audience` | whether the token is for this client alone |
 | `expired`, `issued_at` | the clocks |
@@ -113,5 +139,8 @@ People see one message whatever is wrong with the answer of the provider. The lo
 | `unknown_key`, `signature` | the signing key; new keys are read once a minute |
 | `groups` | the claim: it must be a text or a list of texts |
 | `settings_changed` | nothing: the settings were written while somebody logged in |
+
+What is wrong with the provider or the set-up is an error in the log and never counts as a wrong password: the login with a password
+goes on. After 21 such attempts an address waits, up to a minute, with its logins through the provider only.
 
 `stuffcloud_auth_rejections_total` counts them by kind.

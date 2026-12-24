@@ -69,6 +69,9 @@ export const en = {
   'admin.names.tooMany': 'These are too many names. At most 1000 are possible.',
   'admin.names.reset':
     'Then only the names stuffcloud reserves itself are taken. The list is deleted.',
+  'admin.zones.title': 'Zones',
+  'admin.zones.about':
+    'The domains sites are hosted on: who may host there, and who can see the sites.',
   'admin.tokens.title': 'Limits of API tokens',
   'admin.tokens.about': 'How long an API token with admin rights can live.',
   'admin.tokens.days': 'Longest life in days',
@@ -404,6 +407,14 @@ export const en = {
     'These service accounts and their tokens stay, even if this person made them: {logins}. If somebody else may have got into the account, check them.',
   'admin.people.toServices': 'To the service accounts',
   'admin.people.roleDone': '{login} has the role {role} now.',
+  'admin.people.delete': 'Delete',
+  'admin.people.deleteOne': 'Delete {login}',
+  'admin.people.deleteWhat':
+    'This cannot be undone. If nobody is to use the account for now, disable it instead: that can be undone.',
+  'admin.people.deleteMail':
+    'If this server sends mail, a last e-mail to {email} tells the person about it.',
+  'admin.people.deleteDone': 'The account {login} is deleted.',
+  'admin.people.deleteOwn': 'You delete your own account on the page “Your data” of your account.',
   'admin.people.disableDone': '{login} is disabled.',
   'admin.people.enableDone': '{login} is enabled.',
   'admin.people.lastAdmin':
@@ -507,6 +518,9 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.names.tooMany': 'Das sind zu viele Namen. Höchstens 1000 sind möglich.',
   'admin.names.reset':
     'Dann sind nur noch die Namen vergeben, die stuffcloud selbst reserviert. Die Liste wird gelöscht.',
+  'admin.zones.title': 'Zonen',
+  'admin.zones.about':
+    'Die Domains, auf denen Seiten liegen: wer dort etwas veröffentlichen darf, und wer es sehen kann.',
   'admin.tokens.title': 'Grenzen für API-Tokens',
   'admin.tokens.about': 'Wie lange ein API-Token mit Admin-Rechten leben kann.',
   'admin.tokens.days': 'Längste Lebensdauer in Tagen',
@@ -854,6 +868,15 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Diese Dienstkonten und ihre Tokens bleiben, auch wenn diese Person sie erstellt hat: {logins}. Prüfe sie, wenn vielleicht jemand anderes in das Konto gekommen ist.',
   'admin.people.toServices': 'Zu den Dienstkonten',
   'admin.people.roleDone': '{login} hat jetzt die Rolle {role}.',
+  'admin.people.delete': 'Löschen',
+  'admin.people.deleteOne': 'Löschen: {login}',
+  'admin.people.deleteWhat':
+    'Das lässt sich nicht rückgängig machen. Wenn das Konto nur vorerst niemand benutzen soll, sperre es stattdessen: Das lässt sich rückgängig machen.',
+  'admin.people.deleteMail':
+    'Wenn dieser Server Mails verschickt, erfährt die Person es durch eine letzte E-Mail an {email}.',
+  'admin.people.deleteDone': 'Das Konto {login} ist gelöscht.',
+  'admin.people.deleteOwn':
+    'Dein eigenes Konto löschst du auf der Seite „Deine Daten“ deines Kontos.',
   'admin.people.disableDone': '{login} ist gesperrt.',
   'admin.people.enableDone': '{login} ist entsperrt.',
   'admin.people.lastAdmin':

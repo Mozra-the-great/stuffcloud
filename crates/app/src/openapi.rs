@@ -10,8 +10,8 @@ use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as Document;
 
 use crate::account_data::{
-    self, AccountExport, ExportedActor, ExportedEvent, ExportedIdentity, ExportedLink,
-    ExportedPasskey, ExportedProfile, ExportedSession,
+    self, AccountExport, ExportedActor, ExportedEvent, ExportedHeldName, ExportedIdentity,
+    ExportedLink, ExportedPasskey, ExportedProfile, ExportedSession, ExportedSite,
 };
 use crate::account_deletion::{self, AccountDeleted, DeletedData};
 use crate::accounts::{self, AccountProfile};
@@ -46,16 +46,19 @@ use crate::secrets_api;
 use crate::sessions::{self, EndedSessions, SessionState, SessionTimes, SessionUser};
 use crate::settings;
 use crate::sign_in_changes::{self, SignInChangeEntry, SignInChanges};
+use crate::stranded::{AffectedSiteDocument, AffectedSites, StrandingReason};
 use crate::token_api;
 use crate::tokens::{
     ServiceAccountDocument, ServiceAccountList, ServiceAccountMeta, ServiceAccountWritten,
     TokenDocument, TokenList, TokenMeta, TokenRotated, TokenWritten, TokensRevoked,
 };
+use crate::zones::{self, ZoneDocument, ZoneList, ZoneMeta, ZoneWritten};
 use stuffcloud_core::account::{
     InvitationRequest, LoginRequest, PasswordChangeRequest, PasswordResetRequest, RegisterRequest,
 };
 use stuffcloud_core::admin_account::{AccountState, AdminAccountSpec};
 use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
+use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::mail::ResetMailRequest;
 use stuffcloud_core::oidc_login::{ProviderAccountRequest, ProviderAnswer};
 use stuffcloud_core::passkey::{
@@ -65,6 +68,7 @@ use stuffcloud_core::passkey::{
 use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest};
 use stuffcloud_core::secret::SecretField;
 use stuffcloud_core::sign_in_change::SignInChange;
+use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
 
 /// The API description.
 #[derive(Debug, OpenApi)]
@@ -167,10 +171,25 @@ use stuffcloud_core::sign_in_change::SignInChange;
         token_api::get_service_account,
         token_api::put_service_account,
         token_api::delete_service_account,
+        zones::list_zones,
+        zones::get_zone,
+        zones::put_zone,
+        zones::delete_zone,
     ),
     components(schemas(
         HealthStatus,
         ProblemBody,
+        Zone,
+        ZoneDocument,
+        ZoneList,
+        ZoneMeta,
+        ZoneWritten,
+        DerivedName,
+        DerivedFrom,
+        AffectedSites,
+        AffectedSiteDocument,
+        StrandingReason,
+        Visibility,
         ResourceMeta,
         FieldChange,
         WriteChange,
@@ -204,6 +223,8 @@ use stuffcloud_core::sign_in_change::SignInChange;
         ExportedIdentity,
         ExportedSession,
         ExportedLink,
+        ExportedSite,
+        ExportedHeldName,
         ExportedEvent,
         ExportedActor,
         SignInChanges,
@@ -282,6 +303,7 @@ use stuffcloud_core::sign_in_change::SignInChange;
         (name = "account", description = "The caller's own account: profile, password, authenticator, recovery codes and passkeys (SPEC 6)"),
         (name = "tokens", description = "The caller's own API tokens (SPEC 10.4, ADR 0023)"),
         (name = "admin", description = "Administration: the accounts of persons, the audit log, invitations, reset links, every account's API tokens, service accounts and the state of the stored secrets (SPEC 6, 10.2 and 10.4)"),
+        (name = "zones", description = "The zones that sites are hosted on: who may host there, with which visibility, and reserved names (SPEC 5.2 and 10.3, ADR 0047)"),
         (name = "settings", description = "Instance-wide settings groups (SPEC 10.3)"),
     ),
 )]

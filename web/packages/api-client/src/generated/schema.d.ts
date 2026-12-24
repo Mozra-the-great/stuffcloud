@@ -1001,6 +1001,42 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/zones": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/zones`. */
+        readonly get: operations["listZones"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/zones/{domain}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/zones/{domain}`. */
+        readonly get: operations["getZone"];
+        /** `PUT /api/v1/zones/{domain}`. */
+        readonly put: operations["putZone"];
+        readonly post?: never;
+        /** `DELETE /api/v1/zones/{domain}`. */
+        readonly delete: operations["deleteZone"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/healthz": {
         readonly parameters: {
             readonly query?: never;
@@ -1070,6 +1106,11 @@ export interface components {
             readonly deleted: components["schemas"]["DeletedData"];
             /** @description Whether this was a dry run (then nothing was deleted). */
             readonly dry_run: boolean;
+            /**
+             * @description The entity tag of the account, for `If-Match` of the deletion that this dry run was for. Only in a dry
+             *     run.
+             */
+            readonly etag?: string | null;
             /** @description The login name of the account. It is free again. */
             readonly login: string;
             /**
@@ -1095,6 +1136,10 @@ export interface components {
              * @example 1
              */
             readonly format: number;
+            /** @description The names of deleted sites that are held for the account. */
+            readonly held_site_names: readonly components["schemas"]["ExportedHeldName"][];
+            /** @description The domains of the zones that name the account among those who may host there. */
+            readonly hosting_zones: readonly string[];
             /** @description The accounts at identity providers. */
             readonly identities: readonly components["schemas"]["ExportedIdentity"][];
             /** @description The pending invitations the account made; for whom is not said. */
@@ -1110,6 +1155,8 @@ export interface components {
             readonly sessions: readonly components["schemas"]["ExportedSession"][];
             /** @description The last changes to the ways to log in. */
             readonly sign_in_changes: readonly components["schemas"]["SignInChangeEntry"][];
+            /** @description The sites. */
+            readonly sites: readonly components["schemas"]["ExportedSite"][];
         };
         /** @description `GET /api/v1/account`. */
         readonly AccountProfile: {
@@ -1233,6 +1280,35 @@ export interface components {
              *     the account may have leaked. Absent when there are none, and for every other change.
              */
             readonly service_accounts_to_check?: readonly string[];
+        };
+        /** @description A site that is in the way of a change. */
+        readonly AffectedSiteDocument: {
+            /**
+             * @description Where the site is.
+             * @example garden.example.org
+             */
+            readonly address: string;
+            /**
+             * @description Its name in the zone.
+             * @example garden
+             */
+            readonly name: string;
+            /** @description What the change would do to it. */
+            readonly reason: components["schemas"]["StrandingReason"];
+            /** @description Who may see it. */
+            readonly visibility: components["schemas"]["Visibility"];
+            /**
+             * @description The domain of its zone.
+             * @example example.org
+             */
+            readonly zone: string;
+        };
+        /** @description The sites that a refused change would strand. */
+        readonly AffectedSites: {
+            /** @description The first 100 of them. */
+            readonly sites: readonly components["schemas"]["AffectedSiteDocument"][];
+            /** @description How many there are. A site counts once for each reason. */
+            readonly total: number;
         };
         /**
          * @description Settings group `appearance`: how the web UI looks for every visitor. A group that was never
@@ -1361,6 +1437,12 @@ export interface components {
             readonly email?: string | null;
             /**
              * Format: int64
+             * @description Names the account chose for sites, also for those it deleted before. They do not go: nobody can take
+             *     them until 90 days after their site was deleted.
+             */
+            readonly held_names: number;
+            /**
+             * Format: int64
              * @description Links to identity providers.
              */
             readonly identities: number;
@@ -1399,9 +1481,37 @@ export interface components {
             readonly sign_in_changes: number;
             /**
              * Format: int64
+             * @description Sites.
+             */
+            readonly sites: number;
+            /**
+             * Format: int64
              * @description API tokens: those of the account and what they made, also for other accounts.
              */
             readonly tokens: number;
+        };
+        /**
+         * @description What a derived name leads to.
+         * @enum {string}
+         */
+        readonly DerivedFrom: "app" | "zone";
+        /**
+         * @description A name nobody can take in a zone, because something else lives at it or below it. Computed when it
+         *     is needed and never stored.
+         */
+        readonly DerivedName: {
+            /**
+             * @description The address of that: of the app, or the site base of the other zone.
+             * @example stuff.example.org
+             */
+            readonly address: string;
+            /** @description What it leads to. */
+            readonly from: components["schemas"]["DerivedFrom"];
+            /**
+             * @description The reserved name.
+             * @example stuff
+             */
+            readonly name: string;
         };
         /** @description `DELETE /api/v1/auth/sessions`. */
         readonly EndedSessions: {
@@ -1575,6 +1685,16 @@ export interface components {
             /** @description The kind of thing it happened to, such as `session`. */
             readonly kind: string;
         };
+        /** @description The name of a deleted site that only the account can take until then. */
+        readonly ExportedHeldName: {
+            /**
+             * @description Where the site was.
+             * @example garden.example.org
+             */
+            readonly address: string;
+            /** @description When everybody can have it. */
+            readonly held_until: string;
+        };
         /** @description An account at an identity provider that logs in to this one. */
         readonly ExportedIdentity: {
             /** @description When it was linked. */
@@ -1646,6 +1766,27 @@ export interface components {
             readonly last_seen_at: string;
             /** @description When its owner last confirmed it. */
             readonly stepped_up_at?: string | null;
+        };
+        /** @description A site of the account. */
+        readonly ExportedSite: {
+            /**
+             * @description Where it is.
+             * @example garden.example.org
+             */
+            readonly address: string;
+            /** @description Whether the account chose the name; otherwise it was drawn. */
+            readonly chosen_name: boolean;
+            /** @description When it was made. */
+            readonly created_at: string;
+            /** @description When it changed last. */
+            readonly updated_at: string;
+            /** @description Who may see it. */
+            readonly visibility: components["schemas"]["Visibility"];
+            /**
+             * @description The domain of its zone.
+             * @example example.org
+             */
+            readonly zone: string;
         };
         /** @description What this instance can do that depends on how it is set up. */
         readonly Features: {
@@ -2071,6 +2212,7 @@ export interface components {
         };
         /** @description A problem details document (RFC 9457). */
         readonly Problem: {
+            readonly affected_sites?: components["schemas"]["AffectedSites"] | null;
             /** @description Explanation of this occurrence. */
             readonly detail?: string | null;
             /** @description Every invalid field (validation problems only). */
@@ -2632,6 +2774,11 @@ export interface components {
              */
             readonly recovery_codes_remaining?: number | null;
         };
+        /**
+         * @description What the change would do to a site.
+         * @enum {string}
+         */
+        readonly StrandingReason: "sub_level" | "public_sites" | "reserved_name" | "nested_zone" | "zone_deleted" | "app_address";
         /** @description A token as `GET` returns it: the writable shape plus `meta`. Never the secret. */
         readonly TokenDocument: components["schemas"]["TokenSpec"] & {
             /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
@@ -2910,6 +3057,11 @@ export interface components {
          */
         readonly UserKind: "person" | "service";
         /**
+         * @description Who may see a site (ADR 0009 decision 2).
+         * @enum {string}
+         */
+        readonly Visibility: "internal" | "public";
+        /**
          * @description What a write did (or would do, in a dry run).
          * @enum {string}
          */
@@ -3019,6 +3171,95 @@ export interface components {
              */
             readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
         };
+        /**
+         * @description The writable shape of a zone (`PUT /api/v1/zones/{domain}`): its settings (SPEC 5.2). The domain
+         *     is the key and not a field.
+         *
+         *     The three lists are sets: their order means nothing, and they are stored sorted
+         *     ([`Zone::canonical`]).
+         */
+        readonly Zone: {
+            /** @description Whether anonymous clients may create sites here. Such a site is always internal and temporary. */
+            readonly anonymous_hosting: boolean;
+            /**
+             * @description The name of the DNS provider in the deployment configuration that proves the domain for its
+             *     certificate. Only this name is stored, never credentials, and the app does nothing with it.
+             * @example example-dns
+             */
+            readonly dns_provider: string | null;
+            /** @description A disabled zone serves nothing and accepts no new sites. Its sites and names stay. */
+            readonly enabled: boolean;
+            /**
+             * @description Login names of the only accounts that may create sites here, whatever their role ("trusted
+             *     accounts only"); an empty list means nobody. `null`: `hosting_roles` decides. A deleted
+             *     account leaves the list.
+             * @example null
+             */
+            readonly hosting_accounts: readonly string[] | null;
+            /** @description The roles that may create sites here; not used while `hosting_accounts` is a list. */
+            readonly hosting_roles: readonly components["schemas"]["Role"][];
+            /** @description Whether visitors of a public site see a warning page first. */
+            readonly interstitial: boolean;
+            /**
+             * @description Whether the owner of a site may make it public. It cannot be switched off while there are public
+             *     sites.
+             */
+            readonly public_sites: boolean;
+            /**
+             * @description Names nobody can take in this zone, on top of the built-in and the instance-wide ones; those
+             *     may be repeated here.
+             * @example [
+             *       "auth",
+             *       "vault"
+             *     ]
+             */
+            readonly reserved_names: readonly string[];
+            /**
+             * @description One label between the names of the sites and the domain: with `web`, sites are
+             *     `<name>.web.example.com` and the rest of the domain stays untouched. `null`: sites are directly below
+             *     the domain. It cannot change while the zone has sites.
+             * @example web
+             */
+            readonly sub_level: string | null;
+        };
+        /** @description A zone as `GET` returns it: the writable shape plus `meta`. */
+        readonly ZoneDocument: components["schemas"]["Zone"] & {
+            /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
+            readonly meta: components["schemas"]["ZoneMeta"];
+        };
+        /** @description `GET /api/v1/zones`. */
+        readonly ZoneList: {
+            /** @description Every zone, by domain. */
+            readonly zones: readonly components["schemas"]["ZoneDocument"][];
+        };
+        /** @description The read-only facts of a zone. */
+        readonly ZoneMeta: components["schemas"]["ResourceMeta"] & {
+            /**
+             * @description The names nobody can take here, because the app or the site base of another zone is there or below. They
+             *     follow from the configuration and cannot be changed here.
+             */
+            readonly derived_names: readonly components["schemas"]["DerivedName"][];
+            /**
+             * @description The key of the resource.
+             * @example example.org
+             */
+            readonly domain: string;
+            /**
+             * @description What the names of its sites are directly below.
+             * @example web.example.org
+             */
+            readonly site_base: string;
+        };
+        /** @description The answer to a write of a zone. */
+        readonly ZoneWritten: {
+            /** @description Every field that changed (or would change). */
+            readonly diff: readonly components["schemas"]["FieldChange"][];
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            readonly resource?: components["schemas"]["ZoneDocument"] | null;
+            /** @description What happened. */
+            readonly result: components["schemas"]["WriteChange"];
+        };
     };
     responses: never;
     parameters: never;
@@ -3073,6 +3314,8 @@ export interface operations {
                 readonly dry_run?: boolean;
             };
             readonly header?: {
+                /** @description The etag of the dry run: which account to delete. Required unless this is a dry run; * is refused */
+                readonly "If-Match"?: string | null;
                 /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
                 readonly "X-CSRF-Token"?: string | null;
             };
@@ -3084,13 +3327,15 @@ export interface operations {
             /** @description The account and everything stored about it is gone, for good (or a dry run); both cookies are deleted. A last mail says so when the instance sends mail. Copies in backups are the operator's */
             readonly 200: {
                 headers: {
+                    /** @description Only for a dry run: the strong entity tag of the account, for If-Match; the same as etag in the body */
+                    readonly ETag?: string;
                     readonly [name: string]: unknown;
                 };
                 content: {
                     readonly "application/json": components["schemas"]["AccountDeleted"];
                 };
             };
-            /** @description Malformed query */
+            /** @description Malformed header or query */
             readonly 400: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -3119,6 +3364,24 @@ export interface operations {
             };
             /** @description The account is the last usable admin (last-admin) */
             readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match is about another account, or this one has another role or state now; nothing was deleted */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not a dry run, and If-Match does not say which account (precondition-required); nothing was deleted */
+            readonly 428: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -6171,7 +6434,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The ticket is unknown, used, expired or of another browser, or the settings have changed. Log in to the provider again */
+            /** @description The ticket is unknown, used, expired or of another browser, the settings have changed, or the person has an account by now. Log in to the provider again */
             readonly 401: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -9213,6 +9476,311 @@ export interface operations {
             };
             /** @description The token no longer meets the rules (for example a lower maximum for admin scopes): change it first */
             readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly listZones: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Every zone, by domain */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ZoneList"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:zones:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getZone: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /**
+                 * @description The domain of the zone in lower case: at least two labels, `xn--` for other scripts.
+                 * @example example.org
+                 */
+                readonly domain: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The zone */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ZoneDocument"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:zones:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such zone */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putZone: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report the diff, change nothing */
+                readonly dry_run?: boolean;
+                /** @description Set or clear the mark "managed as code"; absent: keep it */
+                readonly managed?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description `*`: create only */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /**
+                 * @description The domain of the zone in lower case: at least two labels, `xn--` for other scripts.
+                 * @example example.org
+                 */
+                readonly domain: string;
+            };
+            readonly cookie?: never;
+        };
+        /** @description The full writable shape; a `meta` member is ignored */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["Zone"];
+            };
+        };
+        readonly responses: {
+            /** @description Updated or unchanged (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ZoneWritten"];
+                };
+            };
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ZoneWritten"];
+                };
+            };
+            /** @description Malformed body, header or query, or the key is not a domain */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:zones:write, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Another zone has the same site base (conflict), or sites are in the way of the change (stranded-sites, with the list of them) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields, also a login name in `hosting_accounts` that no account has */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly deleteZone: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would be deleted, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Delete only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description Delete only if the current ETag does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /**
+                 * @description The domain of the zone in lower case: at least two labels, `xn--` for other scripts.
+                 * @example example.org
+                 */
+                readonly domain: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Deleted (or a dry run). Names of deleted sites stay held for their last owners */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ZoneWritten"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:zones:write, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such zone */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The zone has sites (stranded-sites, with the list of them); switch it off instead, or delete them first */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

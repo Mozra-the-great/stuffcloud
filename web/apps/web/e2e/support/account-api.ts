@@ -18,6 +18,13 @@ export const ALICE = {
   email: 'alice@example.com',
 } as const;
 
+/** Somebody else who can sign in in the same browser. */
+export const BOB = {
+  login: 'bob',
+  password: 'staple battery horse',
+  email: 'bob@example.com',
+} as const;
+
 /** The secrets of an invitation and of a reset link, once each. */
 export const INVITATION = 'ab'.repeat(32);
 export const RESET_LINK = 'cd'.repeat(32);
@@ -39,6 +46,16 @@ export const NAME_TICKET = '6b'.repeat(32);
 /** The secrets of an API token: the first one, and the one a rotation makes. */
 export const API_SECRET = `sct_${'ef'.repeat(32)}`;
 export const NEXT_API_SECRET = `sct_${'9a'.repeat(32)}`;
+
+/** The copy of the account, as far as the page looks at it, with something to search for (#41). */
+export const ACCOUNT_COPY = {
+  format: 1,
+  exported_at: '2026-12-22T12:00:00Z',
+  profile: { login: 'alice', email: 'alice@example.com' },
+  audit_log: [
+    { at: '2026-12-22T09:30:00Z', action: 'copy.canary', kind: 'session', by: 'account' },
+  ],
+} as const;
 
 /** An API token of the mock. */
 export interface MockToken {
@@ -164,6 +181,36 @@ export interface MockPerson {
   readonly former?: boolean;
 }
 
+/** The address of the app of the mock, as the zones see it. */
+const APP_HOST = 'stuff.example.org';
+
+/** A zone that sites are hosted on. */
+export interface MockZone {
+  readonly settings: Body<'Zone'>;
+  readonly version: number;
+  readonly managed?: boolean;
+}
+
+/** A site in a zone; the server lists it when a change would strand it. */
+export interface MockSite {
+  readonly zone: string;
+  readonly name: string;
+  readonly visibility: Body<'Visibility'>;
+}
+
+/** The settings of a zone nobody has changed. */
+export const ZONE: Body<'Zone'> = {
+  sub_level: null,
+  enabled: true,
+  hosting_roles: ['user', 'moderator', 'admin'],
+  hosting_accounts: null,
+  anonymous_hosting: false,
+  public_sites: false,
+  reserved_names: [],
+  interstitial: true,
+  dns_provider: null,
+};
+
 /** A row of the audit log. */
 export type MockEntry = Body<'AuditRow'>;
 
@@ -176,6 +223,10 @@ interface NewPasskey {
 export class AccountApi {
   /** Whether the browser has a session. */
   signedIn = false;
+  /** Whose session it is. All tabs of the browser share it. */
+  who: typeof ALICE | typeof BOB = ALICE;
+  /** The accounts that were deleted by their owners. */
+  readonly deleted: string[] = [];
   /** Whether the account has a second factor. */
   secondFactor = false;
   /** Whether a set-up of one was started and not finished. */
@@ -214,6 +265,9 @@ export class AccountApi {
     },
   ];
   peoplePerPage = 50;
+  /** The zones by domain, and the sites in them. */
+  readonly zones = new Map<string, MockZone>();
+  sites: MockSite[] = [];
   /** The API tokens of all accounts. */
   tokens: MockToken[] = [];
   /** The audit log, newest first, and how many of its rows the server looks at for one answer. */
@@ -356,6 +410,9 @@ export class AccountApi {
     if (/^[A-Z]+ \/admin\/(?:audit|invitations|service-accounts|tokens|users)\b/.test(operation)) {
       return this.#administer(operation, request);
     }
+    if (/^[A-Z]+ \/zones(?:\/|$)/.test(operation)) {
+      return this.#zone(operation, request);
+    }
     if (/^[A-Z]+ \/tokens(?:\/|$)/.test(operation)) {
       return this.#ownTokens(operation, request);
     }
@@ -377,6 +434,9 @@ export class AccountApi {
         };
       case 'GET /account':
         return this.#profile();
+      case 'POST /account/export':
+      case 'DELETE /account':
+        return this.#ownData(operation, request);
       case 'GET /account/sign-in-changes':
         return this.signedIn
           ? { status: 200, body: { changes: this.changes } satisfies Body<'SignInChanges'> }
@@ -424,6 +484,70 @@ export class AccountApi {
         this.unknown.push(operation);
         return problem(404, 'not-found');
     }
+  }
+
+  /** The copy of the account that is signed in, and its deletion (ADR 0045). */
+  #ownData(operation: string, request: Request): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    if (!this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    if (operation === 'POST /account/export') {
+      return { status: 200, body: ACCOUNT_COPY };
+    }
+    const { login: owner, email } = this.who;
+    const others = this.people.filter(({ login }) => login !== owner);
+    if (this.role === 'admin' && !others.some(({ role }) => role === 'admin')) {
+      return problem(409, 'last-admin');
+    }
+    const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
+    const etag = `"account-${owner}"`;
+    if (dry) {
+      return {
+        status: 200,
+        body: { etag, ...this.#gone(owner, email, 1, dry) },
+        headers: { etag },
+      };
+    }
+    const based = request.headers()['if-match'];
+    if (based !== etag) {
+      return based === undefined
+        ? problem(428, 'precondition-required')
+        : problem(412, 'precondition-failed');
+    }
+    this.deleted.push(owner);
+    return this.#leave({ status: 200, body: this.#gone(owner, email, 1, dry) });
+  }
+
+  /** What goes with an account, before or after its deletion. */
+  #gone(login: string, email: string | undefined, sessions: number, dry: boolean): object {
+    const tokens = this.tokens.filter((one) => one.owner === login || one.maker === login);
+    if (!dry) {
+      this.tokens = this.tokens.filter((one) => !tokens.includes(one));
+    }
+    const own = login === ALICE.login;
+    return {
+      dry_run: dry,
+      login,
+      deleted: {
+        ...(email === undefined ? {} : { email }),
+        password: own ? this.hasPassword : true,
+        authenticator_app: own && this.secondFactor,
+        recovery_codes: own && this.secondFactor ? this.codesLeft : 0,
+        passkeys: own ? this.passkeys.length : 0,
+        identities: 0,
+        sessions,
+        tokens: tokens.length,
+        invitations: 0,
+        reset_links: 0,
+        sign_in_changes: own ? this.changes.length : 0,
+        sites: 0,
+        held_names: 0,
+      } satisfies Body<'DeletedData'>,
+      ...(tokens.length === 0 ? {} : { affected_tokens: tokens.map((one) => this.#token(one)) }),
+    };
   }
 
   /** The API tokens of the account that is signed in (SPEC 10.4). */
@@ -482,6 +606,145 @@ export class AccountApi {
       return this.#revokeAll(first, request);
     }
     return this.#changeToken(method, first, name, rotate !== undefined, request);
+  }
+
+  #siteBase(domain: string, { sub_level: label }: Body<'Zone'>): string {
+    return label === null ? domain : `${label}.${domain}`;
+  }
+
+  #zoneDocument(domain: string, { settings, version, managed }: MockZone): object {
+    const base = this.#siteBase(domain, settings);
+    const others = [...this.zones]
+      .filter(([other]) => other !== domain)
+      .map(([other, zone]) => ['zone', this.#siteBase(other, zone.settings)] as const);
+    return {
+      ...settings,
+      meta: {
+        id: domain,
+        domain,
+        site_base: base,
+        derived_names: [['app', APP_HOST] as const, ...others]
+          .filter(([, address]) => address.endsWith(`.${base}`))
+          .map(([from, address]) => ({
+            name: address
+              .slice(0, -base.length - 1)
+              .split('.')
+              .at(-1),
+            from,
+            address,
+          })),
+        etag: `"z${String(version)}"`,
+        created_at: '2026-12-20T12:00:00Z',
+        updated_at: '2026-12-20T12:00:00Z',
+        ...(managed === true ? { managed } : {}),
+      },
+    };
+  }
+
+  /** The sites a change of the zone strands (`after`: nothing for a delete), or `undefined` for none. */
+  #stranded(domain: string, after: Body<'Zone'> | undefined): Answer | undefined {
+    const before = this.zones.get(domain)?.settings;
+    const base = after === undefined ? undefined : this.#siteBase(domain, after);
+    const found = this.sites.flatMap((site) => {
+      const { settings = ZONE } = this.zones.get(site.zone) ?? {};
+      const address = `${site.name}.${this.#siteBase(site.zone, settings)}`;
+      const own = site.zone === domain;
+      const reasons: readonly (readonly [Body<'StrandingReason'>, boolean])[] = [
+        ['zone_deleted', own && after === undefined],
+        ['sub_level', own && after !== undefined && before?.sub_level !== after.sub_level],
+        ['public_sites', own && after?.public_sites === false && site.visibility === 'public'],
+        ['reserved_name', own && after?.reserved_names.includes(site.name) === true],
+        ['nested_zone', !own && (base === address || base?.endsWith(`.${address}`) === true)],
+      ];
+      return reasons
+        .filter(([, applies]) => applies)
+        .map(([reason]) => ({ address, ...site, reason }));
+    });
+    if (found.length === 0) {
+      return undefined;
+    }
+    const { body, ...rest } = problem(409, 'stranded-sites');
+    return {
+      ...rest,
+      body: {
+        ...(body as object),
+        affected_sites: { total: found.length, sites: found.slice(0, 100) },
+      },
+    };
+  }
+
+  /** The zones (ADR 0047), with the refusals the page has a text for. */
+  #zone(operation: string, request: Request): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    if (this.role !== 'admin') {
+      return problem(403, 'forbidden');
+    }
+    const [method = '', path = ''] = operation.split(' ');
+    const domain = path.split('/')[2] ?? '';
+    if (method === 'GET') {
+      const list = [...this.zones].toSorted(([one], [other]) => (one < other ? -1 : 1));
+      return {
+        status: 200,
+        body: { zones: list.map(([name, zone]) => this.#zoneDocument(name, zone)) },
+      };
+    }
+    const headers = request.headers();
+    const stored = this.zones.get(domain);
+    const [match, noneMatch] = [headers['if-match'], headers['if-none-match']];
+    if ((match === undefined) === (noneMatch === undefined)) {
+      throw new Error('a write of a zone names the version it is based on, one way');
+    }
+    const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
+    const wanted = method === 'DELETE' ? undefined : (request.postDataJSON() as Body<'Zone'>);
+    if (wanted !== undefined && !/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/.test(domain)) {
+      return problem(400, 'bad-request');
+    }
+    const logins = [...this.people.map(({ login }) => login), ...this.services.keys()];
+    const unknown = (wanted?.hosting_accounts ?? []).findIndex((one) => !logins.includes(one));
+    if (unknown >= 0) {
+      return wrongField(`hosting_accounts/${String(unknown)}`);
+    }
+    if (
+      match === undefined
+        ? stored !== undefined
+        : stored === undefined || match !== `"z${String(stored.version)}"`
+    ) {
+      return problem(412, 'precondition-failed');
+    }
+    if (
+      wanted !== undefined &&
+      [...this.zones].some(
+        ([other, zone]) =>
+          other !== domain &&
+          this.#siteBase(other, zone.settings) === this.#siteBase(domain, wanted),
+      )
+    ) {
+      return problem(409, 'conflict');
+    }
+    const stranded = this.#stranded(domain, wanted);
+    if (stranded !== undefined) {
+      return stranded;
+    }
+    if (wanted === undefined) {
+      if (!dry) {
+        this.zones.delete(domain);
+      }
+      return { status: 200, body: { result: 'deleted', dry_run: dry, diff: [] } };
+    }
+    const unchanged = JSON.stringify(wanted) === JSON.stringify(stored?.settings);
+    const next: MockZone = unchanged
+      ? { version: 1, ...stored, settings: wanted }
+      : { ...stored, settings: wanted, version: (stored?.version ?? 0) + 1 };
+    if (!dry) {
+      this.zones.set(domain, next);
+    }
+    const result = stored === undefined ? 'created' : unchanged ? 'unchanged' : 'updated';
+    return {
+      status: result === 'created' && !dry ? 201 : 200,
+      body: { result, dry_run: dry, diff: [], resource: this.#zoneDocument(domain, next) },
+    };
   }
 
   /** The number of an account, as the audit log has it. */
@@ -609,8 +872,18 @@ export class AccountApi {
     if (!this.#basedOn(request, stored.version)) {
       return problem(412, 'precondition-failed');
     }
-    const wanted = request.postDataJSON() as Body<'AdminAccountSpec'>;
     const usable = this.people.filter((one) => one.role === 'admin' && one.state === 'active');
+    if (method === 'DELETE') {
+      if (usable.length === 1 && usable[0] === stored) {
+        return problem(409, 'last-admin');
+      }
+      const only = query.get('dry_run') === 'true';
+      if (!only) {
+        this.people = this.people.filter((one) => one !== stored);
+      }
+      return { status: 200, body: this.#gone(login, stored.email, stored.sessions, only) };
+    }
+    const wanted = request.postDataJSON() as Body<'AdminAccountSpec'>;
     const leaving =
       stored.role === 'admin' && (wanted.role !== 'admin' || wanted.state !== 'active');
     if (leaving && usable.length === 1 && usable[0] === stored) {
@@ -1039,9 +1312,14 @@ export class AccountApi {
   }
 
   #login({ login, password }: components['schemas']['LoginRequest']): Answer {
+    if (login === BOB.login && password === BOB.password) {
+      this.who = BOB;
+      return this.#enter({});
+    }
     if (login !== ALICE.login || password !== this.password) {
       return problem(401, 'invalid-credentials');
     }
+    this.who = ALICE;
     if (this.secondFactor || this.passkeys.length > 0) {
       return {
         status: 202,
@@ -1191,8 +1469,8 @@ export class AccountApi {
     return {
       status: 200,
       body: {
-        login: ALICE.login,
-        email: ALICE.email,
+        login: this.who.login,
+        email: this.who.email,
         role: this.role,
         kind: 'person',
         created_at: '2026-01-05T12:00:00Z',
@@ -1544,7 +1822,7 @@ export class AccountApi {
     return {
       authenticated: true,
       csrf_token: this.token,
-      user: { login: ALICE.login, role: this.role, kind: 'person' },
+      user: { login: this.who.login, role: this.role, kind: 'person' },
       session: {
         created_at: '2026-12-22T09:30:00Z',
         idle_expires_at: '2026-12-29T09:30:00Z',

@@ -19,6 +19,7 @@ use stuffcloud_core::etag::{Condition, EntityTag};
 
 use crate::migrate::hex;
 use crate::secrets::{self, SecretEffect, SecretRefusal, SecretWrite, StoredSecret};
+use crate::sites::{self, StrandedSites};
 use crate::{Database, DbError};
 
 /// `instance_state` row that records when the bootstrap ran.
@@ -157,6 +158,8 @@ pub enum PutOutcome {
     },
     /// A stored secret cannot be kept; nothing was written.
     SecretRefused(SecretRefusal),
+    /// Sites already have names that the group `reserved-names` would reserve; nothing was written.
+    Stranded(StrandedSites),
 }
 
 /// Result of [`Database::delete`].
@@ -264,6 +267,22 @@ pub(crate) fn audit(
     Ok(())
 }
 
+/// Audits a change of the mark "managed as code" of a resource; nothing for no change.
+pub(crate) fn audit_managed(
+    tx: &Transaction<'_>,
+    ctx: &WriteContext,
+    was: bool,
+    is: bool,
+    resource: (&str, &str),
+) -> Result<(), DbError> {
+    let action = match (was, is) {
+        (false, true) => "managed.set",
+        (true, false) => "managed.cleared",
+        _ => return Ok(()),
+    };
+    audit(tx, ctx, action, resource.0, resource.1)
+}
+
 /// The write part of `put`, inside a transaction the caller owns.
 pub(crate) fn put_in(
     tx: &Transaction<'_>,
@@ -278,6 +297,9 @@ pub(crate) fn put_in(
     let current_tag = previous.as_ref().and_then(Stored::entity_tag);
     if !preconditions.allow(current_tag.as_ref()) {
         return Ok(PutOutcome::PreconditionFailed { current: previous });
+    }
+    if let Some(stranded) = sites::stranded_by_group(tx, kind, key, body)? {
+        return Ok(PutOutcome::Stranded(stranded));
     }
     let before = previous.as_ref().map(|old| old.body.as_str());
     let stored = secrets::of_resource(tx, kind, key, before.unwrap_or_default())?;
@@ -345,14 +367,7 @@ pub(crate) fn put_in(
             )
         }
     };
-    if managed != was_managed {
-        let action = if managed {
-            "managed.set"
-        } else {
-            "managed.cleared"
-        };
-        audit(tx, ctx, action, kind, key)?;
-    }
+    audit_managed(tx, ctx, was_managed, managed, (kind, key))?;
     Ok(PutOutcome::Written(Written {
         repaired: foreign,
         change,
@@ -446,9 +461,7 @@ impl Database {
         let _rows = tx.execute("DELETE FROM resources WHERE id = ?1", [previous.id])?;
         audit(&tx, ctx, Change::Deleted.as_str(), kind, key)?;
         // The mark goes with the row, and that has its row like every change of it (#414).
-        if previous.managed {
-            audit(&tx, ctx, "managed.cleared", kind, key)?;
-        }
+        audit_managed(&tx, ctx, previous.managed, false, (kind, key))?;
         finish(tx, ctx.dry_run)?;
         Ok(DeleteOutcome::Deleted { previous })
     }

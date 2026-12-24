@@ -26,6 +26,16 @@ export const RESET_LINK = 'cd'.repeat(32);
 export const API_SECRET = `sct_${'ef'.repeat(32)}`;
 export const NEXT_API_SECRET = `sct_${'9a'.repeat(32)}`;
 
+/** The copy of the account, as far as the page looks at it, with something to search for (#41). */
+export const ACCOUNT_COPY = {
+  format: 1,
+  exported_at: '2026-12-22T12:00:00Z',
+  profile: { login: 'alice', email: 'alice@example.com' },
+  audit_log: [
+    { at: '2026-12-22T09:30:00Z', action: 'copy.canary', kind: 'session', by: 'account' },
+  ],
+} as const;
+
 /** An API token of the mock. */
 export interface MockToken {
   readonly owner: string;
@@ -330,6 +340,9 @@ export class AccountApi {
         };
       case 'GET /account':
         return this.#profile();
+      case 'POST /account/export':
+      case 'DELETE /account':
+        return this.#ownData(operation, request);
       case 'GET /account/sign-in-changes':
         return this.signedIn
           ? { status: 200, body: { changes: this.changes } satisfies Body<'SignInChanges'> }
@@ -366,6 +379,53 @@ export class AccountApi {
         this.unknown.push(operation);
         return problem(404, 'not-found');
     }
+  }
+
+  /** The copy of the account that is signed in, and its deletion (ADR 0045). */
+  #ownData(operation: string, request: Request): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    if (!this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    if (operation === 'POST /account/export') {
+      return { status: 200, body: ACCOUNT_COPY };
+    }
+    const others = this.people.filter(({ login }) => login !== ALICE.login);
+    if (this.role === 'admin' && !others.some(({ role }) => role === 'admin')) {
+      return problem(409, 'last-admin');
+    }
+    const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
+    const body = this.#gone(ALICE.login, ALICE.email, 1, dry);
+    return dry ? { status: 200, body } : this.#leave({ status: 200, body });
+  }
+
+  /** What goes with an account, before or after its deletion. */
+  #gone(login: string, email: string | undefined, sessions: number, dry: boolean): object {
+    const tokens = this.tokens.filter((one) => one.owner === login || one.maker === login);
+    if (!dry) {
+      this.tokens = this.tokens.filter((one) => !tokens.includes(one));
+    }
+    const own = login === ALICE.login;
+    return {
+      dry_run: dry,
+      login,
+      deleted: {
+        ...(email === undefined ? {} : { email }),
+        password: own ? this.hasPassword : true,
+        authenticator_app: own && this.secondFactor,
+        recovery_codes: own && this.secondFactor ? this.codesLeft : 0,
+        passkeys: own ? this.passkeys.length : 0,
+        identities: 0,
+        sessions,
+        tokens: tokens.length,
+        invitations: 0,
+        reset_links: 0,
+        sign_in_changes: own ? this.changes.length : 0,
+      } satisfies Body<'DeletedData'>,
+      ...(tokens.length === 0 ? {} : { affected_tokens: tokens.map((one) => this.#token(one)) }),
+    };
   }
 
   /** The API tokens of the account that is signed in (SPEC 10.4). */
@@ -551,8 +611,18 @@ export class AccountApi {
     if (!this.#basedOn(request, stored.version)) {
       return problem(412, 'precondition-failed');
     }
-    const wanted = request.postDataJSON() as Body<'AdminAccountSpec'>;
     const usable = this.people.filter((one) => one.role === 'admin' && one.state === 'active');
+    if (method === 'DELETE') {
+      if (usable.length === 1 && usable[0] === stored) {
+        return problem(409, 'last-admin');
+      }
+      const only = query.get('dry_run') === 'true';
+      if (!only) {
+        this.people = this.people.filter((one) => one !== stored);
+      }
+      return { status: 200, body: this.#gone(login, stored.email, stored.sessions, only) };
+    }
+    const wanted = request.postDataJSON() as Body<'AdminAccountSpec'>;
     const leaving =
       stored.role === 'admin' && (wanted.role !== 'admin' || wanted.state !== 'active');
     if (leaving && usable.length === 1 && usable[0] === stored) {

@@ -64,6 +64,9 @@ function scopeNameOf(path: string): string | undefined {
   if (parts[0] === 'account' && (parts[1] === 'tokens' || parts[1] === 'desk')) {
     return 'pages/tokens';
   }
+  if (parts[0] === 'account' && parts[1] === 'data') {
+    return 'pages/data';
+  }
   if (parts[0] === 'account') {
     return 'pages/account';
   }

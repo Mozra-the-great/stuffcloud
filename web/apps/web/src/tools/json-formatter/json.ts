@@ -147,7 +147,15 @@ const NUMBER_RUN = /[0-9A-Za-z.+-]/;
 const IDENTIFIER_START = /[\p{ID_Start}$_]/u;
 const IDENTIFIER_PART = /[\p{ID_Continue}$‌‍]/u;
 const WORD_PART = /[\w$]/;
-const JSON5_SPACE = new Set(['\v', '\f', '\u00a0', '\ufeff', '\u2028', '\u2029']);
+/** Asked with `undefined` at the end of the text, which is never in it, so the loop in `skip` always ends. */
+const JSON5_SPACE: ReadonlySet<string | undefined> = new Set([
+  '\v',
+  '\f',
+  '\u00a0',
+  '\ufeff',
+  '\u2028',
+  '\u2029',
+]);
 const SIMPLE_ESCAPES = new Set(['"', '\\', '/', 'b', 'f', 'n', 'r', 't']);
 /** Run on a slice of at most 4 (2) characters: four (two) hexadecimal digits are all of it, so no anchors. */
 const HEX4 = /[0-9a-fA-F]{4}/;
@@ -212,7 +220,7 @@ class Reader {
       const char = this.peek();
       if (char === ' ' || char === '\t' || char === '\n' || char === '\r') {
         this.position += 1;
-      } else if (JSON5_SPACE.has(char)) {
+      } else if (JSON5_SPACE.has(text[this.position])) {
         this.feature('whitespace', this.position);
         this.position += 1;
       } else if (char === '/' && text.charAt(this.position + 1) === '/') {

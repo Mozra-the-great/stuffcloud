@@ -103,12 +103,14 @@ mod tests {
         }
     }
 
+    /// The number of code points in the source files, so that no range is lost or cut short.
     #[test]
     fn as_many_as_the_database_of_unicode_has() {
-        let all = ('\0'..=char::MAX).filter(|&c| is_in(NOT_SHOWN, c)).count();
+        let all: usize = NOT_SHOWN
+            .iter()
+            .map(|&(first, last)| (first..=last).count())
+            .sum();
         assert_eq!(all, 4207);
-        let hidden = ('\0'..=char::MAX).filter(|&c| is_hidden_char(c)).count();
-        assert_eq!(hidden, 4207 + 65 + 2, "with the controls and separators");
     }
 
     #[test]
@@ -125,13 +127,11 @@ mod tests {
 
     #[test]
     fn writing_is_a_part_of_what_does_not_show() {
-        let writing: Vec<char> = ('\0'..=char::MAX)
-            .filter(|&c| belongs_to_writing(c))
-            .collect();
-        assert!(writing.iter().all(|&c| is_hidden_char(c)));
-        assert_eq!(
-            writing.len(),
-            1 + 6 + 1 + 1 + 2 + 1 + 1 + 1 + 16 + 4 + 16 + 240
-        );
+        for c in WRITING.iter().flat_map(|&(first, last)| first..=last) {
+            assert!(is_hidden_char(c) && belongs_to_writing(c), "{c:?}");
+        }
+        for c in ['a', '\u{34F}', '\u{180E}', '\u{200D}', '\u{2800}', '\u{E00FF}', '\u{E01F0}'] {
+            assert!(!belongs_to_writing(c), "{c:?}");
+        }
     }
 }

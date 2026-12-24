@@ -94,6 +94,7 @@ describe('who gets into the admin area', () => {
       '/admin/mail',
       '/admin/secrets',
       '/admin/reserved-names',
+      '/admin/zones',
       '/admin/service-accounts',
       '/admin/tokens',
       '/admin/token-limits',

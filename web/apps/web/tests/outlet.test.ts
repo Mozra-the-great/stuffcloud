@@ -243,6 +243,7 @@ describe('loading', () => {
       '/privacy',
       '/imprint',
       '/login',
+      '/login/oidc',
       '/account',
       '/account/password',
       '/account/second-factor',
@@ -261,6 +262,7 @@ describe('loading', () => {
       'privacy',
       'imprint',
       'login',
+      'provider',
       'account',
       'password',
       'second-factor',
@@ -273,7 +275,7 @@ describe('loading', () => {
       'password-reset',
       'tool:a',
     ]);
-    for (const route of [...routes.slice(0, 12), notFound]) {
+    for (const route of [...routes.slice(0, 13), notFound]) {
       const module = await route.load();
       expect(typeof module.default).toBe('function');
     }

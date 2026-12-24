@@ -5,6 +5,7 @@ import {
   LOGIN_PATH,
   PASSKEYS_PATH,
   PASSWORD_PATH,
+  PROVIDER_PATH,
   REGISTER_PATH,
   RESET_PATH,
   SECOND_FACTOR_PATH,
@@ -41,6 +42,11 @@ export function buildRoutes(
       { id: 'privacy', path: PRIVACY_PATH, load: () => import('./pages/Privacy.svelte') },
       { id: 'imprint', path: IMPRINT_PATH, load: () => import('./pages/Imprint.svelte') },
       { id: 'login', path: LOGIN_PATH, load: () => import('../account/pages/Login.svelte') },
+      {
+        id: 'provider',
+        path: PROVIDER_PATH,
+        load: () => import('../account/provider/Return.svelte'),
+      },
       { id: 'account', path: ACCOUNT_PATH, load: () => import('../account/pages/Account.svelte') },
       {
         id: 'password',

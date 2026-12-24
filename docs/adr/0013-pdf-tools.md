@@ -178,3 +178,9 @@ Password protection and metadata editing are decided in [ADR 0018](0018-pdf-pass
 qpdf as WebAssembly for the passwords (`@cantoo/pdf-lib`, which this ADR named as an alternative to
 revisit, was tried and rejected: its writer leaves the strings of an "encrypted" file in clear text),
 pdf-lib for the metadata. The page tools above still drop the metadata of the files they write.
+
+## Addendum (H-03, 2026-12-24): the app has a Content-Security-Policy
+
+The T-11 addendum says that the app sends none yet. It does since [#47](https://github.com/Mozra-the-great/stuffcloud/issues/47)
+([ADR 0049](0049-how-caddy-learns-which-sites-exist.md); the set is in [hosting.md](../security/hosting.md), section 6.5): its `connect-src`
+and `worker-src` make the browser enforce "nothing leaves the browser" too, and the end-to-end suite runs under it.

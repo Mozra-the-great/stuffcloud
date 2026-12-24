@@ -21,7 +21,7 @@ pnpm --filter @stuffcloud/web exec playwright show-report         # after a CI-s
 ## What runs against what
 
 The tests run against `vite build` + `vite preview`, never the dev server, so minified chunks,
-hashed assets and lazy routes are what is tested. The build (`pnpm e2e:build`, output `dist-e2e/`)
+hashed assets and lazy routes are what is tested, under the headers a real instance sends. The build (`pnpm e2e:build`, output `dist-e2e/`)
 is the production app with one difference: `e2e/vite.config.ts` swaps `src/app/tool-entries.ts` for
 `e2e/app/tool-entries.ts`, which adds to the real tools (`src/tools/*`)
 
@@ -49,6 +49,11 @@ Their texts are in `e2e/app/messages.ts`.
     header or body (raw, hex, base64, base64url, percent-escaped). Workers are recorded too. The rules
     are in `support/network.ts` and tested without a browser in `tests/e2e-support.test.ts`.
   - **Uncaught errors** in the page fail the test.
+  - **The policy of the app.** Page, assets and service worker come with the header set of `docs/security/hosting.md`, section 6.5
+    (`scripts/app-headers.ts` reads it there), and a test fails when the Content-Security-Policy refused anything to its page (fixture
+    `refused`; what happens inside a worker is not reported). A test that wants a refusal takes it out of the list. To add a style rule
+    in a test, use `document.adoptedStyleSheets`: `page.addStyleTag` with a text is refused. A test that leaks on purpose takes the policy
+    off one answer (`support/policy.ts`, or `serveBuildCopy({ withoutPolicy })`), never off all. `specs/policy.spec.ts` proves that the check can fail.
 - `leaky-tool` proves the privacy check can fail (`specs/privacy.spec.ts`, "the check can fail").
 - **Season setting.** The preview server has no API; the fixture answers `GET /api/v1/settings/appearance` for every
   page with `{"season": "off"}`, so no spec depends on the date it runs on. A spec that tests the season layer sets
@@ -64,7 +69,8 @@ Their texts are in `e2e/app/messages.ts`.
 - Call `a11y.check(page, '<state>')` after each state a test puts on screen. It runs axe
   (`support/axe.ts`, rule sets in `support/axe-report.ts`: WCAG 2.0 to 2.2 A/AA and best practice) in
   the real browser and fails the test on any violation, whatever its impact, with a report of the
-  rule, the element and the help link. `specs/a11y.spec.ts` proves the gate can fail.
+  rule, the element and the help link. Frames are scanned as well, those of another origin included; a frame that
+  cannot be scanned fails the check. `specs/a11y.spec.ts` proves the gate can fail.
 - A tool's spec also calls `expectKeyboardOnly(page, '<tool>')` (`support/keyboard.ts`): Tab visits
   every control in document order, nothing traps focus, every focused control shows a ring and is not
   covered. `pnpm new-tool` creates a spec with both. Rules and keyboard map: `docs/ACCESSIBILITY.md`.
@@ -82,7 +88,7 @@ Their texts are in `e2e/app/messages.ts`.
 
 ## Account pages and the mocked API
 
-The account pages (`/login`, `/register`, `/password-reset`, `/account`, `/account/password`, `/account/second-factor`, `/account/passkeys`, `/account/tokens`) and the admin area (`/admin` and the pages below it) sign in,
+The account pages (`/login`, `/login/oidc`, `/register`, `/password-reset`, `/account`, `/account/password`, `/account/second-factor`, `/account/passkeys`, `/account/tokens`) and the admin area (`/admin` and the pages below it) sign in,
 sign out, register, change a password, manage the second factor and read the session, so they send what a tool never
 may. A spec for them asks for the fixture `api` (`support/account-api.ts`): a mock of the API with one account
 (`ALICE`) that checks the CSRF token of every write. `api.plan('POST /auth/login', problem(429, ...))` puts an answer in
@@ -150,6 +156,29 @@ tool had produced a file, in `pdf-metadata` and `pdf-protect` (T-12). It was fou
 
 So: **after the click, wait for the status message, then look the link up**; the axe check stays, Firefox stays, there
 are no retries. The status message is also what a screen-reader user perceives first. Not reproducible on Windows.
+
+## Firefox, axe and a second page
+
+`support/axe.ts` speaks axe's own protocol (`runPartial` in every frame, then `finishRun`) instead of using
+`@axe-core/playwright`. That package opens a new blank page for `finishRun`, once per scan, and in Firefox on Linux the first
+thing evaluated there, the whole source of axe, sometimes never returned: the test ran into its time limit, and the browser
+did not close either. Measured on a CI runner (#381), two browsers at a time:
+
+- a new page and axe's source evaluated in it at once: 31 hangs in 2207 rounds, always in that first evaluation. The page
+  before and new pages still answered. In the 9 hangs whose processes were recorded, the main thread of a content process
+  waited for a lock and used no CPU, so this is a deadlock in Firefox and not slowness. With trace recording on it did not
+  happen in 1318 rounds, though the CI test that hung the same way recorded one: it depends on timing;
+- a new page and only `1` evaluated in it: none in 4068; axe's source after a `goto('about:blank')`: none in 1576;
+- this runner, which opens no page: none in 3640.
+
+`finishRun` only merges results and needs no document, so it runs in Node. Compared at every `a11y.check` of the suite in both
+browsers (1403 states), the violations and the incomplete results were the same as the package's. The passes differed in 47 states, in each of which the tool had finished something (a status text, a
+preview) between the two scans.
+So: **never evaluate a large script in a page that has not navigated yet**.
+
+The extra page had a side effect: it reset where Firefox keeps the focus. Once Tab has left a page there, the last control of
+the next page in the same tab can keep the focus for one Tab more. Three plain links show it, without the app. A second
+`expectKeyboardOnly` after a navigation then reports a trap that is none, so give it a test of its own.
 
 ## Firefox and its memory of forms
 

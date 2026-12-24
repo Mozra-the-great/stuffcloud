@@ -27,6 +27,8 @@ export interface Features {
   readonly passwordMinLength: number | undefined;
   /** Whether passkeys work at its address. */
   readonly passkeys: boolean;
+  /** What the operator has named the sign-in through a provider; `undefined` when there is none. */
+  readonly provider: string | undefined;
 }
 
 /** What depends on how the instance is set up; `undefined` when the server gives no usable answer. */
@@ -37,10 +39,12 @@ export async function readFeatures(session: SessionStore): Promise<Features | un
     return undefined;
   }
   const shortest = data['password_min_length'];
+  const provider = data['oidc'];
   return {
     mail: data['mail'],
     passwordMinLength: typeof shortest === 'number' ? shortest : undefined,
     passkeys: data['passkeys'] === true,
+    provider: typeof provider === 'string' ? provider : undefined,
   };
 }
 

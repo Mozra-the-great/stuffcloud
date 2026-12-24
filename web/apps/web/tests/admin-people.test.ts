@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionStore } from '../src/account/session.ts';
 import {
   changePerson,
+  deletePerson,
   endedText,
   isDemotion,
   isSearch,
+  isThere,
   NO_FILTER,
   readPeople,
   readPerson,
@@ -245,7 +247,13 @@ describe('changing an account', () => {
   it('names the tokens that go, or takes the answer for none', async () => {
     const token = {
       scopes: ['sites:read'],
-      meta: { owner: 'carol', name: 'child', prefix: 'sct_11111111', etag: '"v1"' },
+      meta: {
+        owner: 'carol',
+        name: 'child',
+        prefix: 'sct_11111111',
+        etag: '"v1"',
+        created_at: '2026-12-20T12:00:00Z',
+      },
     };
     const answer = (affected: unknown): Response =>
       json({ result: 'updated', ended: { ...NOTHING, tokens: 1 }, affected_tokens: affected });
@@ -303,6 +311,37 @@ describe('changing an account', () => {
     expect(isDemotion(change({ role: 'admin' }, { role: 'user' }))).toBe(true);
     expect(isDemotion(change({ role: 'admin' }, { state: 'disabled' }))).toBe(false);
     expect(isDemotion(change({ role: 'moderator' }, { role: 'user' }))).toBe(false);
+  });
+});
+
+describe('deleting an account', () => {
+  it('names the version, and asks first', async () => {
+    const [session, server] = store((fake) => {
+      fake.on('DELETE /admin/users/bob', problem(409, 'last-admin'));
+    });
+    await expect(deletePerson(session, PERSON, true)).resolves.toEqual({ kind: 'last-admin' });
+    await expect(deletePerson(session, PERSON, false)).resolves.toEqual({ kind: 'last-admin' });
+    expect(
+      server.seen
+        .filter(({ operation }) => operation === 'DELETE /admin/users/bob')
+        .map(({ url, based }) => [new URL(url).search, based]),
+    ).toEqual([
+      ['?dry_run=true', '"user-active"'],
+      ['', '"user-active"'],
+    ]);
+  });
+
+  it.each([
+    ['the same account', json(account('bob')), true],
+    ['another account with the name', json(account('bob', 'user', 'active', { id: 8 })), false],
+    ['no account', problem(404, 'not-found'), false],
+    ['a refusal', problem(403, 'forbidden'), undefined],
+    ['no answer', 'lost' as const, undefined],
+  ])('knows from %s whether it is still there', async (_name, answer, expected) => {
+    const [session] = store((server) => {
+      server.on(BOB, answer);
+    });
+    await expect(isThere(session, PERSON)).resolves.toBe(expected);
   });
 });
 
@@ -379,6 +418,11 @@ describe('the page of the accounts', () => {
       people([]),
     );
     const { user } = opened;
+    const finder = (): HTMLElement => screen.getByRole('button', { name: /^Find accounts/ });
+    expect(finder().getAttribute('aria-expanded')).toBe('false');
+    expect(finder().textContent.trim()).toBe('Find accounts');
+    await user.click(finder());
+    expect(finder().getAttribute('aria-expanded')).toBe('true');
     const search = screen.getByRole('searchbox', { name: 'Login name or e-mail address contains' });
     await user.type(search, ' example.com ');
     await user.selectOptions(screen.getByRole('combobox', { name: 'Role' }), 'Moderator');
@@ -388,6 +432,14 @@ describe('the page of the accounts', () => {
       expect(status()).toBe('1 account on this page.');
     });
     expect(rows().map(([login]) => login)).toEqual(['bob']);
+    // The list is what comes next: the form is closed, and says what it was.
+    expect(finder().getAttribute('aria-expanded')).toBe('false');
+    expect(finder().textContent.replace(/\s+/g, ' ').trim()).toBe(
+      'Find accounts Filtered by Text: example.com, Role: Moderator, State: Disabled',
+    );
+    expect(document.activeElement).toBe(
+      screen.getByRole('heading', { level: 2, name: 'Accounts' }),
+    );
     await press(user, 'Show');
     await waitFor(() => {
       expect(status()).toBe('0 accounts on this page.');
@@ -502,7 +554,13 @@ describe('changing an account on the page', () => {
   it('names the tokens that go with a role', async () => {
     const child = {
       scopes: ['sites:read'],
-      meta: { owner: 'carol', name: 'child', prefix: 'sct_11111111', etag: '"v1"' },
+      meta: {
+        owner: 'carol',
+        name: 'child',
+        prefix: 'sct_11111111',
+        etag: '"v1"',
+        created_at: '2026-12-20T12:00:00Z',
+      },
     };
     const { user } = await page(
       (server) => {

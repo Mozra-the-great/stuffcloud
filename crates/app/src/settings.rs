@@ -8,6 +8,7 @@ use axum::extract::State;
 use axum::http::Request;
 use axum::response::{IntoResponse, Response};
 use stuffcloud_core::legal::Legal;
+use stuffcloud_core::oidc::Oidc;
 use stuffcloud_core::settings::{Appearance, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
 use stuffcloud_core::tool_switches::ToolSwitches;
@@ -27,6 +28,9 @@ pub const SIGNUP_PATH: &str = "/settings/signup";
 
 /// Route of the `smtp` group below `/api/v1`.
 pub const SMTP_PATH: &str = "/settings/smtp";
+
+/// Route of the `oidc` group below `/api/v1`.
+pub const OIDC_PATH: &str = "/settings/oidc";
 
 /// Route of the `appearance` group below `/api/v1`.
 pub const APPEARANCE_PATH: &str = "/settings/appearance";
@@ -267,6 +271,84 @@ pub async fn put_smtp(State(state): State<AppState>, request: Request<Body>) -> 
 pub async fn delete_smtp(State(state): State<AppState>, request: Request<Body>) -> Response {
     let (parts, _body) = request.into_parts();
     resource::delete::<Smtp>(&state, &parts, KIND, Smtp::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `GET /api/v1/settings/oidc`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/settings/oidc",
+    tag = "settings",
+    operation_id = "getOidc",
+    responses(
+        (status = 200, description = "How people log in through the operator's OpenID provider. The client secret is a reference to the deployment configuration or says only that a value is stored; `meta.secrets.client_secret` has when it was set and whether it can be used", body = Envelope<Oidc>,
+            headers(("ETag" = String, description = "Strong entity tag, for If-Match"))),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:read (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "Never written: there is no single sign-on", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_oidc(State(state): State<AppState>) -> Response {
+    resource::get::<Oidc>(&state, KIND, Oidc::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `PUT /api/v1/settings/oidc`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/settings/oidc",
+    tag = "settings",
+    operation_id = "putOidc",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
+        ("managed" = Option<bool>, Query, description = "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
+        ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
+    ),
+    request_body(content = Oidc, description = "The full writable shape; a `meta` member is ignored. The client secret is null (a public client) or an object with exactly one member: `ref` (the name of a STUFFCLOUD_SECRET_ variable of the deployment), `value` (write-only: stored encrypted, never returned) or `stored`: true (keep the stored value; refused with secret-needs-reentry when the issuer changes)"),
+    responses(
+        (status = 200, description = "Updated or unchanged (or a dry run)", body = WriteResult<Oidc>),
+        (status = 201, description = "Created", body = WriteResult<Oidc>),
+        (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "A value, but the instance has no usable secrets key (secrets-not-configured); or the stored client secret is kept while the issuer changes (secret-needs-reentry)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields, all of them listed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn put_oidc(State(state): State<AppState>, request: Request<Body>) -> Response {
+    resource::put::<Oidc>(&state, request, KIND, Oidc::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `DELETE /api/v1/settings/oidc` (single sign-on is off again; linked accounts stay linked).
+#[utoipa::path(
+    delete,
+    path = "/api/v1/settings/oidc",
+    tag = "settings",
+    operation_id = "deleteOidc",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Report what would be deleted, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Delete only if the current ETag matches"),
+    ),
+    responses(
+        (status = 200, description = "Deleted (or a dry run)", body = WriteResult<Oidc>),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "Never written", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn delete_oidc(State(state): State<AppState>, request: Request<Body>) -> Response {
+    let (parts, _body) = request.into_parts();
+    resource::delete::<Oidc>(&state, &parts, KIND, Oidc::GROUP)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }

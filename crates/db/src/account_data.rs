@@ -20,8 +20,8 @@ use crate::audit_log::{AUDIT_PAGE_SPAN, AuditPage, COLUMNS, entry};
 use crate::auth::{USER_KIND, actor, audit, read_user};
 use crate::store::WriteContext;
 use crate::{
-    AccountDetails, ApiToken, Database, DbError, Passkey, RecordedChange, SecondFactorStatus,
-    passkeys, second_factor, sign_in_changes, tokens,
+    AccountDetails, ApiToken, Database, DbError, HeldName, Passkey, RecordedChange,
+    SecondFactorStatus, Site, passkeys, second_factor, sign_in_changes, sites, tokens, zones,
 };
 
 /// Audit action of an export; the row's key is the internal id of the account.
@@ -58,6 +58,14 @@ pub struct StoredTable {
 use Column::{Instance, Internal, Others, Secret, Shown};
 
 /// Every table of the database, by name.
+///
+/// **For reviewers**: the tests compare this list with the schema, and they believe what it says. Two things get past
+/// them, so look for them in every change:
+///
+/// - A new table without a foreign key to `users` that is marked [`Column::Instance`] as a whole, although it holds
+///   something about a person.
+/// - Something about a person in a column that is listed already: `resources.body`, a new `credentials.kind`, a new name
+///   in `instance_state`. No schema changes, so no test fails.
 pub const TABLES: &[StoredTable] = &[
     StoredTable {
         name: "api_tokens",
@@ -280,6 +288,32 @@ pub const TABLES: &[StoredTable] = &[
         ],
         rows: Some("user_id = ?1"),
     },
+    // The rows of an account go; the name stays held for a while, for nobody (ADR 0047).
+    StoredTable {
+        name: "site_name_holds",
+        columns: &[
+            ("site_base", Shown),
+            ("name", Shown),
+            ("owner_id", Internal),
+            ("held_until", Shown),
+        ],
+        rows: Some("owner_id = ?1"),
+    },
+    // The zone is shown as its domain.
+    StoredTable {
+        name: "sites",
+        columns: &[
+            ("id", Internal),
+            ("zone_id", Shown),
+            ("name", Shown),
+            ("chosen", Shown),
+            ("owner_id", Internal),
+            ("visibility", Shown),
+            ("created_at", Shown),
+            ("updated_at", Shown),
+        ],
+        rows: Some("owner_id = ?1"),
+    },
     StoredTable {
         name: "users",
         columns: &[
@@ -294,6 +328,37 @@ pub const TABLES: &[StoredTable] = &[
             ("admin_until", Shown),
         ],
         rows: Some("id = ?1"),
+    },
+    // The zone is shown as its domain.
+    StoredTable {
+        name: "zone_hosters",
+        columns: &[("zone_id", Shown), ("user_id", Internal)],
+        rows: Some("user_id = ?1"),
+    },
+    StoredTable {
+        name: "zone_reserved_names",
+        columns: &[("zone_id", Instance), ("name", Instance)],
+        rows: None,
+    },
+    StoredTable {
+        name: "zones",
+        columns: &[
+            ("id", Instance),
+            ("dns_name", Instance),
+            ("sub_level", Instance),
+            ("site_base", Instance),
+            ("enabled", Instance),
+            ("hosting_roles", Instance),
+            ("accounts_only", Instance),
+            ("anonymous_hosting", Instance),
+            ("public_sites", Instance),
+            ("interstitial", Instance),
+            ("dns_provider", Instance),
+            ("managed", Instance),
+            ("created_at", Instance),
+            ("updated_at", Instance),
+        ],
+        rows: None,
     },
 ];
 
@@ -358,6 +423,12 @@ pub struct AccountData {
     pub invitations: Vec<Validity>,
     /// The reset link that waits for it.
     pub reset_link: Option<Validity>,
+    /// Its sites.
+    pub sites: Vec<Site>,
+    /// The names of deleted sites that only this account can take.
+    pub held_names: Vec<HeldName>,
+    /// The domains of the zones that name this account among those who may host.
+    pub hosting_zones: Vec<String>,
     /// The id the audit rows of this export lie before: where [`Database::account_audit_page`] starts.
     pub audit_before: i64,
 }
@@ -391,7 +462,7 @@ fn sessions(conn: &Connection, user_id: i64) -> Result<Vec<SessionTimes>, DbErro
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-fn identities(conn: &Connection, user_id: i64) -> Result<Vec<LinkedIdentity>, DbError> {
+pub(crate) fn identities(conn: &Connection, user_id: i64) -> Result<Vec<LinkedIdentity>, DbError> {
     let mut statement = conn.prepare(
         "SELECT issuer, subject, created_at, last_login_at FROM oidc_identities
          WHERE user_id = ?1 ORDER BY id",
@@ -446,6 +517,9 @@ fn read(conn: &Connection, user_id: i64, now: i64) -> Result<AccountData, DbErro
             now,
         )?
         .pop(),
+        sites: sites::sites_of(conn, user_id)?,
+        held_names: sites::names_held_for(conn, user_id, now)?,
+        hosting_zones: zones::zones_naming(conn, user_id)?,
         audit_before: conn.query_row(
             "SELECT COALESCE(MAX(id), 0) + 1 FROM audit_log",
             [],

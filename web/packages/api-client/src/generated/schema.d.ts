@@ -35,6 +35,58 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/account/identities": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/account/identities`. */
+        readonly get: operations["listIdentities"];
+        readonly put?: never;
+        /** `POST /api/v1/account/identities`. */
+        readonly post: operations["linkIdentity"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/account/identities/{id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /** `DELETE /api/v1/account/identities/{id}`. */
+        readonly delete: operations["unlinkIdentity"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/account/identities/options": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/account/identities/options`. */
+        readonly post: operations["beginIdentityLink"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/account/passkeys": {
         readonly parameters: {
             readonly query?: never;
@@ -472,6 +524,57 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/auth/oidc": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/auth/oidc`. */
+        readonly post: operations["loginOidc"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/auth/oidc/account": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/auth/oidc/account`. */
+        readonly post: operations["createOidcAccount"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/auth/oidc/options": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/auth/oidc/options`. */
+        readonly post: operations["beginOidcLogin"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/auth/passkey": {
         readonly parameters: {
             readonly query?: never;
@@ -609,6 +712,40 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/auth/step-up/oidc": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/auth/step-up/oidc`. */
+        readonly post: operations["stepUpOidc"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/auth/step-up/oidc/options": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/auth/step-up/oidc/options`. */
+        readonly post: operations["beginOidcStepUp"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/auth/step-up/passkey": {
         readonly parameters: {
             readonly query?: never;
@@ -696,20 +833,20 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
-    readonly "/api/v1/settings/legal": {
+    readonly "/api/v1/settings/oidc": {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;
             readonly path?: never;
             readonly cookie?: never;
         };
-        /** `GET /api/v1/settings/legal`. */
-        readonly get: operations["getLegal"];
-        /** `PUT /api/v1/settings/legal`. */
-        readonly put: operations["putLegal"];
+        /** `GET /api/v1/settings/oidc`. */
+        readonly get: operations["getOidc"];
+        /** `PUT /api/v1/settings/oidc`. */
+        readonly put: operations["putOidc"];
         readonly post?: never;
-        /** `DELETE /api/v1/settings/legal` (reset to the defaults). */
-        readonly delete: operations["deleteLegal"];
+        /** `DELETE /api/v1/settings/oidc` (single sign-on is off again; linked accounts stay linked). */
+        readonly delete: operations["deleteOidc"];
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -958,6 +1095,10 @@ export interface components {
              * @example 1
              */
             readonly format: number;
+            /** @description The names of deleted sites that are held for the account. */
+            readonly held_site_names: readonly components["schemas"]["ExportedHeldName"][];
+            /** @description The domains of the zones that name the account among those who may host there. */
+            readonly hosting_zones: readonly string[];
             /** @description The accounts at identity providers. */
             readonly identities: readonly components["schemas"]["ExportedIdentity"][];
             /** @description The pending invitations the account made; for whom is not said. */
@@ -973,6 +1114,8 @@ export interface components {
             readonly sessions: readonly components["schemas"]["ExportedSession"][];
             /** @description The last changes to the ways to log in. */
             readonly sign_in_changes: readonly components["schemas"]["SignInChangeEntry"][];
+            /** @description The sites. */
+            readonly sites: readonly components["schemas"]["ExportedSite"][];
         };
         /** @description `GET /api/v1/account`. */
         readonly AccountProfile: {
@@ -1096,6 +1239,35 @@ export interface components {
              *     the account may have leaked. Absent when there are none, and for every other change.
              */
             readonly service_accounts_to_check?: readonly string[];
+        };
+        /** @description A site that is in the way of a change. */
+        readonly AffectedSiteDocument: {
+            /**
+             * @description Where the site is.
+             * @example garden.example.org
+             */
+            readonly address: string;
+            /**
+             * @description Its name in the zone.
+             * @example garden
+             */
+            readonly name: string;
+            /** @description What the change would do to it. */
+            readonly reason: components["schemas"]["StrandingReason"];
+            /** @description Who may see it. */
+            readonly visibility: components["schemas"]["Visibility"];
+            /**
+             * @description The domain of its zone.
+             * @example example.org
+             */
+            readonly zone: string;
+        };
+        /** @description The sites that a refused change would strand. */
+        readonly AffectedSites: {
+            /** @description The first 100 of them. */
+            readonly sites: readonly components["schemas"]["AffectedSiteDocument"][];
+            /** @description How many there are. A site counts once for each reason. */
+            readonly total: number;
         };
         /**
          * @description Settings group `appearance`: how the web UI looks for every visitor. A group that was never
@@ -1229,7 +1401,8 @@ export interface components {
             readonly identities: number;
             /**
              * Format: int64
-             * @description Pending invitations: those the account or one of its tokens made, and those for its address.
+             * @description Pending invitations: those the account or one of its tokens made and, for an admin, those of others for
+             *     its address.
              */
             readonly invitations: number;
             /**
@@ -1259,6 +1432,11 @@ export interface components {
              * @description The recorded changes to the ways to log in.
              */
             readonly sign_in_changes: number;
+            /**
+             * Format: int64
+             * @description Sites. The names the account chose stay held for 90 days, for nobody.
+             */
+            readonly sites: number;
             /**
              * Format: int64
              * @description API tokens: those of the account and what they made, also for other accounts.
@@ -1291,31 +1469,43 @@ export interface components {
             readonly meta: components["schemas"]["ResourceMeta"];
         };
         /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
-        readonly Envelope_Legal: {
+        readonly Envelope_Oidc: {
             /**
-             * @description The e-mail address for reports of misuse. Empty: not given.
-             * @example abuse@example.com
+             * @description The client id the provider gave this instance.
+             * @example stuffcloud
              */
-            readonly abuse_email: string;
+            readonly client_id: string;
+            readonly client_secret?: components["schemas"]["SecretField"] | null;
             /**
-             * @description Who runs the instance and how to reach them: plain text with line breaks, at most 4000
-             *     characters. Empty: not given.
-             * @example Example Operator
-             *     1 Example Street
-             *     contact@example.com
+             * @description The claim that lists the groups of a person; `null` when the provider gives no roles.
+             * @example groups
              */
-            readonly imprint: string;
+            readonly groups_claim?: string | null;
             /**
-             * @description The same in German.
-             * @example Der Reverse-Proxy bewahrt sein Protokoll 7 Tage auf.
+             * @description The issuer, letter by letter as the provider writes it (a slash at the end counts).
+             * @example https://id.example.com/application/o/stuffcloud/
              */
-            readonly privacy_additions_de: string;
+            readonly issuer: string;
             /**
-             * @description What the operator adds to the privacy page, in English: plain text with line breaks, at most
-             *     10000 characters. Empty: nothing.
-             * @example The reverse proxy keeps its log for 7 days.
+             * @description What the provider is called on the login page.
+             * @example Single sign-on
              */
-            readonly privacy_additions_en: string;
+            readonly name: string;
+            /** @description What happens when somebody logs in whom no account is linked to. */
+            readonly provisioning: components["schemas"]["Provisioning"];
+            /**
+             * @description Which group gives which role. With at least one, every login through the provider sets the
+             *     role: the highest of the groups, `user` without one. Empty: roles are given here.
+             */
+            readonly roles: readonly components["schemas"]["GroupRole"][];
+            /**
+             * @description The scopes to ask for besides `openid`.
+             * @example [
+             *       "profile",
+             *       "email"
+             *     ]
+             */
+            readonly scopes: readonly string[];
         } & {
             /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
             readonly meta: components["schemas"]["ResourceMeta"];
@@ -1409,7 +1599,7 @@ export interface components {
          * @description Who did something that the audit log tells of.
          * @enum {string}
          */
-        readonly ExportedActor: "account" | "api_token" | "somebody_else" | "server";
+        readonly ExportedActor: "account" | "api_token" | "provider" | "somebody_else" | "server";
         /** @description A row of the audit log about the account, or of something it did. */
         readonly ExportedEvent: {
             /** @description What happened, such as `session.created`. */
@@ -1424,6 +1614,16 @@ export interface components {
             readonly by: components["schemas"]["ExportedActor"];
             /** @description The kind of thing it happened to, such as `session`. */
             readonly kind: string;
+        };
+        /** @description The name of a deleted site that only the account can take until then. */
+        readonly ExportedHeldName: {
+            /**
+             * @description Where the site was.
+             * @example garden.example.org
+             */
+            readonly address: string;
+            /** @description When everybody can have it. */
+            readonly held_until: string;
         };
         /** @description An account at an identity provider that logs in to this one. */
         readonly ExportedIdentity: {
@@ -1497,6 +1697,27 @@ export interface components {
             /** @description When its owner last confirmed it. */
             readonly stepped_up_at?: string | null;
         };
+        /** @description A site of the account. */
+        readonly ExportedSite: {
+            /**
+             * @description Where it is.
+             * @example garden.example.org
+             */
+            readonly address: string;
+            /** @description Whether the account chose the name; otherwise it was drawn. */
+            readonly chosen_name: boolean;
+            /** @description When it was made. */
+            readonly created_at: string;
+            /** @description When it changed last. */
+            readonly updated_at: string;
+            /** @description Who may see it. */
+            readonly visibility: components["schemas"]["Visibility"];
+            /**
+             * @description The domain of its zone.
+             * @example example.org
+             */
+            readonly zone: string;
+        };
         /** @description What this instance can do that depends on how it is set up. */
         readonly Features: {
             /**
@@ -1505,6 +1726,12 @@ export interface components {
              *     can ask for a password reset link itself, without it an admin issues the link.
              */
             readonly mail: boolean;
+            /**
+             * @description What the button of the login through the OpenID provider says; missing when there is no such login
+             *     (no settings group `oidc`, or its stored client secret cannot be opened).
+             * @example Single sign-on
+             */
+            readonly oidc?: string | null;
             /**
              * @description Whether passkeys work at the app address: not when it is an IP address, or `http` anywhere
              *     but on localhost.
@@ -1519,11 +1746,6 @@ export interface components {
              * @example 12
              */
             readonly password_min_length: number;
-            /**
-             * @description How long the instance keeps what it stores about people; the privacy page says it (A-12).
-             *     Always sent; optional in the schema because it came later.
-             */
-            readonly retention?: components["schemas"]["Retention"];
         };
         /** @description One changed field. */
         readonly FieldChange: {
@@ -1551,10 +1773,67 @@ export interface components {
          * @enum {string}
          */
         readonly FieldErrorCode: "unknown_field" | "missing_field" | "invalid_type" | "invalid_value" | "duplicate" | "too_many" | "taken";
+        /** @description The role that a group of the provider gives. */
+        readonly GroupRole: {
+            /**
+             * @description The group, letter by letter as the provider names it.
+             * @example stuffcloud-admins
+             */
+            readonly group: string;
+            /** @description The role of its members. */
+            readonly role: components["schemas"]["Role"];
+        };
         /** @description Answer of the probes. */
         readonly HealthStatus: {
             /** @description `ok` (liveness) or `ready` (readiness). */
             readonly status: string;
+        };
+        /** @description A linked account of the provider. Who it is there is not told: it is a name for machines. */
+        readonly IdentityDocument: {
+            /** @description When it was linked (RFC 3339, UTC). */
+            readonly created_at: string;
+            /**
+             * @description The id here (also in the audit log).
+             * @example 7
+             */
+            readonly id: string;
+            /**
+             * @description The issuer that vouches for it.
+             * @example https://id.example.com/application/o/stuffcloud/
+             */
+            readonly issuer: string;
+            /** @description When it last logged in (RFC 3339, UTC). */
+            readonly last_login_at?: string | null;
+            /** @description Whether it logs in: only while the settings name this issuer. */
+            readonly usable: boolean;
+        };
+        /** @description `POST /api/v1/account/identities`: the link and the new CSRF token of the session. */
+        readonly IdentityLinked: {
+            /**
+             * @description Send this in the `X-CSRF-Token` header of every write from now on; the matching cookie
+             *     is set by this answer. The CSRF token of the request no longer works.
+             * @example 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
+             */
+            readonly csrf_token: string;
+            /** @description The linked account. */
+            readonly identity: components["schemas"]["IdentityDocument"];
+        };
+        /** @description `GET /api/v1/account/identities`. */
+        readonly IdentityList: {
+            /** @description The linked accounts, oldest first. */
+            readonly identities: readonly components["schemas"]["IdentityDocument"][];
+        };
+        /** @description The answer to a removal. */
+        readonly IdentityRemoved: {
+            /**
+             * @description Send this in the `X-CSRF-Token` header of every write from now on; the matching cookie is set
+             *     by the answer. The CSRF token of the request no longer works. Absent in a dry run.
+             */
+            readonly csrf_token?: string | null;
+            /** @description Whether nothing was changed because it was a dry run. */
+            readonly dry_run: boolean;
+            /** @description What happened (or would, in a dry run). */
+            readonly result: components["schemas"]["WriteChange"];
         };
         /** @description `POST /api/v1/admin/invitations`: the only time the token is shown. */
         readonly InvitationCreated: components["schemas"]["InvitationView"] & {
@@ -1632,36 +1911,6 @@ export interface components {
          * @enum {string}
          */
         readonly Language: "en" | "de";
-        /**
-         * @description Settings group `legal`. A group that was never written means that every field is empty. Its `GET` is
-         *     public: the pages show it to visitors who are not signed in.
-         */
-        readonly Legal: {
-            /**
-             * @description The e-mail address for reports of misuse. Empty: not given.
-             * @example abuse@example.com
-             */
-            readonly abuse_email: string;
-            /**
-             * @description Who runs the instance and how to reach them: plain text with line breaks, at most 4000
-             *     characters. Empty: not given.
-             * @example Example Operator
-             *     1 Example Street
-             *     contact@example.com
-             */
-            readonly imprint: string;
-            /**
-             * @description The same in German.
-             * @example Der Reverse-Proxy bewahrt sein Protokoll 7 Tage auf.
-             */
-            readonly privacy_additions_de: string;
-            /**
-             * @description What the operator adds to the privacy page, in English: plain text with line breaks, at most
-             *     10000 characters. Empty: nothing.
-             * @example The reverse proxy keeps its log for 7 days.
-             */
-            readonly privacy_additions_en: string;
-        };
         /** @description `POST /api/v1/auth/login`. */
         readonly LoginRequest: {
             /**
@@ -1671,6 +1920,21 @@ export interface components {
             readonly login: string;
             /** @description The password. */
             readonly password: string;
+        };
+        /** @description The answer to somebody whose account needs a login name. */
+        readonly NameRequired: {
+            /** @description Until when the ticket works (RFC 3339, UTC). */
+            readonly expires_at: string;
+            /**
+             * @description The name at the provider, which is taken here; absent when it cannot be a login name.
+             * @example alice
+             */
+            readonly taken?: string | null;
+            /**
+             * @description Send it with the name to `POST /api/v1/auth/oidc/account`.
+             * @example 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
+             */
+            readonly ticket: string;
         };
         /** @description A new passkey as `PublicKeyCredential.toJSON()` returns it; other members are ignored. */
         readonly NewCredential: {
@@ -1683,6 +1947,45 @@ export interface components {
              * @example public-key
              */
             readonly type: string;
+        };
+        /** @description Settings group `oidc`. A group that was never written means there is no single sign-on. */
+        readonly Oidc: {
+            /**
+             * @description The client id the provider gave this instance.
+             * @example stuffcloud
+             */
+            readonly client_id: string;
+            readonly client_secret?: components["schemas"]["SecretField"] | null;
+            /**
+             * @description The claim that lists the groups of a person; `null` when the provider gives no roles.
+             * @example groups
+             */
+            readonly groups_claim?: string | null;
+            /**
+             * @description The issuer, letter by letter as the provider writes it (a slash at the end counts).
+             * @example https://id.example.com/application/o/stuffcloud/
+             */
+            readonly issuer: string;
+            /**
+             * @description What the provider is called on the login page.
+             * @example Single sign-on
+             */
+            readonly name: string;
+            /** @description What happens when somebody logs in whom no account is linked to. */
+            readonly provisioning: components["schemas"]["Provisioning"];
+            /**
+             * @description Which group gives which role. With at least one, every login through the provider sets the
+             *     role: the highest of the groups, `user` without one. Empty: roles are given here.
+             */
+            readonly roles: readonly components["schemas"]["GroupRole"][];
+            /**
+             * @description The scopes to ask for besides `openid`.
+             * @example [
+             *       "profile",
+             *       "email"
+             *     ]
+             */
+            readonly scopes: readonly string[];
         };
         /** @description `POST /api/v1/account/passkeys`: the new passkey and the new CSRF token of the session. */
         readonly PasskeyAdded: {
@@ -1839,6 +2142,7 @@ export interface components {
         };
         /** @description A problem details document (RFC 9457). */
         readonly Problem: {
+            readonly affected_sites?: components["schemas"]["AffectedSites"] | null;
             /** @description Explanation of this occurrence. */
             readonly detail?: string | null;
             /** @description Every invalid field (validation problems only). */
@@ -1853,6 +2157,46 @@ export interface components {
             /** @description Stable identifier of the kind of problem (a URI). */
             readonly type: string;
         };
+        /** @description The login name somebody chose whose own name at the provider is taken here, or is no login name. */
+        readonly ProviderAccountRequest: {
+            /**
+             * @description The login name.
+             * @example alice
+             */
+            readonly login: string;
+            /**
+             * @description The `ticket` of the answer that asked for a name.
+             * @example 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
+             */
+            readonly ticket: string;
+        };
+        /** @description What the provider sent back to the page `/login/oidc`, as it is posted to the API. */
+        readonly ProviderAnswer: {
+            /** @description The parameter `code`. */
+            readonly code: string;
+            /** @description The parameter `iss`, when there is one. */
+            readonly iss?: string | null;
+            /**
+             * @description The parameter `state`.
+             * @example 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
+             */
+            readonly state: string;
+        };
+        /** @description Where the browser goes. */
+        readonly ProviderRedirect: {
+            /**
+             * @description The address at the provider. It works once and only for this browser.
+             * @example https://id.example.com/application/o/authorize/?response_type=code&client_id=stuffcloud
+             */
+            readonly authorization_url: string;
+            /** @description Until when the answer is taken (RFC 3339, UTC). */
+            readonly expires_at: string;
+        };
+        /**
+         * @description What happens when somebody logs in whom no account is linked to.
+         * @enum {string}
+         */
+        readonly Provisioning: "create" | "linked-only";
         /** @description `POST /api/v1/account/recovery-codes`: the one time the codes are shown. */
         readonly RecoveryCodes: {
             /**
@@ -1984,28 +2328,6 @@ export interface components {
             };
             /** @description Time of the last change (RFC 3339, UTC). */
             readonly updated_at: string;
-        };
-        /** @description The periods the operator sets in the deployment configuration. */
-        readonly Retention: {
-            /**
-             * Format: int64
-             * @description Days until a row of the audit log is removed (`STUFFCLOUD_AUDIT_RETENTION_DAYS`).
-             * @example 365
-             */
-            readonly audit_log_days: number;
-            /**
-             * Format: int64
-             * @description Minutes without use after which a session ends (`STUFFCLOUD_SESSION_IDLE_MINUTES`).
-             * @example 480
-             */
-            readonly session_idle_minutes: number;
-            /**
-             * Format: int64
-             * @description Minutes after the login at which a session ends in any case
-             *     (`STUFFCLOUD_SESSION_ABSOLUTE_HOURS`).
-             * @example 10080
-             */
-            readonly session_max_minutes: number;
         };
         /** @description What encrypting again did (or would do). */
         readonly RewrapResult: {
@@ -2288,7 +2610,7 @@ export interface components {
          * @description What changed.
          * @enum {string}
          */
-        readonly SignInChange: "passkey_added" | "passkey_removed" | "totp_on" | "totp_off" | "recovery_codes_renewed" | "password_changed" | "password_reset" | "second_factor_reset" | "api_token_created" | "api_token_changed" | "provider_linked" | "provider_unlinked";
+        readonly SignInChange: "passkey_added" | "passkey_removed" | "totp_on" | "totp_off" | "recovery_codes_renewed" | "password_changed" | "password_reset" | "second_factor_reset" | "api_token_created" | "api_token_changed" | "service_token_created" | "service_token_changed" | "provider_linked" | "provider_unlinked";
         /** @description A change to a way the account is logged in to. */
         readonly SignInChangeEntry: {
             /** @description When (RFC 3339, UTC). */
@@ -2382,6 +2704,11 @@ export interface components {
              */
             readonly recovery_codes_remaining?: number | null;
         };
+        /**
+         * @description What the change would do to a site.
+         * @enum {string}
+         */
+        readonly StrandingReason: "sub_level" | "public_sites" | "reserved_name" | "nested_zone" | "zone_deleted" | "app_address";
         /** @description A token as `GET` returns it: the writable shape plus `meta`. Never the secret. */
         readonly TokenDocument: components["schemas"]["TokenSpec"] & {
             /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
@@ -2660,6 +2987,11 @@ export interface components {
          */
         readonly UserKind: "person" | "service";
         /**
+         * @description Who may see a site (ADR 0009 decision 2).
+         * @enum {string}
+         */
+        readonly Visibility: "internal" | "public";
+        /**
          * @description What a write did (or would do, in a dry run).
          * @enum {string}
          */
@@ -2680,12 +3012,12 @@ export interface components {
             readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
         };
         /** @description The answer to a write. */
-        readonly WriteResult_Legal: {
+        readonly WriteResult_Oidc: {
             /** @description Every field that changed (or would change). */
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
-            readonly resource?: components["schemas"]["Envelope_Legal"] | null;
+            readonly resource?: components["schemas"]["Envelope_Oidc"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
             /**
@@ -2933,6 +3265,288 @@ export interface operations {
                 headers: {
                     /** @description Seconds until the next one */
                     readonly "Retry-After"?: number;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly listIdentities: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The accounts of the provider the caller's account is linked with, oldest first */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["IdentityList"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The token lacks the scope account:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly linkIdentity: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The parameters state, code and iss the provider sent the browser back with */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProviderAnswer"];
+            };
+        };
+        readonly responses: {
+            /** @description Linked: that account of the provider logs in to this account from now on. Every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body) */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["IdentityLinked"];
+                };
+            };
+            /** @description Malformed body */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated, or the session ended while the request was handled (nothing was changed) */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser session is needed (not an API token), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account of the provider belongs to another account here, this account is linked already, or this instance has no single sign-on (oidc-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields, or an answer that was refused or belongs to a login that is unknown, used, expired or of another session (field `code`) */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many failed attempts; see Retry-After */
+            readonly 429: {
+                headers: {
+                    /** @description Seconds until the next attempt is checked */
+                    readonly "Retry-After"?: number;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The provider does not answer as it should (provider-unavailable) */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly unlinkIdentity: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Check and report, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path: {
+                /** @description The id of the link */
+                readonly id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Unlinked (or a dry run). Every other session of the account has ended, and this session got new tokens (both cookies are set, the new CSRF token is in the body) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["IdentityRemoved"];
+                };
+            };
+            /** @description Malformed query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated, or the session ended while the request was handled (nothing was changed) */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account has no link with this id */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It is the only way left to log in (last-login-method) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly beginIdentityLink: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Where the browser goes to log in to the account of the provider that is to be linked. Only this session can finish it, once, within ten minutes */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProviderRedirect"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account is linked already, or this instance has no single sign-on (oidc-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The provider does not answer as it should (provider-unavailable) */
+            readonly 503: {
+                headers: {
                     readonly [name: string]: unknown;
                 };
                 content: {
@@ -4297,7 +4911,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The account or token lacks the permission admin:users:write, or the Origin or CSRF check failed */
+            /** @description The account or token lacks the permission admin:users:write, the browser session needs a step-up first (step-up-required), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -5484,6 +6098,278 @@ export interface operations {
             };
         };
     };
+    readonly loginOidc: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The parameters state, code and iss the provider sent the browser back with */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProviderAnswer"];
+            };
+        };
+        readonly responses: {
+            /** @description Logged in, no further step: the new session and its CSRF token (sets both cookies; the previous session of the browser has ended). The role is the one the groups give, if groups are mapped */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SessionState"];
+                };
+            };
+            /** @description The person is new here and has to choose a login name, because the one at the provider is taken or cannot be one. If the account with that name is theirs, they log in to it and link it instead */
+            readonly 202: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["NameRequired"];
+                };
+            };
+            /** @description Malformed body */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The answer was refused, the login is unknown, used, expired or of another browser, or the person has no account here that may log in: the same answer for all of them */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description This instance has no single sign-on (oidc-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many failed attempts; see Retry-After */
+            readonly 429: {
+                headers: {
+                    /** @description Seconds until the next attempt is checked */
+                    readonly "Retry-After"?: number;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The provider does not answer as it should (provider-unavailable) */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly createOidcAccount: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The ticket of the 202 answer and a login name */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProviderAccountRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The account is made and logged in: the new session and its CSRF token (sets both cookies) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SessionState"];
+                };
+            };
+            /** @description Malformed body */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The ticket is unknown, used, expired or of another browser, or the settings have changed. Log in to the provider again */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description This instance has no single sign-on (oidc-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields, or the login name is taken: the ticket works for four more names */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many failed attempts; see Retry-After */
+            readonly 429: {
+                headers: {
+                    /** @description Seconds until the next attempt is checked */
+                    readonly "Retry-After"?: number;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly beginOidcLogin: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Where the browser goes to log in to the provider. It comes back to the page /login/oidc of the app address. Sets a cookie, so only this browser can finish the login, once, within ten minutes */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProviderRedirect"];
+                };
+            };
+            /** @description Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description This instance has no single sign-on (oidc-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The provider does not answer as it should (provider-unavailable) */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly loginPasskey: {
         readonly parameters: {
             readonly query?: never;
@@ -6114,6 +7000,176 @@ export interface operations {
             };
         };
     };
+    readonly stepUpOidc: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The parameters state, code and iss the provider sent the browser back with */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProviderAnswer"];
+            };
+        };
+        readonly responses: {
+            /** @description The session counts as freshly authenticated until `expires_at`, counted from the login at the provider, and it got new tokens (both cookies are set, the new CSRF token is in the body; the old session token and CSRF token are dead) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["StepUpState"];
+                };
+            };
+            /** @description Malformed body */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated, or the session ended while the request was handled (nothing was changed) */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser session is needed (not an API token), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description This instance has no single sign-on (oidc-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields, or an answer that was refused, shows no new login, is of another person, or belongs to a login that is unknown, used or expired (field `code`) */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many failed attempts; see Retry-After */
+            readonly 429: {
+                headers: {
+                    /** @description Seconds until the next attempt is checked */
+                    readonly "Retry-After"?: number;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The provider does not answer as it should (provider-unavailable) */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly beginOidcStepUp: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Where the browser goes: the provider is asked for a new login, whatever session the person has there. Only this session can finish it, once, within ten minutes */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProviderRedirect"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser session is needed (not an API token), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account is not linked, or this instance has no single sign-on (oidc-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The provider does not answer as it should (provider-unavailable) */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly stepUpPasskey: {
         readonly parameters: {
             readonly query?: never;
@@ -6515,7 +7571,7 @@ export interface operations {
             };
         };
     };
-    readonly getLegal: {
+    readonly getOidc: {
         readonly parameters: {
             readonly query?: never;
             readonly header?: never;
@@ -6524,7 +7580,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description What the operator says about themselves; an empty field is not given */
+            /** @description How people log in through the operator's OpenID provider. The client secret is a reference to the deployment configuration or says only that a value is stored; `meta.secrets.client_secret` has when it was set and whether it can be used */
             readonly 200: {
                 headers: {
                     /** @description Strong entity tag, for If-Match */
@@ -6532,10 +7588,28 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": components["schemas"]["Envelope_Legal"];
+                    readonly "application/json": components["schemas"]["Envelope_Oidc"];
                 };
             };
-            /** @description Never written; no imprint and no additions to the privacy page are given */
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:read (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written: there is no single sign-on */
             readonly 404: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -6546,7 +7620,7 @@ export interface operations {
             };
         };
     };
-    readonly putLegal: {
+    readonly putOidc: {
         readonly parameters: {
             readonly query?: {
                 /** @description Validate and report the diff, change nothing */
@@ -6563,10 +7637,10 @@ export interface operations {
             readonly path?: never;
             readonly cookie?: never;
         };
-        /** @description The full writable shape; a `meta` member is ignored */
+        /** @description The full writable shape; a `meta` member is ignored. The client secret is null (a public client) or an object with exactly one member: `ref` (the name of a STUFFCLOUD_SECRET_ variable of the deployment), `value` (write-only: stored encrypted, never returned) or `stored`: true (keep the stored value; refused with secret-needs-reentry when the issuer changes) */
         readonly requestBody: {
             readonly content: {
-                readonly "application/json": components["schemas"]["Legal"];
+                readonly "application/json": components["schemas"]["Oidc"];
             };
         };
         readonly responses: {
@@ -6576,7 +7650,7 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": components["schemas"]["WriteResult_Legal"];
+                    readonly "application/json": components["schemas"]["WriteResult_Oidc"];
                 };
             };
             /** @description Created */
@@ -6585,7 +7659,7 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": components["schemas"]["WriteResult_Legal"];
+                    readonly "application/json": components["schemas"]["WriteResult_Oidc"];
                 };
             };
             /** @description Malformed body, header or query */
@@ -6606,8 +7680,17 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md) */
             readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A value, but the instance has no usable secrets key (secrets-not-configured); or the stored client secret is kept while the issuer changes (secret-needs-reentry) */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -6642,7 +7725,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Invalid fields (an unknown tool id among them), all of them listed */
+            /** @description Invalid fields, all of them listed */
             readonly 422: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -6653,7 +7736,7 @@ export interface operations {
             };
         };
     };
-    readonly deleteLegal: {
+    readonly deleteOidc: {
         readonly parameters: {
             readonly query?: {
                 /** @description Report what would be deleted, change nothing */
@@ -6674,7 +7757,7 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": components["schemas"]["WriteResult_Legal"];
+                    readonly "application/json": components["schemas"]["WriteResult_Oidc"];
                 };
             };
             /** @description Malformed header or query */
@@ -6695,7 +7778,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md) */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;

@@ -54,6 +54,12 @@ invariant with a property test; a new parser of untrusted input with a fuzz
 target; a fixed bug with an entry in `tests/regression.rs` and a seed in
 `fuzz/seeds/`. Never lower a threshold or skip a check to get green.
 
+**Rust on Windows** needs a complete toolchain, because SQLite and `ring` compile C and assembly: the MSVC
+target with the C++ build tools of Visual Studio, or the GNU target with MinGW-w64 (`gcc`, `ar` and `dlltool` in
+`PATH`). Without one, use WSL. A replacement for these tools may satisfy the linker and still give a program that dies
+with an access violation (a "segmentation fault" in Git Bash) before `main`, whatever the command (#427). So if
+`stuffcloud-app openapi` crashes, try `stuffcloud-app version` first: when that crashes too, it is the build.
+
 ### Mutation testing of the Python CI helpers
 
 The helpers in `scripts/ci/` are security gates whose only visible output is "pass", so the
@@ -158,6 +164,9 @@ reruns the Vitest tests that cover that line; a mutant that no test notices fail
   writes the limit as `timeBudget(ms)` (`tests/time-budget.ts`); `vitest.stryker.config.ts` multiplies it
   under Stryker and leaves it alone everywhere else. A mutant that makes a run endless ends at the time
   limit of Stryker (`timeoutMS`) and counts as caught, like with `cargo mutants`.
+- **Code that runs while a file loads:** a mutant in it is *static*. Stryker then runs the whole suite for it,
+  with the time limit of the whole suite. So call the code under test inside `it`, not in the body of `describe` or
+  at the top of a test file: one such call made `json.ts` take 53 minutes (#381).
 - **Stryker itself** is a `devDependency` of both packages (`@stryker-mutator/core`, `vitest-runner`),
   in the lockfile and the npm license gate like every other dev tool. It brings in `caniuse-lite`
   (CC-BY-4.0, browser support data, never shipped), which is in `[dev_only]` of

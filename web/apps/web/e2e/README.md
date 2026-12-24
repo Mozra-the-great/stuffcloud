@@ -7,6 +7,8 @@ Chromium and two for Firefox, which needs about half as long again (`e2e (chromi
 artifact `playwright-report-<leg>`), so a leg stays well inside its timeout as tools are added.
 `scripts/ci/test_e2e_legs.py` fails when a part of a browser is in no leg or a spec leaves a test out
 (`test.skip`, `test.only`, a file that is not `*.spec.ts`).
+The legs install no system packages: the runner image has the libraries, and `check-browser.ts` starts the browser
+once before the build, so an image without one of them fails there with a message.
 
 ```sh
 # once: the browsers (about 300 MB, cached by Playwright)
@@ -80,7 +82,7 @@ Their texts are in `e2e/app/messages.ts`.
 
 ## Account pages and the mocked API
 
-The account pages (`/login`, `/register`, `/password-reset`, `/account`, `/account/password`, `/account/second-factor`, `/account/passkeys`) and the admin area (`/admin` and the pages below it) sign in,
+The account pages (`/login`, `/register`, `/password-reset`, `/account`, `/account/password`, `/account/second-factor`, `/account/passkeys`, `/account/tokens`) and the admin area (`/admin` and the pages below it) sign in,
 sign out, register, change a password, manage the second factor and read the session, so they send what a tool never
 may. A spec for them asks for the fixture `api` (`support/account-api.ts`): a mock of the API with one account
 (`ALICE`) that checks the CSRF token of every write. `api.plan('POST /auth/login', problem(429, ...))` puts an answer in
@@ -99,7 +101,7 @@ For the admin area the mock has a role (`api.role`), the settings groups (`api.s
 as somebody else would, with a new version) and the keys for secrets (`api.keys`, `api.smtpKey`). A write must name the version
 it is based on, in exactly one way, or the mock throws; another version is answered with `412`, a dry run changes nothing, and
 `signup` and `smtp` want a step-up (`api.fresh`). It also has pending invitations (`api.invitations`), service accounts
-(`api.services`) and API tokens (`api.tokens`; `madeBy` names the token that made one, which goes with it, `maker` the other account whose rights it needs), and one other person, `bob`. The list of accounts is
+(`api.services`) and API tokens (`api.tokens`; `madeBy` names the token that made one, which goes with it, `maker` the other account whose rights it needs; those of `ALICE` are also the own tokens of `/account/tokens`), and one other person, `bob`. The list of accounts is
 `api.people`, on pages of `api.peoplePerPage`, with the rules of the last admin and of the own account. The audit log is
 `api.audit`, newest first; an answer looks at `api.auditScan` rows, so a filter makes it short or empty. `api.managed` has the groups
 that are managed as code.
@@ -119,7 +121,8 @@ Asking for `api` also switches on the one exemption of the privacy check (ADR 00
 - the address of the page at that moment is in `ACCOUNT_PAGES`, a closed list (a new account page is added there, a
   tool never is);
 - it goes to the own origin, below `/api/v1/`, without a query string; an admin page may add exactly `?dry_run=true` to a write of a settings
-  group, to encrypting the stored secrets again, to changing one account, or to changing, revoking or rotating one API token or revoking all of an account;
+  group, to encrypting the stored secrets again, to changing or deleting one account, or to changing, revoking or rotating one API token or revoking all of an account;
+  `/account/tokens` may add it to the same writes of the own tokens, and `/account/data` to `DELETE /api/v1/account`;
   `/admin/users` may filter the list of accounts (`search`, `role`, `state`, `after`) and `/admin/audit` the audit log (`actor`, `action`,
   `kind`, `key`, `category`, `from`, `until`, `after`), each once, with a value of the right form, and nothing else.
 

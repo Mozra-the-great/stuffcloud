@@ -13,7 +13,7 @@
 //! ```
 //!
 //! Only the resources that exist so far are accepted (the settings groups `reserved-names`,
-//! `signup`, `smtp`, `appearance`, `tokens` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
+//! `signup`, `smtp`, `oidc`, `appearance`, `tokens` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
 //! the app refuses to start. The file never holds secrets (ADR 0010 decision 4). YAML
 //! arrives with the CLI's `validate`/`plan`/`apply` (H-13, #57), which shares this format.
 //! The first admin (`STUFFCLOUD_BOOTSTRAP_ADMIN_*`, the local break-glass admin) is created in
@@ -33,6 +33,7 @@ use stuffcloud_core::api_token::{DAY_MS, GrantLimits, Issuer, check_grant};
 use stuffcloud_core::body::{Writable, canonical, parse_writable_value};
 use stuffcloud_core::field::{FieldError, FieldErrorCode, JsonPointer};
 use stuffcloud_core::legal::Legal;
+use stuffcloud_core::oidc::Oidc;
 use stuffcloud_core::scope::Permission;
 use stuffcloud_core::secret::{stored_in, values_in};
 use stuffcloud_core::session::Role;
@@ -199,6 +200,8 @@ pub fn parse_file(bytes: &[u8]) -> Result<Vec<BootstrapWrite>, BootstrapError> {
                         Some((Signup::GROUP, parse_resource::<Signup>(document, &group_at)))
                     } else if group == Smtp::GROUP {
                         Some((Smtp::GROUP, parse_resource::<Smtp>(document, &group_at)))
+                    } else if group == Oidc::GROUP {
+                        Some((Oidc::GROUP, parse_resource::<Oidc>(document, &group_at)))
                     } else if group == Appearance::GROUP {
                         Some((
                             Appearance::GROUP,

@@ -53,7 +53,8 @@
 //!   with it (#320): the creator is the actor of the invitation's `invitation.created` audit
 //!   row, written in the same transaction and kept longer than any invitation lives (ADR 0035).
 //! - A token that a session or the operator makes, rotates or widens is told to the person
-//!   (ADR 0042), in the same transaction ([`crate::sign_in_changes`]).
+//!   (ADR 0042), in the same transaction ([`crate::sign_in_changes`]). So are the sleeping tokens of a
+//!   service account that a higher role wakes, whosever session or token gave the role (ADR 0046).
 //! - Every change is a security event in the audit log with internal ids only (`user:<id>`,
 //!   followed by `/session` or `/token:<id>` when the credential is known, or `bootstrap` as the
 //!   actor, the token's or account's id as the key): no name, no prefix, no secret, no hash.
@@ -75,6 +76,7 @@ use crate::auth::{
     USER_KIND, User, audit, audit_role, end_all, read_user, token_actor, touch_due, user_from,
 };
 use crate::sign_in_changes::record as record_change;
+use crate::sites::delete_sites_of;
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
 use crate::{Database, DbError, TokenHash, without_waiting};
 
@@ -355,10 +357,15 @@ pub fn token_etag(owner_id: i64, name: &str, scopes: &Scopes, expires_at: Option
     )
 }
 
-/// The opaque value of a service account's strong entity tag: its login name and role.
+/// The opaque value of a service account's strong entity tag: its number, login name and role. The number
+/// is never given again, so a tag does not fit a later account with the same name.
 #[must_use]
 pub fn service_account_etag(account: &User) -> String {
-    etag_for(SERVICE_ACCOUNT_KIND, &account.login, account.role.as_str())
+    etag_for(
+        SERVICE_ACCOUNT_KIND,
+        &format!("{}/{}", account.id, account.login),
+        account.role.as_str(),
+    )
 }
 
 /// The columns every token read selects, and the join with the owner.
@@ -822,11 +829,30 @@ fn within_acting(issuer: Option<&ApiToken>, scopes: &Scopes, expires_at: Option<
     })
 }
 
+/// What happened to a token that a person is told of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum News {
+    Created,
+    Changed,
+}
+
+impl News {
+    /// The kind for a token of `owner`: one of a service account is none of the person's own (ADR 0046).
+    const fn of(self, owner: &User) -> SignInChange {
+        match (self, owner.kind) {
+            (Self::Created, UserKind::Person) => SignInChange::ApiTokenCreated,
+            (Self::Changed, UserKind::Person) => SignInChange::ApiTokenChanged,
+            (Self::Created, UserKind::Service) => SignInChange::ServiceTokenCreated,
+            (Self::Changed, UserKind::Service) => SignInChange::ServiceTokenChanged,
+        }
+    }
+}
+
 /// What a person is told of a write of a token (ADR 0042): a new one, or one that may do more or lives longer
 /// than before. Less is no news.
-fn news(previous: Option<&ApiToken>, fields: &TokenFields) -> Option<SignInChange> {
+fn news(previous: Option<&ApiToken>, fields: &TokenFields) -> Option<News> {
     let Some(old) = previous else {
-        return Some(SignInChange::ApiTokenCreated);
+        return Some(News::Created);
     };
     let within = within_issuer(
         &old.scopes,
@@ -834,7 +860,7 @@ fn news(previous: Option<&ApiToken>, fields: &TokenFields) -> Option<SignInChang
         &fields.scopes,
         fields.expires_at,
     );
-    (!within).then_some(SignInChange::ApiTokenChanged)
+    (!within).then_some(News::Changed)
 }
 
 /// The live token of an owner with this name; an expired one counts as none and stays for the purge
@@ -1011,16 +1037,16 @@ fn use_due(last_used_at: Option<i64>, now: i64) -> bool {
 }
 
 impl Database {
-    /// Records `kind` for the person who is told of a write of a token of `owner`, if there is one.
+    /// Records `news` for the person who is told of a write of a token of `owner`, if there is one.
     fn tell(
         &self,
         tx: &Transaction<'_>,
         owner: &User,
-        kind: SignInChange,
+        news: News,
         now: i64,
     ) -> Result<(), DbError> {
         match self.person_to_tell(tx, owner)? {
-            Some(person) => record_change(tx, person, kind, now),
+            Some(person) => record_change(tx, person, news.of(owner), now),
             None => Ok(()),
         }
     }
@@ -1170,8 +1196,8 @@ impl Database {
                 (Change::Created, created)
             }
         };
-        if let Some(kind) = news(previous.as_ref(), fields) {
-            self.tell(&tx, &owner, kind, ctx.now)?;
+        if let Some(news) = news(previous.as_ref(), fields) {
+            self.tell(&tx, &owner, news, ctx.now)?;
         }
         finish(tx, ctx.dry_run)?;
         Ok(TokenWrite::Written(Box::new(WrittenToken {
@@ -1249,7 +1275,7 @@ impl Database {
             TOKEN_KIND,
             &token.id.to_string(),
         )?;
-        self.tell(&tx, &token.owner, SignInChange::ApiTokenChanged, ctx.now)?;
+        self.tell(&tx, &token.owner, News::Changed, ctx.now)?;
         let descendants = read_live_tokens(&tx, DESCENDANTS, [token.id])?;
         delete_all(&tx, &descendants, actor, "token.revoked", ctx.now)?;
         // A rotation answers a leaked secret: what the old secret invited goes too (#320).
@@ -1522,7 +1548,8 @@ impl Database {
     /// them made beyond what it may do now is revoked, with what that made, also for other
     /// accounts (listed in `revoked` of [`ServiceWrite::Written`], #320). With a role below admin
     /// the invitations it made go (#388). A higher role gives its tokens back the scopes the lower one
-    /// held back (listed in `woken`). A person's login name is refused.
+    /// held back (listed in `woken`), and the person whose session or token gave the role is told of it
+    /// (ADR 0046): those tokens may do more than that token, and outlive it. A person's login name is refused.
     ///
     /// # Errors
     ///
@@ -1569,6 +1596,11 @@ impl Database {
                     ..old.clone()
                 };
                 woken = woken_tokens(&tx, old, &current, ctx.now)?;
+                if !woken.is_empty()
+                    && let Some(person) = self.person_acting(&tx)?
+                {
+                    record_change(&tx, person, SignInChange::ServiceTokenChanged, ctx.now)?;
+                }
                 (Change::Updated, current)
             }
             None => (
@@ -1586,7 +1618,7 @@ impl Database {
         })
     }
 
-    /// Deletes a service account and with it every token it holds.
+    /// Deletes a service account and with it every token it holds and every site it owns.
     ///
     /// # Errors
     ///
@@ -1610,6 +1642,7 @@ impl Database {
         // Its tokens, and what they made for other accounts, are revoked and audited one by one
         // before the account goes.
         let _revoked = revoke_account_tokens(&tx, account.id, actor, ctx.now)?;
+        delete_sites_of(&tx, account.id, ctx)?;
         let _rows = tx.execute("DELETE FROM users WHERE id = ?1", [account.id])?;
         audit(
             &tx,

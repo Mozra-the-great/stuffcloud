@@ -1,11 +1,11 @@
-//! Periodic housekeeping (A-03): expired sessions, invitations, reset tokens and API tokens are deleted
+//! Periodic housekeeping (A-03): expired sessions, invitations, reset tokens, API tokens and holds of site names (ADR 0047) are deleted
 //! every [`PURGE_INTERVAL`], not only when a login or a lookup happens to see them, so the
 //! tables do not grow with sessions nobody returns to. The API tokens go in batches with a
 //! [`BATCH_PAUSE`] after each, because the whole server shares one connection (#337). The same run sweeps the forgotten keys
 //! out of the login throttles ([`crate::throttle::Throttles::sweep`]), so a full throttle table
 //! rarely has to make room under its lock, the idle keys out of the per-token rate limits
 //! ([`crate::tokens::TokenPaces::sweep`]), and the passkey ceremonies nobody finished
-//! ([`crate::ceremonies::Ceremonies::sweep`]). It also says how many audit rows are missing, when that was not
+//! ([`crate::ceremonies::Ceremonies::sweep`]) and logins through the provider ([`crate::single_sign_on::Flows::sweep`]). It also says how many audit rows are missing, when that was not
 //! said yet (#395).
 //!
 //! After the deletion of an account the same run takes what is left of it out of the free space of the database
@@ -17,6 +17,8 @@
 use std::time::Duration;
 
 use tokio::task::JoinHandle;
+
+use stuffcloud_db::Traces;
 
 use crate::access::flush_audit_gap;
 use crate::state::AppState;
@@ -36,7 +38,7 @@ const fn worth_logging(purged: usize) -> bool {
     purged > 0
 }
 
-/// One purge: expired sessions (one audit row each) and expired tokens, and the throttles'
+/// One purge: expired sessions (one audit row each), expired tokens and ended holds of names, and the throttles'
 /// forgotten keys. Returns how many rows went; a failure is logged and the next run tries
 /// again.
 pub async fn purge_once(state: &AppState) -> usize {
@@ -50,11 +52,13 @@ async fn purge_with<F: AsyncFn()>(state: &AppState, between: F) -> usize {
     let _swept = state.accounts().throttles().sweep(now);
     let _idle = state.token_paces().sweep(now);
     let _unfinished = state.passkeys().ceremonies().sweep(now);
+    let _unfinished = state.single_sign_on().flows().sweep(now);
     let mut purged = state
         .db(move |db| {
             let sessions = db.purge_expired_sessions(&timeouts, now)?;
             let tokens = db.purge_expired_tokens(now)?;
-            Ok(sessions.saturating_add(tokens))
+            let names = db.purge_ended_name_holds(now)?;
+            Ok(sessions.saturating_add(tokens).saturating_add(names))
         })
         .await
         .unwrap_or(0);
@@ -70,7 +74,7 @@ async fn purge_with<F: AsyncFn()>(state: &AppState, between: F) -> usize {
         between().await;
     }
     if worth_logging(purged) {
-        tracing::info!(target: "stuffcloud::maintenance", purged, "expired sessions and tokens purged");
+        tracing::info!(target: "stuffcloud::maintenance", purged, "expired sessions, tokens and name holds purged");
     }
     purged
 }
@@ -103,12 +107,18 @@ async fn purge_audit_with<F: AsyncFn()>(state: &AppState, between: F) -> usize {
 }
 
 /// Takes what deleted accounts left in the database file out of it; nothing to do is the usual case. Returns
-/// whether some may still be there. A failure is logged, and the next run tries again.
-pub async fn clean_file(state: &AppState) -> bool {
-    state
-        .db(stuffcloud_db::Database::remove_traces)
-        .await
-        .unwrap_or(true)
+/// what is still there, `None` when that failed. The next run tries again; what another program holds up
+/// is in the log, because only the operator can end that.
+pub async fn clean_file(state: &AppState) -> Option<Traces> {
+    let now = state.now_millis();
+    let left = state.db(move |db| db.remove_traces(now)).await.ok();
+    if left == Some(Traces::Held) {
+        tracing::warn!(
+            target: "stuffcloud::maintenance",
+            "deleted accounts have traces in the write-ahead log of the database, because another program reads it; trying again in ten minutes"
+        );
+    }
+    left
 }
 
 /// Runs [`purge_once`], [`purge_audit_once`] and [`clean_file`] every `period` (the first run after one period) until the task is
@@ -161,11 +171,12 @@ mod tests {
         state.database()
     }
 
-    /// ADR 0045: a deletion leaves work, and the clean-up does it once. A database that fails is no clean one.
+    /// ADR 0045: a deletion leaves work, and the clean-up does it once. Only the operator can end what
+    /// another program holds up, so that is a warning (`tests/integration/account_data.rs`).
     #[tokio::test]
     async fn the_file_is_cleaned_after_a_deletion() {
         let state = crate::state::tests::state();
-        assert!(!clean_file(&state).await);
+        assert_eq!(clean_file(&state).await, Some(Traces::Gone));
         let user = expired_session(&state);
         let _gone = state_db(&state)
             .delete_own_account(
@@ -177,8 +188,29 @@ mod tests {
                 },
             )
             .unwrap();
-        assert!(!clean_file(&state).await);
-        assert!(!state_db(&state).remove_traces().unwrap());
+        assert_eq!(clean_file(&state).await, Some(Traces::Gone));
+    }
+
+    /// The names of deleted sites are free again after 90 days, and the rows go (ADR 0047).
+    #[tokio::test]
+    async fn a_purge_forgets_ended_holds_of_names() {
+        let state = crate::state::tests::state();
+        crate::stranded::tests::with_a_site(&state_db(&state));
+        let ctx = stuffcloud_db::store::WriteContext {
+            now: state.now_millis() - 90 * 24 * 60 * 60 * 1000,
+            actor: None,
+            dry_run: false,
+        };
+        let deleted = state_db(&state)
+            .delete_site(
+                &stuffcloud_core::zone::Domain::parse("example.org").unwrap(),
+                &stuffcloud_core::Subdomain::parse("garden").unwrap(),
+                &ctx,
+            )
+            .unwrap();
+        assert!(deleted.is_some());
+        assert_eq!(purge_once(&state).await, 1);
+        assert_eq!(purge_once(&state).await, 0);
     }
 
     #[tokio::test]

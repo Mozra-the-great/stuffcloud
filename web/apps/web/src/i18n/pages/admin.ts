@@ -1,6 +1,6 @@
 import { defineMessages, type ScopeKey } from '../scope.ts';
 import type { Message } from '../types.ts';
-import { messages as factor } from './second-factor.ts';
+import { messages as tokens } from './tokens.ts';
 
 /** English texts of the admin area (`src/admin`): the source of the keys. They load with its pages. */
 export const en = {
@@ -14,6 +14,8 @@ export const en = {
   'admin.back': 'Back to the admin area',
   'admin.settings': 'Setting',
   'admin.none': 'Nothing',
+  'admin.filter': '{name}: {value}',
+  'admin.filters': 'Filtered by {filters}',
   'admin.field': 'Setting',
   'admin.never': 'Never changed: the default applies.',
   'admin.changed': 'Last changed on {date}.',
@@ -208,25 +210,6 @@ export const en = {
     other: '{count} secrets could not be opened and are as they were.',
   },
   'admin.secrets.gone': 'The server has no usable key any more, so nothing was changed.',
-  'admin.list.loading': 'Loading the list',
-  'admin.list.silent': 'The list is not there',
-  'admin.list.created': 'Created',
-  'admin.list.expires': 'Expires',
-  'admin.list.actions': 'Actions',
-  'admin.list.changed':
-    'It was changed in the meantime, so nothing was done. The list is up to date again.',
-  'admin.list.gone': 'It is not there any more. The list is up to date again.',
-  'admin.list.notDone': 'The server did not answer, and nothing has changed so far. Try again.',
-  'admin.list.lost':
-    'The server did not answer, so it is not certain that it was done. Load the list again to find out.',
-  'admin.once.what': 'This is shown only now. Copy it before you go on.',
-  'admin.once.done': 'Done',
-  'admin.once.link': 'the link',
-  'admin.once.secret': 'the secret',
-  'admin.once.copyLink': 'Copy the link',
-  'admin.once.copySecret': 'Copy the secret',
-  'admin.once.left':
-    'You left the page before the link or secret was shown, and it cannot be shown again. Create a new one, and remove the one nobody has.',
   'admin.invite.title': 'Invitations',
   'admin.invite.about': 'Links with which people create an account on this server.',
   'admin.invite.pending': 'Pending invitations',
@@ -302,6 +285,7 @@ export const en = {
   'admin.service.ask': 'Delete {login}?',
   'admin.service.askWhat':
     'All its tokens stop working at once, and so does every program that uses one. This cannot be undone.',
+  'admin.service.woken': 'These tokens work again',
   'admin.service.back': 'Back to the service accounts',
   'admin.tools.title': 'Tools',
   'admin.tools.about': 'Which tools this server offers.',
@@ -316,6 +300,7 @@ export const en = {
   'admin.people.list': 'Accounts',
   'admin.people.page': 'Accounts, page {page}',
   'admin.people.find': 'Find accounts',
+  'admin.people.text': 'Text',
   'admin.people.search': 'Login name or e-mail address contains',
   'admin.people.searchLong': 'This is too long to search for.',
   'admin.people.anyRole': 'Every role',
@@ -373,6 +358,14 @@ export const en = {
     'These service accounts and their tokens stay, even if this person made them: {logins}. If somebody else may have got into the account, check them.',
   'admin.people.toServices': 'To the service accounts',
   'admin.people.roleDone': '{login} has the role {role} now.',
+  'admin.people.delete': 'Delete',
+  'admin.people.deleteOne': 'Delete {login}',
+  'admin.people.deleteWhat':
+    'This cannot be undone. If nobody is to use the account for now, disable it instead: that can be undone.',
+  'admin.people.deleteMail':
+    'If this server sends mail, a last e-mail to {email} tells the person about it.',
+  'admin.people.deleteDone': 'The account {login} is deleted.',
+  'admin.people.deleteOwn': 'You delete your own account on the page “Your data” of your account.',
   'admin.people.disableDone': '{login} is disabled.',
   'admin.people.enableDone': '{login} is enabled.',
   'admin.people.lastAdmin':
@@ -385,67 +378,6 @@ export const en = {
   'admin.token.title': 'API tokens',
   'admin.token.about':
     'The tokens of all accounts, of people and of programs. Their secrets are never shown.',
-  'admin.token.list': 'API tokens',
-  'admin.token.listOf': 'API tokens of {login}',
-  'admin.token.none': 'There is no token.',
-  'admin.token.name': 'Name',
-  'admin.token.owner': 'Account',
-  'admin.token.prefix': 'Begins with',
-  'admin.token.scopes': 'What it may do',
-  'admin.token.used': 'Last used',
-  'admin.token.never': 'Never',
-  'admin.token.revoke': 'Revoke',
-  'admin.token.revokeOne': 'Revoke {name} of {login}',
-  'admin.token.rotate': 'New secret',
-  'admin.token.rotateOne': 'New secret for {name}',
-  'admin.token.askRevoke': 'Revoke {name} of {login}?',
-  'admin.token.askRotate': 'Make a new secret for {name} of {login}?',
-  'admin.token.revokeWhat': 'The token stops working at once. This cannot be undone.',
-  'admin.token.rotateWhat':
-    'The old secret stops working at once. Name, rights and expiry stay the same.',
-  'admin.token.willGo': 'These tokens are revoked with it, because it made them',
-  'admin.token.gone': 'These tokens were revoked with it',
-  'admin.token.revoked': 'The token {name} is revoked.',
-  'admin.token.new': 'New token',
-  'admin.token.create': 'Create the token',
-  'admin.token.nameHint':
-    'What it is for, such as backup. Small letters, digits, dots, hyphens and underscores.',
-  'admin.token.nameInvalid':
-    'Enter a name: 1 to 64 small letters, digits, dots, hyphens and underscores, with a letter or digit at the beginning.',
-  'admin.token.taken': 'This account has a token with this name already.',
-  'admin.token.days': 'Valid for days',
-  'admin.token.daysHint':
-    'Empty: it never expires. With admin or moderation rights it must expire, at the latest after the limit of this server.',
-  'admin.token.daysInvalid': 'Enter a whole number from 1 to 3650, or leave the field empty.',
-  'admin.token.daysRefused':
-    'The server does not take this expiry. With admin or moderation rights a token must expire, at the latest after the limit of this server.',
-  'admin.token.scopesHint':
-    'Give it only what the program needs. Changing includes reading. More than the role of the account is not possible.',
-  'admin.token.scopesMissing': 'Choose at least one right.',
-  'admin.token.scopeRefused': 'The role of the account does not allow this.',
-  'admin.token.noAccess': 'No access',
-  'admin.token.read': 'Read',
-  'admin.token.write': 'Read and change',
-  'admin.token.area.sites': 'Sites',
-  'admin.token.area.account': 'Own account',
-  'admin.token.area.tokens': 'Own API tokens',
-  'admin.token.area.zones': 'Admin: domains',
-  'admin.token.area.users': 'Admin: accounts',
-  'admin.token.area.settings': 'Admin: settings',
-  'admin.token.area.blocklist': 'Admin: blocklist',
-  'admin.token.area.allTokens': 'Admin: API tokens of all accounts',
-  'admin.token.area.audit': 'Admin: audit log',
-  'admin.token.area.moderation': 'Moderation',
-  'admin.token.limit': 'This account has as many tokens as it can have. Revoke one first.',
-  'admin.token.stale':
-    'This token no longer meets the rules of this server, so it gets no new secret. Create a new token and revoke this one.',
-  'admin.token.lostNew':
-    'The answer of the server did not arrive, but the token {name} is there. Nobody has its secret: make a new secret for it or revoke it.',
-  'admin.token.lostRotated':
-    'The answer of the server did not arrive, but {name} has a new secret. Nobody has it: make another one.',
-  'admin.token.ready': 'The token {name} is ready',
-  'admin.token.readyWhat':
-    'Put it where the program reads its secrets. The server keeps only its first characters.',
   'admin.audit.title': 'Audit log',
   'admin.audit.about': 'Who changed what, and when: accounts, logins, settings and API tokens.',
   'admin.actor.account': 'Account {id}',
@@ -461,37 +393,10 @@ export const en = {
   'admin.managed.cleared': 'It is no longer managed as code.',
   'admin.invite.madeBy': 'Made by',
   'admin.invite.operator': 'The operator, on the machine of the server',
-  'admin.list.id': 'Number',
   'admin.service.askRole': 'Give {login} the role {role}?',
   'admin.service.ownTokens':
     'Its own tokens stay, but can do no more than the new role allows. The server does not say which of them that touches.',
   'admin.people.willGo': 'These API tokens are revoked',
-  'admin.token.change': 'Change',
-  'admin.token.changeOne': 'Change {name}',
-  'admin.token.changeOf': 'Change {name} of {login}',
-  'admin.token.changeHint': 'Choose when it ends and what it may do. The secret stays the same.',
-  'admin.token.askChange': 'Change {name} of {login}?',
-  'admin.token.changeWhat': 'The secret stays the same. This applies at once:',
-  'admin.token.changed': 'The token {name} is changed.',
-  'admin.token.narrowed': 'These tokens are revoked, because they go beyond what is left',
-  'admin.token.expiry': 'When it ends',
-  'admin.token.keepExpiry': 'As before',
-  'admin.token.newExpiry': 'Count again from today',
-  'admin.token.same': 'This is what the token has already. Change a right or when it ends.',
-  'admin.token.unknownScopes':
-    'It keeps these rights too, which this page does not know: {scopes}.',
-  'admin.token.before': 'Now',
-  'admin.token.after': 'Then',
-  'admin.token.revokeAll': 'Revoke all tokens',
-  'admin.token.revokeAllOf': 'Revoke all tokens of an account',
-  'admin.token.askAll': 'Revoke all tokens of {login}?',
-  'admin.token.allWhat':
-    'They stop working at once, and so do the tokens they made, also for other accounts. This cannot be undone.',
-  'admin.token.allGo': 'These tokens are revoked',
-  'admin.token.allRevoked': {
-    one: '{count} token is revoked.',
-    other: '{count} tokens are revoked.',
-  },
 } as const satisfies Readonly<Record<string, Message>>;
 
 /** German texts: exactly the keys of `en` (a missing or an extra key does not compile). */
@@ -506,6 +411,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.back': 'Zurück zum Admin-Bereich',
   'admin.settings': 'Einstellung',
   'admin.none': 'Nichts',
+  'admin.filter': '{name}: {value}',
+  'admin.filters': 'Gefiltert nach {filters}',
   'admin.field': 'Einstellung',
   'admin.never': 'Nie geändert: Es gilt die Vorgabe.',
   'admin.changed': 'Zuletzt geändert am {date}.',
@@ -708,26 +615,6 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   },
   'admin.secrets.gone':
     'Der Server hat keinen benutzbaren Schlüssel mehr, deshalb wurde nichts geändert.',
-  'admin.list.loading': 'Liste wird geladen',
-  'admin.list.silent': 'Die Liste fehlt',
-  'admin.list.created': 'Erstellt',
-  'admin.list.expires': 'Läuft ab',
-  'admin.list.actions': 'Aktionen',
-  'admin.list.changed':
-    'Es wurde inzwischen geändert, deshalb ist nichts passiert. Die Liste ist wieder aktuell.',
-  'admin.list.gone': 'Das gibt es nicht mehr. Die Liste ist wieder aktuell.',
-  'admin.list.notDone':
-    'Der Server hat nicht geantwortet, und bisher hat sich nichts geändert. Versuche es noch einmal.',
-  'admin.list.lost':
-    'Der Server hat nicht geantwortet, es ist also nicht sicher, dass es geklappt hat. Lade die Liste neu, um es zu sehen.',
-  'admin.once.what': 'Das wird nur jetzt angezeigt. Kopiere es, bevor du weitermachst.',
-  'admin.once.done': 'Fertig',
-  'admin.once.link': 'der Link',
-  'admin.once.secret': 'das Geheimnis',
-  'admin.once.copyLink': 'Link kopieren',
-  'admin.once.copySecret': 'Geheimnis kopieren',
-  'admin.once.left':
-    'Du hast die Seite verlassen, bevor der Link oder das Geheimnis angezeigt wurde, und es lässt sich nicht noch einmal anzeigen. Erstelle etwas Neues und entferne das, was niemand hat.',
   'admin.invite.title': 'Einladungen',
   'admin.invite.about': 'Links, mit denen Leute auf diesem Server ein Konto anlegen.',
   'admin.invite.pending': 'Offene Einladungen',
@@ -806,6 +693,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.service.ask': '{login} löschen?',
   'admin.service.askWhat':
     'Alle seine Tokens funktionieren sofort nicht mehr, und damit auch kein Programm, das eines benutzt. Das lässt sich nicht rückgängig machen.',
+  'admin.service.woken': 'Diese Tokens funktionieren wieder',
   'admin.service.back': 'Zurück zu den Dienstkonten',
   'admin.tools.title': 'Tools',
   'admin.tools.about': 'Welche Tools dieser Server anbietet.',
@@ -820,6 +708,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.people.list': 'Konten',
   'admin.people.page': 'Konten, Seite {page}',
   'admin.people.find': 'Konten finden',
+  'admin.people.text': 'Text',
   'admin.people.search': 'Anmeldename oder E-Mail-Adresse enthält',
   'admin.people.searchLong': 'Das ist zu lang für eine Suche.',
   'admin.people.anyRole': 'Jede Rolle',
@@ -878,6 +767,15 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Diese Dienstkonten und ihre Tokens bleiben, auch wenn diese Person sie erstellt hat: {logins}. Prüfe sie, wenn vielleicht jemand anderes in das Konto gekommen ist.',
   'admin.people.toServices': 'Zu den Dienstkonten',
   'admin.people.roleDone': '{login} hat jetzt die Rolle {role}.',
+  'admin.people.delete': 'Löschen',
+  'admin.people.deleteOne': 'Löschen: {login}',
+  'admin.people.deleteWhat':
+    'Das lässt sich nicht rückgängig machen. Wenn das Konto nur vorerst niemand benutzen soll, sperre es stattdessen: Das lässt sich rückgängig machen.',
+  'admin.people.deleteMail':
+    'Wenn dieser Server Mails verschickt, erfährt die Person es durch eine letzte E-Mail an {email}.',
+  'admin.people.deleteDone': 'Das Konto {login} ist gelöscht.',
+  'admin.people.deleteOwn':
+    'Dein eigenes Konto löschst du auf der Seite „Deine Daten“ deines Kontos.',
   'admin.people.disableDone': '{login} ist gesperrt.',
   'admin.people.enableDone': '{login} ist entsperrt.',
   'admin.people.lastAdmin':
@@ -890,68 +788,6 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.token.title': 'API-Tokens',
   'admin.token.about':
     'Die Tokens aller Konten, von Personen und von Programmen. Ihre Geheimnisse werden nie angezeigt.',
-  'admin.token.list': 'API-Tokens',
-  'admin.token.listOf': 'API-Tokens von {login}',
-  'admin.token.none': 'Es gibt kein Token.',
-  'admin.token.name': 'Name',
-  'admin.token.owner': 'Konto',
-  'admin.token.prefix': 'Beginnt mit',
-  'admin.token.scopes': 'Was es darf',
-  'admin.token.used': 'Zuletzt benutzt',
-  'admin.token.never': 'Nie',
-  'admin.token.revoke': 'Widerrufen',
-  'admin.token.revokeOne': 'Widerrufen: {name} von {login}',
-  'admin.token.rotate': 'Neues Geheimnis',
-  'admin.token.rotateOne': 'Neues Geheimnis für {name}',
-  'admin.token.askRevoke': '{name} von {login} widerrufen?',
-  'admin.token.askRotate': 'Neues Geheimnis für {name} von {login} erstellen?',
-  'admin.token.revokeWhat':
-    'Das Token funktioniert sofort nicht mehr. Das lässt sich nicht rückgängig machen.',
-  'admin.token.rotateWhat':
-    'Das alte Geheimnis funktioniert sofort nicht mehr. Name, Rechte und Ablauf bleiben gleich.',
-  'admin.token.willGo': 'Diese Tokens werden mit widerrufen, weil es sie erstellt hat',
-  'admin.token.gone': 'Diese Tokens wurden mit widerrufen',
-  'admin.token.revoked': 'Das Token {name} ist widerrufen.',
-  'admin.token.new': 'Neues Token',
-  'admin.token.create': 'Token erstellen',
-  'admin.token.nameHint':
-    'Wofür es ist, zum Beispiel backup. Kleinbuchstaben, Ziffern, Punkte, Bindestriche und Unterstriche.',
-  'admin.token.nameInvalid':
-    'Gib einen Namen ein: 1 bis 64 Kleinbuchstaben, Ziffern, Punkte, Bindestriche und Unterstriche, am Anfang ein Buchstabe oder eine Ziffer.',
-  'admin.token.taken': 'Dieses Konto hat schon ein Token mit diesem Namen.',
-  'admin.token.days': 'Gültig für Tage',
-  'admin.token.daysHint':
-    'Leer: Es läuft nie ab. Mit Admin- oder Moderationsrechten muss es ablaufen, spätestens nach der Grenze dieses Servers.',
-  'admin.token.daysInvalid': 'Gib eine ganze Zahl von 1 bis 3650 ein oder lass das Feld leer.',
-  'admin.token.daysRefused':
-    'Der Server nimmt diesen Ablauf nicht an. Mit Admin- oder Moderationsrechten muss ein Token ablaufen, spätestens nach der Grenze dieses Servers.',
-  'admin.token.scopesHint':
-    'Gib ihm nur, was das Programm braucht. Ändern schließt Lesen ein. Mehr als die Rolle des Kontos geht nicht.',
-  'admin.token.scopesMissing': 'Wähle mindestens ein Recht.',
-  'admin.token.scopeRefused': 'Die Rolle des Kontos erlaubt das nicht.',
-  'admin.token.noAccess': 'Kein Zugriff',
-  'admin.token.read': 'Lesen',
-  'admin.token.write': 'Lesen und ändern',
-  'admin.token.area.sites': 'Seiten',
-  'admin.token.area.account': 'Eigenes Konto',
-  'admin.token.area.tokens': 'Eigene API-Tokens',
-  'admin.token.area.zones': 'Admin: Domains',
-  'admin.token.area.users': 'Admin: Konten',
-  'admin.token.area.settings': 'Admin: Einstellungen',
-  'admin.token.area.blocklist': 'Admin: Sperrliste',
-  'admin.token.area.allTokens': 'Admin: API-Tokens aller Konten',
-  'admin.token.area.audit': 'Admin: Audit-Log',
-  'admin.token.area.moderation': 'Moderation',
-  'admin.token.limit': 'Dieses Konto hat so viele Tokens, wie es haben kann. Widerrufe erst eines.',
-  'admin.token.stale':
-    'Dieses Token erfüllt die Regeln dieses Servers nicht mehr und bekommt deshalb kein neues Geheimnis. Erstelle ein neues Token und widerrufe dieses.',
-  'admin.token.lostNew':
-    'Die Antwort des Servers kam nicht an, aber das Token {name} ist da. Niemand hat sein Geheimnis: Erstelle ein neues Geheimnis dafür oder widerrufe es.',
-  'admin.token.lostRotated':
-    'Die Antwort des Servers kam nicht an, aber {name} hat ein neues Geheimnis. Niemand hat es: Erstelle noch eines.',
-  'admin.token.ready': 'Das Token {name} ist fertig',
-  'admin.token.readyWhat':
-    'Leg es dort ab, wo das Programm seine Geheimnisse liest. Der Server behält nur die ersten Zeichen.',
   'admin.audit.title': 'Audit-Log',
   'admin.audit.about':
     'Wer wann was geändert hat: Konten, Anmeldungen, Einstellungen und API-Tokens.',
@@ -968,40 +804,12 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.managed.cleared': 'Sie wird nicht mehr als Code verwaltet.',
   'admin.invite.madeBy': 'Erstellt von',
   'admin.invite.operator': 'Der Betreiber, auf dem Rechner des Servers',
-  'admin.list.id': 'Nummer',
   'admin.service.askRole': '{login} die Rolle {role} geben?',
   'admin.service.ownTokens':
     'Seine eigenen Tokens bleiben, können aber nicht mehr, als die neue Rolle erlaubt. Welche das betrifft, sagt der Server nicht.',
   'admin.people.willGo': 'Diese API-Tokens werden widerrufen',
-  'admin.token.change': 'Ändern',
-  'admin.token.changeOne': 'Ändern: {name}',
-  'admin.token.changeOf': '{name} von {login} ändern',
-  'admin.token.changeHint': 'Wähle, wann es endet und was es darf. Das Geheimnis bleibt gleich.',
-  'admin.token.askChange': '{name} von {login} ändern?',
-  'admin.token.changeWhat': 'Das Geheimnis bleibt gleich. Das gilt sofort:',
-  'admin.token.changed': 'Das Token {name} ist geändert.',
-  'admin.token.narrowed':
-    'Diese Tokens werden widerrufen, weil sie über das hinausgehen, was bleibt',
-  'admin.token.expiry': 'Wann es endet',
-  'admin.token.keepExpiry': 'Wie bisher',
-  'admin.token.newExpiry': 'Ab heute neu zählen',
-  'admin.token.same': 'Das hat das Token schon. Ändere ein Recht oder wann es endet.',
-  'admin.token.unknownScopes':
-    'Diese Rechte behält es auch, die diese Seite nicht kennt: {scopes}.',
-  'admin.token.before': 'Jetzt',
-  'admin.token.after': 'Danach',
-  'admin.token.revokeAll': 'Alle Tokens widerrufen',
-  'admin.token.revokeAllOf': 'Alle Tokens eines Kontos widerrufen',
-  'admin.token.askAll': 'Alle Tokens von {login} widerrufen?',
-  'admin.token.allWhat':
-    'Sie funktionieren sofort nicht mehr, und die Tokens, die sie erstellt haben, auch nicht, auch die anderer Konten. Das lässt sich nicht rückgängig machen.',
-  'admin.token.allGo': 'Diese Tokens werden widerrufen',
-  'admin.token.allRevoked': {
-    one: '{count} Token ist widerrufen.',
-    other: '{count} Tokens sind widerrufen.',
-  },
 };
 
-export const messages = defineMessages(en, de, [factor]);
+export const messages = defineMessages(en, de, [tokens]);
 export type AdminKey = ScopeKey<typeof messages>;
 export const t = messages.t;

@@ -46,6 +46,7 @@ use crate::secrets::{
     SecretFieldChange, SecretMeta, SecretWriteChange, Vault, refused, secret_writes, secrets_meta,
 };
 use crate::state::AppState;
+use crate::stranded::stranded;
 
 /// The read-only part of a resource document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -396,7 +397,7 @@ pub(crate) fn draft<T: Writable>(
 ///
 /// # Errors
 ///
-/// 412 for a failed precondition, the refusal of a stored secret, 500 for a corrupt body.
+/// 412 for a failed precondition, 409 for sites in the way, the refusal of a stored secret, 500 for a corrupt body.
 pub(crate) fn written<T: Writable + ToSchema>(
     vault: &Vault,
     outcome: PutOutcome,
@@ -409,6 +410,7 @@ pub(crate) fn written<T: Writable + ToSchema>(
         PutOutcome::Written(written) => written,
         PutOutcome::PreconditionFailed { .. } => return Err(precondition_failed()),
         PutOutcome::SecretRefused(refusal) => return Err(refused(&refusal)),
+        PutOutcome::Stranded(found) => return Err(stranded(found)),
     };
     if written.repaired && !dry_run {
         // The audit row says it too (`repaired`), with who did it.

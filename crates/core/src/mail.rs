@@ -337,6 +337,8 @@ impl ChangeMail<'_> {
                 "an account of the sign-in provider was unlinked",
                 "An account of the sign-in provider was unlinked.",
             ),
+            (_, SignInChange::ServiceTokenCreated) => Self::service_token(language, true),
+            (_, SignInChange::ServiceTokenChanged) => Self::service_token(language, false),
             (Language::De, SignInChange::PasskeyAdded) => (
                 "ein Passkey wurde hinzugef\u{fc}gt",
                 "Ein Passkey wurde hinzugef\u{fc}gt. Wer ihn hat, kann sich ohne Passwort anmelden.",
@@ -387,9 +389,57 @@ impl ChangeMail<'_> {
         }
     }
 
+    /// [`Self::words`] about a token of a service account.
+    const fn service_token(language: Language, created: bool) -> (&'static str, &'static str) {
+        match (language, created) {
+            (Language::En, true) => (
+                "an API token of a service account was created",
+                "An API token of a service account was created with your account.",
+            ),
+            (Language::En, false) => (
+                "an API token of a service account was changed",
+                "With your account, an API token of a service account got a new secret, more rights or a longer life,\n\
+                 or a higher role of the service account gave it back rights.",
+            ),
+            (Language::De, true) => (
+                "ein API-Token eines Dienstkontos wurde erstellt",
+                "Mit deinem Konto wurde ein API-Token eines Dienstkontos erstellt.",
+            ),
+            (Language::De, false) => (
+                "ein API-Token eines Dienstkontos wurde ge\u{e4}ndert",
+                "Mit deinem Konto bekam ein API-Token eines Dienstkontos ein neues Geheimnis, mehr Rechte oder eine\n\
+                 l\u{e4}ngere Laufzeit, oder eine h\u{f6}here Rolle des Dienstkontos gab ihm Rechte zur\u{fc}ck.",
+            ),
+        }
+    }
+
+    /// What the advice about the own account leaves out: a token of a service account outlives all of it.
+    const fn elsewhere(&self, language: Language) -> &'static str {
+        match (self.change, language) {
+            (
+                SignInChange::ServiceTokenCreated | SignInChange::ServiceTokenChanged,
+                Language::En,
+            ) => {
+                "This token belongs to the service account: nothing you do with your own account\n\
+                 revokes it. Look at the tokens of the service accounts in the admin area and revoke\n\
+                 those you do not know, or ask another admin.\n\n"
+            }
+            (
+                SignInChange::ServiceTokenCreated | SignInChange::ServiceTokenChanged,
+                Language::De,
+            ) => {
+                "Die API-Tokens eines Dienstkontos sind keine deines Kontos: Nichts, was du dort\n\
+                 tust, widerruft sie. Sieh sie dir im Admin-Bereich an und widerrufe, was du nicht\n\
+                 kennst, oder frage einen anderen Admin.\n\n"
+            }
+            _ => "",
+        }
+    }
+
     /// The subject and the text in one language.
     #[must_use]
     pub fn render(&self, language: Language) -> Rendered {
+        let elsewhere = self.elsewhere(language);
         let (subject, sentence) = self.words(language);
         let (login, app, at) = (self.login, self.app, self.at);
         let text = match language {
@@ -415,12 +465,14 @@ impl ChangeMail<'_> {
                      - unlink an account of the sign-in provider that is not yours,\n\
                      - turn off an authenticator app that is not yours,\n\
                      - renew the recovery codes,\n\
+                     - revoke every API token you do not know (\"Manage API tokens\" on the\n\
+                       account page),\n\
                      - change your password and sign out everywhere.\n\
-                     API tokens stay. A new password set with a reset link revokes all tokens of\n\
-                     your account. If you cannot sign in, or are not sure, ask the operator of\n\
-                     this instance.\n\
+                     A changed password leaves the API tokens as they are; one set with a reset\n\
+                     link revokes them all. If you cannot sign in, or are not sure, ask the\n\
+                     operator of this instance.\n\
                      \n\
-                     {last}-- \n\
+                     {elsewhere}{last}-- \n\
                      stuffcloud on {app}\n"
                 )
             }
@@ -446,12 +498,14 @@ impl ChangeMail<'_> {
                      - entferne eine Verkn\u{fc}pfung mit dem Anmeldeanbieter, die nicht deine ist,\n\
                      - schalte eine Authenticator-App ab, die nicht deine ist,\n\
                      - erneuere die Wiederherstellungscodes,\n\
+                     - widerrufe jeden API-Token, den du nicht kennst (\"API-Tokens verwalten\"\n\
+                       auf der Kontoseite),\n\
                      - \u{e4}ndere dein Passwort und melde dich \u{fc}berall ab.\n\
-                     API-Token bleiben. Ein neues Passwort \u{fc}ber einen Link zum Zur\u{fc}cksetzen\n\
-                     widerruft alle Token deines Kontos. Kannst du dich nicht anmelden oder bist\n\
-                     du unsicher, frage den Betreiber dieser Instanz.\n\
+                     Ein ge\u{e4}ndertes Passwort l\u{e4}sst die API-Tokens, wie sie sind; eines \u{fc}ber\n\
+                     einen Link zum Zur\u{fc}cksetzen widerruft alle. Kannst du dich nicht anmelden\n\
+                     oder bist du unsicher, frage den Betreiber dieser Instanz.\n\
                      \n\
-                     {last}-- \n\
+                     {elsewhere}{last}-- \n\
                      stuffcloud auf {app}\n"
                 )
             }
@@ -672,10 +726,12 @@ mod tests {
              - unlink an account of the sign-in provider that is not yours,\n\
              - turn off an authenticator app that is not yours,\n\
              - renew the recovery codes,\n\
+             - revoke every API token you do not know (\"Manage API tokens\" on the\n\
+               account page),\n\
              - change your password and sign out everywhere.\n\
-             API tokens stay. A new password set with a reset link revokes all tokens of\n\
-             your account. If you cannot sign in, or are not sure, ask the operator of\n\
-             this instance.\n\
+             A changed password leaves the API tokens as they are; one set with a reset\n\
+             link revokes them all. If you cannot sign in, or are not sure, ask the\n\
+             operator of this instance.\n\
              \n\
              -- \n\
              stuffcloud on https://app.example.com\n"
@@ -706,10 +762,12 @@ mod tests {
              - entferne eine Verkn\u{fc}pfung mit dem Anmeldeanbieter, die nicht deine ist,\n\
              - schalte eine Authenticator-App ab, die nicht deine ist,\n\
              - erneuere die Wiederherstellungscodes,\n\
+             - widerrufe jeden API-Token, den du nicht kennst (\"API-Tokens verwalten\"\n\
+               auf der Kontoseite),\n\
              - \u{e4}ndere dein Passwort und melde dich \u{fc}berall ab.\n\
-             API-Token bleiben. Ein neues Passwort \u{fc}ber einen Link zum Zur\u{fc}cksetzen\n\
-             widerruft alle Token deines Kontos. Kannst du dich nicht anmelden oder bist\n\
-             du unsicher, frage den Betreiber dieser Instanz.\n\
+             Ein ge\u{e4}ndertes Passwort l\u{e4}sst die API-Tokens, wie sie sind; eines \u{fc}ber\n\
+             einen Link zum Zur\u{fc}cksetzen widerruft alle. Kannst du dich nicht anmelden\n\
+             oder bist du unsicher, frage den Betreiber dieser Instanz.\n\
              \n\
              Das ist f\u{fc}r eine Stunde die letzte Mail \u{fc}ber eine \u{c4}nderung dieser Art. Weitere\n\
              stehen auf deiner Kontoseite.\n\
@@ -733,6 +791,44 @@ mod tests {
                     .render(language)
                     .text;
                 assert_eq!(text.contains(words), last, "{words}");
+            }
+        }
+    }
+
+    /// #430: a reset link revokes the tokens of the account, and this one is none of them.
+    #[test]
+    fn the_advice_about_a_token_of_a_service_account_leads_to_the_admin_area() {
+        for kind in SignInChange::ALL {
+            let service = matches!(
+                kind,
+                SignInChange::ServiceTokenCreated | SignInChange::ServiceTokenChanged
+            );
+            for last in [false, true] {
+                let mail = change(kind, last);
+                let english = mail.render(Language::En).text;
+                let german = mail.render(Language::De).text;
+                assert_eq!(
+                    english.contains(
+                        "\n\n\
+                         This token belongs to the service account: nothing you do with your own account\n\
+                         revokes it. Look at the tokens of the service accounts in the admin area and revoke\n\
+                         those you do not know, or ask another admin.\n\
+                         \n"
+                    ),
+                    service,
+                    "{english}"
+                );
+                assert_eq!(
+                    german.contains(
+                        "\n\n\
+                         Die API-Tokens eines Dienstkontos sind keine deines Kontos: Nichts, was du dort\n\
+                         tust, widerruft sie. Sieh sie dir im Admin-Bereich an und widerrufe, was du nicht\n\
+                         kennst, oder frage einen anderen Admin.\n\
+                         \n"
+                    ),
+                    service,
+                    "{german}"
+                );
             }
         }
     }

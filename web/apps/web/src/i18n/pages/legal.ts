@@ -78,6 +78,24 @@ const en = {
 
   'privacy.signIn.cleanUp':
     'Sessions, links and API tokens that have ended are removed every {time}.',
+  'privacy.signIn.counts':
+    'So that nobody can guess in one of your sessions, the server counts for your account failed confirmations, codes that could not be checked and started set-ups of an authenticator app: only in its memory, for at most {time} after the last one.',
+
+  'privacy.provider.title': 'Signing in through a provider',
+  'privacy.provider.text':
+    'If the operator has set up a sign-in provider (single sign-on), you can sign in there instead of with a password here. Your browser goes to the provider for that, and stuffcloud does not see what you enter there.',
+  'privacy.provider.received':
+    'The provider tells stuffcloud its identifier for you, your name there, your e-mail address, when you last proved there who you are and, if the operator gives roles by groups, your groups. The name and the address are used once, for the login name and the e-mail address of a new account, and the address only if the provider has checked it. The groups set your role at every sign-in and are not stored.',
+  'privacy.provider.stored':
+    'Stored are the address of the provider, its identifier for you, when it was linked to your account and when you last signed in with it. Kept until the link is removed. If you still have to pick a login name, the identifier, the name, the address and the role wait only in the memory of the server, for at most {time}.',
+  'privacy.provider.learns':
+    'The provider learns of every sign-in through it, when and for this server, and gets your IP address, because your browser goes there. The same happens when you link your account or confirm there that it is you. What the provider stores, only the provider can say.',
+
+  'privacy.sites.title': 'Sites on this server',
+  'privacy.sites.text':
+    'If your account has sites here, stored are for each its address, that it belongs to your account, whether it is internal or public, whether you picked its name, and when it was made and changed. Kept until the site is deleted. If the operator lets only certain accounts have sites in a domain, it is stored that yours is one of them.',
+  'privacy.sites.held':
+    'A name you picked is held for {time} after its site was deleted, so that nobody else can take over the address. In that time only your account can use it again.',
 
   'privacy.audit.title': 'The audit log',
   'privacy.audit.text':
@@ -85,9 +103,11 @@ const en = {
 
   'privacy.deletion.title': 'When an account is deleted',
   'privacy.deletion.text':
-    'What the database has stored about the account goes at once and for good, with its sessions, passkeys, codes, links and API tokens. What is left of it in the free space of the database file is normally overwritten within about {time}, while the server runs. The last admin account that can sign in cannot be deleted.',
+    'What the database has stored about the account goes at once and for good, with its sites, sessions, passkeys, codes, links and API tokens. What is left of it in the free space of the database file is normally overwritten after about {time} while the server runs, or after up to about {longest} if another account was deleted shortly before. The last admin account that can sign in cannot be deleted.',
   'privacy.deletion.audit':
     'The entries of the audit log stay until their time is over. They have only the number of the account, and stuffcloud can no longer say whose it was. Whoever noted the number before, or has a backup, still can.',
+  'privacy.deletion.names':
+    'The names you picked for sites stay held until {time} after their site was deleted, without a note whose they were. Nobody can use them in that time.',
   'privacy.deletion.memory':
     'If there is a last mail, your address is only in the memory of the server until the mail has been delivered or given up, about {mail} at most. A hash of the address stays there for {hash}, so that nobody can have such mails sent to it again and again. How often a copy of the data was asked for is forgotten with the account, otherwise after {copy}.',
   'privacy.deletion.backups':
@@ -99,24 +119,28 @@ const en = {
 
   'privacy.others.title': 'Who gets the data',
   'privacy.others.text':
-    'stuffcloud passes data on to nobody but that mail server. The operator can read the database and the backups they make of it. The periods on this page do not hold for backups: only the operator can say how long those are kept.',
+    'stuffcloud passes data on to nobody but that mail server. What a sign-in provider learns is said above. The operator can read the database and the backups they make of it. The periods on this page do not hold for backups: only the operator can say how long those are kept.',
 
   'privacy.cookies.title': 'Cookies',
   'privacy.cookies.text':
-    'There are two cookies. They are set only on the pages for signing in, registering, your account and administration; the tools need none. Scripts cannot read them, and they go to no other server.',
+    'There are three cookies. They are set only on the pages for signing in, registering, your account and administration; the tools need none. Scripts cannot read them, and they go to no other server.',
   'privacy.cookies.session':
     'Keeps you signed in. It is set when you sign in, deleted when you sign out, and lasts at most {time}.',
   'privacy.cookies.csrf':
     'Makes sure that a form comes from this site and not from another one. It is set when you open one of those pages and lasts until you close the browser.',
+  'privacy.cookies.provider':
+    'Makes sure that a sign-in through a provider ends in the browser that began it. It is set when you begin one and deleted when you are signed in. It lasts at most {time}, and as long again if you have to pick a login name.',
 
   'privacy.storage.title': 'What the app keeps in your browser',
   'privacy.storage.text':
-    'These entries stay in your browser; the app does not send them to the server. They stay until you delete the data of this site in the settings of your browser. The app works without them.',
+    'These entries stay in your browser; the app does not send them to the server. Where nothing else is said, they stay until you delete the data of this site in the settings of your browser. The app works without them.',
   'privacy.storage.locale': 'The language you have picked. Only when you have picked one.',
   'privacy.storage.season':
     'Whether you want to see the season decoration. Only when you have used its switch.',
   'privacy.storage.tools':
     'Which tools the operator has switched off, so that the list is right at once. From the first visit on.',
+  'privacy.storage.provider':
+    'The page to go on to after a sign-in through a provider. Only when you sign in that way, and only in that tab: it is deleted when you come back, or when you close the tab.',
   'privacy.storage.cache':
     'The files of the app itself, so that it starts quickly and works without a network. From the first visit on; a new version replaces them.',
 
@@ -126,7 +150,8 @@ const en = {
 
   'privacy.rights.title': 'Your data',
   'privacy.rights.text':
-    'On the account page you see what is stored about you in the main, and change your password, your passkeys and your second factor. The server can make a copy of what is stored about your account and delete the account. There is no button for either in the app yet, only the interface for programs (API): ask the operator, who can do both. The copy leaves out passwords, keys and the like, and what is about others. Depending on the law that applies, you may have further rights, for example to complain to an authority.',
+    'On the account page you see what is stored about you in the main, and change your password, your passkeys and your second factor. On the page "Your data" you get a copy of what is stored about your account with "Download the copy", and delete the account with "Delete the account". If you cannot sign in any more, ask the operator, who can do both. The copy leaves out passwords, keys and the like, and what is about others. Depending on the law that applies, you may have further rights, for example to complain to an authority.',
+  'privacy.rights.link': 'Go to "Your data"',
 
   'privacy.operator.title': 'From the operator of this server',
 } as const;
@@ -202,6 +227,24 @@ const de: Readonly<Record<keyof typeof en, string>> = {
 
   'privacy.signIn.cleanUp':
     'Abgelaufene Sitzungen, Links und API-Token werden alle {time} entfernt.',
+  'privacy.signIn.counts':
+    'Damit niemand in einer deiner Sitzungen raten kann, zählt der Server für dein Konto fehlgeschlagene Bestätigungen, Codes, die sich nicht prüfen ließen, und begonnene Einrichtungen einer Authenticator-App: nur in seinem Arbeitsspeicher, nach der letzten für höchstens {time}.',
+
+  'privacy.provider.title': 'Anmeldung über einen Anbieter',
+  'privacy.provider.text':
+    'Hat der Betreiber einen Anmelde-Anbieter eingerichtet (Single Sign-on), kannst du dich dort anmelden statt hier mit einem Passwort. Dein Browser geht dafür zu dem Anbieter, und stuffcloud sieht nicht, was du dort eingibst.',
+  'privacy.provider.received':
+    'Der Anbieter nennt stuffcloud seine Kennung für dich, deinen Namen dort, deine E-Mail-Adresse, wann du dort zuletzt nachgewiesen hast, wer du bist, und deine Gruppen, falls der Betreiber Rollen nach Gruppen vergibt. Name und Adresse werden einmal benutzt, für den Anmeldenamen und die E-Mail-Adresse eines neuen Kontos, und die Adresse nur, wenn der Anbieter sie geprüft hat. Die Gruppen legen bei jeder Anmeldung deine Rolle fest und werden nicht gespeichert.',
+  'privacy.provider.stored':
+    'Gespeichert werden die Adresse des Anbieters, seine Kennung für dich, wann sie mit deinem Konto verknüpft wurde und wann du dich zuletzt damit angemeldet hast. Bleibt, bis die Verknüpfung entfernt wird. Musst du noch einen Anmeldenamen wählen, warten Kennung, Name, Adresse und Rolle nur im Arbeitsspeicher des Servers, für höchstens {time}.',
+  'privacy.provider.learns':
+    'Der Anbieter erfährt von jeder Anmeldung über ihn, wann sie war und dass sie für diesen Server ist, und bekommt deine IP-Adresse, weil dein Browser zu ihm geht. Dasselbe geschieht, wenn du dein Konto verknüpfst oder dort bestätigst, dass du es bist. Was der Anbieter speichert, kann nur er sagen.',
+
+  'privacy.sites.title': 'Seiten auf diesem Server',
+  'privacy.sites.text':
+    'Hat dein Konto hier Seiten, wird zu jeder gespeichert: ihre Adresse, dass sie zu deinem Konto gehört, ob sie intern oder öffentlich ist, ob du ihren Namen gewählt hast und wann sie angelegt und geändert wurde. Bleibt, bis die Seite gelöscht wird. Lässt der Betreiber in einer Domain nur bestimmte Konten Seiten haben, ist gespeichert, dass deines dazugehört.',
+  'privacy.sites.held':
+    'Ein Name, den du gewählt hast, bleibt nach dem Löschen der Seite für {time} reserviert, damit niemand anderes die Adresse übernimmt. In dieser Zeit kann nur dein Konto ihn wieder benutzen.',
 
   'privacy.audit.title': 'Das Audit-Log',
   'privacy.audit.text':
@@ -209,9 +252,11 @@ const de: Readonly<Record<keyof typeof en, string>> = {
 
   'privacy.deletion.title': 'Wenn ein Konto gelöscht wird',
   'privacy.deletion.text':
-    'Was die Datenbank zu dem Konto gespeichert hat, ist sofort und endgültig weg, mit seinen Sitzungen, Passkeys, Codes, Links und API-Token. Was davon im freien Platz der Datenbankdatei übrig ist, wird normalerweise innerhalb von etwa {time} überschrieben, solange der Server läuft. Das letzte Admin-Konto, das sich anmelden kann, lässt sich nicht löschen.',
+    'Was die Datenbank zu dem Konto gespeichert hat, ist sofort und endgültig weg, mit seinen Seiten, Sitzungen, Passkeys, Codes, Links und API-Token. Was davon im freien Platz der Datenbankdatei übrig ist, wird normalerweise nach etwa {time} überschrieben, solange der Server läuft, oder nach bis zu etwa {longest}, wenn kurz vorher ein anderes Konto gelöscht wurde. Das letzte Admin-Konto, das sich anmelden kann, lässt sich nicht löschen.',
   'privacy.deletion.audit':
     'Die Einträge im Audit-Log bleiben, bis ihre Zeit um ist. Darin steht nur die Nummer des Kontos, und stuffcloud kann nicht mehr sagen, wem sie gehörte. Wer sich die Nummer vorher notiert oder eine Sicherung hat, kann es noch.',
+  'privacy.deletion.names':
+    'Die Namen, die du für Seiten gewählt hast, bleiben bis {time} nach dem Löschen ihrer Seite reserviert, ohne Vermerk, wem sie gehörten. In dieser Zeit kann niemand sie benutzen.',
   'privacy.deletion.memory':
     'Gibt es eine letzte Mail, steht deine Adresse nur noch im Arbeitsspeicher des Servers, bis die Mail zugestellt oder aufgegeben ist, höchstens etwa {mail}. Ein Hash der Adresse bleibt dort für {hash}, damit niemand immer wieder solche Mails an sie auslösen kann. Wie oft eine Kopie der Daten verlangt wurde, wird mit dem Konto vergessen, sonst nach {copy}.',
   'privacy.deletion.backups':
@@ -223,24 +268,28 @@ const de: Readonly<Record<keyof typeof en, string>> = {
 
   'privacy.others.title': 'Wer die Daten bekommt',
   'privacy.others.text':
-    'stuffcloud gibt Daten an niemanden weiter außer an diesen Mailserver. Der Betreiber kann die Datenbank lesen und die Sicherungen, die er davon macht. Die Fristen auf dieser Seite gelten nicht für Sicherungen: Wie lange die bleiben, kann nur der Betreiber sagen.',
+    'stuffcloud gibt Daten an niemanden weiter außer an diesen Mailserver. Was ein Anmelde-Anbieter erfährt, steht oben. Der Betreiber kann die Datenbank lesen und die Sicherungen, die er davon macht. Die Fristen auf dieser Seite gelten nicht für Sicherungen: Wie lange die bleiben, kann nur der Betreiber sagen.',
 
   'privacy.cookies.title': 'Cookies',
   'privacy.cookies.text':
-    'Es gibt zwei Cookies. Sie werden nur auf den Seiten für Anmeldung, Registrierung, dein Konto und die Verwaltung gesetzt; die Tools brauchen keine. Skripte können sie nicht lesen, und sie gehen an keinen anderen Server.',
+    'Es gibt drei Cookies. Sie werden nur auf den Seiten für Anmeldung, Registrierung, dein Konto und die Verwaltung gesetzt; die Tools brauchen keine. Skripte können sie nicht lesen, und sie gehen an keinen anderen Server.',
   'privacy.cookies.session':
     'Hält dich angemeldet. Wird bei der Anmeldung gesetzt, beim Abmelden gelöscht und gilt höchstens {time}.',
   'privacy.cookies.csrf':
     'Stellt sicher, dass ein Formular von dieser Seite kommt und nicht von einer fremden. Wird gesetzt, wenn du eine dieser Seiten öffnest, und gilt, bis du den Browser schließt.',
+  'privacy.cookies.provider':
+    'Stellt sicher, dass eine Anmeldung über einen Anbieter in dem Browser endet, in dem sie begann. Wird gesetzt, wenn du so eine beginnst, und gelöscht, wenn du angemeldet bist. Gilt höchstens {time}, und noch einmal so lange, wenn du einen Anmeldenamen wählen musst.',
 
   'privacy.storage.title': 'Was die App in deinem Browser ablegt',
   'privacy.storage.text':
-    'Diese Einträge bleiben in deinem Browser; die App schickt sie nicht an den Server. Sie bleiben, bis du die Daten dieser Seite in den Einstellungen deines Browsers löschst. Die App funktioniert auch ohne sie.',
+    'Diese Einträge bleiben in deinem Browser; die App schickt sie nicht an den Server. Wo nichts anderes steht, bleiben sie, bis du die Daten dieser Seite in den Einstellungen deines Browsers löschst. Die App funktioniert auch ohne sie.',
   'privacy.storage.locale': 'Die Sprache, die du gewählt hast. Nur, wenn du eine gewählt hast.',
   'privacy.storage.season':
     'Ob du die Saison-Dekoration sehen willst. Nur, wenn du ihren Schalter benutzt hast.',
   'privacy.storage.tools':
     'Welche Tools der Betreiber abgeschaltet hat, damit die Liste sofort stimmt. Ab dem ersten Besuch.',
+  'privacy.storage.provider':
+    'Die Seite, auf der es nach einer Anmeldung über einen Anbieter weitergeht. Nur, wenn du dich so anmeldest, und nur in diesem Tab: Der Eintrag wird gelöscht, wenn du zurückkommst oder den Tab schließt.',
   'privacy.storage.cache':
     'Die Dateien der App selbst, damit sie schnell startet und ohne Netz funktioniert. Ab dem ersten Besuch; eine neue Version ersetzt sie.',
 
@@ -250,7 +299,8 @@ const de: Readonly<Record<keyof typeof en, string>> = {
 
   'privacy.rights.title': 'Deine Daten',
   'privacy.rights.text':
-    'Auf der Kontoseite siehst du das Wichtigste, was über dich gespeichert ist, und änderst dein Passwort, deine Passkeys und deinen zweiten Faktor. Der Server kann eine Kopie dessen erstellen, was zu deinem Konto gespeichert ist, und das Konto löschen. Einen Knopf dafür gibt es in der App noch nicht, nur die Schnittstelle für Programme (API): Frage den Betreiber, er kann beides. In der Kopie fehlen Passwörter, Schlüssel und Ähnliches und was andere betrifft. Je nach geltendem Recht hast du vielleicht weitere Rechte, zum Beispiel dich bei einer Behörde zu beschweren.',
+    'Auf der Kontoseite siehst du das Wichtigste, was über dich gespeichert ist, und änderst dein Passwort, deine Passkeys und deinen zweiten Faktor. Auf der Seite „Deine Daten“ bekommst du mit „Kopie herunterladen“ eine Kopie dessen, was zu deinem Konto gespeichert ist, und löschst mit „Konto löschen“ das Konto. Kannst du dich nicht mehr anmelden, frage den Betreiber, er kann beides. In der Kopie fehlen Passwörter, Schlüssel und Ähnliches und was andere betrifft. Je nach geltendem Recht hast du vielleicht weitere Rechte, zum Beispiel dich bei einer Behörde zu beschweren.',
+  'privacy.rights.link': 'Zu „Deine Daten“',
 
   'privacy.operator.title': 'Vom Betreiber dieses Servers',
 };

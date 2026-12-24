@@ -18,7 +18,8 @@
 //! - **Plain text opens with a key too**: rows from before the key do. One that turns up after the
 //!   clean-up was not written by the app, and [`Database::foreign_plain_totp`] finds it (#373).
 
-use std::sync::{Arc, PoisonError};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rusqlite::{Connection, Transaction, params};
 use stuffcloud_core::keyring::{
@@ -331,7 +332,8 @@ impl Database {
         if !left || in_use {
             return Ok(left);
         }
-        if self.rebuild(&mut conn)? {
+        self.rebuild(&mut conn)?;
+        if empty_log(&conn)? {
             return Ok(true);
         }
         // Counted, not set to "clean": another process may have written one meanwhile.
@@ -342,19 +344,42 @@ impl Database {
         Ok(left)
     }
 
-    /// Rebuilds the database without its free space (`VACUUM`), so that nothing deleted is left in the
-    /// file, and empties the write-ahead log. Returns whether the log is still there, because another process
-    /// reads the database.
-    pub(crate) fn rebuild(&self, conn: &mut Connection) -> Result<bool, DbError> {
+    /// Rebuilds the database without its free space (`VACUUM`), so that nothing deleted is left in it. The
+    /// old pages are gone once the write-ahead log is emptied after it ([`empty_log`]).
+    ///
+    /// `secure_delete` alone is not enough: when SQLite moves a row to another page, the copy it leaves is
+    /// overwritten only when something else needs the space.
+    ///
+    /// The copy is a temporary file next to the database, the one place the container can write to. In memory
+    /// it needs as much of it as the database is big. SQLite makes the file for its owner only and, on Unix,
+    /// takes its name away at once, so a crash leaves none.
+    pub(crate) fn rebuild(&self, conn: &mut Connection) -> Result<(), DbError> {
         // `VACUUM` runs in no transaction, so the caller of the handle is checked before it.
         self.begin(conn)?.commit()?;
-        // The copy is made in memory: the container has no place for temporary files.
-        conn.execute_batch("PRAGMA temp_store = MEMORY;")?;
+        // SQLite has one place for temporary files, for the whole process.
+        let _alone = TEMPORARY_FILES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let directory = conn
+            .path()
+            .and_then(|path| Path::new(path).parent()?.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        conn.pragma_update(None, "temp_store_directory", &directory)?;
+        conn.execute_batch("PRAGMA temp_store = FILE;")?;
         let rebuilt = conn.execute_batch("VACUUM;");
-        conn.execute_batch("PRAGMA temp_store = DEFAULT;")?;
-        rebuilt?;
-        Ok(conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?)
+        conn.execute_batch("PRAGMA temp_store = DEFAULT; PRAGMA temp_store_directory = '';")?;
+        Ok(rebuilt?)
     }
+}
+
+/// Held while SQLite puts its temporary files next to a database.
+static TEMPORARY_FILES: Mutex<()> = Mutex::new(());
+
+/// Writes the log into the database file and empties it. Returns whether it is still there, because another
+/// process reads the database.
+pub(crate) fn empty_log(conn: &Connection) -> Result<bool, DbError> {
+    Ok(conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?)
 }
 
 #[cfg(test)]

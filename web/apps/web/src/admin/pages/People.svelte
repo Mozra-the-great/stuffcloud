@@ -2,18 +2,25 @@
   import { Button, Input, Select, Table } from '@mozra-the-great/kern';
   import AccountForm from '../../account/pages/AccountForm.svelte';
   import { ADMIN_PATH } from '../../account/paths.ts';
+  import type { Goes } from '../../account/data/data.ts';
+  import Deletion from '../../account/data/Deletion.svelte';
   import StepUp from '../../account/second-factor/StepUp.svelte';
+  import Ask from '../../account/desk/Ask.svelte';
+  import { Desk, type Text } from '../../account/desk/desk.svelte.ts';
+  import DeskFrame from '../../account/desk/DeskFrame.svelte';
+  import Step from '../../account/desk/Step.svelte';
+  import TokenTable from '../../account/tokens/TokenTable.svelte';
   import { i18n } from '../../i18n/index.ts';
   import { t, type AdminKey } from '../../i18n/pages/admin.ts';
-  import Ask from '../Ask.svelte';
-  import { Desk, type Text } from '../desk.svelte.ts';
-  import DeskFrame from '../DeskFrame.svelte';
+  import Finder from '../Finder.svelte';
   import type { AdminPageProps } from '../pages.ts';
   import {
     changePerson,
+    deletePerson,
     endedText,
     isDemotion,
     isSearch,
+    isThere,
     NO_FILTER,
     readPeople,
     readPerson,
@@ -27,8 +34,6 @@
     type State,
   } from '../people.ts';
   import { ROLE_TEXTS, ROLES, type Role } from '../resources.ts';
-  import Step from '../Step.svelte';
-  import TokenTable from '../TokenTable.svelte';
 
   /** The accounts of people: finding one, its role, and whether it can be used. */
   let { session, login, onsignedout, onforbidden }: AdminPageProps = $props();
@@ -36,8 +41,10 @@
   type Phase =
     | 'list'
     | { readonly kind: 'role'; readonly person: Person }
-    | { readonly kind: 'step-up'; readonly change: Change }
-    | { readonly kind: 'confirm'; readonly change: Change; readonly outcome: Outcome };
+    /** `again` asks anew what the write would do, with the confirmed session. */
+    | { readonly kind: 'step-up'; readonly again: () => Promise<undefined> }
+    | { readonly kind: 'confirm'; readonly change: Change; readonly outcome: Outcome }
+    | { readonly kind: 'delete'; readonly person: Person; readonly goes: Goes };
 
   const STATE_TEXTS: Readonly<Record<State, AdminKey>> = {
     active: 'admin.people.active',
@@ -48,6 +55,8 @@
 
   /** The filter the list was read with; the form may already say something else. */
   let filter = $state.raw<Filter>(NO_FILTER);
+  /** Whether the form of the filter is open. */
+  let finding = $state(false);
   /** Where the pages before this one ended: the last one is the start of this page. */
   let starts = $state.raw<readonly string[]>([]);
   let next = $state<string | undefined>();
@@ -83,6 +92,8 @@
     starts = [];
     if (await desk.load()) {
       desk.result = () => t('admin.people.found', { count: desk.items?.length ?? 0 });
+      finding = false;
+      await desk.arrive();
     }
   }
 
@@ -95,13 +106,14 @@
 
   /** Goes back to the list and says there why nothing was changed. */
   async function refuse(
-    { person }: Change,
+    person: Person,
     answer: Exclude<ChangeResult, { kind: 'done' }>,
+    own: Text = () => t('admin.people.ownAccount'),
   ): Promise<void> {
     if (answer.kind === 'last-admin') {
       desk.notice = () => t('admin.people.lastAdmin', { login: person.login });
     } else if (answer.kind === 'own-account') {
-      desk.notice = () => t('admin.people.ownAccount');
+      desk.notice = own;
     } else {
       await desk.stop(answer, {});
     }
@@ -118,9 +130,9 @@
     if (answer.kind === 'done') {
       await show({ kind: 'confirm', change, outcome: answer });
     } else if (answer.kind === 'step-up-needed') {
-      phase = { kind: 'step-up', change };
+      phase = { kind: 'step-up', again: () => review(change) };
     } else {
-      await refuse(change, answer);
+      await refuse(change.person, answer);
     }
   }
 
@@ -152,11 +164,11 @@
       await show('list');
     } else if (answer.kind === 'step-up-needed') {
       // The confirmation has run out meanwhile; what would end is asked again after the new one.
-      phase = { kind: 'step-up', change };
+      phase = { kind: 'step-up', again: () => review(change) };
     } else if (answer.kind === 'unreachable') {
       await settle(change);
     } else {
-      await refuse(change, answer);
+      await refuse(change.person, answer);
     }
   }
 
@@ -168,11 +180,61 @@
       return;
     }
     if (now === undefined) {
-      desk.notice = () => t('admin.list.lost');
+      desk.notice = () => t('list.lost');
     } else if (now.role === change.role && now.state === change.state) {
       desk.result = doneText(change);
     } else {
-      desk.notice = () => t('admin.list.notDone');
+      desk.notice = () => t('list.notDone');
+    }
+    await show('list');
+  }
+
+  /** Asks the server what goes with the account, and then the visitor whether to delete it. */
+  async function reviewDeletion(person: Person): Promise<undefined> {
+    desk.clear();
+    const answer = await deletePerson(session, person, true);
+    if (desk.closed()) {
+      return;
+    }
+    if (answer.kind === 'done') {
+      await show({ kind: 'delete', person, goes: answer });
+    } else {
+      await refuseDeletion(person, answer);
+    }
+  }
+
+  async function refuseDeletion(
+    person: Person,
+    answer: Exclude<ChangeResult, { kind: 'done' }>,
+  ): Promise<void> {
+    if (answer.kind === 'step-up-needed') {
+      phase = { kind: 'step-up', again: () => reviewDeletion(person) };
+    } else {
+      await refuse(person, answer, () => t('admin.people.deleteOwn'));
+    }
+  }
+
+  async function remove(person: Person): Promise<void> {
+    const answer = await deletePerson(session, person, false);
+    if (desk.closed()) {
+      return;
+    }
+    if (answer.kind !== 'done' && answer.kind !== 'unreachable') {
+      await refuseDeletion(person, answer);
+      return;
+    }
+    // Without an answer the account itself says whether it is gone.
+    const there = answer.kind === 'done' ? false : await isThere(session, person);
+    await desk.load();
+    if (desk.closed()) {
+      return;
+    }
+    if (there === undefined) {
+      desk.notice = () => t('list.lost');
+    } else if (there) {
+      desk.notice = () => t('list.notDone');
+    } else {
+      desk.result = () => t('admin.people.deleteDone', { login: person.login });
     }
     await show('list');
   }
@@ -215,11 +277,14 @@
           ? t('admin.people.list')
           : t('admin.people.page', { page: starts.length + 1 })}
       >
-        <h3 id="{uid}-find">{t('admin.people.find')}</h3>
-        <AccountForm
-          labelledby="{uid}-find"
-          submit={t('admin.people.show')}
-          working={t('factor.working')}
+        <Finder
+          label={t('admin.people.find')}
+          filters={[
+            [t('admin.people.text'), filter.search],
+            [t('admin.service.role'), filter.role === '' ? '' : t(ROLE_TEXTS[filter.role])],
+            [t('admin.people.state'), filter.state === '' ? '' : t(STATE_TEXTS[filter.state])],
+          ]}
+          bind:open={finding}
           check={() => {
             searchError = !isSearch(search.trim());
             return searchError ? 'search' : undefined;
@@ -251,7 +316,7 @@
             options={[{ value: '', label: t('admin.people.anyState') }, ...states]}
             bind:value={chosenState}
           />
-        </AccountForm>
+        </Finder>
         <Table
           stack
           caption={t('admin.people.list')}
@@ -263,9 +328,9 @@
             { key: 'role', label: t('admin.service.role') },
             { key: 'state', label: t('admin.people.state') },
             { key: 'factor', label: t('admin.people.factor') },
-            { key: 'created', label: t('admin.list.created') },
-            { key: 'id', label: t('admin.list.id') },
-            { key: 'person', label: t('admin.list.actions'), labelHidden: true },
+            { key: 'created', label: t('list.created') },
+            { key: 'id', label: t('list.id') },
+            { key: 'person', label: t('list.actions'), labelHidden: true },
           ]}
           rows={items.map((person) => ({
             login: person.login,
@@ -318,6 +383,14 @@
                     )}
                 >
                   {t(active ? 'admin.people.disable' : 'admin.people.enable')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label={t('admin.people.deleteOne', { login: person.login })}
+                  onclick={() => void desk.run(() => reviewDeletion(person))}
+                >
+                  {t('admin.people.delete')}
                 </Button>
               </div>
             {/if}
@@ -379,18 +452,30 @@
         </div>
       </Step>
     {:else if phase.kind === 'step-up'}
-      {@const { change } = phase}
+      {@const { again } = phase}
       <StepUp
         {session}
         {login}
         notify={(text: Text | undefined) => {
           desk.notice = text;
         }}
-        onconfirmed={() => review(change)}
+        onconfirmed={again}
         onsignedout={async () => {
           onsignedout();
           await Promise.resolve();
         }}
+        oncancel={back}
+      />
+    {:else if phase.kind === 'delete'}
+      {@const { person, goes } = phase}
+      <Deletion
+        {desk}
+        {goes}
+        warning={t('admin.people.deleteWhat')}
+        mail={goes.email === undefined
+          ? undefined
+          : t('admin.people.deleteMail', { email: goes.email })}
+        onconfirm={() => remove(person)}
         oncancel={back}
       />
     {:else}
@@ -430,12 +515,6 @@
 </DeskFrame>
 
 <style>
-  h3 {
-    margin: 0;
-    font-size: var(--k-text-lg);
-    font-weight: 500;
-  }
-
   a {
     text-decoration: underline;
     text-underline-offset: var(--k-space-1);

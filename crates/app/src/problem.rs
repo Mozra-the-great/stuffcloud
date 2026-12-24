@@ -15,6 +15,7 @@ use utoipa::ToSchema;
 
 use crate::accounts::INVALID_CREDENTIALS;
 use crate::auth::{session_ended, token_ended, token_reduced};
+use crate::stranded::AffectedSites;
 
 /// Media type of problem documents.
 pub const PROBLEM_JSON: &str = "application/problem+json";
@@ -66,6 +67,10 @@ pub enum ProblemKind {
     /// 409: the app address cannot have passkeys (it is an IP address, or `http` and not on
     /// localhost, A-04).
     PasskeysUnavailable,
+    /// 409: the instance has no single sign-on (no `oidc` settings).
+    OidcNotConfigured,
+    /// 503: the sign-in provider does not answer as it should (ADR 0043).
+    ProviderUnavailable,
     /// 409: the passkey is the only way left to log in, so it is not removed (A-04).
     LastLoginMethod,
     /// 409: without this factor nothing would be left to pass the second step that stays on (ADR 0042).
@@ -75,6 +80,8 @@ pub enum ProblemKind {
     /// 409: a stored secret is kept while a field it is bound to changes; it has to be entered again
     /// (#152).
     SecretNeedsReentry,
+    /// 409: sites are in the way of the change; the answer lists them (H-02).
+    StrandedSites,
     /// 405: the route exists but not with this method.
     MethodNotAllowed,
     /// 412: an `If-Match` / `If-None-Match` precondition failed.
@@ -116,10 +123,12 @@ impl ProblemKind {
             | Self::OwnAccount
             | Self::MailNotConfigured
             | Self::PasskeysUnavailable
+            | Self::OidcNotConfigured
             | Self::LastLoginMethod
             | Self::LastSecondFactor
             | Self::SecretsNotConfigured
-            | Self::SecretNeedsReentry => StatusCode::CONFLICT,
+            | Self::SecretNeedsReentry
+            | Self::StrandedSites => StatusCode::CONFLICT,
             Self::TooManyRequests => StatusCode::TOO_MANY_REQUESTS,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
@@ -127,9 +136,10 @@ impl ProblemKind {
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::ValidationFailed => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::NotReady | Self::Timeout | Self::SecondFactorUnavailable => {
-                StatusCode::SERVICE_UNAVAILABLE
-            }
+            Self::NotReady
+            | Self::Timeout
+            | Self::SecondFactorUnavailable
+            | Self::ProviderUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::Other(status) => status,
         }
     }
@@ -152,10 +162,13 @@ impl ProblemKind {
             Self::OwnAccount => Some("own-account"),
             Self::MailNotConfigured => Some("mail-not-configured"),
             Self::PasskeysUnavailable => Some("passkeys-unavailable"),
+            Self::OidcNotConfigured => Some("oidc-not-configured"),
+            Self::ProviderUnavailable => Some("provider-unavailable"),
             Self::LastLoginMethod => Some("last-login-method"),
             Self::LastSecondFactor => Some("last-second-factor"),
             Self::SecretsNotConfigured => Some("secrets-not-configured"),
             Self::SecretNeedsReentry => Some("secret-needs-reentry"),
+            Self::StrandedSites => Some("stranded-sites"),
             Self::TooManyRequests => Some("too-many-requests"),
             Self::Forbidden => Some("forbidden"),
             Self::StepUpRequired => Some("step-up-required"),
@@ -199,10 +212,13 @@ impl ProblemKind {
             Self::OwnAccount => "Own account",
             Self::MailNotConfigured => "Mail not configured",
             Self::PasskeysUnavailable => "Passkeys unavailable",
+            Self::OidcNotConfigured => "Single sign-on not configured",
+            Self::ProviderUnavailable => "Sign-in provider unavailable",
             Self::LastLoginMethod => "Last login method",
             Self::LastSecondFactor => "Last second factor",
             Self::SecretsNotConfigured => "Secrets not configured",
             Self::SecretNeedsReentry => "Secret has to be entered again",
+            Self::StrandedSites => "Sites in the way",
             Self::TooManyRequests => "Too many requests",
             Self::Forbidden => "Forbidden",
             Self::StepUpRequired => "Step-up required",
@@ -238,6 +254,9 @@ pub struct ProblemBody {
     /// Every invalid field (validation problems only).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<FieldError>,
+    /// The sites that are in the way of the change (`stranded-sites` only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub affected_sites: Option<AffectedSites>,
 }
 
 /// An error response of the API.
@@ -248,6 +267,7 @@ pub struct Problem {
     errors: Vec<FieldError>,
     retry_after: Option<u64>,
     refusal: Option<&'static str>,
+    sites: Option<AffectedSites>,
 }
 
 impl Problem {
@@ -260,6 +280,7 @@ impl Problem {
             errors: Vec::new(),
             retry_after: None,
             refusal: None,
+            sites: None,
         }
     }
 
@@ -272,6 +293,7 @@ impl Problem {
             errors: Vec::new(),
             retry_after: None,
             refusal: None,
+            sites: None,
         }
     }
 
@@ -288,6 +310,7 @@ impl Problem {
             errors,
             retry_after: None,
             refusal: None,
+            sites: None,
         }
     }
 
@@ -399,6 +422,7 @@ impl Problem {
             errors: Vec::new(),
             retry_after: Some(seconds),
             refusal: None,
+            sites: None,
         }
     }
 
@@ -407,6 +431,13 @@ impl Problem {
     #[must_use]
     pub const fn refused_by(mut self, rule: &'static str) -> Self {
         self.refusal = Some(rule);
+        self
+    }
+
+    /// The same answer with the sites that are in the way ([`crate::stranded`]).
+    #[must_use]
+    pub fn with_sites(mut self, sites: AffectedSites) -> Self {
+        self.sites = Some(sites);
         self
     }
 
@@ -462,6 +493,7 @@ impl Problem {
             status: self.kind.status().as_u16(),
             detail: self.detail.clone(),
             errors: self.errors.clone(),
+            affected_sites: self.sites.clone(),
         }
     }
 }
@@ -492,7 +524,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 31] = [
+    const ALL: [ProblemKind; 34] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -509,11 +541,14 @@ mod tests {
         ProblemKind::LastAdmin,
         ProblemKind::OwnAccount,
         ProblemKind::MailNotConfigured,
+        ProblemKind::OidcNotConfigured,
+        ProblemKind::ProviderUnavailable,
         ProblemKind::PasskeysUnavailable,
         ProblemKind::LastLoginMethod,
         ProblemKind::LastSecondFactor,
         ProblemKind::SecretsNotConfigured,
         ProblemKind::SecretNeedsReentry,
+        ProblemKind::StrandedSites,
         ProblemKind::MethodNotAllowed,
         ProblemKind::PreconditionFailed,
         ProblemKind::PayloadTooLarge,
@@ -571,6 +606,16 @@ mod tests {
                 (409, "Last admin", t("last-admin")),
                 (409, "Own account", t("own-account")),
                 (409, "Mail not configured", t("mail-not-configured")),
+                (
+                    409,
+                    "Single sign-on not configured",
+                    t("oidc-not-configured")
+                ),
+                (
+                    503,
+                    "Sign-in provider unavailable",
+                    t("provider-unavailable")
+                ),
                 (409, "Passkeys unavailable", t("passkeys-unavailable")),
                 (409, "Last login method", t("last-login-method")),
                 (409, "Last second factor", t("last-second-factor")),
@@ -580,6 +625,7 @@ mod tests {
                     "Secret has to be entered again",
                     t("secret-needs-reentry")
                 ),
+                (409, "Sites in the way", t("stranded-sites")),
                 (405, "Method not allowed", t("method-not-allowed")),
                 (412, "Precondition failed", t("precondition-failed")),
                 (413, "Payload too large", t("payload-too-large")),

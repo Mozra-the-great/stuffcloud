@@ -3,10 +3,10 @@
 
 use axum::http::Method;
 use serde_json::{Value, json};
-use stuffcloud_app::auth::{CSRF_COOKIE, SESSION_COOKIE};
+use stuffcloud_app::auth::{CSRF_COOKIE, PROVIDER_COOKIE, SESSION_COOKIE};
 use stuffcloud_app::throttle::{
-    ACCOUNT_RULE, CLIENT_RULE, EXPORT_RULE, FAREWELL_RULE, KNOWN_FOR_MS, KNOWN_PER_ACCOUNT,
-    REGISTER_RULE, RESET_REQUEST_RULE, TOKEN_GUESS_RULE,
+    ACCOUNT_RULE, CLIENT_RULE, ENROLMENT_RULE, EXPORT_RULE, FAREWELL_RULE, KNOWN_FOR_MS,
+    KNOWN_PER_ACCOUNT, REGISTER_RULE, RESET_REQUEST_RULE, TOKEN_GUESS_RULE, UNOPENED_RULE,
 };
 use stuffcloud_core::session::{HOUR_MS, MINUTE_MS, Role, Timeouts};
 
@@ -130,6 +130,10 @@ fn the_facts_of_the_privacy_page_are_those_of_the_code() {
     .into_iter()
     .max()
     .unwrap();
+    // The page gives one time for everything that is counted for an account.
+    for rule in [UNOPENED_RULE, ENROLMENT_RULE] {
+        assert_eq!(rule.window_ms, ACCOUNT_RULE.window_ms);
+    }
     let mut said = facts();
     let web_only = ["storage", "cachePrefix"];
     for name in web_only {
@@ -139,7 +143,7 @@ fn the_facts_of_the_privacy_page_are_those_of_the_code() {
     assert_eq!(
         said,
         json!({
-            "cookies": {"session": SESSION_COOKIE.name(), "csrf": CSRF_COOKIE.name()},
+            "cookies": {"session": SESSION_COOKIE.name(), "csrf": CSRF_COOKIE.name(), "provider": PROVIDER_COOKIE.name()},
             "retention": {
                 "audit_log_days": stuffcloud_core::audit::DEFAULT_RETENTION_DAYS,
                 "session_idle_minutes": timeouts.idle_ms / MINUTE_MS,
@@ -158,6 +162,9 @@ fn the_facts_of_the_privacy_page_are_those_of_the_code() {
             "copyRequestHours": EXPORT_RULE.window_ms / HOUR_MS,
             "deletedAddressHours": FAREWELL_RULE.window_ms / HOUR_MS,
             "lastMailMinutes": stuffcloud_core::mail::RETRY_DELAYS_SECS.iter().sum::<u64>().div_ceil(60),
+            "nameHoldDays": stuffcloud_core::zone::NAME_HOLD_DAYS,
+            "providerLoginMinutes": stuffcloud_core::oidc_login::FLOW_TTL_MS / MINUTE_MS,
+            "rebuildPauseMinutes": stuffcloud_db::REBUILD_PAUSE_MS / MINUTE_MS,
             "changesKept": stuffcloud_core::sign_in_change::KEPT_PER_KIND,
         })
     );
@@ -206,23 +213,4 @@ fn the_privacy_page_was_written_for_these_tables() {
         "users",
     ];
     assert_eq!(tables, covered);
-}
-
-/// The privacy page says nothing about a login through an OpenID provider, because there is none yet: the store
-/// can do it, but the app never asks it to. When this fails, the page needs a part about it (what is stored, what the provider learns).
-#[test]
-fn no_route_or_command_stores_identities_of_a_provider() {
-    let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut read = 0;
-    for entry in std::fs::read_dir(sources).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_some_and(|extension| extension == "rs") {
-            read += 1;
-            let text = std::fs::read_to_string(&path).unwrap();
-            for call in ["complete_provider_login", "link_identity"] {
-                assert!(!text.contains(call), "{call} in {}", path.display());
-            }
-        }
-    }
-    assert!(read > 5, "only {read} files read");
 }

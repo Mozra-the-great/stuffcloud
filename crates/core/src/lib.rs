@@ -21,7 +21,8 @@
 //!
 //! Authorisation (A-07) is pure too: permission names and token scopes ([`scope`]), the
 //! permission matrix and the one decision function ([`policy`]) and the zone-level rules for
-//! who may host where ([`hosting`]).
+//! who may host where ([`hosting`]). The zones themselves, their settings and the names that are reserved
+//! in them are [`zone`] (H-02).
 //!
 //! Local accounts (A-03) add login names, e-mail addresses, the password policy and the
 //! account request documents ([`account`]), the login throttle ([`throttle`]) and the client
@@ -70,6 +71,7 @@ pub mod legal;
 pub mod list_query;
 pub mod mail;
 pub mod oidc;
+pub mod oidc_login;
 pub mod passkey;
 pub mod path;
 pub mod policy;
@@ -87,6 +89,7 @@ pub mod throttle;
 pub mod token;
 pub mod tool_switches;
 pub mod totp;
+pub mod zone;
 
 pub use path::{PathError, SafeRelPath};
 pub use subdomain::{Subdomain, SubdomainError};

@@ -27,6 +27,12 @@ use crate::mail_api::{FEATURES_PATH, RESET_REQUEST_PATH, get_features, request_p
 use crate::middleware::{
     observe, panic_response, problems_for_bare_errors, security_headers, timeout,
 };
+use crate::oidc_api::{
+    IDENTITIES_PATH, IDENTITY_OPTIONS_PATH, IDENTITY_PATH, OIDC_ACCOUNT_PATH,
+    OIDC_LOGIN_OPTIONS_PATH, OIDC_LOGIN_PATH, OIDC_STEP_UP_OPTIONS_PATH, OIDC_STEP_UP_PATH,
+    begin_identity_link, begin_oidc_login, begin_oidc_step_up, create_oidc_account, link_identity,
+    list_identities, login_oidc, step_up_oidc, unlink_identity,
+};
 use crate::passkey_api::{
     PASSKEY_LOGIN_OPTIONS_PATH, PASSKEY_LOGIN_PATH, PASSKEY_OPTIONS_PATH, PASSKEY_PATH,
     PASSKEY_STEP_UP_OPTIONS_PATH, PASSKEY_STEP_UP_PATH, PASSKEYS_PATH, add_passkey,
@@ -42,11 +48,12 @@ use crate::second_factor::{
 use crate::secrets_api::{REWRAP_PATH, SECRETS_PATH, get_secrets_status, rewrap_secrets};
 use crate::sessions::{SESSION_PATH, SESSIONS_PATH, delete_session, delete_sessions, get_session};
 use crate::settings::{
-    APPEARANCE_PATH, LEGAL_PATH, RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH, TOKENS_SETTINGS_PATH,
-    TOOL_SWITCHES_PATH, delete_appearance, delete_legal, delete_reserved_names, delete_signup,
-    delete_smtp, delete_token_settings, delete_tool_switches, get_appearance, get_legal,
-    get_reserved_names, get_signup, get_smtp, get_token_settings, get_tool_switches,
-    put_appearance, put_legal, put_reserved_names, put_signup, put_smtp, put_token_settings,
+    APPEARANCE_PATH, LEGAL_PATH, OIDC_PATH, RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH,
+    TOKENS_SETTINGS_PATH, TOOL_SWITCHES_PATH, delete_appearance, delete_legal, delete_oidc,
+    delete_reserved_names, delete_signup, delete_smtp, delete_token_settings, delete_tool_switches,
+    get_appearance, get_legal, get_oidc, get_reserved_names, get_signup, get_smtp,
+    get_token_settings, get_tool_switches, put_appearance, put_legal, put_oidc, put_reserved_names,
+    put_signup, put_smtp, put_token_settings,
     put_tool_switches,
 };
 use crate::sign_in_changes::{SIGN_IN_CHANGES_PATH, list_sign_in_changes};
@@ -93,7 +100,8 @@ fn v1(path: &str) -> String {
 /// declares `Requirement::Issue`: a browser session needs a fresh step-up (ADR 0020), a token
 /// the scope (and it grants only what it has itself, `crate::tokens`). Reading and revoking need
 /// only the permission. The `tokens` settings group is public to read (a client offers an
-/// expiry from it). Service accounts are administered with `admin:users:*`.
+/// expiry from it). Service accounts are administered with `admin:users:*`; creating one or changing its role is
+/// `Requirement::Issue` too (ADR 0046), because a higher role wakes the tokens the lower one kept asleep.
 ///
 /// A password reset link for an account is `Requirement::StepUp(admin:users:write)` (#299): it
 /// turns whoever holds it into a lasting interactive session of a person, so only a browser
@@ -103,7 +111,7 @@ fn v1(path: &str) -> String {
 /// one, so an API token with `admin:users:write` would otherwise be a way round the rule above.
 ///
 /// For the same reason every write of the settings groups `smtp` and `signup` is
-/// `Requirement::StepUp(admin:settings:write)` (#320, ADR 0026): the `smtp` group decides where
+/// `Requirement::StepUp(admin:settings:write)` (#320, ADR 0026), and so is one of `oidc` ([`oidc_table`]): the `smtp` group decides where
 /// the reset mail goes (a server of one's own receives every reset link), the `signup` group
 /// whether anyone may register a lasting account. The other settings groups turn nobody into a
 /// session or an account and stay `admin:settings:write`.
@@ -215,7 +223,47 @@ fn table(endpoints: Endpoints) -> Endpoints {
             write_settings,
             delete_tool_switches,
         );
-    token_table(passkey_table(endpoints))
+    token_table(oidc_table(passkey_table(endpoints)))
+}
+
+/// The routes of single sign-on (A-06, ADR 0043). A login is public like the one with a password. Linking and
+/// unlinking change how the account is protected: the start of a link and a removal need a fresh step-up,
+/// and only the session that began a link can finish it. The settings name who may log in and with which
+/// role, so they need `admin:settings` and a write of them a step-up, like `smtp`.
+fn oidc_table(endpoints: Endpoints) -> Endpoints {
+    let read_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Read));
+    let step_up_settings = Requirement::StepUp(Permission::new(Area::AdminSettings, Level::Write));
+    let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));
+    let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));
+    endpoints
+        .get(&v1(OIDC_PATH), read_settings, get_oidc)
+        .put(&v1(OIDC_PATH), step_up_settings, put_oidc)
+        .delete(&v1(OIDC_PATH), step_up_settings, delete_oidc)
+        .post(
+            &v1(OIDC_LOGIN_OPTIONS_PATH),
+            Requirement::Public,
+            begin_oidc_login,
+        )
+        .post(&v1(OIDC_LOGIN_PATH), Requirement::Public, login_oidc)
+        .post(
+            &v1(OIDC_ACCOUNT_PATH),
+            Requirement::Public,
+            create_oidc_account,
+        )
+        .post(
+            &v1(OIDC_STEP_UP_OPTIONS_PATH),
+            Requirement::Session,
+            begin_oidc_step_up,
+        )
+        .post(&v1(OIDC_STEP_UP_PATH), Requirement::Session, step_up_oidc)
+        .post(
+            &v1(IDENTITY_OPTIONS_PATH),
+            step_up_account,
+            begin_identity_link,
+        )
+        .post(&v1(IDENTITIES_PATH), Requirement::Session, link_identity)
+        .get(&v1(IDENTITIES_PATH), read_account, list_identities)
+        .delete(&v1(IDENTITY_PATH), step_up_account, unlink_identity)
 }
 
 /// The routes of passkeys (A-04, ADR 0031). A login is public like the one with a password. Adding
@@ -255,7 +303,7 @@ fn passkey_table(endpoints: Endpoints) -> Endpoints {
 
 /// The routes of API tokens and service accounts (A-08, ADR 0023): creating, changing and
 /// rotating a token is `Requirement::Issue` (a fresh step-up for a session, the scope for a
-/// token).
+/// token), and so is the role of a service account, which decides what its tokens may do (ADR 0046).
 fn token_table(endpoints: Endpoints) -> Endpoints {
     let write_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Write));
     let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
@@ -266,6 +314,7 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
     let read_all_tokens = Requirement::Permit(Permission::new(Area::AdminTokens, Level::Read));
     let write_all_tokens = Requirement::Permit(Permission::new(Area::AdminTokens, Level::Write));
     let issue_all_tokens = Requirement::Issue(Permission::new(Area::AdminTokens, Level::Write));
+    let issue_users = Requirement::Issue(Permission::new(Area::AdminUsers, Level::Write));
     endpoints
         .get(
             &v1(TOKENS_SETTINGS_PATH),
@@ -309,7 +358,7 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
             list_service_accounts,
         )
         .get(&v1(SERVICE_ACCOUNT_PATH), read_users, get_service_account)
-        .put(&v1(SERVICE_ACCOUNT_PATH), write_users, put_service_account)
+        .put(&v1(SERVICE_ACCOUNT_PATH), issue_users, put_service_account)
         .delete(
             &v1(SERVICE_ACCOUNT_PATH),
             write_users,

@@ -17,6 +17,7 @@ budget passes, one byte more fails.
 | Shell, `scriptKb` | `web/apps/web/perf-budgets.json`         | JavaScript the first page load fetches: the `<script type="module">` and the `modulepreload` links of `index.html` (the app code, Svelte, kern, the tool registry and the shell's message catalogues: the app chrome, the shared strings and the name, description and keywords of every tool, but no tool's own texts)                                                                                                                                                                                |
 | Shell, `styleKb`  | `perf-budgets.json`                      | CSS the first page load fetches: the `stylesheet` links of `index.html`                                                                                                                                                                                                                                                                                                    |
 | Shell, `fontsKb`  | `perf-budgets.json`                      | The font files that CSS names: the worst case, because the browser fetches only the Unicode subsets a page needs                                                                                                                                                                                                                                                           |
+| Page, `scriptKb`  | `pages` in `perf-budgets.json`           | The lazy code of one page of the app that is not a tool, counted like the script of a tool; the key is the source file of the page                                                                                                                                                                                                                                                                            |
 | Tool, `scriptKb`  | `budget` in `src/tools/<id>/manifest.ts` | The tool's own lazy code: its page chunk, every chunk it imports that the first page load did not fetch (the parts tools share, such as the file drop or the select, count for each tool that uses them), and their CSS                                                                                                                                                    |
 | Tool, `assetsKb`  | `budget` in the manifest                 | Everything else the tool can download: Web Worker scripts and what a worker loads in turn (the pdf.js engine, the qpdf WebAssembly file of `pdf-protect`), and later models. Found by file name in the chunks above, so it is the **upper bound** of what the tool fetches (the PDF tools share one module that names the page-picture worker, so the merge tool is charged for it though it never starts it) |
 
@@ -63,6 +64,15 @@ rounded up to a whole KiB (a budget of 0 stays 0: a tool without a worker that g
 | url            | 11.05        | 14     | 0.00         | 0      |
 | user-agent     | 10.87        | 13     | 0.00         | 0      |
 | uuid           | 16.07        | 19     | 0.00         | 0      |
+
+| Page                                                   | Measured (KiB gzip) | Budget (KiB) |
+| ------------------------------------------------------ | ------------------- | ------------ |
+| `/account/tokens` (`src/account/tokens/Tokens.svelte`) | 53.26               | 62           |
+| `/account/data` (`src/account/data/Data.svelte`)       | 52.07               | 60           |
+
+The page of the own API tokens (#418) is the first page with a budget of its own, set by the same rule. Most of it is shared with the
+other account pages and the admin area (kern's table and form parts, the API client). A new page may get an entry in `pages`; a page
+that is named there and not in the build fails the check.
 
 Before T-25 the manifests carried budgets in minified, uncompressed KiB that nobody checked (for example
 `qr` 160, `json-yaml-xml` 150, 50 for most tools); the gzip numbers above replace them. Most tools were

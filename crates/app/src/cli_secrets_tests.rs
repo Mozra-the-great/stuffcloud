@@ -404,10 +404,8 @@ const PARITY: [(&str, &str); 2] = [
 ];
 
 /// Operations that take or keep a secret value without a host command, each with its reason.
-const EXCEPTIONS: [(&str, &str); 1] = [(
-    "putSmtp",
-    "a settings group: the API and the bootstrap file; the client command comes with H-13 and reads a value from stdin or a file, never from the arguments",
-)];
+const EXCEPTIONS: [(&str, &str); 2] = [("putSmtp", SETTINGS_GROUP), ("putOidc", SETTINGS_GROUP)];
+const SETTINGS_GROUP: &str = "a settings group: the API and the bootstrap file; the client command comes with H-13 and reads a value from stdin or a file, never from the arguments";
 
 #[test]
 fn every_secrets_operation_has_a_host_command() {

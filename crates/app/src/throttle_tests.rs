@@ -1228,3 +1228,28 @@ fn last_mails_are_held_back_per_address() {
     assert_eq!(throttles.sweep(1 + 2 * day), 0);
     assert_eq!(throttles.sweep(2 + 2 * day), 1);
 }
+
+/// #438: a login that was still running when the account was deleted wrote its address under the old names
+/// afterwards, for whoever takes them next.
+#[test]
+fn a_login_that_outlives_its_account_makes_no_address_known() {
+    let throttles = Throttles::default();
+    let from = client("198.51.100.7");
+    let key = account_key("alice");
+    let login = |throttles: &Throttles| {
+        let mut login = throttles.reserve_login(from, key, true, 0).unwrap();
+        login.remember(id_key(7));
+        login.succeeded(1);
+    };
+    let running = throttles.reserve_login(from, key, true, 0).unwrap();
+    throttles.forget_account(7, "alice", None);
+    running.succeeded(1);
+    assert!(!throttles.is_known(key, from, 2));
+    assert_eq!(throttles.sizes()[3], 0);
+    // One that began afterwards is a login of whoever has the name now.
+    login(&throttles);
+    assert!(throttles.is_known(key, from, 2));
+    // One that ended before the deletion is forgotten by it.
+    throttles.forget_account(7, "alice", None);
+    assert!(!throttles.is_known(key, from, 2));
+}

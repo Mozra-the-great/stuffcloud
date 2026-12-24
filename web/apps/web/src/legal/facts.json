@@ -1,12 +1,14 @@
 {
   "cookies": {
     "session": "__Host-stuffcloud-session",
-    "csrf": "__Host-stuffcloud-csrf"
+    "csrf": "__Host-stuffcloud-csrf",
+    "provider": "__Host-stuffcloud-oidc"
   },
   "storage": {
     "locale": "stuffcloud.locale",
     "season": "stuffcloud.season-decorations",
-    "tools": "stuffcloud.tools-off"
+    "tools": "stuffcloud.tools-off",
+    "provider": "stuffcloud.provider-next"
   },
   "cachePrefix": "stuffcloud-",
   "retention": {
@@ -27,5 +29,8 @@
   "cleanUpMinutes": 10,
   "copyRequestHours": 6,
   "deletedAddressHours": 24,
-  "lastMailMinutes": 22
+  "lastMailMinutes": 22,
+  "nameHoldDays": 90,
+  "providerLoginMinutes": 10,
+  "rebuildPauseMinutes": 60
 }

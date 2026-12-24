@@ -40,14 +40,19 @@ permission from the matrix. `with step-up` means a browser session that has conf
 password (and second factor) or a passkey in the last five minutes, by logging in, by
 `POST /api/v1/auth/step-up` or `POST /api/v1/auth/step-up/passkey`; an older session gets 403 `step-up-required`, a token never
 passes (A-05, ADR 0020). `with step-up for a session` (creating, changing and rotating
-API tokens) asks the same of a browser session, while an API token passes with the
-permission; it grants only what it has itself (A-08, ADR 0023).
+API tokens, and the role of a service account, which wakes its tokens) asks the same of a
+browser session, while an API token passes with the permission; the tokens it makes hold
+only what it has itself (A-08, ADR 0023, ADR 0046).
 
 | Method | Path | Requirement |
 |---|---|---|
 | DELETE | `/api/v1/account` | `account:write` with step-up |
 | GET | `/api/v1/account` | `account:read` |
 | POST | `/api/v1/account/export` | `account:write` with step-up |
+| GET | `/api/v1/account/identities` | `account:read` |
+| POST | `/api/v1/account/identities` | session |
+| POST | `/api/v1/account/identities/options` | `account:write` with step-up |
+| DELETE | `/api/v1/account/identities/{id}` | `account:write` with step-up |
 | GET | `/api/v1/account/passkeys` | `account:read` |
 | POST | `/api/v1/account/passkeys` | session |
 | POST | `/api/v1/account/passkeys/options` | `account:write` with step-up |
@@ -70,7 +75,7 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | GET | `/api/v1/admin/service-accounts` | `admin:users:read` |
 | DELETE | `/api/v1/admin/service-accounts/{login}` | `admin:users:write` |
 | GET | `/api/v1/admin/service-accounts/{login}` | `admin:users:read` |
-| PUT | `/api/v1/admin/service-accounts/{login}` | `admin:users:write` |
+| PUT | `/api/v1/admin/service-accounts/{login}` | `admin:users:write`, with step-up for a session |
 | GET | `/api/v1/admin/tokens` | `admin:tokens:read` |
 | GET | `/api/v1/admin/users` | `admin:users:read` |
 | DELETE | `/api/v1/admin/users/{login}` | `admin:users:write` with step-up |
@@ -85,6 +90,9 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | POST | `/api/v1/admin/users/{login}/tokens/{name}/rotate` | `admin:tokens:write`, with step-up for a session |
 | POST | `/api/v1/auth/login` | public |
 | POST | `/api/v1/auth/login/second-factor` | public |
+| POST | `/api/v1/auth/oidc` | public |
+| POST | `/api/v1/auth/oidc/account` | public |
+| POST | `/api/v1/auth/oidc/options` | public |
 | POST | `/api/v1/auth/passkey` | public |
 | POST | `/api/v1/auth/passkey/options` | public |
 | POST | `/api/v1/auth/password-reset` | public |
@@ -94,6 +102,8 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | GET | `/api/v1/auth/session` | public |
 | DELETE | `/api/v1/auth/sessions` | session |
 | POST | `/api/v1/auth/step-up` | session |
+| POST | `/api/v1/auth/step-up/oidc` | session |
+| POST | `/api/v1/auth/step-up/oidc/options` | session |
 | POST | `/api/v1/auth/step-up/passkey` | session |
 | POST | `/api/v1/auth/step-up/passkey/options` | session |
 | GET | `/api/v1/features` | public |
@@ -101,9 +111,9 @@ permission; it grants only what it has itself (A-08, ADR 0023).
 | DELETE | `/api/v1/settings/appearance` | `admin:settings:write` |
 | GET | `/api/v1/settings/appearance` | public |
 | PUT | `/api/v1/settings/appearance` | `admin:settings:write` |
-| DELETE | `/api/v1/settings/legal` | `admin:settings:write` |
-| GET | `/api/v1/settings/legal` | public |
-| PUT | `/api/v1/settings/legal` | `admin:settings:write` |
+| DELETE | `/api/v1/settings/oidc` | `admin:settings:write` with step-up |
+| GET | `/api/v1/settings/oidc` | `admin:settings:read` |
+| PUT | `/api/v1/settings/oidc` | `admin:settings:write` with step-up |
 | DELETE | `/api/v1/settings/reserved-names` | `admin:settings:write` |
 | GET | `/api/v1/settings/reserved-names` | public |
 | PUT | `/api/v1/settings/reserved-names` | `admin:settings:write` |

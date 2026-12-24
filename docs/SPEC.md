@@ -151,7 +151,8 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   zone is a DNS zone the operator controls, for example `example.com`.
 - Optional **sub-level** per zone: one label (for example `web`), so sites are
   `<name>.web.example.com` while the rest of the domain stays untouched. The *site base* is
-  `<zone>` or `<sub-level>.<zone>`; the site base itself is never a site.
+  `<zone>` or `<sub-level>.<zone>`; the site base itself is never a site. No two zones have the same. A domain has at
+  least two labels, and at most 189 characters with the sub-level, so that every name fits in front (ADR 0047).
 - Per-zone settings (each has a default; none is a special case in code):
 
   | Setting | Default | Meaning |
@@ -191,7 +192,8 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   `openpgpkey`, ...), the instance-wide list (admin settings), the zone's own list, and the
   app address's label when the app lies inside that site base.
 - The label of another zone's site base is reserved in the same way when that base lies inside
-  this one. A chosen name that was deleted stays reserved for its last owner for 90 days.
+  this one. A chosen name that was deleted stays reserved for its last owner for 90 days, also when the zone is deleted
+  and made again; without the account nobody can take it until then (ADR 0047).
 - A name is unique per site base. Each site is its own origin.
 
 ### 5.4 Listeners, split-horizon DNS and the tunnel
@@ -357,11 +359,13 @@ Authentication
   recovery codes are renewed, or the password is changed or reset, or when a session (or the operator) makes an API token or gives one a new secret, more scopes or a later end, the owner gets a mail in German and English (at most
   three per kind and hour, no secret, nothing that acts), and the account page lists the last ones, with or without
   mail (`GET /api/v1/account/sign-in-changes`; `stuffcloud-app sign-in-changes <login>` on the host). The change never waits for the mail, and a mail that waits for a retry holds up nobody else's.
-- **OIDC** (A-06, ADR 0043; so far the settings type, the checks and the storage), generic, with **authentik as the primary and
+- **OIDC** (A-06, ADR 0043, set-up in `docs/OIDC.md`; the web pages follow), generic, with **authentik as the primary and
   only tested provider**. Authorization code with PKCE; a person is issuer and subject, never an e-mail address or a name; ID
   tokens signed with RS256 or ES256; every endpoint on the origin of the issuer. In the homelab OIDC is the preferred login.
   Roles can come from group claims (configurable mapping, e.g. `stuffcloud-admins` -> admin), set at every login through
-  the provider. Local accounts stay available, and one usable local admin always remains.
+  the provider. Local accounts stay available, and one usable local admin always remains. Every login that fails is the same `401`,
+  a provider that does not work is `503`; the open logins and the requests to the provider are bounded.
+  `GET /api/v1/features` names the button (`oidc`); `stuffcloud-app identity list|unlink` works on the host.
 - Sign-up mode (settings group `signup`, default `invite-only`): `open`, `invite-only` (an admin
   invitation, single use, 1 to 720 hours, optionally for one e-mail address), or `oidc-only` (no
   local registration). A registration logs the new account in. Changing the mode needs a browser
@@ -430,6 +434,15 @@ Authentication
   second one after the password; `/account/passkeys` lists, adds, renames and removes them; every confirmation of a session takes
   one in place of the password. The browser is asked only after a press of a button (no autofill). Without WebAuthn a text says
   so and the password with a code does everything. The recovery codes of the first passkey are shown once.
+- Web page of the own API tokens (#418): `/account/tokens`, linked from the account page, lists them with name, first characters,
+  rights in words, when they were made and last used, and their end. It makes, changes, rotates and revokes one, and revokes all. It
+  offers only the rights the role can give; the server decides. Before something is taken away a dry run says which tokens go
+  with it, also those of other accounts. A secret is shown once, in the step that made it, and leaves with it. The admin area
+  uses the same parts for the tokens of others, on the routes below `/api/v1/admin`.
+- Web page of the own data (#41, ADR 0045): `/account/data`, linked from the account page. It downloads the copy of the account and checks that it
+  is whole before the browser saves it; the page keeps nothing of it. Before the deletion a dry run shows what goes, the page adds what
+  stays (log, backups, remains in the file), and the login name is typed. The last usable admin gets the reason and the way to the
+  people. After a lost answer the session says what became of the account. The page of the people in the admin area deletes with the same step.
 - Admin area, part 1 (#39, #152): `/admin` leads to a page per settings group (`/admin/sign-up`, `/admin/mail`,
   `/admin/reserved-names`, `/admin/token-limits`, `/admin/season`) and to the stored secrets (`/admin/secrets`). Every write
   names the version the visitor has seen (`If-Match`, or `If-None-Match: *` for a group that was never written). When
@@ -456,7 +469,8 @@ Authentication
   does not know is shown as the server writes it, and a test compares the names with the actions in the server's sources. An account is
   found by its login name; the rows hold only its number, which the lists of accounts show too. A token of a service account can get other scopes or
   another expiry, and all tokens of any account can be revoked at once, after a dry run that names what goes. A new role, of a
-  person or a service account, names the tokens it revokes (`affected_tokens`). A settings group that is managed as code says
+  person or a service account, names the tokens it revokes (`affected_tokens`), and one of a service account those that work again
+  (`woken_tokens`). The filters of the audit log and of the accounts are closed at first and named while they are set, so the list comes first. A settings group that is managed as code says
   so before it is edited. The list of invitations says who made each one.
 - A request writes only while its session or API token still holds: the write transaction looks it
   up again, and one that was ended, revoked, rotated or expired while the request ran (its body
@@ -488,7 +502,7 @@ Authentication
   decides where every reset link goes (#320, ADR 0026). Mail
   is plain text in German or English, with no remote image and no tracking. A reset mail is queued in
   memory (never stored with a token in it); a notice about a change of a way to log in waits in the
-  database until it is sent or given up (ADR 0042). Both are retried after 15 seconds, 1, 5 and 15
+  database until it is sent or given up (ADR 0042, ADR 0046). Both are retried after 15 seconds, 1, 5 and 15
   minutes, and logged without any address, name or token. The dev stack's Mailpit catches it.
 
 ## 7. Toolbox
@@ -631,7 +645,7 @@ Rate limits per IP (in memory, not persisted) and per account.
 `recovery_codes` (hashes), `sessions` (token and CSRF token as hashes, timestamps),
 `invitations` and `password_resets` (token hashes, expiry, single use),
 `api_tokens` (owner, name, scopes, expiry), `sites` (id, owner?, zone, name, kind, expires_at, visibility,
-password_hash?, burn_after_read, size_bytes, status), `site_files`, `pastes`
+password_hash?, burn_after_read, size_bytes, status), `site_name_holds` (chosen names of deleted sites), `site_files`, `pastes`
 (edit mode, token hash), `builder_projects`, `reports`, `blocklist`, `zones` (domain,
 sub-level?, enabled, hosting roles, anonymous allowed, public allowed, interstitial,
 DNS provider reference), `zone_reserved_names`, `zone_hosters` (allow-list of accounts),
@@ -715,7 +729,10 @@ configuration can be managed as code.
   derived and shown in `meta`.
 - A write that would strand sites is refused with a problem detail listing them, so a plan
   shows it first: changing `sub_level` of a zone with sites, switching `public_sites` off
-  while public sites exist, reserving a name in use. Disabling a zone is allowed.
+  while public sites exist, reserving a name in use (in the zone or in the instance-wide list), a zone whose site base is
+  the address of a site or lies below one, and deleting a zone with sites. Disabling a zone is allowed.
+- `hosting_accounts` names existing accounts; `null` leaves the decision to the roles, an empty list lets nobody host. An
+  account that is deleted leaves the lists. The lists are sets: another order is no change.
 - A site's visibility is a field of the site resource and passes the same `core` policy as
   in the UI; anonymous sites stay internal (section 5.3).
 - Instance-wide settings (sign-up mode, OIDC, SMTP, quota defaults, tool toggles, reserved
@@ -746,7 +763,8 @@ configuration can be managed as code.
   never satisfies a step-up. The admin maximum is the settings group `tokens`
   (`/api/v1/settings/tokens`, `admin_max_days`, 1 to 365, default 90, public to read). Each
   token has a pace of 10 requests a second, up to 300 at once (429 beyond). Service accounts are
-  `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role; the answer to a new role names
+  `/api/v1/admin/service-accounts/{login}` (`admin:users:*`, the writable shape is the role; a `PUT` needs a step-up from a
+  browser session like the write of a token, because a higher role wakes tokens, ADR 0046; the answer to a new role names
   the tokens it revokes, `affected_tokens`, and those that get scopes back, `woken_tokens`);
   deleting one revokes its tokens. Persons are `/api/v1/admin/users/{login}` (ADR 0033; the writable
   shape is the role and the state; `PUT` never creates one, `DELETE` deletes the account with its data, ADR 0045).
@@ -1026,7 +1044,10 @@ Test layers and what each must cover:
   `X-Forwarded-For`).
 - **OIDC tests** (A-06): a software provider with keys made at run time gets everything wrong, one thing at a time (nonce, audience,
   issuer, times, `none`, HMAC with the public key, a foreign key, a changed part), and each is refused for its own reason. Fuzz
-  target `oidc` (settings, discovery, key set, header, and the claims behind a right signature).
+  target `oidc` (settings, discovery, key set, header, the claims behind a right signature, and what the browser brings back). The same over
+  HTTP, end to end: replayed and late answers, two at once, another browser or session, slow, huge and broken answers, redirects, a new
+  key, demotion by the groups, the last usable admin, a disabled account, taken and odd names, another issuer; the client
+  secret is searched for in every answer, the audit log and the log.
 - **Account administration tests** (A-09): random orders of role changes, disabling, logins, tokens, links
   and dry runs keep a usable admin and leave a disabled account no way in; two admins who remove each
   other at once, over two connections, leave one; a disabled account gets the byte-identical answer

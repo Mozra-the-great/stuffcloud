@@ -9,15 +9,19 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::http::{Method, Request};
 use rusqlite::types::Value as Cell;
 use serde_json::{Value, json};
+use stuffcloud_app::config::{LogFormat, LogLevel};
 use stuffcloud_app::maintenance::clean_file;
+use stuffcloud_app::telemetry;
 use stuffcloud_core::session::{HOUR_MS, MINUTE_MS, Role};
-use stuffcloud_db::{Column, TABLES, User};
+use stuffcloud_db::{Column, TABLES, Traces, User};
 use tower::ServiceExt as _;
+use tracing_subscriber::fmt::MakeWriter;
 
 use crate::accounts::login;
 use crate::common::{Browser, EPOCH, Policy, Reply, TestApp, bearer};
@@ -109,6 +113,21 @@ fn fill(app: &TestApp, name: &str, n: i64) {
         at(23),
         at(24),
         at(25),
+    )
+    .unwrap();
+    write!(
+        sql,
+        "INSERT OR IGNORE INTO zones (id, dns_name, enabled, hosting_roles, accounts_only, anonymous_hosting,
+                                      public_sites, interstitial, managed, created_at, updated_at)
+         VALUES (1, 'sites.example.org', 1, 'user', 1, 0, 1, 1, 0, 1, 1);
+         INSERT INTO zone_hosters (zone_id, user_id) VALUES (1, {id});
+         INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at)
+         VALUES (1, '{name}-site', 0, {id}, 'public', {}, {});
+         INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
+         VALUES ('sites.example.org', 'held-{n}', {id}, {});",
+        at(26),
+        at(27),
+        live(28),
     )
     .unwrap();
     app.sql(&sql);
@@ -240,12 +259,26 @@ async fn the_copy_holds_all_that_is_stored_and_no_secret() {
             "audit_log.actor",
             "credentials.failed_attempts",
             "passkeys.backed_up",
-            "users.disabled_at"
+            "sites.zone_id",
+            "sites.chosen",
+            "users.disabled_at",
+            "zone_hosters.zone_id"
         ]
     );
     assert_eq!(document["second_factor"]["failed_attempts"], 2);
     assert_eq!(document["passkeys"][0]["synced"], true);
     assert!(document["profile"]["disabled_at"].is_null());
+    assert_eq!(
+        document["sites"][0]["address"],
+        "alice-site.sites.example.org"
+    );
+    assert_eq!(document["sites"][0]["zone"], "sites.example.org");
+    assert_eq!(document["sites"][0]["chosen_name"], false);
+    assert_eq!(
+        document["held_site_names"][0]["address"],
+        "held-1.sites.example.org"
+    );
+    assert_eq!(document["hosting_zones"], json!(["sites.example.org"]));
     let events = document["audit_log"].as_array().unwrap();
     assert_eq!(events[0]["action"], "user.exported");
     assert_eq!(events[0]["by"], "account");
@@ -409,6 +442,7 @@ async fn a_deleted_account_leaves_nothing() {
     assert_eq!(told["deleted"]["invitations"], 1);
     assert_eq!(told["deleted"]["reset_links"], 1);
     assert_eq!(told["deleted"]["sign_in_changes"], 1);
+    assert_eq!(told["deleted"]["sites"], 1);
     assert_eq!(
         told["affected_tokens"][0]["meta"]["name"],
         "zora-quill-laptop"
@@ -425,7 +459,7 @@ async fn a_deleted_account_leaves_nothing() {
         .await
         .assert_problem(401, "invalid-credentials");
 
-    assert!(!clean_file(&app.state).await, "something is left");
+    assert_eq!(clean_file(&app.state).await, Some(Traces::Gone));
     assert!(!files_hold(&app, "zora-quill"));
     for table in TABLES {
         let Some(rows) = table.rows else { continue };
@@ -588,4 +622,96 @@ async fn a_newcomer_with_the_name_starts_from_nothing() {
             && event["action"] != "session.ended_by_deletion"),
         "{events:?}"
     );
+}
+
+/// #438: nobody confirmed the address, so whoever signed up with it must not learn that somebody was invited
+/// there. An admin sees it, and the invitation goes in any case.
+#[tokio::test]
+async fn an_owner_does_not_learn_of_invitations_for_the_address() {
+    let app = TestApp::new(Policy::Production);
+    let root = person(&app, "root", Role::Admin).await;
+    let admin = app.session_for(root.id);
+    let invite = |address: &str| {
+        app.sql(&format!(
+            "INSERT INTO invitations (token_hash, email, created_by, created_at, expires_at)
+             VALUES (randomblob(32), '{address}', {}, {EPOCH}, {});",
+            root.id,
+            EPOCH + 24 * HOUR_MS
+        ));
+    };
+    let pending = || cells(&app, "invitations", "email", "id > ?1", 0);
+    let alice = person(&app, "alice", Role::User).await;
+    invite("alice@example.org");
+    invite("bob@example.org");
+    let browser = app.session_for(alice.id);
+    let seen = delete(&app, &admin, &format!("{USERS}/alice?dry_run=true")).await;
+    assert_eq!(seen.json()["deleted"]["invitations"], 1);
+    for path in ["/api/v1/account?dry_run=true", ACCOUNT] {
+        assert_eq!(pending().len(), 2);
+        let answer = delete(&app, &browser, path).await;
+        assert_eq!(answer.status, 200, "{}", answer.text());
+        assert_eq!(answer.json()["deleted"]["invitations"], 0);
+    }
+    assert_eq!(pending(), [Cell::Text("bob@example.org".to_owned())]);
+}
+
+/// What the app logs on the thread of a test.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl MakeWriter<'_> for Log {
+    type Writer = Self;
+
+    fn make_writer(&self) -> Self {
+        self.clone()
+    }
+}
+
+/// #438: only the operator can end the other program, so the log has to say it. No other test of this program reaches
+/// that line, so none without a subscriber can hide it (`tests/callsite_interest.rs`).
+#[tokio::test]
+async fn traces_that_another_program_holds_are_in_the_log() {
+    const WARNING: &str = "deleted accounts have traces in the write-ahead log";
+    let log = Log::default();
+    let _capture = tracing::subscriber::set_default(telemetry::subscriber(
+        LogLevel::Warn,
+        LogFormat::Text,
+        log.clone(),
+    ));
+    let warnings = || {
+        String::from_utf8(log.0.lock().unwrap().clone())
+            .unwrap()
+            .matches(WARNING)
+            .count()
+    };
+    let app = TestApp::new(Policy::Production);
+    let alice = person(&app, "alice", Role::User).await;
+    let browser = app.session_for(alice.id);
+    assert_eq!(delete(&app, &browser, ACCOUNT).await.status, 200);
+    let mut reader = connection(&app);
+    {
+        let tx = reader.transaction().unwrap();
+        let _rows: i64 = tx
+            .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(clean_file(&app.state).await, Some(Traces::Held));
+    }
+    drop(reader);
+    assert_eq!(warnings(), 1);
+    assert_eq!(clean_file(&app.state).await, Some(Traces::Gone));
+    assert_eq!(warnings(), 1);
+    // A failure is not "nothing left".
+    app.sql("DROP TABLE instance_state;");
+    assert_eq!(clean_file(&app.state).await, None);
 }

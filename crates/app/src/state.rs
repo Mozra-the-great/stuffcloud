@@ -20,6 +20,7 @@ use crate::passkeys::Passkeys;
 use crate::problem::Problem;
 use crate::sampler::{KeyedLimiter, LogSampler};
 use crate::secrets::Vault;
+use crate::single_sign_on::SingleSignOn;
 use crate::tokens::{LiveTokens, TOKEN_PACE, TokenPaces};
 
 /// Source of the current time, replaceable in tests.
@@ -75,6 +76,7 @@ pub const DENIAL_AUDIT_CAPACITY: usize = 4096;
 pub struct AppState {
     inner: Arc<Inner>,
     vault: Arc<Vault>,
+    single_sign_on: Arc<SingleSignOn>,
     audit_retention_days: i64,
 }
 
@@ -132,6 +134,7 @@ impl AppState {
                 totp_secret_log: LogSampler::new(TOTP_SECRET_LOG_INTERVAL),
             }),
             vault: Arc::new(Vault::without_key()),
+            single_sign_on: Arc::new(SingleSignOn::default()),
             audit_retention_days: DEFAULT_RETENTION_DAYS,
         }
     }
@@ -165,6 +168,21 @@ impl AppState {
         let vault = Arc::new(vault);
         self.inner.db.set_cipher(Arc::<Vault>::clone(&vault));
         Self { vault, ..self }
+    }
+
+    /// The same state with this connection to the sign-in provider and these open logins (A-06).
+    #[must_use]
+    pub fn with_single_sign_on(self, single_sign_on: SingleSignOn) -> Self {
+        Self {
+            single_sign_on: Arc::new(single_sign_on),
+            ..self
+        }
+    }
+
+    /// The connection to the sign-in provider and the logins through it that are open.
+    #[must_use]
+    pub fn single_sign_on(&self) -> &SingleSignOn {
+        &self.single_sign_on
     }
 
     /// The keys of the write-only secrets.

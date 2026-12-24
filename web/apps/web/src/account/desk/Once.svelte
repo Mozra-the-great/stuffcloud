@@ -1,8 +1,8 @@
 <script lang="ts" generics="Item">
   import { Button } from '@mozra-the-great/kern';
   import type { Snippet } from 'svelte';
-  import CopyButton from '../app/CopyButton.svelte';
-  import { t } from '../i18n/pages/admin.ts';
+  import CopyButton from '../../app/CopyButton.svelte';
+  import { t } from '../../i18n/pages/tokens.ts';
   import type { Desk } from './desk.svelte.ts';
   import Step from './Step.svelte';
 
@@ -24,7 +24,7 @@
 </script>
 
 <Step {desk} {title}>
-  <p>{t('admin.once.what')} {what}</p>
+  <p>{t('once.what')} {what}</p>
   <code>{value}</code>
   <div>
     <CopyButton text={value} label={copy} value={name} />
@@ -37,7 +37,7 @@
         ondone();
       }}
     >
-      {t('admin.once.done')}
+      {t('once.done')}
     </Button>
   </div>
 </Step>

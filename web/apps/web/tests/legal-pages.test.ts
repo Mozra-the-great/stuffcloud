@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Imprint from '../src/app/pages/Imprint.svelte';
 import Privacy from '../src/app/pages/Privacy.svelte';
 import { i18n } from '../src/i18n/index.ts';
+import { t as data } from '../src/i18n/pages/data.ts';
 import facts from '../src/legal/facts.json';
 import { fakeServer, json, later, problem, type FakeServer } from './account-helpers.ts';
 
@@ -99,7 +100,15 @@ describe('the privacy page', () => {
     });
     expect(text()).toContain('A session lasts at most 24 hours, and without use 45 minutes.');
     expect(text()).toContain('for at most 6 hours after the last one');
-    expect(text()).toContain('overwritten within about 10 minutes, while the server runs');
+    expect(text()).toContain('overwritten after about 10 minutes while the server runs');
+    expect(text()).toContain(
+      'up to about 70 minutes if another account was deleted shortly before',
+    );
+    expect(text()).toContain('wait only in the memory of the server, for at most 10 minutes');
+    expect(text()).toContain('It lasts at most 10 minutes, and as long again');
+    expect(text()).toContain('is held for 90 days after its site was deleted');
+    expect(text()).toContain('stay held until 90 days after their site was deleted');
+    expect(text()).toContain('for at most 1 hour after the last one');
     expect(text()).toContain('delivered or given up, about 22 minutes at most');
     expect(text()).toContain('A hash of the address stays there for 24 hours');
     expect(text()).toContain('forgotten with the account, otherwise after 6 hours');
@@ -111,6 +120,21 @@ describe('the privacy page', () => {
     expect(text()).toContain('It is a template and no legal advice.');
     expect(screen.queryByRole('heading', { name: 'From the operator of this server' })).toBeNull();
     expect(alert()).toBe('');
+  });
+
+  it('names the page for a copy and the deletion, and its buttons, as they are called there', async () => {
+    server.on(GROUP, json(LEGAL));
+    server.on(FEATURES, json({ retention: RETENTION }));
+    render(Privacy);
+    for (const locale of ['en', 'de'] as const) {
+      i18n.setLocale(locale);
+      await tick();
+      const link = screen.getByRole('link', { name: new RegExp(data('data.title')) });
+      expect(link.getAttribute('href')).toBe('/account/data');
+      for (const key of ['data.title', 'data.copy.get', 'data.delete.start'] as const) {
+        expect(text()).toContain(data(key));
+      }
+    }
   });
 
   it('shows the additions as text, in the language they are written in', async () => {

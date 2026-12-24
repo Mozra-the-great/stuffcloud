@@ -13,11 +13,13 @@
   import {
     ACCOUNT_PATH,
     ADMIN_PATH,
+    DATA_PATH,
     LOGIN_PATH,
     loginPath,
     PASSKEYS_PATH,
     PASSWORD_PATH,
     SECOND_FACTOR_PATH,
+    TOKENS_PATH,
   } from '../paths.ts';
   import { readSignInChanges, type ChangeGroup } from '../sign-in-changes.ts';
   import { sharedSession, type SessionStore, type SignOutResult } from '../session.ts';
@@ -183,6 +185,8 @@
         <p class="hint"><a href={SECOND_FACTOR_PATH}>{t('account.manageFactor')}</a></p>
       {/if}
       <p class="hint"><a href={PASSKEYS_PATH}>{t('account.managePasskeys')}</a></p>
+      <p class="hint"><a href={TOKENS_PATH}>{t('account.manageTokens')}</a></p>
+      <p class="hint"><a href={DATA_PATH}>{t('account.manageData')}</a></p>
       {#if profile?.role === 'admin'}
         <p class="hint"><a href={ADMIN_PATH}>{t('account.admin')}</a></p>
       {/if}
@@ -223,7 +227,13 @@
               {/each}
             {/each}
           </dl>
-          <p class="hint">{t('changes.hint')}</p>
+          <p class="hint">
+            {t('changes.hint')}
+            <a href={TOKENS_PATH}>{t('account.manageTokens')}</a>
+          </p>
+          {#if changes.some(({ text }) => text.startsWith('changes.serviceToken'))}
+            <p class="hint">{t('changes.serviceHint')}</p>
+          {/if}
         {/if}
       {/if}
     {:else}

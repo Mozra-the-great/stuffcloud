@@ -5,8 +5,9 @@
 //!   be opened with the secrets key (#152): a client reads it before it offers "forgot your
 //!   password?", and says why when mail is off (an admin hands out reset links instead).
 //!   `password_min_length` is the shortest new password the instance takes, so a form can say it
-//!   beforehand, `passkeys` whether the app address can have passkeys (A-04), and `retention` how long sessions and
-//!   the audit log are kept, for the privacy page (A-12). It tells nothing about accounts.
+//!   beforehand, `passkeys` whether the app address can have passkeys (A-04), `oidc` the name of the login through
+//!   the provider (A-06), and `retention` how long sessions and the audit log are kept, for the privacy page (A-12).
+//!   It tells nothing about accounts.
 //! - `POST /api/v1/auth/password-reset/request` (public): asks for a reset link by e-mail. The
 //!   answer is `202` with no body for every login name or address, known or not, an admin
 //!   account or an account without an address, so it tells nothing about which accounts exist;
@@ -32,6 +33,7 @@ use crate::accounts::{REASON_THROTTLED, client_of, parse_body};
 use crate::auth::note_rejection;
 use crate::mail::{QUEUE_FULL_WAIT_MS, Rejected, ResetJob, smtp_settings};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
+use crate::single_sign_on::setup;
 use crate::state::AppState;
 
 /// Route of the features below `/api/v1`.
@@ -40,7 +42,7 @@ pub const FEATURES_PATH: &str = "/features";
 pub const RESET_REQUEST_PATH: &str = "/auth/password-reset/request";
 
 /// What this instance can do that depends on how it is set up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct Features {
     /// Whether the instance can send mail (the settings group `smtp` exists and a
     /// stored password can be opened): with it an account
@@ -61,6 +63,11 @@ pub struct Features {
     /// Always sent; optional in the schema because it came later.
     #[schema(required = false)]
     pub retention: Retention,
+    /// What the button of the login through the OpenID provider says; missing when there is no such login
+    /// (no settings group `oidc`, or its stored client secret cannot be opened).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "Single sign-on")]
+    pub oidc: Option<String>,
 }
 
 /// The periods the operator sets in the deployment configuration.
@@ -89,6 +96,10 @@ async fn mail_works(state: &AppState) -> Result<bool, Problem> {
 async fn features_inner(state: &AppState) -> Result<Response, Problem> {
     let mail = mail_works(state).await?;
     let timeouts = state.auth().timeouts;
+    let oidc = setup(state)
+        .await?
+        .filter(|setup| setup.blocked(state.vault()).is_none())
+        .map(|setup| setup.oidc.name);
     let password_min_length = state.accounts().passwords().policy().min_chars();
     Ok(Json(Features {
         mail,
@@ -99,6 +110,7 @@ async fn features_inner(state: &AppState) -> Result<Response, Problem> {
             session_idle_minutes: timeouts.idle_ms / MINUTE_MS,
             session_max_minutes: timeouts.absolute_ms / MINUTE_MS,
         },
+        oidc,
     })
     .into_response())
 }

@@ -12,6 +12,7 @@
     type Legal,
     type Retention,
   } from '../../legal/legal.ts';
+  import { DATA_PATH } from '../../account/paths.ts';
   import { IMPRINT_PATH } from '../../legal/paths.ts';
   import { days, hours, periodOf, type Period } from '../../legal/period.ts';
   import { MASCOT_URLS } from '../mascots.ts';
@@ -65,6 +66,8 @@
   }
 
   const cleanUp = $derived(text(periodOf(facts.cleanUpMinutes)));
+  const providerTime = $derived(text(periodOf(facts.providerLoginMinutes)));
+  const held = $derived(text(days(facts.nameHoldDays)));
 
   const sections = $derived<readonly (readonly [LegalKey, readonly Line[]])[]>([
     ['privacy.tools.title', ['privacy.tools.text']],
@@ -109,14 +112,32 @@
         ['privacy.signIn.tokens', { count: i18n.number(facts.tokenPrefix) }],
         ['privacy.signIn.changes', { count: i18n.number(facts.changesKept) }],
         ['privacy.signIn.cleanUp', { time: cleanUp }],
+        ['privacy.signIn.counts', { time: text(hours(facts.nameHours)) }],
       ],
     ],
+    [
+      'privacy.provider.title',
+      [
+        'privacy.provider.text',
+        'privacy.provider.received',
+        ['privacy.provider.stored', { time: providerTime }],
+        'privacy.provider.learns',
+      ],
+    ],
+    ['privacy.sites.title', ['privacy.sites.text', ['privacy.sites.held', { time: held }]]],
     ['privacy.audit.title', [['privacy.audit.text', { time: text(days(periods.audit_log_days)) }]]],
     [
       'privacy.deletion.title',
       [
-        ['privacy.deletion.text', { time: cleanUp }],
+        [
+          'privacy.deletion.text',
+          {
+            time: cleanUp,
+            longest: text(periodOf(facts.cleanUpMinutes + facts.rebuildPauseMinutes)),
+          },
+        ],
         'privacy.deletion.audit',
+        ['privacy.deletion.names', { time: held }],
         [
           'privacy.deletion.memory',
           {
@@ -138,12 +159,14 @@
       ['privacy.cookies.session', { time: text(periodOf(periods.session_max_minutes)) }],
     ],
     [facts.cookies.csrf, 'privacy.cookies.csrf'],
+    [facts.cookies.provider, ['privacy.cookies.provider', { time: providerTime }]],
   ]);
 
   const stored: readonly (readonly [string, Line])[] = [
     [facts.storage.locale, 'privacy.storage.locale'],
     [facts.storage.season, 'privacy.storage.season'],
     [facts.storage.tools, 'privacy.storage.tools'],
+    [facts.storage.provider, 'privacy.storage.provider'],
     [`${facts.cachePrefix}…`, 'privacy.storage.cache'],
   ];
 </script>
@@ -211,4 +234,5 @@
 
   <h2>{t('privacy.rights.title')}</h2>
   <p>{t('privacy.rights.text')}</p>
+  <p><a href={DATA_PATH}>{t('privacy.rights.link')}</a></p>
 </section>

@@ -133,6 +133,12 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
   the other ways (the password, a recovery code, "Cancel") can still be used; they close the prompt and take the focus. Afterwards the focus is back on the
   button, and the alert region says what happened and what to do next. Where the browser has no passkeys a text stands in the place of the
   button. The buttons of the list name the passkey ("Remove Laptop").
+- **Own API tokens** (`/account/tokens`): built like the pages with a list of the admin area below. The buttons of a row name the token, the
+  rights are words and not scopes, and what goes with a token is a table in the question.
+- **Own data** (`/account/data`): two parts with a heading each; giving up leads the focus back to the heading of the part. While the copy is
+  made the button says so, and the status region says when it is complete. The question before the deletion has its lists under
+  headings, and the login name is typed: a wrong one gets the focus and an error at the field. What became of the account
+  is a step with a heading that takes the focus, also when the answer was lost. An admin deletes a person with the same step.
 - **Admin area** (`/admin/...`): the question before a reset, the conflict with a change of somebody else and the way back to the
   form take each other's place, so the focus goes to the heading; a field the page or the server does not take gets the focus,
   and of a group of radio buttons the chosen one. "Saved" and the result of a preview are in the status region of the form while
@@ -140,8 +146,9 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
   On the pages with a list (people, invitations, service accounts, tokens) each step has a heading that takes the focus: the question,
   the link or secret, and the list afterwards. The buttons of a row name the entry they are about. When the entry or the whole
   list is gone, the focus goes to the heading instead of being lost. Copying a link or secret never says it aloud.
-  Turning a page of the list of people moves the focus to its heading, which names the page; a search leaves the focus where it is
-  and the status region says how many accounts were found.
+  Turning a page of the list of people moves the focus to its heading, which names the page. The filters of the people and of the
+  audit log are behind a button (`aria-expanded`), closed at first; a search closes them, the button then names them, the focus goes to
+  the heading above the list, and the status region says how many were found. A field that is wrong keeps them open.
   The audit log can take several requests: a second status region says that it is searching and how much it has, one button in one
   place shows older entries, stops the search and goes on with it, so the focus stays on it; when the log ends, the button is gone
   and the focus goes to the heading. The fields for a time are the browser's own, with several stops for Tab in each.

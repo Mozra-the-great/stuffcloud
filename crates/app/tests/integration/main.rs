@@ -21,11 +21,15 @@ mod authz;
 mod common;
 mod conventions;
 mod ended;
+mod fake_provider;
 mod legal;
 mod mail;
+mod oidc;
 mod operations;
 mod passkeys;
 mod process;
+#[path = "../../../oidc/tests/provider/mod.rs"]
+mod provider;
 mod second_factor;
 mod secrets;
 mod session_cookies;

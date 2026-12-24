@@ -24,9 +24,10 @@ use axum::response::{IntoResponse, Response};
 use futures_core::Stream;
 use serde::Serialize;
 use stuffcloud_core::account::Login;
+use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_db::auth::{USER_KIND, actor, session_actor};
-use stuffcloud_db::{AccountData, AuditEntry, Database, Validity, WriteContext};
+use stuffcloud_db::{AccountData, AuditEntry, Database, Validity, WriteContext, provider_actor};
 use tokio::sync::mpsc;
 use utoipa::ToSchema;
 
@@ -127,6 +128,35 @@ pub struct ExportedLink {
     pub expires_at: String,
 }
 
+/// A site of the account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ExportedSite {
+    /// Where it is.
+    #[schema(example = "garden.example.org")]
+    pub address: String,
+    /// The domain of its zone.
+    #[schema(example = "example.org")]
+    pub zone: String,
+    /// Whether the account chose the name; otherwise it was drawn.
+    pub chosen_name: bool,
+    /// Who may see it.
+    pub visibility: Visibility,
+    /// When it was made.
+    pub created_at: String,
+    /// When it changed last.
+    pub updated_at: String,
+}
+
+/// The name of a deleted site that only the account can take until then.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ExportedHeldName {
+    /// Where the site was.
+    #[schema(example = "garden.example.org")]
+    pub address: String,
+    /// When everybody can have it.
+    pub held_until: String,
+}
+
 /// Who did something that the audit log tells of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -135,6 +165,8 @@ pub enum ExportedActor {
     Account,
     /// An API token of the account.
     ApiToken,
+    /// A login through the identity provider: its groups gave the role.
+    Provider,
     /// Another account; which one is not said.
     SomebodyElse,
     /// The server, or its operator on the host.
@@ -188,6 +220,12 @@ pub struct AccountExport {
     pub invitations: Vec<ExportedLink>,
     /// The link to set a new password that waits for the account.
     pub password_reset: Option<ExportedLink>,
+    /// The sites.
+    pub sites: Vec<ExportedSite>,
+    /// The names of deleted sites that are held for the account.
+    pub held_site_names: Vec<ExportedHeldName>,
+    /// The domains of the zones that name the account among those who may host there.
+    pub hosting_zones: Vec<String>,
     /// The audit log, newest first: what the account did and what was done to it.
     pub audit_log: Vec<ExportedEvent>,
 }
@@ -270,6 +308,31 @@ fn describe(data: AccountData, now: i64) -> Result<AccountExport, Problem> {
             .map(link)
             .collect::<Result<_, Problem>>()?,
         password_reset: data.reset_link.map(link).transpose()?,
+        sites: data
+            .sites
+            .into_iter()
+            .map(|site| {
+                Ok(ExportedSite {
+                    address: site.address,
+                    zone: site.zone,
+                    chosen_name: site.chosen,
+                    visibility: site.visibility,
+                    created_at: rfc3339(site.created_at)?,
+                    updated_at: rfc3339(site.updated_at)?,
+                })
+            })
+            .collect::<Result<_, Problem>>()?,
+        held_site_names: data
+            .held_names
+            .into_iter()
+            .map(|held| {
+                Ok(ExportedHeldName {
+                    address: held.address,
+                    held_until: rfc3339(held.held_until)?,
+                })
+            })
+            .collect::<Result<_, Problem>>()?,
+        hosting_zones: data.hosting_zones,
         audit_log: Vec::new(),
     })
 }
@@ -281,6 +344,7 @@ fn event(user_id: i64, row: AuditEntry) -> Result<ExportedEvent, Problem> {
         Some(who) if who == actor(user_id) || who == session_actor(user_id) => {
             ExportedActor::Account
         }
+        Some(who) if who == provider_actor(user_id) => ExportedActor::Provider,
         Some(who) if who.starts_with(&format!("{}/", actor(user_id))) => ExportedActor::ApiToken,
         Some(_other) => ExportedActor::SomebodyElse,
     };

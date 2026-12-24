@@ -1,11 +1,19 @@
 import type { components } from '@stuffcloud/api-client';
 import { isProblem, isRecord } from '../account/answers.ts';
+import { deletionOf, type DeletionResult } from '../account/data/data.ts';
 import type { Reply, SessionStore } from '../account/session.ts';
+import {
+  every,
+  refusalOf,
+  stopOf,
+  timeOf,
+  type Refusal,
+  type Stop,
+} from '../account/desk/lists.ts';
+import { tokenOf, type ApiToken } from '../account/tokens/tokens.ts';
 import { i18n } from '../i18n/index.ts';
 import { t } from '../i18n/pages/admin.ts';
-import { every, ROLES, stopOf, timeOf, type Role, type Stop } from './resources.ts';
-import { refusalOf, type Refusal } from './settings.ts';
-import { tokenOf, type ApiToken } from './tokens.ts';
+import { ROLES, type Role } from './resources.ts';
 
 /** The accounts of people (#39, ADR 0033): the list, and changing the role or the state of one. */
 
@@ -113,6 +121,43 @@ export async function readPerson(
     client.GET('/api/v1/admin/users/{login}', { params: { path: { login } } }),
   );
   return isRecord(reply?.data) ? personOf(reply.data) : undefined;
+}
+
+/** Deletes the account from the version the visitor has seen (ADR 0045); `dryRun` only asks what would go. */
+export async function deletePerson(
+  session: SessionStore,
+  { login, etag }: Person,
+  dryRun: boolean,
+): Promise<DeletionResult> {
+  return deletionOf(
+    await session.write((client) =>
+      client.DELETE('/api/v1/admin/users/{login}', {
+        params: {
+          path: { login },
+          header: { 'If-Match': etag },
+          ...(dryRun ? { query: { dry_run: true } } : {}),
+        },
+      }),
+    ),
+  );
+}
+
+/**
+ * Whether the account is still there after a deletion without an answer; `undefined` when the server does not
+ * say. Somebody else can have the login name by now, so the number decides.
+ */
+export async function isThere(
+  session: SessionStore,
+  { login, id }: Person,
+): Promise<boolean | undefined> {
+  const reply = await session.ask((client) =>
+    client.GET('/api/v1/admin/users/{login}', { params: { path: { login } } }),
+  );
+  const now = isRecord(reply?.data) ? personOf(reply.data) : undefined;
+  if (now !== undefined) {
+    return now.id === id;
+  }
+  return stopOf(reply).kind === 'gone' ? false : undefined;
 }
 
 /** What somebody wants to make of an account. */

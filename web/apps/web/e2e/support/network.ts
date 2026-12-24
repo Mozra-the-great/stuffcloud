@@ -131,6 +131,8 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/account/password',
   '/account/second-factor',
   '/account/passkeys',
+  '/account/tokens',
+  '/account/data',
   '/admin',
   '/admin/users',
   '/admin/sign-up',
@@ -157,6 +159,12 @@ const TOKEN_CALL = /^\/api\/v1\/admin\/users\/[a-z0-9._-]+\/tokens\/[a-z0-9._-]+
 const TOKENS_CALL = /^\/api\/v1\/admin\/users\/[a-z0-9._-]+\/tokens$/;
 /** One service account. */
 const SERVICE_ACCOUNT = /^\/api\/v1\/admin\/service-accounts\/[a-z0-9._-]+$/;
+/** The own API tokens, one of them and its rotation, and the page of them (#418). */
+const OWN_TOKENS = /^\/api\/v1\/tokens(?:\/[a-z0-9._-]+(?:\/rotate)?)?$/;
+const OWN_TOKENS_PAGE = '/account/tokens';
+/** The own account, which its owner can delete, and the page for that (#41). */
+const OWN_ACCOUNT = `${API_PREFIX}account`;
+const DATA_PAGE = '/account/data';
 const DRY_RUN = '?dry_run=true';
 
 /** The list of the accounts of people, and one of them. */
@@ -193,6 +201,22 @@ function hasOnly(url: URL, known: Readonly<Record<string, RegExp>>): boolean {
     new Set(filters.map(([name]) => name)).size === filters.length &&
     filters.every(([name, value]) => known[name]?.test(value) === true)
   );
+}
+
+/** Whether `url` is a dry run of a write that the page may make: an admin page of what it manages, the others of the own tokens or of the own account. */
+function isDryRun(request: RecordedRequest, { pathname, search }: URL, page: URL): boolean {
+  if (search !== DRY_RUN || request.method === 'GET') {
+    return false;
+  }
+  return page.pathname.startsWith('/admin/')
+    ? pathname.startsWith(SETTINGS_PREFIX) ||
+        pathname === REWRAP ||
+        PERSON.test(pathname) ||
+        SERVICE_ACCOUNT.test(pathname) ||
+        TOKENS_CALL.test(pathname) ||
+        TOKEN_CALL.test(pathname)
+    : (page.pathname === OWN_TOKENS_PAGE && OWN_TOKENS.test(pathname)) ||
+        (page.pathname === DATA_PAGE && pathname === OWN_ACCOUNT && request.method === 'DELETE');
 }
 
 /** Whether `url` is the list of the accounts or the audit log with a filter, asked for by the page of that list. */
@@ -310,7 +334,8 @@ function exempt(request: RecordedRequest, url: URL, navigations: Navigations): b
  * The exemption for the account pages (#141, ADR 0028): a `fetch` of a page whose own address is one of
  * `ACCOUNT_PAGES`, to `/api/v1/…` of the same origin, without a query string (an admin page may add
  * exactly `?dry_run=true` to a write of a settings group, of the stored secrets, of one account or of its API
- * tokens, and the pages of the accounts and of the audit log may filter their list, `isListSearch`). It may
+ * tokens, the page of the own tokens the same to a write of those, `isDryRun`, and the pages of the accounts
+ * and of the audit log may filter their list, `isListSearch`). It may
  * be a write with a body. A tool page, a frame inside one, the service worker, another origin, another path and a query
  * string stay violations, and a watched file must not be in such a request either.
  */
@@ -324,17 +349,7 @@ function isAccountCall(request: RecordedRequest, url: URL, appOrigin: string): b
     ACCOUNT_PAGES.includes(page.pathname) &&
     url.origin === appOrigin &&
     url.pathname.startsWith(API_PREFIX) &&
-    (url.search === '' ||
-      isListSearch(request, url, page) ||
-      (url.search === DRY_RUN &&
-        (url.pathname.startsWith(SETTINGS_PREFIX) ||
-          url.pathname === REWRAP ||
-          PERSON.test(url.pathname) ||
-          SERVICE_ACCOUNT.test(url.pathname) ||
-          TOKENS_CALL.test(url.pathname) ||
-          TOKEN_CALL.test(url.pathname)) &&
-        page.pathname.startsWith('/admin/') &&
-        request.method !== 'GET'))
+    (url.search === '' || isListSearch(request, url, page) || isDryRun(request, url, page))
   );
 }
 

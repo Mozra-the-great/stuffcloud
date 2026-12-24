@@ -20,6 +20,9 @@
 //!   step-up re-authentication (A-05).
 //! - [`passkeys`]: passkeys (A-04): the relying party, the options of a ceremony and the stored
 //!   passkeys as resources; [`passkey_api`]: their routes; [`ceremonies`]: the open ceremonies.
+//! - [`single_sign_on`]: the login through an OpenID provider (A-06): what is known of the provider and
+//!   the open logins; [`provider_client`]: the connection to it; [`identities`]: the linked accounts;
+//!   [`oidc_api`]: their routes.
 //! - [`tokens`]: API tokens and service accounts (A-08): secrets, who may issue what, the
 //!   per-token rate limits; [`token_api`]: their routes.
 //! - [`secrets`]: the write-only secrets of settings (#152): the operator's keys, encrypting and
@@ -39,7 +42,7 @@
 //!   without client addresses or tokens.
 //! - [`bootstrap`]: the one-time bootstrap from a configuration file.
 //! - [`openapi`]: the OpenAPI document generated from the handlers.
-//! - [`cli`]: the `stuffcloud-app` command line (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`, `sign-in-changes`, `passkey`, `token`, `service-account`, `user`, `audit`, `secrets`).
+//! - [`cli`]: the `stuffcloud-app` command line (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`, `sign-in-changes`, `passkey`, `identity`, `token`, `service-account`, `user`, `audit`, `secrets`).
 //!
 //! Database work runs on the blocking thread pool ([`state::AppState::db`]), never on an
 //! async worker.
@@ -55,12 +58,14 @@ pub mod bootstrap;
 pub mod ceremonies;
 pub mod cli;
 mod cli_audit;
+mod cli_identities;
 mod cli_invitations;
 mod cli_settings;
 mod cli_sign_in_changes;
 mod cli_user;
 pub mod config;
 pub mod health;
+pub mod identities;
 pub mod invitations;
 pub mod mail;
 pub mod mail_api;
@@ -68,11 +73,14 @@ pub(crate) mod mail_waiting;
 pub mod maintenance;
 pub mod metrics;
 pub mod middleware;
+pub mod oidc_api;
+mod open_table;
 pub mod openapi;
 pub mod passkey_api;
 pub mod passkeys;
 pub mod password;
 pub mod problem;
+pub mod provider_client;
 pub mod resource;
 pub mod sampler;
 pub mod second_factor;
@@ -82,8 +90,11 @@ pub mod server;
 pub mod sessions;
 pub mod settings;
 pub mod sign_in_changes;
+pub mod single_sign_on;
 pub mod state;
+pub mod stranded;
 pub mod telemetry;
 pub mod throttle;
+mod tls_provider;
 pub mod token_api;
 pub mod tokens;

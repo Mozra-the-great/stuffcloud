@@ -198,6 +198,19 @@ The app address (`STUFFCLOUD_APP_URL`) cannot have passkeys: its host is an IP a
 context. `GET /api/v1/features` tells beforehand (`passkeys`). The list, a rename and a removal of
 passkeys that exist work all the same.
 
+<a id="oidc-not-configured"></a>
+## oidc-not-configured (409)
+
+The instance has no single sign-on: the settings group `oidc` was never written or was deleted.
+`GET /api/v1/features` tells beforehand (`oidc`). Log in another way.
+
+<a id="provider-unavailable"></a>
+## provider-unavailable (503)
+
+The sign-in provider cannot be reached, answers with something that cannot be used, or the client secret of
+the settings group `oidc` cannot be read. Nobody was refused. Other ways to log in work; the reason is in the
+log of the server, for the operator ([docs/OIDC.md](../OIDC.md)).
+
 <a id="mail-not-configured"></a>
 ## mail-not-configured (409)
 
@@ -222,6 +235,15 @@ entered through the API"). `GET /api/v1/admin/secrets` tells beforehand (`writab
 The write keeps a stored secret (`{"stored": true}`) but changes a field that says to whom it is
 presented and how, for the SMTP password `host`, `port` or `security`. The `detail` names the fields. Send the secret
 again as a `value`, or use a `ref`: a stored secret is never sent to another server on its own.
+
+<a id="stranded-sites"></a>
+## stranded-sites (409)
+
+Sites are in the way of the change, and nothing was written: a name is to be reserved that a site has, or a zone is to
+change or go under its sites. `affected_sites` has the `total` and lists the first 100 with their address, zone,
+name, visibility and the `reason`: `sub_level` (the address of the site would change), `public_sites` (it is public, and the
+zone would allow none), `reserved_name`, `nested_zone` (a zone would take its address or lie below it), `zone_deleted`.
+Delete those sites or make them internal first. A dry run gives the same answer.
 
 <a id="method-not-allowed"></a>
 ## method-not-allowed (405)

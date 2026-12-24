@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SEASON_DECORATIONS_KEY } from '../src/app/season-layer.ts';
@@ -38,7 +38,12 @@ function code(path: string): string {
 describe('the names on the privacy page', () => {
   it('are those the app uses', () => {
     expect(Object.values(facts.storage).toSorted()).toEqual(
-      [LOCALE_STORAGE_KEY, SEASON_DECORATIONS_KEY, SWITCHED_OFF_KEY].toSorted(),
+      [
+        LOCALE_STORAGE_KEY,
+        SEASON_DECORATIONS_KEY,
+        SWITCHED_OFF_KEY,
+        'stuffcloud.provider-next',
+      ].toSorted(),
     );
     expect(facts.cachePrefix).toBe(CACHE_PREFIX);
   });
@@ -49,14 +54,21 @@ describe('the names on the privacy page', () => {
       const uses = [...code(path).matchAll(STORES)].map(([use]) => use.replaceAll(/\s/g, ''));
       return uses.length === 0 ? [] : [[relative(root, path).replaceAll('\\', '/'), uses]];
     });
+    // The way through a provider comes with #450; whichever of the two is merged first, the page names its key.
+    const trip = 'account/provider/trip.ts';
+    const provider = existsSync(join(root, trip));
     // Something new here needs an entry in `facts.json` and a sentence on the page (both languages).
     expect(Object.fromEntries(found)).toEqual({
+      ...(provider ? { [trip]: ['sessionStorage', 'sessionStorage', 'sessionStorage'] } : {}),
       'app/season-layer.ts': ['persist:'],
       'app/shown-tools.svelte.ts': ['localStorage'],
       'app/tool-switches.ts': ['localStorage'],
       'i18n/i18n.svelte.ts': ['localStorage'],
       'sw/worker.ts': ['caches.open', 'caches.open', 'caches.open'],
     });
+    if (provider) {
+      expect(code(join(root, trip))).toContain(`'${facts.storage.provider}'`);
+    }
   });
 
   it('cover every cookie of the server', () => {

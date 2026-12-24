@@ -24,7 +24,8 @@
 //!   `StepUp`, so a stolen session alone cannot mint a token that outlives it; a token passes on
 //!   its scope, because what it may issue is bounded by itself
 //!   ([`crate::api_token::check_grant`]: a subset of its own scopes, never longer-lived). A
-//!   token still never satisfies `StepUp`.
+//!   token still never satisfies `StepUp`. The role of a service account is such a route too
+//!   (ADR 0046): a higher one wakes tokens that hold more than the role before allowed.
 //! - A **token** has what its scopes grant intersected with what its owner's role has
 //!   ([`effective`]). It never exceeds its owner, and an admin scope stops working the moment
 //!   the owner is no longer an admin, because the role is read at every request.

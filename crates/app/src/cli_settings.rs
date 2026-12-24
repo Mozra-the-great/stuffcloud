@@ -1,6 +1,6 @@
 //! `stuffcloud-app settings ...`: the settings groups, as the operator (A-09, ADR 0038). The same
 //! documents, rules and audit rows as the API ([`crate::settings`]). A document comes on stdin, never
-//! as an argument: that of `smtp` may hold a password.
+//! as an argument: that of `smtp` or `oidc` may hold a secret.
 
 use std::io::Read;
 
@@ -8,6 +8,7 @@ use serde::Serialize;
 use stuffcloud_core::body::Writable;
 use stuffcloud_core::legal::Legal;
 use stuffcloud_core::list_query::Parameter;
+use stuffcloud_core::oidc::Oidc;
 use stuffcloud_core::settings::{Appearance, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
 use stuffcloud_core::tool_switches::ToolSwitches;
@@ -53,9 +54,10 @@ impl Group {
 }
 
 /// Every settings group (a test compares them with the `OpenAPI` document).
-const GROUPS: [Group; 7] = [
+const GROUPS: [Group; 8] = [
     Group::new::<Appearance>(Appearance::GROUP),
     Group::new::<Legal>(Legal::GROUP),
+    Group::new::<Oidc>(Oidc::GROUP),
     Group::new::<ReservedNames>(ReservedNames::GROUP),
     Group::new::<Signup>(Signup::GROUP),
     Group::new::<Smtp>(Smtp::GROUP),

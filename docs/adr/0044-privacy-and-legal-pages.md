@@ -53,11 +53,6 @@ Negative
   proxy or change the source.
 - The imprint cannot have a link.
 
-## Open points
-
-- Deleting an account and a copy of its data ([ADR 0045](0045-export-and-deletion-of-an-account.md)) have an API and a host command, but no
-  page in the web app; until it is there the privacy page says to ask the operator.
-
 ## Alternatives considered
 
 - **Let the operator write the whole text**: then nobody compares it with the code, and an empty one is the usual one.

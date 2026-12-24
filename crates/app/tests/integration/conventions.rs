@@ -525,6 +525,18 @@ fn two_documents(group: &str) -> (Value, Value) {
             "from_name": "stuffcloud",
         })
     };
+    let oidc = |name: &str| {
+        json!({
+            "name": name,
+            "issuer": "https://id.example.com/application/o/stuffcloud/",
+            "client_id": "stuffcloud",
+            "client_secret": null,
+            "scopes": ["profile", "email"],
+            "provisioning": "create",
+            "groups_claim": null,
+            "roles": [],
+        })
+    };
     match group {
         "appearance" => (json!({"season": "off"}), json!({"season": "winter"})),
         "legal" => {
@@ -538,6 +550,7 @@ fn two_documents(group: &str) -> (Value, Value) {
             };
             (legal("Example Operator"), legal(""))
         }
+        "oidc" => (oidc("Login"), oidc("Sign in")),
         "reserved-names" => (json!({"names": ["intranet"]}), json!({"names": ["wiki"]})),
         "signup" => (json!({"mode": "open"}), json!({"mode": "invite-only"})),
         "smtp" => (smtp(25), smtp(2525)),
@@ -571,7 +584,7 @@ async fn every_settings_group_follows_the_conventions() {
             Some(group.to_owned())
         })
         .collect();
-    assert!(groups.len() >= 6, "{groups:?}");
+    assert!(groups.len() >= 7, "{groups:?}");
     for group in &groups {
         let app = TestApp::new(Policy::AllowAll);
         let path = format!("/api/v1/settings/{group}");

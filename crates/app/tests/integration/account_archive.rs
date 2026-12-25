@@ -452,14 +452,16 @@ async fn a_copy_whose_files_cannot_be_read_breaks_off() {
     }
 }
 
-/// The archive would be a whole one, with a file that lacks its end.
+/// The archive would be a whole one, with a file that lacks its end, or whose end nobody expected.
 #[tokio::test]
-async fn a_file_that_ends_too_early_breaks_the_copy_off() {
+async fn a_file_with_another_size_than_before_breaks_the_copy_off() {
     let hosted = Hosted::new().await;
     hosted.publish(GARDEN, b"one").await;
-    hosted.store.cut_short();
-    let running = send(&hosted, request(&hosted.alice, WITH_FILES));
-    assert!(!ends_whole(running).await);
+    for wrong_by in [1, -1, -3] {
+        hosted.store.wrong_size(wrong_by);
+        let running = send(&hosted, request(&hosted.alice, WITH_FILES));
+        assert!(!ends_whole(running).await, "{wrong_by}");
+    }
     let (archive, _document) = copy(&hosted.app, &hosted.alice).await;
     assert_eq!(archive.files.len(), 1);
 }

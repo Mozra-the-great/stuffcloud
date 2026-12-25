@@ -28,7 +28,7 @@ use stuffcloud_core::zip::{BLOCK_BYTES, DosTime, Entry, EntryName, ZipWriter};
 use stuffcloud_db::{AccountData, Session, Site, Whose};
 use stuffcloud_storage::{DraftId, FileEntry, Object, SiteKey, StorageBackend, StorageError, Tree};
 use time::OffsetDateTime;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
@@ -310,7 +310,7 @@ impl Sender<'_> {
         Ok(Some(ExportedTree::in_folder(part.folder.as_str())))
     }
 
-    /// Sends one file.
+    /// Sends one file. One that is shorter or longer than it was when it was opened breaks the copy off.
     async fn file(&mut self, name: EntryName, object: Object) -> Result<(), Stopped> {
         let Object { size, mut reader } = object;
         let (mut entry, header) = self.archive.begin(name, size);
@@ -318,20 +318,10 @@ impl Sender<'_> {
         let mut buffer = vec![0; BLOCK_BYTES];
         let mut left = size;
         let (mut unchecked, mut checked) = (0_u64, Instant::now());
-        loop {
-            let read = match reader.read(&mut buffer).await {
-                Ok(read) => read,
-                Err(source) => {
-                    let error = StorageError::Io {
-                        action: "reading a file",
-                        source,
-                    };
-                    self.state.hosting().note_failure(DOING, &error);
-                    return Err(Stopped);
-                }
-            };
+        while left > 0 {
+            let read = next(self.state, &mut reader, &mut buffer).await?;
             if read == 0 {
-                break;
+                return Err(Stopped);
             }
             let length = u64::try_from(read).unwrap_or(u64::MAX);
             left = left.checked_sub(length).ok_or(Stopped)?;
@@ -343,11 +333,27 @@ impl Sender<'_> {
             let content = buffer.get(..read).unwrap_or_default();
             self.outlet.give(entry.content(content)).await?;
         }
-        if left > 0 {
+        if next(self.state, &mut reader, &mut buffer).await? != 0 {
             return Err(Stopped);
         }
         finish(entry, self.outlet).await
     }
+}
+
+/// The next bytes of a file, none at its end.
+async fn next(
+    state: &AppState,
+    reader: &mut (dyn AsyncRead + Send + Unpin),
+    buffer: &mut [u8],
+) -> Result<usize, Stopped> {
+    reader.read(buffer).await.map_err(|source| {
+        let error = StorageError::Io {
+            action: "reading a file",
+            source,
+        };
+        state.hosting().note_failure(DOING, &error);
+        Stopped
+    })
 }
 
 async fn finish(entry: Entry<'_>, outlet: &mut Outlet) -> Result<(), Stopped> {

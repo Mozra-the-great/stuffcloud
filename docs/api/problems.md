@@ -179,6 +179,13 @@ there. Choose another one.
 This instance hosts no sites, because its operator has not set `STUFFCLOUD_SITES_DIR` (ADR 0057). Sites cannot be made, sent or
 published. Existing ones can be seen, taken offline and deleted. `GET /api/v1/hosting` says it before anybody tries.
 
+<a id="site-passwords-not-configured"></a>
+## site-passwords-not-configured (409)
+
+This instance cannot ask for the password of a site, because its operator has not set `STUFFCLOUD_EDGE_DIR`
+([docs/EDGE.md](../EDGE.md), ADR 0063). A password can be neither set nor replaced; one that a site has can be removed.
+`GET /api/v1/hosting` says it before anybody tries (`site_passwords`).
+
 <a id="last-admin"></a>
 ## last-admin (409)
 
@@ -407,6 +414,9 @@ serve a site that the database does not want served (ADR 0050; the detail says w
 The change is saved, but a site that it takes away, or takes off the internet, may still be served as it was: the
 server could not remove the file that switches it on, or cannot read the directory of these files (ADR 0050). It
 tries again every few seconds until it is done; nothing has to be sent again.
+
+For a site with a password the same holds for the file that `edge` reads: an old password, or the access somebody got with it, may still count
+(ADR 0063).
 
 The same request once more gets this answer too, and so does every other change of a zone, change or deletion of a
 site, or deletion of something that is not there, as long as any site is left open. When there was nothing to change,

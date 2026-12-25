@@ -98,8 +98,9 @@ fn chosen(name: &str) -> Subdomain {
 
 /// `(base, files)` as text.
 fn listed(db: &Database) -> Vec<(String, Vec<String>)> {
-    db.routes()
+    db.serving()
         .unwrap()
+        .routes
         .into_iter()
         .map(|(base, files)| (base, files.into_iter().collect()))
         .collect()
@@ -231,9 +232,18 @@ fn a_row_that_makes_no_sense_is_not_served() {
     run("UPDATE sites SET name = 'two' WHERE name = '../two'; UPDATE zones SET dns_name = '../up'");
     assert_eq!(listed(&db), []);
     for (visibility, file) in [("internal", true), ("public", true), ("secret", false)] {
-        assert_eq!(file_of("two", visibility, true, true).is_some(), file);
+        assert_eq!(route_of(&row(visibility, true), true).is_some(), file);
     }
-    assert_eq!(file_of("two", "public", false, true), None);
+    assert_eq!(route_of(&row("public", false), true), None);
+}
+
+fn row(visibility: &str, owned: bool) -> SiteRow {
+    SiteRow {
+        name: "two".to_owned(),
+        visibility: visibility.to_owned(),
+        owned,
+        password: None,
+    }
 }
 
 #[test]
@@ -275,7 +285,10 @@ fn only_a_committed_write_to_zones_or_sites_counts() {
     };
     assert_eq!(counted(|| public(true)), 0);
     assert_eq!(counted(|| public(false)), 1);
-    assert_eq!(counted(|| assert!(!db.routes().unwrap().is_empty())), 0);
+    assert_eq!(
+        counted(|| assert!(!db.serving().unwrap().routes.is_empty())),
+        0
+    );
     let gone = || {
         let deleted = db
             .delete_own_account(alice, &Preconditions::default(), &ctx(false))

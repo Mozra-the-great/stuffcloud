@@ -13,7 +13,7 @@ use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_core::site_route::{NO_INTERSTITIAL, SiteKind};
 use stuffcloud_core::zone::{Domain, Zone};
 use stuffcloud_db::{
-    NewSite, Preconditions, SiteCreation, SiteHost, SiteName, SiteOwner, SiteStep, Whose,
+    DbError, NewSite, Preconditions, SiteCreation, SiteHost, SiteName, SiteOwner, SiteStep, Whose,
     WriteContext, ZoneWrite,
 };
 
@@ -1046,7 +1046,7 @@ async fn a_write_waits_for_the_routes_and_says_when_a_site_stays() {
     };
     state.db(new).await.unwrap();
     // It is saved, reads work, and an operation that failed itself keeps its own error.
-    state.db(|db| db.routes().map(drop)).await.unwrap();
+    state.db(|db| db.serving().map(drop)).await.unwrap();
     let own = state
         .db_outcome(move |db| -> Result<(), DbError> {
             make_site(db, alice, "second");

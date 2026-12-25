@@ -111,8 +111,14 @@ curl -T index.html -H "Authorization: Bearer $SECRET" $api/versions/$VERSION/fil
 curl -X POST -H "Authorization: Bearer $SECRET" --json '{"lifetime":"1d"}' $api/versions/$VERSION/publish
 ```
 
+A password for the site, which `edge` asks for from then on ([docs/EDGE.md](docs/EDGE.md) says what a deployment needs for it). Removing it is a `DELETE`:
+
+```sh
+curl -X PUT -H "Authorization: Bearer $SECRET" --json '{"password":"tomatoes in may"}' $api/password
+```
+
 Every upload needs a `Content-Length`; `curl -T <file>` sends one. The app takes a site offline when its time is over and deletes it after the
-grace, both within a minute. It drops a new version that nobody has touched for 7 days. `stuffcloud-app site list|get|take-down|delete` is for the
+grace, both within a minute. It drops a new version that nobody has touched for 7 days. `stuffcloud-app site list|get|take-down|delete|set-password|remove-password` is for the
 operator: it changes the database and what is served, and the running app deletes the files. Watch `stuffcloud_site_storage_closed`,
 `stuffcloud_site_storage_unsettled` and `stuffcloud_site_removals_oldest_seconds` in `/metrics`: all three should be 0 or small.
 `/metrics` needs no login and is not behind Caddy: a scraper reaches it on the port of the app, inside the container network. Do not publish that port.
@@ -270,7 +276,7 @@ and the services around it.
 **Reset the data.** `docker compose -f compose.dev.yml down --volumes` stops the stack and
 deletes its named volumes: the database of `app` (volume `app-data`, so the bootstrap file is
 applied again on the next start), the files and routes of the sites made through the API (volumes
-`site-files` and `site-routes`, so those sites are gone), and the storage of Caddy (volume `caddy-data`,
+`site-files`, `site-routes` and `edge-file`, so those sites are gone), and the storage of Caddy (volume `caddy-data`,
 so Caddy makes a new certificate authority for the tunnel listener on the next start,
 [ADR 0051](docs/adr/0051-tls-to-the-tunnel-listener.md)). Reset `app-data` and `site-files` together:
 the app does not use an empty storage while its database knows sites with files. Caddy's configuration directory and Mailpit's
@@ -286,4 +292,4 @@ is pinned by tag and digest; published ports bind to the loopback address. CI jo
 repository, so a new service or image is covered without registering it, and checks the running
 containers again. A new service copies the `x-hardened` block in `compose.dev.yml`. `app` runs from a
 distroless image without a shell (its health check is `stuffcloud-app healthcheck`); `edge` has
-its own (`docker/edge/Dockerfile`) and joins the stack when `app` writes its file (part 2 of H-19).
+its own (`docker/edge/Dockerfile`), with a health check of the same kind and a user of its own ([docs/EDGE.md](docs/EDGE.md)).

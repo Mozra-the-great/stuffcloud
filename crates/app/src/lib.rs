@@ -38,6 +38,7 @@
 //!   for a reset link by e-mail.
 //! - [`site_routes`]: the files that tell the web server which sites there are, kept as the database says
 //!   (H-03, ADR 0050).
+//! - [`site_passwords`]: the password of a site (H-04); [`edge_file`]: the file that tells `edge` about it (ADR 0063).
 //! - [`sampler`]: the rate limit of log lines a client can trigger (refused cross-site requests).
 //! - [`problem`]: RFC 9457 problem details, the only error format.
 //! - [`health`], [`metrics`], [`telemetry`]: probes, Prometheus metrics, structured logs
@@ -71,6 +72,7 @@ mod cli_sites;
 mod cli_user;
 mod cli_zones;
 pub mod config;
+pub mod edge_file;
 pub mod health;
 pub mod held_names;
 pub mod hosting;
@@ -102,6 +104,7 @@ pub mod settings;
 pub mod sign_in_changes;
 pub mod single_sign_on;
 pub mod site_files;
+pub mod site_passwords;
 pub mod site_routes;
 pub mod site_work;
 pub mod sites;

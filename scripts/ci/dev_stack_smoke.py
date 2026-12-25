@@ -19,6 +19,8 @@ script, no DNS or hosts entry needed):
   the probes of `app` are not reachable from outside
 - the three made-up sites answer, the site base itself and other names do not
 - a site made with an API token is served when it is published and not before, and not after its deletion
+- with a password, `edge` asks for it on both listeners, lets in whoever knows it, and slows only the client down that guesses
+  (so Caddy believes the connector's `Cf-Connecting-Ip`); it runs as another user than `app`, which cannot change the file
 - a cookie set on the app origin is not sent to a site origin (acceptance criterion of F-04)
 - the tunnel listener (from the container `connector`, it is not published) serves `public.<site base>`
   and answers every other name exactly like a name that does not exist (ADR 0009); it refuses plain
@@ -53,6 +55,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from email.message import EmailMessage
@@ -87,6 +90,13 @@ class Response:
 def direct_opener(*handlers: urllib.request.BaseHandler) -> urllib.request.OpenerDirector:
     """An opener that ignores proxy settings of the environment (the stack is on loopback)."""
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), *handlers)
+
+
+class Unredirected(urllib.request.HTTPRedirectHandler):
+    """Gives a redirect back as an `HTTPError` instead of following it."""
+
+    def redirect_request(self, *args: object, **kwargs: object) -> None:
+        return None
 
 
 def get(url: str, opener: urllib.request.OpenerDirector | None = None) -> Response:
@@ -339,9 +349,66 @@ def hosted_site() -> None:
     served = get(site)
     check("the site is served", served.status == 200 and suffix in served.body, str(served.status))
     check("the site has the headers of a site", "content-security-policy" in served.headers)
+    if online.status == 200:
+        site_password(name, page, lambda path, document: call("PUT", path, body=json.dumps(document).encode()))
     deleted = call("DELETE")
     check("the site can be deleted", deleted.status == 200, f"{deleted.status} {deleted.body[:200]}")
     check("a deleted site is not served", get(site).status == 404)
+
+
+def site_password(name: str, page: bytes, put: Callable[[str, dict[str, str]], Response]) -> None:
+    """The way of a password from the API over the file and `edge` to the visitor. The rules are tested in tests/serving."""
+    word = "smoke " + secrets.token_hex(8)
+    host = f"{name}.hosted.localhost"
+    text = page.decode()
+
+    def enter(word: str) -> Response:
+        """What the form sends, on the LAN listener."""
+        # No redirect is followed: the answer has the cookie.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), Unredirected)
+        form = urllib.request.Request(
+            url(host, "/.stuffcloud/unlock"), data=urllib.parse.urlencode({"password": word}).encode(), method="POST",
+            headers={"User-Agent": "stuffcloud-dev-smoke", "Origin": f"http://{host}:{HTTP_PORT}", "Content-Type": "application/x-www-form-urlencoded"},
+        )
+        try:
+            with opener.open(form, timeout=15) as reply:
+                return Response(reply.status, {k.lower(): v for k, v in reply.headers.items()}, "")
+        except urllib.error.HTTPError as err:
+            return Response(err.code, {k.lower(): v for k, v in err.headers.items()}, "")
+
+    given = put("/password", {"password": word})
+    check("a site gets a password", given.status == 200, f"{given.status} {given.body[:200]}")
+    asked = get(url(host))
+    check("a visitor is asked for it", asked.status == 401 and text not in asked.body, str(asked.status))
+    check("a wrong password opens nothing", enter(word + "x").status == 403)
+    entered = enter(word)
+    cookie = entered.headers.get("set-cookie", "").split(";")[0]
+    check("the right one lets in", entered.status == 303 and cookie.startswith("__Host-stuffcloud-site="), str(entered.status))
+    inside = request("GET", url(host), headers={"Cookie": cookie})
+    check("with it the site is served", inside.status == 200 and text in inside.body, str(inside.status))
+
+    def guess(client: str) -> str:
+        """The status of a wrong password from the internet, as the connector passes it on."""
+        done = in_connector(
+            "curl", "--silent", "--output", "/dev/null", "--write-out", "%{http_code}", "--cacert", "/etc/connector/root.crt",
+            "--connect-to", "::caddy:8090", "--header", f"Host: {host}", "--header", f"Cf-Connecting-Ip: {client}",
+            "--header", f"Origin: http://{host}", "--data-urlencode", "password=wrong", TUNNEL_ORIGIN + "/.stuffcloud/unlock",
+        )
+        return done.stdout.strip()
+
+    check("an internal site is unknown there, also to the form", guess("192.0.2.7") == "404")
+    public = put("", {"visibility": "public"})
+    check("a site with a password can be public", public.status == 200, f"{public.status} {public.body[:200]}")
+    guesses = [guess("192.0.2.7") for _ in range(8)]
+    check("whoever guesses from the internet has to wait", guesses[:5] == ["403"] * 5 and "429" in guesses[5:], str(guesses))
+    check("others do not", guess("192.0.2.8") == "403")
+    users = {
+        service: subprocess.run(
+            ["docker", "compose", "-f", COMPOSE_FILE, "top", service], check=False, capture_output=True, text=True, timeout=60,
+        ).stdout
+        for service in ("app", "edge")
+    }
+    check("edge runs as a user of its own", "65531" in users["edge"] and "65531" not in users["app"], str(users))
 
 
 def cookies() -> None:

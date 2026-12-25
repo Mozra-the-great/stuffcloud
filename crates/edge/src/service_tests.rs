@@ -13,7 +13,7 @@ use hyper::header::{LOCATION, RETRY_AFTER};
 use stuffcloud_core::headers::HeaderSet;
 use stuffcloud_core::platform_page::{ERROR, PASSWORD, TOO_MANY_ATTEMPTS, UNKNOWN, WRONG_PASSWORD};
 use stuffcloud_core::site_pass::{PassKey, PasswordVersion};
-use stuffcloud_edge_db::{Contents, FILE_NAME, ProtectedSite, write};
+use stuffcloud_edge_db::{Contents, DatedKey, FILE_NAME, Mark, ProtectedSite, write};
 use tracing_subscriber::filter::LevelFilter;
 
 use super::*;
@@ -25,11 +25,14 @@ const HOME: &str = "home.example.org";
 /// What the visitor types; the hash is made in [`contents`].
 const RIGHT: &str = "open sesame";
 
-fn key(byte: u8) -> PassKey {
-    PassKey::new([byte; 32])
+fn key(byte: u8) -> DatedKey {
+    DatedKey {
+        key: PassKey::new([byte; 32]),
+        made_at: 1,
+    }
 }
 
-fn contents(version: u8, keys: Vec<PassKey>) -> Contents {
+fn contents(version: u8, keys: Vec<DatedKey>) -> Contents {
     let password_hash = Argon2::from(Params::new(8, 1, 1, None).unwrap())
         .hash_password_with_salt(RIGHT.as_bytes(), b"a salt of a test")
         .unwrap()
@@ -41,6 +44,7 @@ fn contents(version: u8, keys: Vec<PassKey>) -> Contents {
         version: PasswordVersion([version; 16]),
     };
     Contents {
+        mark: Mark([1; 16]),
         sites: vec![site(OPEN, true), site(HOME, false)],
         keys,
     }
@@ -696,6 +700,7 @@ async fn without_the_file_nobody_gets_in() {
     write(
         fixture.directory.path(),
         &Contents {
+            mark: Mark([1; 16]),
             sites: Vec::new(),
             keys: vec![key(1)],
         },

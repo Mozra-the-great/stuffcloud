@@ -38,6 +38,7 @@ mod second_factor;
 mod secrets;
 mod session_cookies;
 mod sign_in_changes;
+mod site_passwords;
 mod site_routes;
 mod site_store;
 mod site_store_id;

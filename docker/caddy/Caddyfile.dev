@@ -11,9 +11,8 @@
 #   :8090  tunnel listener  public sites only, over TLS (ADR 0051); not published on the host, reach
 #                           it from the container `connector` (README, "Local development stack")
 # Host names come from the environment (compose.dev.yml, `.env.example`). The sites are the three of
-# docker/caddy/sites, one of each kind, and those of the zone `hosted.localhost`, which `app` writes (H-05;
-# LAN listener only). `edge` is not in the stack yet (part 2 of H-19): its routes
-# answer 502.
+# docker/caddy/sites, one of each kind, and those of the zone `hosted.localhost`, which `app` writes (H-05). `edge` decides about
+# those with a password, on one port for each listener (ADR 0060).
 {
 	admin off
 	# Nothing listens for redirects; the names without `https://` below get no certificate.
@@ -23,6 +22,13 @@
 	servers :8090 {
 		# No HTTP/3: the connector speaks TCP.
 		protocols h1 h2
+		# What the head of serving.caddy asks for: `edge` tells the clients of the tunnel apart by this header, and only the
+		# connector is believed (its address: compose.dev.yml).
+		trusted_proxies static 198.51.100.11/32
+		client_ip_headers Cf-Connecting-Ip
+		timeouts {
+			read_body 10s
+		}
 	}
 }
 
@@ -95,6 +101,13 @@ http://:8080 {
 https://tunnel.stuffcloud.internal:8090 {
 	import stuffcloud_tunnel_tls
 	import stuffcloud_sites_tunnel /srv/sites /srv/routes edge:8002
+}
+
+# The sites that `app` hosts. The connector names the listener in the TLS handshake and the site in `Host`, so this needs no
+# certificate of its own.
+https://*.hosted.localhost:8090 {
+	import stuffcloud_tunnel_tls_other
+	import stuffcloud_sites_tunnel /srv/hosted/files /srv/hosted/routes edge:8002
 }
 
 https://:8090 {

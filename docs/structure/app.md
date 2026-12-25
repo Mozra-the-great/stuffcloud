@@ -71,10 +71,12 @@ Operator guide: `docs/OIDC.md`.
 
 ## Hosting (`src/`)
 
+- `edge_file.rs`: the file that tells `edge` which sites have a password, and its keys; ADR 0063
 - `held_names.rs`: the names held after a deletion, shared with `cli_zones.rs`
 - `hosting.rs`: the open store, places for uploads and for other calls, paces, free room, what a store error means; ADR 0057
 - `incoming.rs`: the body of an upload: exactly as long as announced, never endless or crawling
 - `site_files.rs`: the routes of versions and files, the publish that outlives its request
+- `site_passwords.rs`: the password of a site and new keys, shared by the routes and `cli_sites.rs`; ADR 0063
 - `site_routes.rs`: keeps the route files as the database says; ADR 0050
 - `site_work.rs`: what the app does by itself: ends, deletions, cut-off publishes; the only place that deletes sites in
   the store
@@ -140,6 +142,7 @@ One test binary, `tests/integration/`:
 - `secrets.rs`: canary, rotation, missing key, races
 - `session_cookies.rs`: which answers clear the session cookie, #308
 - `sign_in_changes.rs`: the list and the mails about a changed login
+- `site_passwords.rs`: the password of a site end to end
 - `site_routes.rs`: the route files end to end
 - `site_store.rs`: crashes at each step, broken disks, slow and parallel uploads, the passes of the app
 - `site_store_id.rs`: which directory belongs to which database; a disk that is not mounted, the hand-over

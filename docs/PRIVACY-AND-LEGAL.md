@@ -76,6 +76,7 @@ These are all of them. The tests fail when the app uses one that is not on the p
 | `__Host-stuffcloud-session` | cookie, `HttpOnly`, `Secure`, `SameSite=Lax` | at the sign-in | sign-out, or the longest time of a session (7 days without other configuration) |
 | `__Host-stuffcloud-csrf` | cookie, `HttpOnly`, `Secure`, `SameSite=Strict` | when somebody opens a page for signing in, registering, the account or administration, also without an account | the browser is closed |
 | `__Host-stuffcloud-oidc` | cookie, `HttpOnly`, `Secure`, `SameSite=Strict` | when somebody begins to sign in through the provider | signed in, or 10 minutes (10 more for picking a login name) |
+| `__Host-stuffcloud-site` | cookie, `HttpOnly`, `Secure`, `SameSite=Lax`, at the address of a site and never at that of the app | when somebody gives the password of that site | 12 hours, or another password |
 | `stuffcloud.locale` | `localStorage` | when somebody picks a language | deleted in the browser |
 | `stuffcloud.season-decorations` | `localStorage` | when somebody uses the switch of the decoration | deleted in the browser |
 | `stuffcloud.tools-off` | `localStorage` | at the first visit | deleted in the browser |

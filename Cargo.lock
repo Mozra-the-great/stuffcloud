@@ -2656,6 +2656,7 @@ dependencies = [
  "sha2",
  "stuffcloud-core",
  "stuffcloud-db",
+ "stuffcloud-edge-db",
  "stuffcloud-mail",
  "stuffcloud-oidc",
  "stuffcloud-passkey",

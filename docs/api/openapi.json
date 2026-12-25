@@ -2160,6 +2160,100 @@
         }
       }
     },
+    "/api/v1/admin/pass-keys/replace": {
+      "post": {
+        "tags": [
+          "sites"
+        ],
+        "summary": "`POST /api/v1/admin/pass-keys/replace`.",
+        "operationId": "replacePassKeys",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Check only, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The keys that let visitors of sites with a password in are new, so everybody has to give the password again (or a dry run). For after a restore of the whole server, or when somebody may have read the old ones",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassKeysReplaced"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:zones:write, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This instance cannot ask for passwords (site-passwords-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The old keys may still count (still-served)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/secrets": {
       "get": {
         "tags": [
@@ -10445,6 +10539,361 @@
         }
       }
     },
+    "/api/v1/sites/{domain}/{name}/password": {
+      "put": {
+        "tags": [
+          "sites"
+        ],
+        "summary": "`PUT /api/v1/sites/{domain}/{name}/password`.",
+        "operationId": "setSitePassword",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "description": "The domain of the zone in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "example.org"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The name of the site in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "garden"
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Check only, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag of the site matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Write only if the current ETag of the site does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The password, the first one or another. It is never returned",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SitePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "From now on every visitor has to give this password (or a dry run). Whoever was in with the last one has to give the new one, also when it is the same",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the permission sites:write, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller has no such site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This instance cannot ask for passwords (site-passwords-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The password is too short, too long, or easy to guess",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many changes to the sites of the account in a short time, or too many passwords at this moment; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The password is saved, but the site may still be served as it was (still-served)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "sites"
+        ],
+        "summary": "`DELETE /api/v1/sites/{domain}/{name}/password`.",
+        "operationId": "removeSitePassword",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "description": "The domain of the zone in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "example.org"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The name of the site in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "garden"
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Check only, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag of the site matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Write only if the current ETag of the site does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The site has no password: whoever can reach it gets it (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the permission sites:write, the caller may not host there any more, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller has no such site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many changes to the sites of the account in a short time; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sites/{domain}/{name}/put-up": {
       "post": {
         "tags": [
@@ -15086,6 +15535,7 @@
           "created_at",
           "updated_at",
           "state",
+          "has_password",
           "usage"
         ],
         "properties": {
@@ -15137,6 +15587,10 @@
               "null"
             ],
             "description": "When it was published for the first time."
+          },
+          "has_password": {
+            "type": "boolean",
+            "description": "Whether visitors have to give a password. Which one, nobody knows but the hash of it."
           },
           "name_held_until": {
             "type": [
@@ -15516,6 +15970,8 @@
         "description": "`GET /api/v1/hosting`: what an account can do here.",
         "required": [
           "enabled",
+          "site_passwords",
+          "site_password_min_length",
           "zones",
           "default_lifetime",
           "max_days",
@@ -15555,6 +16011,15 @@
           "site_limits": {
             "$ref": "#/components/schemas/UsageDocument",
             "description": "What one version of a site can have at most."
+          },
+          "site_password_min_length": {
+            "type": "integer",
+            "description": "The shortest one, in characters.",
+            "minimum": 0
+          },
+          "site_passwords": {
+            "type": "boolean",
+            "description": "Whether a site can have a password (`PUT /api/v1/sites/{domain}/{name}/password`)."
           },
           "storage_bytes": {
             "type": "integer",
@@ -16229,6 +16694,19 @@
           "used": {
             "$ref": "#/components/schemas/LimitsUsed",
             "description": "What it uses of that."
+          }
+        }
+      },
+      "PassKeysReplaced": {
+        "type": "object",
+        "description": "The answer to `POST /api/v1/admin/pass-keys/replace`.",
+        "required": [
+          "dry_run"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
           }
         }
       },
@@ -17802,7 +18280,8 @@
               "address",
               "name_chosen",
               "state",
-              "usage"
+              "usage",
+              "has_password"
             ],
             "properties": {
               "address": {
@@ -17816,6 +18295,10 @@
                   "null"
                 ],
                 "description": "When its time is over (RFC 3339, UTC); absent for one that is permanent, and for one that was never published."
+              },
+              "has_password": {
+                "type": "boolean",
+                "description": "Whether visitors have to give a password. Nobody is shown which."
               },
               "name": {
                 "type": "string",
@@ -17863,6 +18346,21 @@
         ],
         "description": "The read-only facts of a site."
       },
+      "SitePasswordRequest": {
+        "type": "object",
+        "description": "`PUT /api/v1/sites/{domain}/{name}/password`.",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "The password: 8 to 256 characters.",
+            "example": "tomatoes in may"
+          }
+        },
+        "additionalProperties": false
+      },
       "SiteSpec": {
         "type": "object",
         "description": "`PUT /api/v1/sites/{domain}/{name}`: everything about a site that its owner sets as a state. The rest are actions:\nthey depend on what the site is at the moment, or on the time.",
@@ -17901,7 +18399,7 @@
             "items": {
               "$ref": "#/components/schemas/FieldChange"
             },
-            "description": "What changed (or would change) of the visibility, the state, the end and the new version."
+            "description": "What changed (or would change) of the visibility, the state, the end, the new version, and whether there is a password."
           },
           "dry_run": {
             "type": "boolean",

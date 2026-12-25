@@ -185,7 +185,7 @@ impl Scene {
 
     /// The files of the routes in the zone.
     fn routes(&self) -> Vec<String> {
-        let mut routes = self.db.routes().unwrap();
+        let mut routes = self.db.serving().unwrap().routes;
         routes.remove("example.org").into_iter().flatten().collect()
     }
 

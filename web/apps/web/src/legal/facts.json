@@ -4,6 +4,8 @@
     "csrf": "__Host-stuffcloud-csrf",
     "provider": "__Host-stuffcloud-oidc"
   },
+  "siteCookie": "__Host-stuffcloud-site",
+  "siteCookieHours": 12,
   "storage": {
     "locale": "stuffcloud.locale",
     "season": "stuffcloud.season-decorations",

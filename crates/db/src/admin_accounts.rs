@@ -27,7 +27,7 @@ use stuffcloud_core::session::{Role, UserKind, latest_start};
 use crate::accounts::{INVITATION_KIND, read_record};
 use crate::auth::{USER_KIND, audit, audit_change, change_role, end_all, user_from};
 use crate::passkeys::second_step_on;
-use crate::routes::{account_moved_sites, answers_for_routes, owns_sites, served_sites};
+use crate::routes::{answers_for_routes, moved_sites, owns_sites, served_sites};
 use crate::second_factor::forget_challenges;
 use crate::site_life::restart_grace_of_account;
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
@@ -544,7 +544,7 @@ impl Database {
         let current = read_details(&tx, user_id)?;
         finish(tx, ctx.dry_run)?;
         if about_sites {
-            account_moved_sites(ctx);
+            moved_sites(ctx);
         }
         Ok(PersonWrite::Written {
             change: Change::Updated,

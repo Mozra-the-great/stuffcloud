@@ -26,6 +26,7 @@ use stuffcloud_core::lifetime::{End, Lifetimes};
 use stuffcloud_core::policy::{Account, Subject};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::settings::{Quotas, ReservedNames, storage_of};
+use stuffcloud_core::site_pass::PasswordVersion;
 use stuffcloud_core::site_state::{Life, SiteState, Version};
 use stuffcloud_core::subdomain::{RANDOM_LEN, Subdomain};
 use stuffcloud_core::zone::{
@@ -85,6 +86,8 @@ pub struct Site {
     pub usage: SiteUsage,
     /// The version on its way in.
     pub version: Option<SiteVersion>,
+    /// Which password it asks for; `None`: it has none. The hash is only in [`Database::serving`].
+    pub password: Option<PasswordVersion>,
 }
 
 /// What the files of a site or of a draft use, as the store counts it.
@@ -141,7 +144,8 @@ impl Site {
             .map_or("", |(_name, base)| base)
     }
 
-    /// The opaque value of its strong entity tag. It changes with everything somebody can do to the site, and with a new
+    /// The opaque value of its strong entity tag. It changes with everything somebody can do to the site, with a new
+    /// password, and with a new
     /// version that begins, is dropped or goes online, but not with each file that arrives. It has the id in it: the
     /// next site of this name has another one.
     #[must_use]
@@ -154,11 +158,12 @@ impl Site {
             SITE_KIND,
             &self.id.to_string(),
             &format!(
-                "{} {} {:?} {} {version:?}",
+                "{} {} {:?} {} {version:?} {:?}",
                 self.visibility.as_str(),
                 self.state.as_str(),
                 self.expires_at,
-                self.updated_at
+                self.updated_at,
+                self.password
             ),
         )
     }
@@ -445,7 +450,7 @@ const SELECT_SITE: &str =
             s.created_at, s.updated_at, s.first_published_at, s.name_held_until, s.state, s.expires_at,
             s.grace_from, s.bytes, s.files, s.folders, d.draft, d.state = 'publishing', d.goes_online,
             d.bytes, d.files, d.folders, d.created_at, d.updated_at,
-            d.sets_end, d.ends_at
+            d.sets_end, d.ends_at, s.password_version
      FROM sites s JOIN zones z ON z.id = s.zone_id LEFT JOIN site_drafts d ON d.site_id = s.id";
 
 struct RawSite {
@@ -465,6 +470,7 @@ struct RawSite {
     grace_from: Option<i64>,
     usage: SiteUsage,
     version: Option<SiteVersion>,
+    password: Option<PasswordVersion>,
 }
 
 /// The three numbers of a usage from the column `first` on. The table holds none below zero.
@@ -525,6 +531,7 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawSite> {
         grace_from: row.get(13)?,
         usage: usage(row, 14)?,
         version: version(row)?,
+        password: row.get::<_, Option<_>>(27)?.map(PasswordVersion),
     })
 }
 
@@ -563,6 +570,7 @@ impl RawSite {
             grace_from: self.grace_from,
             usage: self.usage,
             version: self.version,
+            password: self.password,
         })
     }
 }

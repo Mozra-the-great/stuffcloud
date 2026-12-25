@@ -15,6 +15,13 @@ CREATE TABLE protected_sites (
 
 -- The keys that sign the cookie of a visitor. The one with the highest id signs, all of them count.
 CREATE TABLE pass_keys (
-    id   INTEGER PRIMARY KEY,
-    key  BLOB    NOT NULL CHECK (length(key) = 32)
+    id       INTEGER PRIMARY KEY,
+    key      BLOB    NOT NULL CHECK (length(key) = 32),
+    -- When `app` made it (Unix milliseconds). `app` alone looks at it, to replace the key in time.
+    made_at  INTEGER NOT NULL
+) STRICT;
+
+-- Random and new with every file: `app` compares it with its database, to notice that one of the two was put back. One row.
+CREATE TABLE file_mark (
+    mark  BLOB NOT NULL CHECK (length(mark) = 16)
 ) STRICT;

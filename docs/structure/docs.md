@@ -9,6 +9,7 @@
 - `docs/api/permissions.md`: generated from the permission matrix and the routes
 - `docs/api/problems.md`: the problem types
 - `docs/design/`: frozen reference
+- `docs/EDGE.md`: operator guide of sites with a password
 - `docs/OIDC.md`: operator guide of single sign-on
 - `docs/PERFORMANCE.md`: budgets and Lighthouse gate
 - `docs/PRIVACY-AND-LEGAL.md`: what an operator has to do for the privacy page and the imprint

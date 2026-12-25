@@ -92,6 +92,11 @@
     the main database, which stays owner-only. Until then the writer makes the file `0600`.
     - **Without containers** nobody has set this up: a user of its own for `edge`, a read-only file system and no way out are then up to the operator. Run as the user of `app`, a taken-over `edge` reads the main database, and nothing of decision 1 holds.
 
+## Addendum 2026-12-25: part 2
+
+[ADR 0063](0063-the-password-of-a-site.md) says how `app` writes the file. It replaces the two orders of decision 4 by one (always the file first), says when a file that cannot be replaced stays,
+leaves out the note of decision 5 that `app` deleted the file itself, and gives `edge` the group of `app` instead of one that only the two share.
+
 ## The parts of H-19
 
 1. This decision, `crates/edge`, `crates/edge-db`, the image and its tests. **Nothing uses them yet:** `app` writes no file, no site can get a password, and `edge` is in no compose file.

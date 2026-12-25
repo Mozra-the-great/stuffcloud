@@ -22,7 +22,7 @@ use std::fmt;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::passkey::{MAX_PASSKEYS_PER_ACCOUNT, PasskeyId, PasskeyName, keeps_a_login};
-use stuffcloud_core::session::Timeouts;
+use stuffcloud_core::session::{Timeouts, latest_start};
 use stuffcloud_core::sign_in_change::SignInChange;
 
 use crate::accounts::has_password;
@@ -626,8 +626,9 @@ impl Database {
                 if let Some(challenge) = challenge {
                     let ended = tx.execute(
                         "DELETE FROM second_factor_challenges
-                         WHERE token_hash = ?1 AND user_id = ?2 AND expires_at > ?3",
-                        params![&challenge[..], used.user_id, now],
+                         WHERE token_hash = ?1 AND user_id = ?2 AND expires_at > ?3
+                           AND created_at <= ?4",
+                        params![&challenge[..], used.user_id, now, latest_start(now)],
                     )?;
                     if ended == 0 {
                         return Ok(PasskeyUseOutcome::ChallengeOver);

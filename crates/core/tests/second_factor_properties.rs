@@ -383,11 +383,13 @@ proptest! {
 proptest! {
     /// A pending authenticator is good for exactly [`PENDING_TOTP_TTL_MS`] from its start: the
     /// moment it expires is the first one that is too late, nothing before it is, and once it has
-    /// expired it stays expired (nothing but a clock that went back revives it).
+    /// expired it stays expired (nothing but a clock that went back revives it). Before its start it is
+    /// good for the tolerance of the clock and no longer.
     #[test]
     fn a_pending_authenticator_lives_exactly_fifteen_minutes(
         started in 0_i64..4_000_000_000_000,
         offset in 0_i64..2_000_000,
+        back in 0_i64..200_000,
     ) {
         let ends = pending_totp_expires_at(started);
         prop_assert_eq!(ends, started + PENDING_TOTP_TTL_MS);
@@ -398,5 +400,6 @@ proptest! {
             pending_totp_expired(started, started + offset),
             offset >= PENDING_TOTP_TTL_MS
         );
+        prop_assert_eq!(pending_totp_expired(started, started - back), back > 60_000);
     }
 }

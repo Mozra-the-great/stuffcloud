@@ -756,7 +756,9 @@ fn second_factor<E: Environment + ?Sized>(
                 .map_err(|error| error.to_string())?;
             if removed {
                 Ok(format!(
-                    "the second factor of {:?} is off, its passkeys are removed and every session of the account has ended; the person logs in with the password (reset-link makes a new one) and can enrol again",
+                    "the second factor of {:?} is off, its passkeys are removed and every session of the account has ended; the person logs in with the password (reset-link makes a new one) and can enrol again\nits API tokens and its links to a sign-in provider stay: if somebody else had the account, look at them too (token list {}, identity list {})",
+                    login.as_str(),
+                    login.as_str(),
                     login.as_str()
                 ))
             } else {
@@ -1906,7 +1908,7 @@ mod tests {
         assert_eq!(code, EXIT_OK, "{err}");
         assert_eq!(
             out.trim_end(),
-            "the second factor of \"alice\" is off, its passkeys are removed and every session of the account has ended; the person logs in with the password (reset-link makes a new one) and can enrol again"
+            "the second factor of \"alice\" is off, its passkeys are removed and every session of the account has ended; the person logs in with the password (reset-link makes a new one) and can enrol again\nits API tokens and its links to a sign-in provider stay: if somebody else had the account, look at them too (token list alice, identity list alice)"
         );
         assert!(!db.has_second_factor(alice.id).unwrap());
         let (_, out, _) = call(&["2fa-status", "alice"], &env);

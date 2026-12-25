@@ -818,7 +818,7 @@ fn the_second_step_uses_up_its_challenge() {
         db.complete_passkey_login(
             &used(&passkey, 0),
             Some(&hash(challenge)),
-            &new_session(alice, 5),
+            &new_session(alice, challenge),
             &T,
             at,
         )
@@ -834,7 +834,14 @@ fn the_second_step_uses_up_its_challenge() {
         login(41, NOW + CHALLENGE_TTL_MS),
         PasskeyUseOutcome::ChallengeOver
     );
+    // Opened while the clock ran ahead (#43).
+    assert_eq!(login(41, NOW - 60_001), PasskeyUseOutcome::ChallengeOver);
     assert_eq!(audit_len(&db), start);
+    let _ = db.create_challenge(alice, &hash(43), NOW).unwrap();
+    assert!(matches!(
+        login(43, NOW - 60_000),
+        PasskeyUseOutcome::Accepted(_)
+    ));
     assert!(matches!(
         login(41, NOW + CHALLENGE_TTL_MS - 1),
         PasskeyUseOutcome::Accepted(_)

@@ -14,9 +14,11 @@ use stuffcloud_core::oidc_login::FLOW_TTL_MS;
 use stuffcloud_core::session::Role;
 use tracing_subscriber::fmt::MakeWriter;
 
-use crate::common::{Browser, Policy, Reply, TestApp, bearer, csrf_headers};
+use crate::authenticator::Authenticator;
+use crate::common::{APP_ORIGIN, Browser, Policy, Reply, TestApp, bearer, csrf_headers};
 use crate::fake_provider::{CLIENT_SECRET, FakeProvider, Instead, Script};
 use crate::mail::{FEATURES, METRICS, account, configure, until};
+use crate::passkeys;
 use crate::provider::{Key, b64, signed};
 use crate::second_factor::{PASSWORD, post, rotated};
 
@@ -1037,6 +1039,54 @@ async fn a_disabled_account_stays_out() {
     assert_eq!(sso.app.db.session_ids(id).unwrap(), before);
     until(|| sso.rows("login.failed").len() == 1).await;
     assert_eq!(sso.rows("login.failed")[0].2, id.to_string());
+}
+
+/// #43, documented in docs/OIDC.md ("When somebody leaves"): nobody tells this app that a person was removed at
+/// the provider. The ways in that the account has here go on with the role it had; disabling it ends them all.
+#[tokio::test]
+async fn whoever_is_removed_at_the_provider_stays_until_disabled_here() {
+    const USERS: &str = "/api/v1/admin/users";
+    let sso = Sso::with_roles().await;
+    let app = &sso.app;
+    let claims = json!({
+        "preferred_username": "alice",
+        "groups": ["admins"],
+        "auth_time": sso.provider.now(),
+    });
+    let browser = sso.enters(&claims).await;
+    let id = browser.session.user.id;
+    let mut key = Authenticator::synced(APP_ORIGIN);
+    let (_passkey, browser) = passkeys::register(app, &browser, &mut key, "Phone").await;
+    let token = app.token_for(id, "ci", &["admin:users:read"], None);
+    let reads = async |headers: &[(String, String)]| {
+        let reply = app.call(Method::GET, USERS, headers, None).await;
+        reply.status.as_u16()
+    };
+
+    // The provider takes the group away, or the whole person, so she does not come through it any more.
+    // Long after the session of that login is over, the passkey is still a login of an admin.
+    app.clock.advance(365 * 24 * 3_600_000);
+    assert_eq!(reads(&browser.read_headers()).await, 401);
+    let entered = passkeys::log_in(app, &mut key).await;
+    assert_eq!(entered.status, 200, "{}", entered.text());
+    let entered = browser_of(app, &entered).await;
+    assert_eq!(sso.role(id), Role::Admin);
+    assert_eq!(reads(&entered.read_headers()).await, 200);
+    assert_eq!(reads(&[bearer(&token)]).await, 200);
+
+    // What the guide tells the operator to do.
+    let root = app.session_for(sso.admin.session.user.id);
+    let off = json!({"role": "user", "state": "disabled"});
+    let path = format!("{USERS}/alice");
+    let written = app
+        .call(Method::PUT, &path, &root.write_headers(), Some(&off))
+        .await;
+    assert_eq!(written.status, 200, "{}", written.text());
+    assert_eq!(reads(&entered.read_headers()).await, 401);
+    assert_eq!(reads(&[bearer(&token)]).await, 401);
+    passkeys::log_in(app, &mut key)
+        .await
+        .assert_problem(401, "invalid-credentials");
 }
 
 /// ADR 0045: a deletion takes the link and all that was still open, so the next login makes a new account that has

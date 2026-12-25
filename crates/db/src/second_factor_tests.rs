@@ -399,6 +399,8 @@ fn enrolment_is_pending_until_a_code_confirms_it() {
         [
             row(None, "user.created", "user", alice.id),
             row(Some("user:1"), "totp.enrolment_started", "user", alice.id),
+            // The wrong code above (#43).
+            row(Some("user:1"), "totp.confirmation_failed", "user", alice.id),
             row(Some("user:1"), "totp.enabled", "user", alice.id),
         ]
     );
@@ -912,6 +914,83 @@ fn a_challenge_names_its_owner_until_it_expires() {
         count(&db, "SELECT SUM(failures) FROM second_factor_challenges"),
         0
     );
+}
+
+/// #43: a challenge that was opened while the clock ran ahead would be open for longer by as much. More than a
+/// minute ahead it is over, for a code as for a passkey, and the next one or the purge takes it.
+#[test]
+fn a_challenge_from_the_future_is_over() {
+    for (now, is_open) in [(NOW - 60_000, true), (NOW - 60_001, false)] {
+        let (_dir, db) = db();
+        let alice = person(&db, "alice");
+        let codes = recovery_set(1);
+        enrolled(&db, &alice, &codes);
+        let _ = db.create_challenge(alice.id, &hash(10), NOW).unwrap();
+        assert_eq!(
+            db.challenge_owner(&hash(10), now).unwrap(),
+            is_open.then_some(alice.id)
+        );
+        assert_eq!(
+            db.refuse_second_passkey(alice.id, &hash(10), now).unwrap(),
+            is_open
+        );
+        assert_eq!(
+            db.purge_expired_tokens(now).unwrap(),
+            usize::from(!is_open),
+            "{now}"
+        );
+        let _ = db.create_challenge(alice.id, &hash(11), NOW).unwrap();
+        let answer = db
+            .complete_challenge(&hash(11), &recovery(&codes[0]), now)
+            .unwrap();
+        assert_eq!(
+            matches!(answer, ChallengeOutcome::Accepted { .. }),
+            is_open,
+            "{answer:?}"
+        );
+        // Used up or not, the code of one that is over still works.
+        assert_eq!(
+            db.second_factor_status(alice.id, NOW)
+                .unwrap()
+                .recovery_codes_remaining,
+            if is_open { COUNT - 1 } else { COUNT }
+        );
+    }
+}
+
+/// #43: the same for an authenticator app that was started while the clock ran ahead.
+#[test]
+fn an_enrolment_from_the_future_is_over() {
+    for (now, is_open) in [(NOW - 60_000, true), (NOW - 60_001, false)] {
+        let (_dir, db) = db();
+        let alice = person(&db, "alice");
+        let _ = db.begin_totp(alice.id, &secret(), None, NOW).unwrap();
+        let status = db.second_factor_status(alice.id, now).unwrap();
+        let expected = if is_open {
+            TotpState::Pending
+        } else {
+            TotpState::Off
+        };
+        assert_eq!(status.totp, expected);
+        let confirmed = db
+            .confirm_totp(
+                alice.id,
+                &code(&secret(), now),
+                &hashes(&recovery_set(1)),
+                None,
+                None,
+                now,
+            )
+            .unwrap();
+        let expected = if is_open {
+            Confirmation::Confirmed { ended_sessions: 0 }
+        } else {
+            Confirmation::Expired
+        };
+        assert_eq!(confirmed, expected);
+        assert_eq!(db.purge_expired_tokens(now).unwrap(), usize::from(!is_open));
+        assert_eq!(db.has_second_factor(alice.id).unwrap(), is_open);
+    }
 }
 
 #[test]
@@ -1978,6 +2057,37 @@ fn a_wrong_confirmation_of_a_pending_credential_is_not_counted() {
         Confirmation::WrongCode
     );
     assert_eq!(standing_of(&db, &alice), (0, None));
+}
+
+/// #43: a wrong code at the set-up has a row, at most one a minute, and the enrolment goes on.
+#[test]
+fn a_wrong_confirmation_leaves_a_row_once_a_minute() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice");
+    let _started = db.begin_totp(alice.id, &secret(), None, NOW).unwrap();
+    let confirm = |code: &Code, now: i64| {
+        db.confirm_totp(alice.id, code, &hashes(&recovery_set(1)), None, None, now)
+            .unwrap()
+    };
+    for (now, rows) in [(NOW, 1), (NOW + 59_999, 1), (NOW + 60_000, 2)] {
+        assert_eq!(
+            confirm(&code_near(&secret(), now, 5), now),
+            Confirmation::WrongCode
+        );
+        assert_eq!(actions(&db, "totp.confirmation_failed"), rows, "{now}");
+    }
+    assert!(security(&db).contains(&row(
+        Some(&actor(alice.id)),
+        "totp.confirmation_failed",
+        USER_KIND,
+        alice.id
+    )));
+    let now = NOW + 60_000;
+    assert_eq!(
+        confirm(&code(&secret(), now), now),
+        Confirmation::Confirmed { ended_sessions: 0 }
+    );
+    assert_eq!(actions(&db, "totp.confirmation_failed"), 2);
 }
 
 /// What a person or an attacker can do to an account, for the property test.

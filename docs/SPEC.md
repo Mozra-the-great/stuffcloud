@@ -927,7 +927,8 @@ zones:
   dropped, `no-new-privileges`; only the data directory and the directories of the sites are writable, and `edge`
   gets the database read-only apart from the tables it writes.
 - Backups: a documented data directory (SQLite + site files) picked up by the
-  homelab Restic job; temporary sites may be excluded. Without a secrets key the database holds
+  homelab Restic job; temporary sites may be excluded. The database and the site files belong together: restore both from the same
+  moment, or a site can show, and a copy of an account can have, files of another account (ADR 0058). Without a secrets key the database holds
   the TOTP secrets (ADR 0020) in clear, and so do backups from before the key: protect a backup like the database itself. On Unix the app creates the
   database file and its `-wal` and `-shm` with mode 0600 and tightens an older one (a umask of 022
   or a bind mount would otherwise leave them readable by every user of the host); at the start it

@@ -23,31 +23,47 @@
    gets a `_` in front.
 3. **The document comes last.** So it says what really is in the archive: for each version the folder, or why it is left out.
    `site_files` says it in one sentence for all.
-4. **A broken copy never looks complete.** The directory of a ZIP archive is at its end, so an archive that breaks off cannot be opened. The app never
-   finishes one after an error, and ends the connection without the regular end of the answer. The web page saves nothing then.
-5. **What is known to be missing is said, and the rest is sent**: hosting is off, the store is not open, the files of a version are lost, or the version is
-   too large for decision 7. The document says it, and so does the comment of the archive, which the page reads to tell the person.
-6. **Every file is checked before it is sent**: it is opened first, and then the database has to say that the credential of the request still counts, the site is still the
-   one of this account, and it has not changed. So nobody gets a file of the next owner of a name, and a copy ends with the session or the account.
+4. **A copy is whole when the transfer ended well and `account.json` is in it.** After an error the app never finishes an archive, and ends the connection without the regular end
+   of the answer. The web page saves nothing then. That the archive cannot be opened is no proof: its directory is missing, but nothing is compressed, so a program that searches for a
+   directory can find that of a ZIP file among the content of a site.
+5. **What is known to be missing is said, and the rest is sent.** One site must not stop the copy of all the others, so before the first byte of a site is sent the copy goes on without it for each of
+   these reasons: hosting is off, the store is not open, the files are lost, they cannot be listed (a disk error, or a link that a backup left in the store), a version is going online and does
+   not finish within 20 looks in about 5 seconds, or the site changes at each of these looks (`unreadable`), or the limits of decision 7. The document says it, and so does the comment of the archive. Its first line has the reasons for programs
+   (`left_out: lost, busy`); the page reads it and says what helps: waiting, or the operator. The log says that it happened, without a name. An error inside a file still ends the copy: its entry has begun.
+6. **Every file is checked before it is sent**: it is opened first, and then the database has to say that the session is still there, the site is still the
+   one of this account, and it has not changed. So nobody gets a file of the next owner of a name.
    A site that changes before its first file is looked at again. One that changes in the middle breaks the copy off: a mixture of two versions is not a copy.
    New files in a draft do not count as a change.
-7. **Limits**, because a copy reads everything an account has: 4 copies with files at once, 1 for an account; it ends when the client takes nothing for 30 seconds, or
-   when it is slower than 64 KiB a second on average after the first 5 minutes. More at once get `429`. They count as copies as well (ADR 0045: five in a row, then slower).
-   The place belongs to the work, like those of ADR 0057. The directory of the archive is the one thing that grows in memory: 64 MiB at most, about 400 000 files.
-   Not settings.
+   **The copy ends with its session**: the same row of the same account, which is not disabled, within both timeouts. That is asked before each file, within a file after every 4 MiB or 5 seconds, and before
+   each piece of the document. So a logout, "log out everywhere", a reset of the password, disabling and deleting the account end it. A step-up in another tab does not: it only gives the session another token.
+   **A copy is no use of the session.** Its last use stays the last request of the person, so a copy also ends after the idle timeout (8 hours unless the operator changes it) when they do nothing else, and at the latest with the longest time
+   of the session (7 days). Keeping a session alive by a download that nobody watches would weaken the timeout. The page and [ACCOUNT-DATA.md](../ACCOUNT-DATA.md) say it.
+7. **Limits**, because a copy reads everything an account has. Not settings.
+   - **Places**: 16 copies with files at once, 1 for an account. More get `429`. The place belongs to the work, like those of ADR 0057. They count as copies as well (ADR 0045: five in a row, then slower).
+   - **Speed**: a copy ends when the client takes nothing for 30 seconds, or when it is slower than 64 KiB a second on average after the first 5 minutes. Only the time that the copy waited for the client counts, not what the disk and the database needed.
+   - **Memory**: what grows is the directory of the archive, and the list of the files that are being sent. The directory of one copy has 32 MiB at most, about 200 000 files; that depends on the account alone, so the reason is `too_many`, and the operator has to help.
+     All copies together have 128 MiB for both. What is counted is what is reserved, not what is filled, and the room is made in one step, because a list that grows by itself can take twice the memory it needs.
+     The store hands over a list before it can be counted, so for a moment there is one more list for each copy.
+   - **Nothing left of the shared memory** is a reason of its own, `busy`, and no `429`. How much a copy needs is known only when its sites are listed, after the status is sent, and reserving the most for each before the start would allow 4 again. `busy`
+     says that another copy later can have the files, which `too_many` must not promise.
+   - **No longest time, and no higher speed while all places are taken.** Somebody with 5 GB on a slow line needs hours for what is their right, and a limit in time would refuse them exactly that. With one place for an account it takes 16 accounts to
+     block the others, each with gigabytes of files and a transfer that never stops; each copy ends with its session, so not even they hold a place for ever without signing in again. What is blocked is the copy with files only: the document alone needs no place.
+     The operator sees it, because every copy is in the audit log, and can disable the accounts, which ends their copies.
 8. **A writer of our own** in `crates/core/src/zip.rs`: nothing is compressed, no I/O, checked by a strict reader of our own, by properties and by the `zipfile` of Python.
 9. **The command on the host gives the document only** and says that the files are missing: commands never open the store (ADR 0057). The operator has the directory of the
    sites on the same machine.
 10. **The names of deleted sites leave the file of the database after their files.** The clean-up of ADR 0045 comes ten minutes after the deletion of the account, but the name of a site is needed until its files
-    are gone. When the last note about an ownerless site is removed, also that of a held name, it counts as another deletion, and the same clean-up follows.
+    are gone. When a note about an ownerless site is removed, also that of a held name, whether its time is over or an admin releases it, it counts as another deletion, and the same clean-up follows.
 11. **The deletion of an account wakes the store keeper**, which else comes once a minute.
 
 ## Consequences
 
 - Positive: a person can take everything along, and a program can read the archive while it comes.
 - Positive: no second copy on the disk, and memory that does not grow with the size of the files.
-- Negative: somebody who publishes while the copy is made starts it again.
+- Negative: somebody who publishes a site while its files are sent starts the copy again.
 - Negative: a copy that broke off starts from the beginning. It cannot be resumed.
+- Negative: the database and the store belong together. When the operator restores an older database next to a newer store, a name can lead to the files of whoever has the site now, and the copy of the former owner has them:
+  both have to be restored from the same moment (SPEC section 11).
 - Negative: the web page collects the archive as a blob before it saves it, because only then it knows that it is whole. The browser puts large ones on its disk.
 - Negative: the archive is as large as the files. Pages and scripts would shrink, pictures would not.
 - Negative: while hosting is switched off, nobody deletes files. Those of deleted accounts stay until it is on again, or the operator deletes the directory

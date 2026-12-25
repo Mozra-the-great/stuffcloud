@@ -17,7 +17,8 @@ page, with the export and with what is left after a deletion.
 
 The copy is a JSON document (`account.json` in the archive), and with it the files of the sites, in `sites/<address>/published` and
 `sites/<address>/draft` ([ADR 0058](adr/0058-the-copy-of-an-account-has-the-files-of-its-sites.md)). When files are missing, `site_files` in the document says so,
-and `left_out` at each site why. A copy that breaks off cannot be opened. The document has everything about the account except what proves who somebody is (hashes of passwords, tokens
+and `left_out` at each site why. A copy is whole when its transfer ended well and `account.json` is in it. One that broke off can look like an archive all the
+same: a program that searches for one can find a ZIP file among the files of a site. A copy ends with the session that asked for it, and it is no use of the session, so the idle timeout goes on. The document has everything about the account except what proves who somebody is (hashes of passwords, tokens
 and codes, the secret of the authenticator app), numbers only the app can use (such as the key of a passkey) and what is
 about somebody else (the address in an invitation).
 
@@ -75,7 +76,7 @@ What is over is removed every 10 minutes.
 | Free space of the database file, write-ahead log | old pages | rewritten about 10 minutes after a deletion while the app runs, and again after the files of its sites are gone or a held name of it is free, or 10 minutes after its next start. The file is rebuilt at most once an hour, so it is up to about 70 minutes when another account was deleted shortly before. Later while another program reads the database (the app warns in its log) or when the rebuild fails, for example on a full disk |
 | A temporary file next to the database | a copy of the database while it is rebuilt | seconds; on Linux it has no name, so a crash leaves none |
 | The disk below | the file system and an SSD can keep old blocks | nothing the app can do: encrypt the disk |
-| **Files of its sites** (`STUFFCLOUD_SITES_DIR`) | what it uploaded, published or not. They are in the copy with `files=true` | the version is replaced or dropped, or the site is deleted; the app then deletes them, normally within two minutes. A new version that nobody touches is dropped after 7 days. The same after the deletion of the account. While the storage cannot be used they stay, and go when it can be used again. While hosting is switched off nobody deletes them: `stuffcloud_site_removals_waiting` counts what waits, and without hosting the operator deletes the directory |
+| **Files of its sites** (`STUFFCLOUD_SITES_DIR`) | what it uploaded, published or not. They are in the copy with `files=true` | the version is replaced or dropped, or the site is deleted; the app then deletes them, normally within two minutes. A new version that nobody touches is dropped after 7 days. The same after the deletion of the account. While the storage cannot be used they stay, and go when it can be used again. While hosting is switched off they stay, also those of deleted accounts: `stuffcloud_site_removals_waiting` counts what waits, and without hosting the operator deletes the directory |
 | Memory of the app | how fast the account makes sites, and how many uploads and copies with files it has running. Numbers only | they mean nothing after 20 minutes; the uploads and copies, until they end |
 | Server log | no login name, no address of an account, no name of a site or file. One exception: a publish that the operator has to repair is written with the directory of the site | the operator's rules |
 | **Backups** | the whole account as it was | **the operator's rules: a deletion does not reach them** |

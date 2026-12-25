@@ -101,6 +101,10 @@ the page for kern's `NumberInput`: 44913 B before and 44926 B after in the unit-
 leaves 130 B of the old budget, less than the 140 B that the rule keeps for the Linux CI build. The shell script stays level (77544 and
 77539 B).
 
+Raised with the reasons for missing files in the copy of an account ([ADR 0058](adr/0058-the-copy-of-an-account-has-the-files-of-its-sites.md)), by
+the same rule: `/account/data` from 61 to 62 KiB. The page says for each of six reasons whether waiting or the operator helps, in both languages: 62446 B before and
+63117 B after in the unit-test build on Linux, 653 B over the old budget, and 59272 B after in `pnpm perf:build`. With the 140 B of the rule that gives 61.8, rounded up to 62.
+
 Before T-25 the manifests carried budgets in minified, uncompressed KiB that nobody checked (for example
 `qr` 160, `json-yaml-xml` 150, 50 for most tools); the gzip numbers above replace them. Most tools were
 far below their old budget, so the new ones are tight on purpose.

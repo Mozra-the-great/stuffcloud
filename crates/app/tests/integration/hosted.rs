@@ -501,6 +501,8 @@ struct Bounds {
     uploads: UploadLimits,
     copies: CopyLimits,
     answers: AnswerLimits,
+    /// `None`: that of every instance.
+    request: Option<Duration>,
 }
 
 async fn opened(app: TestApp, bounds: Bounds) -> (TestApp, Flaky) {
@@ -548,9 +550,22 @@ impl Hosted {
         .await
     }
 
+    /// Each request may take this long.
+    pub(crate) async fn with_request_timeout(limit: Duration) -> Self {
+        Self::with_limits(Bounds {
+            request: Some(limit),
+            ..Bounds::default()
+        })
+        .await
+    }
+
     async fn with_limits(bounds: Bounds) -> Self {
         let (log, capture) = Log::captured();
-        let (app, store) = opened(TestApp::frozen(Policy::Production), bounds).await;
+        let app = bounds.request.map_or_else(
+            || TestApp::frozen(Policy::Production),
+            |limit| TestApp::frozen_within(Policy::Production, limit),
+        );
+        let (app, store) = opened(app, bounds).await;
         put_zone(&app, "example.org", &open_zone());
         Self {
             log,

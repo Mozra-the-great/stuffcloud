@@ -36,8 +36,27 @@
    - When the settings cannot be read, no text has pictures.
 5. **A page is written again when it is not as it would be written now**: another renderer, or pictures that are there and should not be, or the other way round. It is the pass of ADR 0067 with one more reason.
 6. **The entity tag of a text without pictures is what it was before there was a choice.** The raw files of every text are compared with it, so a new field must not change it. `pictures` is in the tag only when it is on.
-7. **The sizes are settings, and the built-in values are the largest ones**: `max_files` (1 to 50), `file_kilobytes` (1 to 1000) and `text_kilobytes` (1 to 2000). The memory that ADR 0067 reserves is computed for the largest text, so more is no
-   setting.
+7. **The sizes are settings, below fixed bounds** (changed with [#539](https://github.com/Mozra-the-great/stuffcloud/issues/539); at first an admin could only ask for less):
+
+   | | Default | From | To |
+   |---|---|---|---|
+   | `max_files` | 50 | 1 | 200 |
+   | `file_kilobytes` | 1000 | 1 | 10000 |
+   | `text_kilobytes` | 2000 | 1 | 10000 |
+
+   - **The bounds come from measurements** (release build, one core; the worst of about 50 shapes of Markdown and code):
+
+     | Text | Rendering | Memory for the work | Page | Usual lines in a browser | 2 million lines with 4 characters |
+     |---|---|---|---|---|---|
+     | 2 MB | 63 ms | 41 MB | up to 12 MB | about 1 s | (400 000 lines) 2 s |
+     | 5 MB | 165 ms | 81 MB | up to 27 MB | | |
+     | 10 MB | 298 ms | 153 MB | up to 52 MB | 2 to 7 s | 11 s in Firefox, 26 s in Chromium |
+     | 20 MB | 605 ms | 309 MB | up to 102 MB | | |
+
+     The server could do more than 10 MB. The browser is what ends it: a page of a log or a table opens in a few seconds at 10 MB, and everything above would mean waiting for a page that nobody reads. Without line breaks Chromium takes longer:
+     a single line of 2 MB took it 18 to more than 40 seconds, and it did not finish one of 10 MB in that time. It cuts a page off after 33 million pixels, which is about 1.5 million lines. The raw file is there for both.
+   - **The memory that the server keeps for texts follows the setting**, not the bound: 0.15 GB with the defaults and up to 0.35 GB at 10000 ([ADR 0067](0067-texts-as-sites.md), decision 5). The admin page, the help of the command line and the README say so.
+   - 200 files are what a page still lists. Each is a file on the disk, and counts for the limits of the account.
    - They count when a text is stored. **What is there stays**: it is read and its page is written again, whatever the settings say now. Its owner can change the title and the switch for pictures while the files stay as they are. When
      the files change, the text has to keep to the settings.
 
@@ -58,7 +77,9 @@
 - **Only the policy inside the page**: it cannot follow the admin at once, because every page has to be written again for that.
 - **`img-src` with the hosts of the pictures in the text**: a header of its own for every site, which the route files cannot say, and it protects nobody: the owner chooses the hosts.
 - **Refuse a text with pictures while the admin forbids them**: a document that was read from one instance could not be sent to another, and switching off would make stored texts invalid.
-- **Larger texts as a setting**: the memory for a rendering and for an answer grows with the text, for everybody at the same time.
+- **Larger texts, with the same number of renderings, bodies and answers at once**: at 10 MB each of them is five times as large, so the instance would need five times the 0.15 GB instead of a little more than twice.
+- **Room for the largest possible text on every instance**: a small server would pay for a setting that nobody has changed.
+- **A setting without a bound**: a page that no browser opens, and a request that takes all the memory.
 
 ## Links
 

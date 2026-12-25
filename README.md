@@ -131,6 +131,15 @@ Or a text instead of files: one request renders, stores and publishes it, on a s
 curl -X PUT -H "Authorization: Bearer $SECRET" --json '{"title":"Notes","files":[{"name":"notes.md","content":"# Tomatoes"}],"pictures":false}' $api/text
 ```
 
+A text has at most 50 files, 1 MB each and 2 MB together. The settings group `texts` (admin area, API or `stuffcloud-app settings put texts`) changes that, up to 200 files and 10 MB. **Larger texts need more memory of the
+server**: up to 40 MB for each 1000 above 2000 in `text_kilobytes`, so about 0.3 GB more at 10000 ([ADR 0067](docs/adr/0067-texts-as-sites.md) has the numbers). With the defaults the app takes about 0.2 GB when everybody
+stores and reads the largest texts at once. The image of the app sets `MALLOC_ARENA_MAX=2` for that; set it too when you run the program without the image. A proxy in front of the app must let bodies of three times the size through, and a page of
+10 MB takes a browser a few seconds:
+
+```sh
+echo '{"max_files":50,"file_kilobytes":5000,"text_kilobytes":5000,"pictures":true}' | stuffcloud-app settings put texts
+```
+
 Every upload needs a `Content-Length`; `curl -T <file>` sends one. The app takes a site offline when its time is over and deletes it after the
 grace, both within a minute. It drops a new version that nobody has touched for 7 days. While `STUFFCLOUD_SITES_DIR` is not set nobody deletes files, so
 accounts that have some cannot be deleted ([what to do](docs/ACCOUNT-DATA.md#while-hosting-is-switched-off)). `stuffcloud-app site list|get|take-down|delete|set-password|remove-password` is for the

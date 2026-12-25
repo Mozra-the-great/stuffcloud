@@ -16220,17 +16220,17 @@
               "file_kilobytes": {
                 "type": "integer",
                 "format": "int32",
-                "description": "The size of one file in kilobytes of 1000 bytes (1 to 1000, default 1000).",
+                "description": "The size of one file in kilobytes of 1000 bytes (1 to 10000, default 1000).",
                 "example": 1000,
-                "maximum": 1000,
+                "maximum": 10000,
                 "minimum": 1
               },
               "max_files": {
                 "type": "integer",
                 "format": "int32",
-                "description": "How many files a text can have (1 to 50, default 50).",
+                "description": "How many files a text can have (1 to 200, default 50).",
                 "example": 50,
-                "maximum": 50,
+                "maximum": 200,
                 "minimum": 1
               },
               "pictures": {
@@ -16240,9 +16240,9 @@
               "text_kilobytes": {
                 "type": "integer",
                 "format": "int32",
-                "description": "The size of all files of a text together, in the same kilobytes (1 to 2000, default 2000). When it is smaller than\n`file_kilobytes`, it counts for one file too.",
+                "description": "The size of all files of a text together, in the same kilobytes (1 to 10000, default 2000). When it is smaller than\n`file_kilobytes`, it counts for one file too. **More than the default needs more memory of the server**: up to 40 MB for\neach 1000 more (ADR 0067).",
                 "example": 2000,
-                "maximum": 2000,
+                "maximum": 10000,
                 "minimum": 1
               }
             },
@@ -20067,17 +20067,17 @@
           "file_kilobytes": {
             "type": "integer",
             "format": "int32",
-            "description": "The size of one file in kilobytes of 1000 bytes (1 to 1000, default 1000).",
+            "description": "The size of one file in kilobytes of 1000 bytes (1 to 10000, default 1000).",
             "example": 1000,
-            "maximum": 1000,
+            "maximum": 10000,
             "minimum": 1
           },
           "max_files": {
             "type": "integer",
             "format": "int32",
-            "description": "How many files a text can have (1 to 50, default 50).",
+            "description": "How many files a text can have (1 to 200, default 50).",
             "example": 50,
-            "maximum": 50,
+            "maximum": 200,
             "minimum": 1
           },
           "pictures": {
@@ -20087,9 +20087,9 @@
           "text_kilobytes": {
             "type": "integer",
             "format": "int32",
-            "description": "The size of all files of a text together, in the same kilobytes (1 to 2000, default 2000). When it is smaller than\n`file_kilobytes`, it counts for one file too.",
+            "description": "The size of all files of a text together, in the same kilobytes (1 to 10000, default 2000). When it is smaller than\n`file_kilobytes`, it counts for one file too. **More than the default needs more memory of the server**: up to 40 MB for\neach 1000 more (ADR 0067).",
             "example": 2000,
-            "maximum": 2000,
+            "maximum": 10000,
             "minimum": 1
           }
         },
@@ -20109,11 +20109,11 @@
             "items": {
               "$ref": "#/components/schemas/TextFileSpec"
             },
-            "description": "The files, in the order of the page: 1 to 50, each 1 000 000 bytes at most and 2 000 000 together. The admin can allow less\n(`texts` in `GET /api/v1/hosting`), which does not count for files that are stored already."
+            "description": "The files, in the order of the page. How many and how large they can be says the admin (`texts` in `GET /api/v1/hosting`): by default\n50, each 1 000 000 bytes at most and 2 000 000 together. That does not count for files that are stored already."
           },
           "pictures": {
             "type": "boolean",
-            "description": "Whether the page shows the pictures that Markdown names with an `https:` address. `false`: there is a link to each. **A picture is\nloaded from the server that it is on, and that server learns the network address of everybody who reads the page**, but neither\nthe address of the page nor anything in it. When the admin allows no pictures, the choice is kept and the page has links\n(`meta.pictures_shown`)."
+            "description": "Whether the page shows the pictures that Markdown names with an `https:` address, 500 at most and a link to each one\nafter them. `false`: there is a link to each. **A picture is\nloaded from the server that it is on, and that server learns the network address of everybody who reads the page**, but neither\nthe address of the page nor anything in it. When the admin allows no pictures, the choice is kept and the page has links\n(`meta.pictures_shown`)."
           },
           "title": {
             "type": "string",

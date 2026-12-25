@@ -1,15 +1,15 @@
 //! How large a text can be, and what one page can have.
 //!
-//! These are upper bounds of the renderer. The limits of the account and of its sites come on top (ADR 0061).
+//! These are upper bounds of the renderer: what an admin can allow at most (ADR 0068). By default a text can have less. The limits of the account and of its sites come on top (ADR 0061).
 
 /// Files in a text.
-pub const MAX_FILES: usize = 50;
+pub const MAX_FILES: usize = 200;
 
 /// Bytes of one file.
-pub const MAX_FILE_BYTES: usize = 1_000_000;
+pub const MAX_FILE_BYTES: usize = 10_000_000;
 
 /// Bytes of all files of a text together.
-pub const MAX_TEXT_BYTES: usize = 2_000_000;
+pub const MAX_TEXT_BYTES: usize = 10_000_000;
 
 /// Bytes of the name of a file. The raw file has more behind it, and a file system takes 255.
 pub const MAX_NAME_BYTES: usize = 200;

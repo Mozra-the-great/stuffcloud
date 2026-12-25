@@ -1,5 +1,6 @@
 use std::io;
 
+use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_storage::DraftId;
 
 use super::*;
@@ -169,6 +170,75 @@ fn a_place_is_given_back() {
     drop((second, third, fourth));
     // Nobody is remembered who sends nothing.
     assert_eq!(lock(&hosting.uploading.running).len(), 0);
+}
+
+fn text_room(text_kilobytes: u32) -> TextRoom {
+    let settings = TextSettings {
+        text_kilobytes,
+        ..TextSettings::default()
+    };
+    TextRoom::of(&settings, None)
+}
+
+/// #539: a large text takes more of the places, and an account always has room for the largest one.
+#[test]
+fn a_large_body_takes_more_places() {
+    let hosting = Hosting::new(None);
+    let (usual, large) = (text_room(2000), text_room(10_000));
+    let whole = Shares::of_text(10_000_000);
+    let said = |refused: Result<Place, Problem>| refused.unwrap_err().body().detail.unwrap();
+
+    let first = hosting.begin_text_body(1, large, whole).unwrap();
+    let own = said(hosting.begin_text_body(1, large, Shares::ONE));
+    assert!(
+        own.starts_with("1 requests with a text of this account"),
+        "{own}"
+    );
+    let second = hosting.begin_text_body(2, large, whole).unwrap();
+    let third = hosting.begin_text_body(3, large, whole).unwrap();
+    let all = said(hosting.begin_text_body(4, large, whole));
+    assert!(all.starts_with("as many requests with a text"), "{all}");
+    let small = || hosting.begin_text_body(4, large, Shares::ONE);
+    let fourth = (small().unwrap(), small().unwrap());
+    assert!(hosting.begin_text_body(5, large, Shares::ONE).is_err());
+
+    // The admin allows less. Those that run keep what they have, and until enough of them are done nobody gets a place.
+    drop((first, fourth));
+    assert!(hosting.begin_text_body(5, usual, Shares::ONE).is_err());
+    drop(second);
+    let mut now: Vec<Place> = [4, 4, 5]
+        .map(|user| hosting.begin_text_body(user, usual, Shares::ONE).unwrap())
+        .into();
+    assert!(hosting.begin_text_body(5, usual, Shares::ONE).is_err());
+    drop(third);
+    now.push(hosting.begin_text_body(5, usual, Shares::ONE).unwrap());
+    assert!(hosting.begin_text_body(5, usual, Shares::ONE).is_err());
+    drop(now);
+    assert_eq!(lock(&hosting.text_bodies.running).len(), 0);
+}
+
+#[tokio::test]
+async fn a_large_rendering_leaves_no_room_for_another() {
+    let hosting = Hosting::new(None);
+    let (usual, large) = (text_room(2000), text_room(10_000));
+    let whole = Shares::of_text(10_000_000);
+    // Two at once with the defaults.
+    let first = hosting.begin_rendering(usual, Shares::ONE).await.unwrap();
+    let second = hosting.try_rendering(usual, Shares::ONE).unwrap();
+    assert!(hosting.try_rendering(usual, Shares::ONE).is_none());
+    // The setting goes up while they run: a large one has all of the memory to itself, so it waits for both.
+    drop(first);
+    assert!(hosting.try_rendering(large, whole).is_none());
+    drop(second);
+    let alone = hosting.try_rendering(large, whole).unwrap();
+    assert!(hosting.try_rendering(large, Shares::ONE).is_none());
+    drop(alone);
+    // Or five small ones.
+    let small: Vec<_> = (0..5)
+        .map(|_| hosting.try_rendering(large, Shares::ONE).unwrap())
+        .collect();
+    assert!(hosting.try_rendering(large, Shares::ONE).is_none());
+    drop(small);
 }
 
 /// #52: one for an account, so nobody keeps the threads busy alone.

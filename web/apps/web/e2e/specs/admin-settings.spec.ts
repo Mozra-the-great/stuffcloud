@@ -171,13 +171,14 @@ test('the settings of texts, with the keyboard alone', async ({ page, api, a11y 
   const pictures = page.getByRole('switch', { name: 'Pictures from other servers' });
   await expect(pictures).toBeChecked();
   await expect(page.getByText(/that server learns the network address of everybody/)).toBeVisible();
+  await expect(page.getByText(/the server needs more memory/)).toBeVisible();
   await a11y.check(page, 'texts');
   await pictures.focus();
   await page.keyboard.press('Space');
   await expect(pictures).not.toBeChecked();
-  await files.fill('51');
+  await files.fill('201');
   await page.keyboard.press('Enter');
-  await expect(page.getByText('Enter a whole number from 1 to 50.')).toBeVisible();
+  await expect(page.getByText('Enter a whole number from 1 to 200.')).toBeVisible();
   await expect(files).toBeFocused();
   await a11y.check(page, 'texts, wrong number');
   await files.fill('5');

@@ -450,31 +450,43 @@ pub(crate) enum AdminStep {
     Delete,
 }
 
-/// The site `id` with the login name of its owner.
-fn anybodys(db: &Database, id: i64) -> Result<(Site, Option<String>), Problem> {
+/// The site `id` with the login name of its owner; `None`: it is there, and its row cannot be read.
+fn anybodys(db: &Database, id: i64) -> Result<Option<(Site, Option<String>)>, Problem> {
     let query = SiteQuery {
         after: id.saturating_sub(1),
         limit: 1,
     };
-    db.sites_page(Whose::Everybody, &query)
-        .map_err(failed)?
-        .sites
+    let page = db.sites_page(Whose::Everybody, &query).map_err(failed)?;
+    if page.unreadable.contains(&id) {
+        return Ok(None);
+    }
+    page.sites
         .into_iter()
         .find(|(site, _owner)| site.id == id)
+        .map(Some)
         .ok_or_else(|| not_found(SITE, &id.to_string()))
+}
+
+/// The answer about a site whose row cannot be read, where that is needed.
+fn unreadable() -> Problem {
+    Problem::with_detail(
+        ProblemKind::UnreadableDocument,
+        "what the database has of this site cannot be read, so it is not served and nobody can change it. An admin can delete it",
+    )
 }
 
 /// One site of anybody.
 ///
 /// # Errors
 ///
-/// 404, 500.
+/// 404, 500 (also when the row cannot be read).
 pub(crate) fn admin_read(db: &Database, id: i64) -> Result<SiteDocument, Problem> {
-    let (site, owner) = anybodys(db, id)?;
+    let (site, owner) = anybodys(db, id)?.ok_or_else(unreadable)?;
     SiteDocument::new(&site, owner)
 }
 
-/// Takes a site of anybody offline, or deletes it.
+/// Takes a site of anybody offline, or deletes it. One whose row cannot be read can only be deleted, and the answer does not
+/// say what was lost.
 ///
 /// # Errors
 ///
@@ -486,16 +498,28 @@ pub(crate) fn admin_step(
     preconditions: &Preconditions,
     ctx: &WriteContext,
 ) -> Result<SiteWritten, Problem> {
-    let (before, owner) = anybodys(db, id)?;
     let target = SiteTarget {
         id,
         preconditions: Some(preconditions),
+    };
+    let unknown = || not_found(SITE, &id.to_string());
+    let Some((before, owner)) = anybodys(db, id)? else {
+        if step == AdminStep::TakeDown {
+            return Err(unreadable());
+        }
+        let done = db.delete_unreadable_site(target, ctx).map_err(failed)?;
+        let (change, site) = stepped(done, unknown)?;
+        let held = site.name_hold(ctx.now).map(rfc3339).transpose()?;
+        return Ok(SiteWritten {
+            name_held_until: held,
+            ..written(change.into(), None, None, None, ctx)?
+        });
     };
     let (done, after) = match step {
         AdminStep::TakeDown => (db.take_site_down(target, Whose::Everybody, ctx), true),
         AdminStep::Delete => (db.delete_site(target, Whose::Everybody, ctx), false),
     };
-    let (change, site) = stepped(done.map_err(failed)?, || not_found(SITE, &id.to_string()))?;
+    let (change, site) = stepped(done.map_err(failed)?, unknown)?;
     written(
         change.into(),
         Some(&before),
@@ -648,6 +672,9 @@ pub async fn get_hosting(State(state): State<AppState>, request: Request<Body>) 
         .await;
     match read {
         Ok((options, used)) => {
+            state
+                .hosting()
+                .note_unreadable_zones(&options.unreadable_zones);
             let limits = site_limits(&options.quotas);
             axum::Json(HostingDocument {
                 enabled,
@@ -1150,6 +1177,7 @@ pub async fn list_all_sites(State(state): State<AppState>, request: Request<Body
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account or token lacks the permission admin:zones:read", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "No such site", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 500, description = "What the database has of the site cannot be read (unreadable-document); it can still be deleted", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn get_any_site(State(state): State<AppState>, Path(id): Path<String>) -> Response {
@@ -1204,7 +1232,7 @@ async fn admin_inner(
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
     ),
     responses(
-        (status = 200, description = "Deleted for good, with all its files (or a dry run)", body = SiteWritten),
+        (status = 200, description = "Deleted for good, with all its files (or a dry run). It works for a site too whose data cannot be read (`unreadable` in the list)", body = SiteWritten),
         (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account or token lacks the permission admin:zones:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
@@ -1244,6 +1272,7 @@ pub async fn delete_any_site(
         (status = 404, description = "No such site", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The site was never published (conflict)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 500, description = "What the database has of the site cannot be read (unreadable-document), so it is not served anyway; it can still be deleted", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn take_any_site_down(

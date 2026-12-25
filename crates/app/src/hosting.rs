@@ -260,6 +260,7 @@ pub struct Hosting {
     /// One for each sort of error at each occasion.
     failures: Mutex<BTreeMap<(&'static str, &'static str), LogSampler>>,
     too_full: LogSampler,
+    unreadable_zones: LogSampler,
     left_out: LogSampler,
 }
 
@@ -295,6 +296,7 @@ impl Hosting {
             files_to_remove: Notify::new(),
             failures: Mutex::default(),
             too_full: LogSampler::new(LOG_INTERVAL),
+            unreadable_zones: LogSampler::new(LOG_INTERVAL),
             left_out: LogSampler::new(LOG_INTERVAL),
         }
     }
@@ -520,6 +522,16 @@ impl Hosting {
                 suppressed,
                 "the copy of an account goes on without the files of a site: it kept changing, or a publish of it does not finish"
             );
+        }
+    }
+
+    /// Logs which zones cannot be read, at most once a minute: every account can ask what it can host.
+    pub(crate) fn note_unreadable_zones(&self, ids: &[i64]) {
+        if ids.is_empty() {
+            return;
+        }
+        if let Some(suppressed) = self.unreadable_zones.admit() {
+            tracing::error!(target: "stuffcloud::hosting", ?ids, suppressed, "these zones cannot be read, so nobody can host there");
         }
     }
 

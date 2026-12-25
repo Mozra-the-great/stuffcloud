@@ -385,6 +385,9 @@ no fields to list. A value that may be a secret shows as `[redacted]`. The log o
 not what is in it, and `stuffcloud-app settings get <group>` on the host prints the stored text (not for a group that can hold a secret). While
 `reserved-names` or `quotas` is in this state, nobody can create a site. While `lifetimes` is, no site gets a new end and none is deleted after its end.
 
+Also for a site whose row cannot be read, in the routes for admins: `DELETE /api/v1/admin/sites/{id}` removes it with its files, and nothing else works
+on it (#503).
+
 <a id="internal"></a>
 ## internal (500)
 

@@ -26,7 +26,7 @@ use crate::sites::{
     select_readable,
 };
 use crate::store::WriteContext;
-use crate::zones::{StoredZone, read_zones};
+use crate::zones::{StoredZone, read_readable_zones};
 use crate::{Database, DbError};
 
 /// Room for a file that is about to be sent.
@@ -109,7 +109,33 @@ pub struct HostingOptions {
     pub lifetimes: Lifetimes,
     /// The limits.
     pub quotas: Quotas,
+    /// The ids of the zones that cannot be read. Nobody can host there.
+    pub unreadable_zones: Vec<i64>,
 }
+
+/// What the database expects to find in its store ([`Database::expected_files`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpectedFiles {
+    /// The site bases and names of the published sites with files.
+    pub sites: Vec<(String, String)>,
+    /// The versions that are not online yet. One that is being published has its files there, or already in the place of its
+    /// site, which is the second part.
+    pub versions: Vec<(String, Option<(String, String)>)>,
+    /// Whether files wait to be deleted.
+    pub removals: bool,
+}
+
+/// What [`Database::delete_empty_sites`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmptySites {
+    /// How many went.
+    pub deleted: usize,
+    /// The ids of those that cannot be read. They stay.
+    pub unreadable: Vec<i64>,
+}
+
+/// In `instance_state`: which store belongs to this database.
+const STORE_ID: &str = "site_store_id";
 
 impl Database {
     /// Reserves room for a file in the new version of a site of `owner`: it counts for the account at once.
@@ -245,7 +271,8 @@ impl Database {
         let conn = self.lock()?;
         let host = SiteHost::from(*owner);
         let mut zones = Vec::new();
-        for zone in read_zones(&conn)? {
+        let (all, unreadable_zones) = read_readable_zones(&conn)?;
+        for zone in all {
             if let Ok(grant) = decide(&conn, &zone, &host, Visibility::Internal)? {
                 zones.push(HostingZone {
                     zone,
@@ -255,6 +282,7 @@ impl Database {
         }
         Ok(HostingOptions {
             zones,
+            unreadable_zones,
             lifetimes: lifetimes(&conn)?,
             quotas: quotas(&conn)?,
         })
@@ -310,6 +338,68 @@ impl Database {
         )?)
     }
 
+    /// What the store of this database has, whatever else the rows say.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn expected_files(&self) -> Result<ExpectedFiles, DbError> {
+        let conn = self.lock()?;
+        let mut published = conn.prepare(
+            "SELECT z.site_base, s.name FROM sites s JOIN zones z ON z.id = s.zone_id WHERE s.files > 0",
+        )?;
+        let mut versions = conn.prepare(
+            "SELECT d.draft, d.state = 'draft', z.site_base, s.name
+             FROM site_drafts d JOIN sites s ON s.id = d.site_id JOIN zones z ON z.id = s.zone_id",
+        )?;
+        let sites = published.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let versions = versions.query_map([], |row| {
+            let filling: bool = row.get(1)?;
+            let place = (row.get(2)?, row.get(3)?);
+            Ok((row.get(0)?, (!filling).then_some(place)))
+        })?;
+        Ok(ExpectedFiles {
+            sites: sites.collect::<Result<_, _>>()?,
+            versions: versions.collect::<Result<_, _>>()?,
+            removals: conn.query_row("SELECT EXISTS (SELECT 1 FROM site_removals)", [], |row| {
+                row.get(0)
+            })?,
+        })
+    }
+
+    /// The id of the store that belongs to this database; `None`: it has none yet.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn store_id(&self) -> Result<Option<String>, DbError> {
+        Ok(self
+            .lock()?
+            .query_row(
+                "SELECT value FROM instance_state WHERE name = ?1",
+                [STORE_ID],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Notes the id of the store that belongs to this database.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn set_store_id(&self, id: &str) -> Result<(), DbError> {
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let _rows = tx.execute(
+            "INSERT INTO instance_state (name, value) VALUES (?1, ?2)
+             ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+            [STORE_ID, id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Whether a site has this version, or it waits to be deleted. A draft in the store that is neither is a leftover. Ask
     /// after the store was listed: the id is written here before the store makes the draft.
     ///
@@ -326,7 +416,7 @@ impl Database {
     }
 
     /// Deletes sites that were never published, have no version and were not touched since `untouched_since`, at most
-    /// `limit`. They are only names, take the place of others and are free at once. Returns how many went.
+    /// `limit`. They are only names, take the place of others and are free at once.
     ///
     /// # Errors
     ///
@@ -336,7 +426,7 @@ impl Database {
         untouched_since: i64,
         limit: NonZeroU32,
         now: i64,
-    ) -> Result<usize, DbError> {
+    ) -> Result<EmptySites, DbError> {
         let ctx = WriteContext {
             now,
             actor: None,
@@ -344,7 +434,7 @@ impl Database {
         };
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let (sites, _unreadable) = select_readable(
+        let (sites, unreadable) = select_readable(
             &tx,
             "WHERE s.state = 'draft' AND d.site_id IS NULL AND s.updated_at <= ?1 ORDER BY s.id LIMIT ?2",
             params![untouched_since, limit.get()],
@@ -353,7 +443,10 @@ impl Database {
             delete_in(&tx, site, &ctx)?;
         }
         tx.commit()?;
-        Ok(sites.len())
+        Ok(EmptySites {
+            deleted: sites.len(),
+            unreadable,
+        })
     }
 }
 

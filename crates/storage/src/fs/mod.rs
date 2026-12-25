@@ -3,6 +3,8 @@
 //! ```text
 //! <root>/<site base>/<name>/...    the published sites, what the web server serves
 //! <root>/.work/lock                held while a process uses the store
+//! <root>/.work/store-id            which database the store belongs to
+//! <root>/.work/hand-over           made by the operator: the next database that opens the store takes it
 //! <root>/.work/drafts/<id>/...     drafts
 //! <root>/.work/parts/<n>           files that are being received
 //! <root>/.work/moved/<id>/<base>/<name>/   the old version during a publish in two steps
@@ -38,13 +40,22 @@ use crate::backend::{
 };
 use crate::error::{During as _, StorageError};
 use crate::index::Index;
-use crate::key::{DraftId, SiteKey};
+use crate::key::{DraftId, SiteKey, StoreId};
 use crate::usage::{Changed, Free, Limits, Usage};
 use folder::{FOLDER_MODE, Folder, Kind, PRIVATE_MODE, Probe, Step};
 use upload::Upload;
 
 /// The store's own directory. A site base cannot start with a dot.
 const WORK: &str = ".work";
+
+/// The file with the id of the store, in [`WORK`].
+const ID: &str = "store-id";
+
+/// The same while it is written.
+const NEW_ID: &str = "store-id.new";
+
+/// The file with which the operator says, on this very disk, that the store belongs to the database that opens it next.
+const HANDED_OVER: &str = "hand-over";
 
 /// How much of a file is in memory at a time.
 const CHUNK_BYTES: usize = 65_536;
@@ -133,6 +144,7 @@ struct Store {
     _lock: std::fs::File,
     probe: Probe,
     root: Folder,
+    work: Folder,
     drafts: Folder,
     parts: Folder,
     moved: Folder,
@@ -408,6 +420,19 @@ impl StorageBackend for FsStorage {
         self.blocking(|store| store.root.free())
     }
 
+    fn id(&self) -> BoxFuture<'_, Option<StoreId>> {
+        self.blocking(|store| store.id())
+    }
+
+    fn is_handed_over(&self) -> BoxFuture<'_, bool> {
+        self.blocking(|store| Ok(store.work.kind(HANDED_OVER)?.is_some()))
+    }
+
+    fn set_id<'a>(&'a self, id: &'a StoreId) -> BoxFuture<'a, ()> {
+        let id = id.clone();
+        self.blocking(move |store| store.set_id(&id))
+    }
+
     fn sweep(&self) -> BoxFuture<'_, ()> {
         self.blocking(|store| store.sweep())
     }
@@ -442,6 +467,7 @@ impl Store {
             parts: work.ensure("parts", PRIVATE_MODE)?,
             moved: work.ensure("moved", PRIVATE_MODE)?,
             root,
+            work,
             trash,
             swaps: false,
             grace,
@@ -482,6 +508,52 @@ impl Store {
             Err(error) if cannot_exchange(&error) => Ok(false),
             Err(error) => Err(error).during("trying to swap two directories"),
         }
+    }
+
+    fn id(&self) -> Result<Option<StoreId>, StorageError> {
+        use std::io::Read as _;
+
+        let Some((file, _size)) = self.work.file(ID)? else {
+            return Ok(None);
+        };
+        let mut text = Vec::new();
+        // A byte more than an id has shows that it is none, however long the file is.
+        let _read = file
+            .take(33)
+            .read_to_end(&mut text)
+            .during("reading the id of the store")?;
+        let id = str::from_utf8(&text)
+            .ok()
+            .and_then(|text| StoreId::parse(text).ok());
+        id.map(Some).ok_or_else(|| StorageError::Foreign {
+            path: place(WORK, ID),
+        })
+    }
+
+    /// Writes the id next to its place and moves it there, so that a crash leaves a whole one or none.
+    fn set_id(&self, id: &StoreId) -> Result<(), StorageError> {
+        use std::io::Write as _;
+
+        let _switch = lock(&self.switch);
+        if self.work.kind(NEW_ID)?.is_some() {
+            self.work.delete_file(NEW_ID)?;
+        }
+        let mut file = self.work.create_file(NEW_ID, folder::FILE_MODE)?;
+        self.probe
+            .before(Step::Write, NEW_ID)
+            .and_then(|()| file.write_all(id.as_str().as_bytes()))
+            .and_then(|()| file.sync_all())
+            .during("writing the id of the store")?;
+        // Windows renames no open file.
+        drop(file);
+        self.work.rename(NEW_ID, &self.work, ID)?;
+        self.work.sync()?;
+        // Last: when it ends before this, the word of the operator still holds.
+        if self.work.kind(HANDED_OVER)?.is_some() {
+            self.work.delete_file(HANDED_OVER)?;
+            self.work.sync()?;
+        }
+        Ok(())
     }
 
     // ---- drafts ----

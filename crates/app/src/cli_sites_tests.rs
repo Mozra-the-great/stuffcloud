@@ -89,6 +89,26 @@ fn instance() -> (tempfile::TempDir, MapEnvironment, Database) {
     (dir, env, db)
 }
 
+/// #503: as `DELETE /admin/sites/{id}`.
+#[test]
+fn a_site_that_cannot_be_read_can_be_deleted_on_the_host() {
+    let (dir, env, db) = instance();
+    let path = dir.path().join("data").join("stuffcloud.sqlite3");
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "PRAGMA ignore_check_constraints = ON; UPDATE sites SET state = 'later' WHERE id = 1",
+        )
+        .unwrap();
+    assert_eq!(ok(&["list"], &env)["unreadable"], json!([1]));
+    let (code, _out, err) = call(&["get", "1"], &env);
+    assert_ne!(code, EXIT_OK);
+    assert!(err.contains("delete"), "{err}");
+    assert_eq!(ok(&["delete", "1"], &env)["result"], "deleted");
+    assert_eq!(ok(&["list"], &env).get("unreadable"), None);
+    assert_eq!(db.waiting_removals().unwrap().count, 1);
+}
+
 #[test]
 fn the_operator_cleans_up_sites() {
     let (dir, env, _db) = instance();

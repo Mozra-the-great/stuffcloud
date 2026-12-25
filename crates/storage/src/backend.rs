@@ -9,7 +9,7 @@ use stuffcloud_core::path::SafeRelPath;
 use tokio::io::AsyncRead;
 
 use crate::error::StorageError;
-use crate::key::{DraftId, SiteKey};
+use crate::key::{DraftId, SiteKey, StoreId};
 use crate::usage::{Changed, Free, Limits, Usage};
 
 /// The future of a storage operation. A type of its own keeps [`StorageBackend`] usable as `dyn`, so a
@@ -208,6 +208,18 @@ pub trait StorageBackend: Send + Sync {
     /// What there is room for at this moment. Whoever stores something asks first and leaves a reserve: the database may be on
     /// the same disk, and deleting needs room too.
     fn free(&self) -> BoxFuture<'_, Free>;
+
+    /// The id of the store; `None` when it never got one.
+    ///
+    /// Errors: [`StorageError::Foreign`] when what stands there is no id.
+    fn id(&self) -> BoxFuture<'_, Option<StoreId>>;
+
+    /// Whether the operator wants the store to be taken as it is, whatever its id says. True until the next
+    /// [`set_id`](Self::set_id).
+    fn is_handed_over(&self) -> BoxFuture<'_, bool>;
+
+    /// Gives the store its id. The caller has made sure that it belongs to the database that has the same.
+    fn set_id<'a>(&'a self, id: &'a StoreId) -> BoxFuture<'a, ()>;
 
     /// Deletes what replaced and removed sites and interrupted operations left behind, all that it can, and
     /// returns the first error after that. Safe at any time; has to run regularly, because the files of a replaced site stay for a

@@ -529,6 +529,20 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawSite> {
 }
 
 impl RawSite {
+    /// The site to delete it, whatever cannot be read of it: with an unknown state it can have files in their place, and
+    /// they have to go too.
+    fn into_deletable(mut self) -> Result<Site, DbError> {
+        if Visibility::parse(&self.visibility).is_err() {
+            Visibility::Internal
+                .as_str()
+                .clone_into(&mut self.visibility);
+        }
+        if SiteState::parse(&self.state).is_err() {
+            SiteState::Unpublished.as_str().clone_into(&mut self.state);
+        }
+        self.into_site()
+    }
+
     fn into_site(self) -> Result<Site, DbError> {
         Ok(Site {
             id: self.id,
@@ -905,15 +919,22 @@ pub(crate) fn delete_sites_of(
     user_id: i64,
     ctx: &WriteContext,
 ) -> Result<(), DbError> {
-    for site in sites_of(tx, user_id)? {
-        delete_in(tx, &site, ctx)?;
+    let mut statement = tx.prepare(&format!(
+        "{SELECT_SITE} WHERE s.owner_id = ?1 ORDER BY s.id"
+    ))?;
+    let rows: Vec<RawSite> = statement
+        .query_map([user_id], raw)?
+        .collect::<Result<_, _>>()?;
+    // One that cannot be read must not keep somebody from leaving.
+    for row in rows {
+        delete_in(tx, &row.into_deletable()?, ctx)?;
     }
     Ok(())
 }
 
-/// The sites of an account.
-pub(crate) fn sites_of(conn: &Connection, user_id: i64) -> Result<Vec<Site>, DbError> {
-    select(conn, "WHERE s.owner_id = ?1 ORDER BY s.id", [user_id])
+/// The sites of an account, and the ids of those that cannot be read.
+pub(crate) fn sites_of(conn: &Connection, user_id: i64) -> Result<(Vec<Site>, Vec<i64>), DbError> {
+    select_readable(conn, "WHERE s.owner_id = ?1 ORDER BY s.id", [user_id])
 }
 
 /// The names that are held for an account at `now`.
@@ -1140,6 +1161,35 @@ impl Database {
                 return Ok(refused);
             }
         };
+        delete_in(&tx, &site, ctx)?;
+        finish(tx, ctx.dry_run)?;
+        answers_for_routes(ctx);
+        Ok(SiteStep::Done(Change::Deleted, Box::new(site)))
+    }
+
+    /// Deletes a site whose row cannot be read, which [`Database::delete_site`] refuses; the answer has it with what could be
+    /// read. [`SiteStep::NotFound`]: there is no such row, or it can be read. It has no entity tag, so a precondition that names
+    /// one fails.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn delete_unreadable_site(
+        &self,
+        target: SiteTarget<'_>,
+        ctx: &WriteContext,
+    ) -> Result<SiteStep, DbError> {
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let (_readable, unreadable) = select_readable(&tx, "WHERE s.id = ?1", [target.id])?;
+        if unreadable.is_empty() {
+            return Ok(SiteStep::NotFound);
+        }
+        if !target.preconditions.is_none_or(|them| them.allow(None)) {
+            return Ok(SiteStep::PreconditionFailed);
+        }
+        let row = tx.query_row(&format!("{SELECT_SITE} WHERE s.id = ?1"), [target.id], raw)?;
+        let site = row.into_deletable()?;
         delete_in(&tx, &site, ctx)?;
         finish(tx, ctx.dry_run)?;
         answers_for_routes(ctx);

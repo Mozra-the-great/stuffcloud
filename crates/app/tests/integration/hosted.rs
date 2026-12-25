@@ -25,7 +25,7 @@ use stuffcloud_core::zone::{Domain, Zone};
 use stuffcloud_db::{Preconditions, WriteContext};
 use stuffcloud_storage::{
     BoxFuture, Changed, DraftId, FileEntry, FilePage, Free, FsStorage, Limits, Object, Published,
-    SiteKey, Source, StorageBackend, StorageError, Stored, Tree, Usage,
+    SiteKey, Source, StorageBackend, StorageError, StoreId, Stored, Tree, Usage,
 };
 use tokio::sync::Semaphore;
 use tower::ServiceExt;
@@ -324,6 +324,18 @@ impl StorageBackend for Flaky {
         self.run("free", Box::pin(async move { Ok(free) }))
     }
 
+    fn id(&self) -> BoxFuture<'_, Option<StoreId>> {
+        self.run("id", self.store.id())
+    }
+
+    fn is_handed_over(&self) -> BoxFuture<'_, bool> {
+        self.run("is_handed_over", self.store.is_handed_over())
+    }
+
+    fn set_id<'a>(&'a self, id: &'a StoreId) -> BoxFuture<'a, ()> {
+        self.run("set_id", self.store.set_id(id))
+    }
+
     fn usage<'a>(&'a self, tree: &'a Tree) -> BoxFuture<'a, Usage> {
         self.run("usage", self.store.usage(tree))
     }
@@ -466,6 +478,16 @@ pub(crate) fn open_zone() -> Zone {
         interstitial: false,
         ..Zone::default()
     }
+}
+
+/// See [`Hosted::tamper`].
+pub(crate) fn tamper(app: &TestApp, statements: &str) {
+    rusqlite::Connection::open(app.dir.path().join("test.sqlite3"))
+        .unwrap()
+        .execute_batch(&format!(
+            "PRAGMA ignore_check_constraints = ON; {statements}"
+        ))
+        .unwrap();
 }
 
 async fn opened(app: TestApp, (uploads, copies): (UploadLimits, CopyLimits)) -> (TestApp, Flaky) {
@@ -691,12 +713,7 @@ impl Hosted {
 
     /// Changes the database behind the back of the app, as a newer version of it could.
     pub(crate) fn tamper(&self, statements: &str) {
-        rusqlite::Connection::open(self.app.dir.path().join("test.sqlite3"))
-            .unwrap()
-            .execute_batch(&format!(
-                "PRAGMA ignore_check_constraints = ON; {statements}"
-            ))
-            .unwrap();
+        tamper(&self.app, statements);
     }
 
     /// The number that a query gives.

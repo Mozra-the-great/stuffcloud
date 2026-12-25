@@ -4,7 +4,8 @@
 - Date: 2026-12-24
 - Decided in: issue [#49](https://github.com/Mozra-the-great/stuffcloud/issues/49), part 2, with the limits of an upload from
   [#50](https://github.com/Mozra-the-great/stuffcloud/issues/50). The owner has not confirmed the numbers of decision 6 yet
-- Addendum of 2026-12-25 ([#503](https://github.com/Mozra-the-great/stuffcloud/issues/503)): what one account can take from the others
+- Addendum of 2026-12-25 ([#503](https://github.com/Mozra-the-great/stuffcloud/issues/503)): what one account can take from the others, and which
+  directory belongs to which database
 - Fills open points of [ADR 0048](0048-filesystem-storage.md) (a limit for directories) and [ADR 0056](0056-the-life-of-a-site.md) (part 2)
 
 ## Context
@@ -57,7 +58,7 @@
 10. **The database and the store are compared before anybody can send files.** Versions that only the database knows are dropped, except one that was being published, which is done.
     Up to 10 versions that only the store knows are deleted; more than that means that an older copy of the database was brought back, so they stay and the log says so.
     The store is not asked for the files of a site that was never published: what lies there under its name is of somebody who had it before.
-    When the store has no site at all and the database knows sites with files, the store is not used: probably a disk is not mounted. A *site* that only the
+    When the store has no site at all and the database knows sites with files, the store is not used: probably a disk is not mounted (more than that: second addendum, #503). A *site* that only the
     store knows is never deleted.
 11. **No name of a site or a file is in the log or in a metric**; the log has the numbers of rows. The one exception is the line for a publish that needs the operator, who has to
     find the directory ([SPEC 11](../SPEC.md#11-operations)). It is written when their list changes.
@@ -72,7 +73,8 @@
   command-line client (H-13).
 - Negative: a file that is replaced near the limit is refused although it would fit afterwards.
 - Negative: a backup that makes hard links inside the store makes files in it look planted, and the store refuses to publish them. Back up by copying, or from a snapshot.
-- An operator who wants an empty store although the database knows sites (the files are lost) deletes these sites first: `stuffcloud-app site delete <id>`.
+- An operator who wants an empty store although the database knows sites (the files are lost) deletes these sites first: `stuffcloud-app site delete <id>`. The new
+  directory then has to be handed over (second addendum, #503).
 
 ## Open points
 
@@ -129,3 +131,32 @@ Alternatives:
 - **Counting blocks as the file system does** (`st_blocks`): the number would differ between two disks, and nobody could tell in advance whether a site fits.
 - **A smaller limit of files for each account**: one more number to explain, and somebody with one large documentation would hit it first.
 - **The reserve as a setting of the API**: an admin in the browser does not know the disk, and could fill the one that has the database.
+
+## Addendum: which directory belongs to which database (2026-12-25, #503)
+
+This replaces the last paragraph of decision 10 about a store without sites. That check looked only at published sites with files. When an account with the only
+site had just been deleted, or when there were nothing but new versions, an empty directory was taken for the store: the deletions that waited were noted
+as done, although the files were still on the disk that was not mounted, and the versions were dropped.
+
+1. **The database and the store have the same id**: 16 random bytes, in `instance_state` (`site_store_id`) and in `.work/store-id`. When the database has one, only a directory with the
+   same one is used. A directory without an id is refused too, **also an empty one**, because that is what the place of a disk looks like that is not mounted.
+2. **While the database has none** (after an update, with a new instance, or after a backup from before the ids) the files speak for the store: at least half of the published sites and of the versions that are not online
+   yet have to be there. When the database expects nothing, an empty directory is taken unless files wait to be deleted, and one with unknown files unless it has the id of somebody
+   else. Then both get the id. So an update needs no hand, and neither does an older database that is restored with its store.
+3. **In the run in which they meet nothing unknown is deleted.** The next start does that as before.
+4. **The directory gets the id before the database.** After a crash between the two the database has none and rule 2 decides again.
+5. **The operator says it on the disk itself.** An empty file `.work/hand-over` in the directory means: this database takes this directory as it is. Both get a *new* id, so neither the instance it
+   came from nor an older directory fits any more, and the file is gone afterwards. The app looks every minute, so no restart is needed. The log names the file whenever it
+   refuses a directory.
+6. **The old check stays**: a store without any site is not used while the database knows sites with files, whatever the ids say. When the files are lost, the operator deletes these sites first.
+7. **A row that cannot be read stops nobody else.** An admin (and `stuffcloud-app site delete`) can delete such a site, and its files go with it. Its owner can delete the account, and
+   gets a copy without this site that says so (`unreadable_sites`). Every pass that leaves such a row alone logs its id. A zone that cannot be read is left out of
+   `GET /api/v1/hosting` and logged.
+8. **An interrupted publish is logged before the start gives up**: when something foreign stands in the place of the only site, the store looks empty, and the line that names the reason did not appear.
+
+Alternatives for 5:
+
+- **A variable of the deployment**: it stays set, and accepts the empty place of a disk at the next restart.
+- **A command of the host or a route of the API**: both would change the database, so they say "take any directory" and not "take this one". While the disk is away they
+  would accept its empty place. The host commands also never open the store (decision 2). So this is a step on the disk, like the other repairs of SPEC 11, and no action of the API.
+- **Copying the id by hand**: works as well, but the database it was copied from would still fit too.

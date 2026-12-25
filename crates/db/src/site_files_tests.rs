@@ -9,7 +9,7 @@ use stuffcloud_core::zone::{Domain, Zone};
 
 use super::*;
 use crate::site_life::SiteStep;
-use crate::sites::{NewSite, SiteCreation, SiteName};
+use crate::sites::{NewSite, SiteCreation, SiteName, SiteTarget};
 use crate::store::Preconditions;
 
 const NOW: i64 = 1_800_000_000_000;
@@ -536,6 +536,7 @@ fn empty_sites_go_after_a_while() {
             .db
             .delete_empty_sites(since, at_most(2), NOW + 9)
             .unwrap()
+            .deleted
     };
     let _uploading = scene.uploading("busy", &scene.alice);
     let old = scene.site("old", &scene.alice, NOW + 1);
@@ -584,6 +585,55 @@ fn a_draft_is_known_until_its_files_are_gone() {
     assert!(!db.knows_draft(&draft(id)).unwrap());
 }
 
+#[test]
+fn the_database_knows_its_store_and_what_should_be_in_it() {
+    let scene = Scene::new(3);
+    let db = &scene.db;
+    assert_eq!(db.store_id().unwrap(), None);
+    for id in [draft(1), draft(2)] {
+        db.set_store_id(&id).unwrap();
+        assert_eq!(db.store_id().unwrap(), Some(id));
+    }
+    let _name = scene.site("name", &scene.alice, NOW);
+    let (filling, publishing) = (
+        scene.uploading("filling", &scene.alice),
+        scene.uploading("online", &scene.bob),
+    );
+    let expected = || {
+        let mut expected = db.expected_files().unwrap();
+        expected.versions.sort_unstable();
+        expected
+    };
+    let mut nothing_online = ExpectedFiles {
+        sites: Vec::new(),
+        versions: vec![(draft(filling), None), (draft(publishing), None)],
+        removals: false,
+    };
+    assert_eq!(expected(), nothing_online);
+
+    let week = Some(stuffcloud_core::lifetime::Lifetime::Preset(
+        stuffcloud_core::lifetime::Preset::Week,
+    ));
+    let (ctx, version) = (ctx(NOW), draft(publishing));
+    let place = ("example.org".to_owned(), "online".to_owned());
+    done(db.begin_publish(publishing, &version, week, &scene.bob, &ctx));
+    nothing_online.versions[1].1 = Some(place.clone());
+    assert_eq!(expected(), nothing_online);
+    let usage = SiteUsage {
+        bytes: 0,
+        files: 1,
+        folders: 0,
+    };
+    done(db.finish_publish(publishing, &version, &usage, &ctx));
+    done(db.delete_site(filling, Whose::Everybody, &ctx));
+    let online = ExpectedFiles {
+        sites: vec![place],
+        versions: Vec::new(),
+        removals: true,
+    };
+    assert_eq!(expected(), online);
+}
+
 /// #503: a pass that began before an entry was written does not see it.
 #[test]
 fn entries_after_the_last_one_are_for_the_next_pass() {
@@ -609,4 +659,58 @@ fn entries_after_the_last_one_are_for_the_next_pass() {
     assert_eq!(up_to(0, all[1]), all[..2]);
     assert_eq!(up_to(all[0], all[1]), all[1..2]);
     assert_eq!(up_to(all[1], all[1]), [0; 0]);
+}
+
+/// #503: an admin sees such a site in the list, and has to be able to remove it.
+#[test]
+fn a_site_that_cannot_be_read_can_be_deleted() {
+    for (column, files) in [("visibility", false), ("state", true)] {
+        let scene = Scene::new(3);
+        let db = &scene.db;
+        let id = scene.uploading("one", &scene.alice);
+        let good = scene.site("two", &scene.alice, NOW);
+        {
+            let conn = db.lock().unwrap();
+            conn.pragma_update(None, "ignore_check_constraints", true)
+                .unwrap();
+            let changed = match column {
+                "state" => conn.execute("UPDATE sites SET state = 'x' WHERE id = ?1", [id]),
+                _ => conn.execute("UPDATE sites SET visibility = 'x' WHERE id = ?1", [id]),
+            };
+            assert_eq!(changed.unwrap(), 1, "{column}");
+        }
+        assert!(db.delete_site(id, Whose::Everybody, &ctx(NOW)).is_err());
+        let target = SiteTarget::from;
+        for readable in [good, good + 1] {
+            let step = db
+                .delete_unreadable_site(target(readable), &ctx(NOW))
+                .unwrap();
+            assert_eq!(step, SiteStep::NotFound);
+        }
+        let condition = Preconditions {
+            if_match: Some(stuffcloud_core::etag::Condition::Any),
+            ..Preconditions::default()
+        };
+        let refused = SiteTarget {
+            id,
+            preconditions: Some(&condition),
+        };
+        let step = db.delete_unreadable_site(refused, &ctx(NOW)).unwrap();
+        assert_eq!(step, SiteStep::PreconditionFailed);
+        let dry = WriteContext {
+            dry_run: true,
+            ..ctx(NOW)
+        };
+        done(db.delete_unreadable_site(target(id), &dry));
+        assert_eq!(db.site_removals(0, 9).unwrap(), []);
+        done(db.delete_unreadable_site(target(id), &ctx(NOW)));
+        let step = db.delete_unreadable_site(target(id), &ctx(NOW)).unwrap();
+        assert_eq!(step, SiteStep::NotFound);
+        // What it may have left is written down to be removed, under its name only when it can be there.
+        let removals = db.site_removals(0, 9).unwrap();
+        assert_eq!(removals.len(), 1);
+        assert_eq!(removals[0].draft, Some(draft(id)));
+        let place = files.then(|| ("example.org".to_owned(), "one".to_owned()));
+        assert_eq!(removals[0].site, place);
+    }
 }

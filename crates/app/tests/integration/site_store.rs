@@ -1392,6 +1392,40 @@ async fn a_site_that_cannot_be_read_is_reported() {
     assert_eq!(put.await.status, 500);
 }
 
+/// #503: every pass that has to leave such a site alone names it, and does the rest.
+#[tokio::test]
+async fn every_pass_names_the_sites_it_cannot_read() {
+    let hosted = Hosted::new().await;
+    for site in [GARDEN, MEADOW] {
+        hosted.create(site).await;
+        let _version = hosted.version(site, b"one").await;
+    }
+    hosted.tamper(
+        "UPDATE sites SET state = 'later' WHERE id = 1; UPDATE site_drafts SET state = 'publishing'",
+    );
+    let said = |doing: &str| {
+        let line = |line: &&str| line.contains(doing) && line.contains("[1]");
+        hosted.log.text().lines().filter(line).count()
+    };
+    assert_eq!(said("finishing publishes"), 0);
+    hosted.keep_store().await;
+    assert_eq!(said("finishing publishes"), 1);
+    assert_eq!(hosted.served(), ["example.org/meadow/index.html"]);
+    hosted.tamper("UPDATE site_drafts SET state = 'draft'");
+    keep_time(&hosted.app.state).await.unwrap();
+    assert_eq!(said("dropping unused versions"), 1);
+    assert_eq!(said("deleting unused names"), 0);
+    let hosted = hosted.restarted().await;
+    let said = |doing: &str| hosted.logged(doing);
+    assert_eq!(said("counting versions"), 1);
+    hosted.tamper("DELETE FROM site_drafts; UPDATE sites SET updated_at = 0");
+    // Only one that is an unused name for sure is looked at there.
+    hosted.tamper("UPDATE sites SET state = 'draft', visibility = 'x' WHERE id = 1");
+    keep_time(&hosted.app.state).await.unwrap();
+    assert_eq!(said("deleting unused names"), 1);
+    assert_eq!(hosted.number("SELECT count(*) FROM sites WHERE id = 1"), 1);
+}
+
 /// Two processes on one database: what one of them has ended the other one does not end again.
 #[tokio::test]
 async fn two_processes_end_a_site_once() {
@@ -1415,7 +1449,17 @@ async fn two_processes_end_a_site_once() {
 async fn the_store_of_the_tests_counts_its_calls() {
     let hosted = Hosted::new().await;
     let store: &Flaky = &hosted.store;
-    assert_eq!(store.calls(), ["sites", "drafts"]);
+    assert_eq!(
+        store.calls(),
+        [
+            "sites",
+            "is_handed_over",
+            "id",
+            "drafts",
+            "set_id",
+            "drafts"
+        ]
+    );
     assert_eq!(store.calls(), Vec::<&str>::new());
 }
 

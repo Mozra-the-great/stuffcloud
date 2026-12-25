@@ -1550,6 +1550,11 @@ export interface components {
             readonly site_files: components["schemas"]["ExportedFiles"];
             /** @description The sites. */
             readonly sites: readonly components["schemas"]["ExportedSite"][];
+            /**
+             * @description The numbers of the sites that are not in this copy, because the server cannot read what it has stored about them. Its
+             *     operator can look at them and delete them. Normally none.
+             */
+            readonly unreadable_sites: readonly number[];
         };
         /** @description The own limits of an account. */
         readonly AccountLimits: {
@@ -6530,6 +6535,15 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description What the database has of the site cannot be read (unreadable-document); it can still be deleted */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readonly deleteAnySite: {
@@ -6554,7 +6568,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description Deleted for good, with all its files (or a dry run) */
+            /** @description Deleted for good, with all its files (or a dry run). It works for a site too whose data cannot be read (`unreadable` in the list) */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -6688,6 +6702,15 @@ export interface operations {
             };
             /** @description If-Match / If-None-Match failed */
             readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description What the database has of the site cannot be read (unreadable-document), so it is not served anyway; it can still be deleted */
+            readonly 500: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

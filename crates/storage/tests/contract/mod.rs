@@ -12,7 +12,7 @@ use std::task::{Context, Poll};
 
 use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_storage::{
-    DraftId, LimitKind, Limits, SiteKey, StorageBackend, StorageError, Tree, Usage,
+    DraftId, LimitKind, Limits, SiteKey, StorageBackend, StorageError, StoreId, Tree, Usage,
 };
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _, ReadBuf};
 
@@ -55,6 +55,7 @@ macro_rules! contract {
             long_and_deep_paths_work
             many_files_work
             a_page_is_a_piece_of_the_list
+            a_store_keeps_its_id
             a_sweep_takes_nothing_that_is_used
         );
     };
@@ -843,6 +844,18 @@ pub(crate) async fn a_page_is_a_piece_of_the_list(backend: Backend) {
     assert!(matches!(missing, Err(StorageError::DraftNotFound)));
     let missing = backend.page(&Tree::Site(site("none")), None, one).await;
     assert!(matches!(missing, Err(StorageError::SiteNotFound)));
+}
+
+pub(crate) async fn a_store_keeps_its_id(backend: Backend) {
+    assert_eq!(backend.id().await.unwrap(), None);
+    assert!(!backend.is_handed_over().await.unwrap());
+    let id = StoreId::from_bytes([5; 16]);
+    backend.set_id(&id).await.unwrap();
+    backend.sweep().await.unwrap();
+    assert_eq!(backend.id().await.unwrap(), Some(id));
+    // It is neither a site nor a draft.
+    assert!(backend.sites().await.unwrap().is_empty());
+    assert!(backend.drafts().await.unwrap().is_empty());
 }
 
 pub(crate) async fn a_sweep_takes_nothing_that_is_used(backend: Backend) {

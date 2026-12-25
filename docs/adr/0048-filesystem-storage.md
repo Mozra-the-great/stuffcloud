@@ -178,3 +178,5 @@ No decision changes. The trait gets what [ADR 0057](0057-hosting-in-the-running-
 - **`page()`** gives the files of a version after a path, at most as many as asked for, and says whether there are more. It holds no more than that in memory; `list()` stays for the copy of an account.
 - **`put` answers `Full` only when nothing has changed.** The last sync comes after the rename. When the disk is full there, the file may be in its place, so the answer is `Io` like for every
   other error after a change. Whoever counts takes only `Io` for "nobody knows".
+- **`id()`, `set_id()` and `is_handed_over()`** tell which database the store belongs to: the file `.work/store-id`, written next to its place and moved there. What stands there and is no id is
+  `Foreign`. `.work/hand-over` is made by the operator, and `set_id()` removes it last.

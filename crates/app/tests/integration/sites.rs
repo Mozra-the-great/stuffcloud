@@ -1096,6 +1096,57 @@ async fn a_site_that_cannot_be_read_is_not_a_missing_one() {
     assert_eq!(hosted.number("SELECT count(*) FROM sites"), 1);
 }
 
+/// #503: an admin sees the number of such a site in the list, cannot look at it, and can remove it with its files.
+#[tokio::test]
+async fn an_admin_removes_a_site_that_cannot_be_read() {
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    hosted.publish(MEADOW, b"two").await;
+    hosted.tamper("UPDATE sites SET state = 'later' WHERE id = 1");
+    let ask = |method, path: &'static str| hosted.ask(&hosted.root, method, path, None);
+    let list = ask(Method::GET, "/api/v1/admin/sites").await.json();
+    assert_eq!(list["unreadable"], json!([1]));
+    for (method, path) in [
+        (Method::GET, "/api/v1/admin/sites/1"),
+        (Method::POST, "/api/v1/admin/sites/1/take-down"),
+    ] {
+        let refused = ask(method, path).await;
+        refused.assert_problem(500, "unreadable-document");
+        assert!(refused.text().contains("delete"), "{}", refused.text());
+    }
+    let dry = ask(Method::DELETE, "/api/v1/admin/sites/1?dry_run=true").await;
+    assert_eq!(
+        (dry.status.as_u16(), &dry.json()["dry_run"]),
+        (200, &json!(true))
+    );
+    assert_eq!(hosted.number("SELECT count(*) FROM sites"), 2);
+    let deleted = ask(Method::DELETE, "/api/v1/admin/sites/1").await;
+    assert_eq!(deleted.status, 200, "{}", deleted.text());
+    assert_eq!(deleted.json()["result"], "deleted");
+    ask(Method::DELETE, "/api/v1/admin/sites/1")
+        .await
+        .assert_problem(404, "not-found");
+    hosted.keep_store().await;
+    assert_eq!(hosted.served(), ["example.org/meadow/index.html"]);
+}
+
+/// #503: one zone that cannot be read must not keep everybody from hosting in the others.
+#[tokio::test]
+async fn a_zone_that_cannot_be_read_is_left_out() {
+    let hosted = Hosted::new().await;
+    put_zone(&hosted.app, "example.net", &open_zone());
+    hosted.tamper("UPDATE zones SET hosting_roles = 'king' WHERE dns_name = 'example.net'");
+    let line = "these zones cannot be read";
+    for _ in 0..2 {
+        let options = hosted.get("/api/v1/hosting").await;
+        assert_eq!(options.status, 200, "{}", options.text());
+        let zones = options.json()["zones"].clone();
+        assert_eq!(zones.as_array().unwrap().len(), 1);
+        assert_eq!(zones.pointer("/0/domain"), Some(&json!("example.org")));
+        assert_eq!(hosted.logged(line), 1);
+    }
+}
+
 /// SPEC 6.3: a service account may host as the zone allows, and only with the scope.
 #[tokio::test]
 async fn a_service_account_hosts_with_its_token() {

@@ -947,6 +947,10 @@ zones:
   (default 1000) stays free on its disk: with less, uploads and new versions are answered with `503`, while publishing and deleting go on. A copy of it and of the database belong together: with an older database the app deletes no more than 10 unknown versions, and no
   unknown site. When the directory has no site although the database knows sites with files, the app does not use it and says so: probably a disk is not mounted. Do not back
   it up with hard links inside the store: the store refuses files that have two names (ADR 0057).
+- The directory and the database have the same id (`.work/store-id`), and the app uses no other directory, also no empty one (ADR 0057, second addendum). When the log says that the
+  directory is not the one of this database, first look whether the disk is mounted. Only when this directory is to be used all the same, for example a new disk after the
+  old one was lost: delete the sites whose files are gone (`stuffcloud-app site delete <id>`), then make an empty file `hand-over` in `.work`, as the user of the app
+  (`touch <directory>/.work/hand-over`). The app takes the directory within a minute, removes the file and gives both a new id. Versions that are not in the directory are dropped then.
 - Files of the sites ([ADR 0048](adr/0048-filesystem-storage.md)): only `app` writes below the root of the store, and nothing else
   belongs there, no backup and no directory of another program: the clean-up opens every directory whose name could be a site
   base, and one that it cannot read keeps it from deleting replaced versions. Never delete anything in `.work` by hand: drafts are

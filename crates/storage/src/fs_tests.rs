@@ -2462,6 +2462,91 @@ async fn a_full_disk_is_reported_and_leaves_nothing() {
     }
 }
 
+/// #503: the word of the operator holds until the store has its new id, and once.
+#[tokio::test]
+async fn a_store_is_handed_over_once() {
+    let ids = [1, 2].map(|byte| StoreId::from_bytes([byte; 16]));
+    let world = world(ways()[0]).await;
+    let file = world.dir.path().join(".work").join(HANDED_OVER);
+    assert!(!world.storage.is_handed_over().await.unwrap());
+    fs::write(&file, "").unwrap();
+    assert!(world.storage.is_handed_over().await.unwrap());
+    world.script.set(|_, _| Err(io::Error::other("broken")));
+    let _error = world.storage.set_id(&ids[0]).await.unwrap_err();
+    world.script.clear();
+    assert!(world.storage.is_handed_over().await.unwrap());
+    world.storage.set_id(&ids[1]).await.unwrap();
+    assert!(!world.storage.is_handed_over().await.unwrap());
+    assert!(!file.exists());
+    assert_eq!(world.storage.id().await.unwrap().as_ref(), Some(&ids[1]));
+}
+
+/// #503: the id is there whole or not at all, whatever fails, and another try gives it.
+#[tokio::test]
+async fn the_id_of_the_store_is_written_whole() {
+    let ids = [1, 2].map(|byte| StoreId::from_bytes([byte; 16]));
+    let steps = {
+        let world = world(ways()[0]).await;
+        let steps = record(&world.script);
+        world.storage.set_id(&ids[0]).await.unwrap();
+        lock(&steps).len()
+    };
+    assert!(steps >= 4, "{steps}");
+    for failing in 1..=steps {
+        let world = world(ways()[0]).await;
+        assert_eq!(world.storage.id().await.unwrap(), None);
+        let number = Arc::new(AtomicU64::new(1));
+        world.script.set(move |_, _| {
+            let number = number.fetch_add(1, Ordering::Relaxed);
+            if number == u64::try_from(failing).unwrap() {
+                return Err(io::Error::other("broken"));
+            }
+            Ok(())
+        });
+        let _error = world.storage.set_id(&ids[0]).await.unwrap_err();
+        world.script.clear();
+        let found = world.storage.id().await.unwrap();
+        assert!(
+            found.is_none() || found.as_ref() == Some(&ids[0]),
+            "step {failing}: {found:?}"
+        );
+        world.storage.set_id(&ids[1]).await.unwrap();
+        assert_eq!(world.storage.id().await.unwrap().as_ref(), Some(&ids[1]));
+        assert!(!world.dir.path().join(".work").join(NEW_ID).exists());
+        // Another process finds it too.
+        let World { storage, dir, .. } = world;
+        drop(storage);
+        let again = FsStorage::open(dir.path(), Duration::ZERO).await.unwrap();
+        assert_eq!(again.id().await.unwrap().as_ref(), Some(&ids[1]));
+    }
+}
+
+#[tokio::test]
+async fn what_is_no_id_is_not_taken_for_one() {
+    let world = world(ways()[0]).await;
+    let file = world.dir.path().join(".work").join(ID);
+    let digits = "0123456789abcdef0123456789abcdef";
+    fs::write(&file, digits).unwrap();
+    let id = world.storage.id().await.unwrap().unwrap();
+    assert_eq!(id.as_str(), digits);
+    let long = digits.repeat(1000);
+    for wrong in [
+        "",
+        "x",
+        digits.trim_start_matches('0'),
+        &format!("{digits}\n"),
+        &long,
+    ] {
+        fs::write(&file, wrong).unwrap();
+        match world.storage.id().await {
+            Err(StorageError::Foreign { path }) => assert_eq!(path, ".work/store-id"),
+            other => panic!("{other:?}"),
+        }
+    }
+    fs::write(&file, b"\xff").unwrap();
+    assert!(world.storage.id().await.is_err());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn the_free_space_is_that_of_the_file_system() {

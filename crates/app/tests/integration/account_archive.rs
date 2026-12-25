@@ -182,6 +182,37 @@ async fn the_copy_has_the_files_of_every_site_and_of_nobody_else() {
 }
 
 /// Without the files, and where there is no store, the document comes all the same and says what is missing.
+/// #503: a site whose row cannot be read must not keep its owner from the rest, and the copy says that it is missing.
+#[tokio::test]
+async fn a_site_that_cannot_be_read_is_left_out_and_named() {
+    const MISSING: &str = "The server cannot read what it has stored about some sites, so they are NOT in this copy at all. unreadable_sites has their numbers; the operator of this instance can look at them.";
+    const NOT_REQUESTED: &str = " The files of the sites are NOT in this copy. Ask for a copy with files=true to get them too.";
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    hosted.publish(MEADOW, b"two").await;
+    hosted.tamper("UPDATE sites SET state = 'later' WHERE id = 1");
+    let (archive, document) = copy(&hosted.app, &hosted.alice).await;
+    assert_eq!(
+        names(&archive),
+        ["sites/meadow.example.org/published/index.html"]
+    );
+    assert_eq!(document["sites"].as_array().unwrap().len(), 1);
+    assert_eq!(document["unreadable_sites"], json!([1]));
+    let missing = json!({"complete": false, "note": MISSING});
+    assert_eq!(document["site_files"], missing);
+    // The web page reads the first line.
+    assert_eq!(archive.comment, format!("left_out: unreadable\n{MISSING}"));
+
+    let plain = || async {
+        let reply = hosted.app.send(request(&hosted.alice, EXPORT)).await;
+        reply.json()["site_files"].clone()
+    };
+    let both = json!({"complete": false, "note": format!("{MISSING}{NOT_REQUESTED}")});
+    assert_eq!(plain().await, both);
+    hosted.tamper("DELETE FROM sites WHERE id = 2");
+    assert_eq!(plain().await, missing);
+}
+
 #[tokio::test]
 async fn a_copy_without_the_files_says_so() {
     let hosted = Hosted::new().await;

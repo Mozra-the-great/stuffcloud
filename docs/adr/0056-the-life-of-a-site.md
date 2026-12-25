@@ -87,6 +87,7 @@
   *Done with [ADR 0057](0057-hosting-in-the-running-app.md), except the page for `lifetimes` (the next pull request) and the pages for owners (#58).*
 - Part 3 of #49: the files of a deleted account. They are in `site_removals` already. After the last one of an account is gone, the traces in the file of the database are to be
   removed again ([ADR 0045](0045-export-and-deletion-of-an-account.md)), because the name of a site can be personal.
+  *Done with [ADR 0058](0058-the-copy-of-an-account-has-the-files-of-its-sites.md).*
 - [#50](https://github.com/Mozra-the-great/stuffcloud/issues/50) compares the counted usage with limits.
 - [#55](https://github.com/Mozra-the-great/stuffcloud/issues/55): a block by a moderator is a condition of its own next to the state, because the owner can put an
   `unpublished` site up again.

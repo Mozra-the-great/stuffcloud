@@ -38,7 +38,7 @@ Whoever can sign in does both on the page "Your data" (`/account/data`). For som
 ([ACCOUNT-DATA.md](ACCOUNT-DATA.md) has all ways, every table, and what a deletion does not reach):
 
 ```sh
-stuffcloud-app user export <login>              # one JSON document
+stuffcloud-app user export <login>              # one JSON document, without the files of the sites
 stuffcloud-app user delete <login> --dry-run    # what would go; without --dry-run it goes for good
 ```
 

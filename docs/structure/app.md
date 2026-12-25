@@ -24,6 +24,7 @@ LAN API (axum) and command line, the binary `stuffcloud-app`.
 
 ## Accounts and sessions (`src/`)
 
+- `account_archive.rs`: the export with the files of the sites, a ZIP archive; ADR 0058
 - `account_data.rs`: the export, sent while it is read
 - `account_deletion.rs`: deleting an account; ADR 0045
 - `account_limits.rs`: the limits of one account, shared with `cli_limits.rs`
@@ -115,7 +116,9 @@ with the OpenAPI document.
 
 One test binary, `tests/integration/`:
 
+- `account_archive.rs`: the export with the files of the sites
 - `account_data.rs`: export and deletion of an account
+- `account_files.rs`: what becomes of the files of the sites when an account is deleted
 - `accounts.rs`: enumeration, sign-up modes, throttles, reset
 - `appearance.rs`: the settings group `appearance`
 - `audit.rs`: the audit log
@@ -125,7 +128,7 @@ One test binary, `tests/integration/`:
 - `conventions.rs`: the resource conventions of ADR 0010, through the router
 - `ended.rs`: requests whose session or token ends while they run, #327
 - `fake_provider.rs`: a provider that can misbehave, for `oidc.rs`
-- `hosted.rs`: the scene of `sites.rs` and `site_store.rs`: a real store that can fail or stop at each step
+- `hosted.rs`: the scene of `sites.rs`, `site_store.rs`, `account_archive.rs` and `account_files.rs`: a real store that can fail or stop at each step
 - `legal.rs`: the settings group `legal`, the facts of the privacy page
 - `limits.rs`: the limits of one account
 - `mail.rs`: the reset mail end to end + the `smtp` group

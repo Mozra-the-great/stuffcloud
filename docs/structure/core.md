@@ -15,6 +15,7 @@ Domain types and validation, API building blocks. No I/O.
 - `site_route.rs`: the file that switches a site on, what has to change; ADR 0050
 - `site_state.rs`: the life of a site: states, versions, the grace clock; ADR 0056
 - `subdomain.rs`: `Subdomain`, the name of a site
+- `zip.rs`: writer of ZIP archives that are sent while they are made; ADR 0058
 - `zone.rs`: domains, sub-levels, the document of a zone, derived names, the hold of a name; ADR 0047
 
 ## API building blocks (`src/`)
@@ -91,4 +92,6 @@ Property tests (proptest), one file per topic, and the attack corpus:
 - `second_factor_properties.rs`
 - `secret_properties.rs`
 - `site_state_properties.rs`
+- `unzip/`: strict reader of what `zip.rs` writes, shared with the tests of `app`
+- `zip_properties.rs`
 - `zone_properties.rs`

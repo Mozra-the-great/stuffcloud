@@ -251,6 +251,9 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
 
 ## 6. Users, roles and authentication
 
+The threat model, the check against OWASP ASVS level 2 and the accepted risks are in
+[`docs/security/auth.md`](security/auth.md) (A-13).
+
 Roles
 - **Anonymous**: all tools; **internal sites only**, on zones that allow anonymous
   hosting; temporary only; smallest quota; no JavaScript in hosted content.
@@ -347,7 +350,8 @@ Authentication
   not clear allows at most 10 wrong codes of the app in any 24 hours, then `429` with
   `Retry-After` until the oldest is a day old (when a pause ends later, its wait, #291); recovery codes are never held back; each
   wrong one is the unsampled audit event `login.second_factor_failed`, a refused passkey as the second step
-  `login.second_factor_passkey_failed` (ADR 0041), and the owner gets a mail at
+  `login.second_factor_passkey_failed` (ADR 0041), a right password that waits for the second step is `login.second_step_started`
+  and a wrong code at the set-up `totp.confirmation_failed`, each at most once a minute per account (#43), and the owner gets a mail at
   the 6th and at the lock when a mailer is set up; a code that was not checked because the app is
   paused costs the client address one failure; ADR 0020 addenda). A step-up, the confirmation
   of an authenticator and switching it off give the session new tokens (the old ones are dead, the
@@ -509,6 +513,8 @@ Authentication
   (`DELETE /api/v1/auth/sessions`; with `?revoke_tokens=true` it revokes the account's API
   tokens too) and a role change. At most `STUFFCLOUD_SESSION_MAX_PER_USER` sessions per account (default 10):
   a login beyond it ends the oldest. Expired sessions and tokens are purged every 10 minutes.
+  A session, invitation, reset link, sign-in challenge or open set-up of an authenticator app that begins more than 60 seconds ahead
+  of the clock is over (ADR 0005, addendum of 2026-12-25).
   The client gets the CSRF token from `GET /api/v1/auth/session` and sends
   it as `X-CSRF-Token`; requests with a well-formed `Authorization: Bearer` header (tokens) are
   not cookie authenticated and skip these checks, any other `Authorization` scheme is ignored
@@ -976,7 +982,7 @@ zones:
   The next clean-up, or a restart, does the rest. All other sites work meanwhile, unless the entry has no draft: then the store cannot read
   what is waiting, and changes no site until it can.
 - Observability: `/healthz` (liveness), `/readyz` (database ready, and no site served that should not be), Prometheus metrics
-  (`/metrics`, OpenMetrics; for the storage of the sites `stuffcloud_site_storage_closed`, `stuffcloud_site_storage_unsettled`,
+  (`/metrics`, OpenMetrics, without a login: the shipped Caddy configuration forwards only `/api/*`, so do not publish the port of the app; for the storage of the sites `stuffcloud_site_storage_closed`, `stuffcloud_site_storage_unsettled`,
   `stuffcloud_site_removals_waiting` and `stuffcloud_site_removals_oldest_seconds`), structured logs **without IP
   addresses**, optional OpenTelemetry tracing, **Wazuh integration** via log
   decoders/rules for auth failures, takedowns and rate-limit hits.

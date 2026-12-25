@@ -133,6 +133,8 @@ pub struct ExpectedFiles {
 pub struct EmptySites {
     /// How many went.
     pub deleted: usize,
+    /// The highest id that was looked at, after which the next batch begins; `None`: there are no more.
+    pub last: Option<i64>,
     /// The ids of those that cannot be read. They stay.
     pub unreadable: Vec<i64>,
 }
@@ -451,7 +453,7 @@ impl Database {
     }
 
     /// Deletes sites that were never published, have no version and were not touched since `untouched_since`, at most
-    /// `limit`. They are only names, take the place of others and are free at once.
+    /// `limit` of those with an id above `after`. They are only names, take the place of others and are free at once.
     ///
     /// # Errors
     ///
@@ -459,6 +461,7 @@ impl Database {
     pub fn delete_empty_sites(
         &self,
         untouched_since: i64,
+        after: i64,
         limit: NonZeroU32,
         now: i64,
     ) -> Result<EmptySites, DbError> {
@@ -471,15 +474,17 @@ impl Database {
         let tx = self.begin(&mut conn)?;
         let (sites, unreadable) = select_readable(
             &tx,
-            "WHERE s.state = 'draft' AND d.site_id IS NULL AND s.updated_at <= ?1 ORDER BY s.id LIMIT ?2",
-            params![untouched_since, limit.get()],
+            "WHERE s.state = 'draft' AND d.site_id IS NULL AND s.updated_at <= ?1 AND s.id > ?2 ORDER BY s.id LIMIT ?3",
+            params![untouched_since, after, limit.get()],
         )?;
         for site in &sites {
             delete_in(&tx, site, &ctx)?;
         }
         tx.commit()?;
+        let ids = sites.iter().map(|site| site.id);
         Ok(EmptySites {
             deleted: sites.len(),
+            last: ids.chain(unreadable.iter().copied()).max(),
             unreadable,
         })
     }

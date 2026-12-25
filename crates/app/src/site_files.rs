@@ -855,7 +855,9 @@ async fn drop_inner(
         written(change.into(), Some(&before), Some(&site), None, &ctx)
     })
     .await?;
-    state.hosting().wake();
+    if !answer.dry_run {
+        state.hosting().wake();
+    }
     Ok(response(answer))
 }
 

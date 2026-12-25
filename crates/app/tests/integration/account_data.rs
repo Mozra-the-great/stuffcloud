@@ -81,7 +81,8 @@ fn id_of(name: &str) -> String {
 /// A row for the account `name` in every table that can have one; `n` makes its values its own.
 fn fill(app: &TestApp, name: &str, n: i64) {
     let id = id_of(name);
-    let at = |offset: i64| EPOCH + n * 1_000_000 + offset * 1000;
+    // A few minutes ago: what begins ahead of the clock is over (#43).
+    let at = |offset: i64| EPOCH - 500_000 + n * 100_000 + offset * 1000;
     let live = |offset: i64| at(offset) + 24 * HOUR_MS;
     let mut sql = String::new();
     write!(

@@ -1372,6 +1372,138 @@ async fn the_store_keeper_is_woken() {
     keeper.abort();
 }
 
+/// #517: a dry run deletes nothing, so it starts no pass either. Files that could not be deleted show one: it tries again.
+#[tokio::test]
+async fn a_dry_run_does_not_wake_the_store_keeper() {
+    let hosted = Hosted::new().await;
+    let keeper = stuffcloud_app::site_work::spawn_store_keeper(
+        hosted.app.state.clone(),
+        Duration::from_hours(1),
+    )
+    .unwrap();
+    eventually(|| hosted.store.calls().contains(&"sweep")).await;
+    hosted.publish(GARDEN, b"one").await;
+    let id = hosted.number("SELECT id FROM sites");
+    let version = hosted.version(GARDEN, b"two").await;
+    hosted.publish(MEADOW, b"one").await;
+    hosted.store.fail("remove", Fault::Broken(When::Before));
+    let deleted = hosted.ask(&hosted.alice, Method::DELETE, MEADOW, None);
+    assert_eq!(deleted.await.status, 200);
+    eventually(|| hosted.logged("deleting files") == 1).await;
+    let _before = hosted.store.calls();
+    let admin = format!("/api/v1/admin/sites/{id}");
+    for (who, path) in [
+        (&hosted.alice, GARDEN),
+        (&hosted.alice, &version),
+        (&hosted.root, &admin),
+    ] {
+        let path = format!("{path}?dry_run=true");
+        let reply = hosted.ask(who, Method::DELETE, &path, None).await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(hosted.store.calls(), Vec::<&str>::new(), "{path}");
+    }
+    let dropped = hosted.ask(&hosted.alice, Method::DELETE, &version, None);
+    assert_eq!(dropped.await.status, 200);
+    eventually(|| hosted.store.calls().contains(&"remove")).await;
+    keeper.abort();
+}
+
+/// #517: more names than a step takes cannot be read, and the one after them becomes free all the same.
+#[tokio::test]
+async fn names_become_free_behind_many_that_cannot_be_read() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    many(&hosted, "draft");
+    hosted.tamper("DELETE FROM site_drafts; UPDATE sites SET visibility = 'x'");
+    let body = json!({"visibility": "internal"});
+    let made = hosted.ask(&hosted.bob, Method::PUT, MEADOW, Some(body));
+    assert_eq!(made.await.status, 201);
+    assert_eq!(hosted.number("SELECT count(*) FROM sites"), 102);
+    hosted.app.clock.advance(7 * DAY);
+    keep_time(&hosted.app.state).await.unwrap();
+    assert_eq!(hosted.number("SELECT count(*) FROM sites"), 101);
+    assert_eq!(
+        hosted.number("SELECT count(*) FROM sites WHERE id = 102"),
+        0
+    );
+}
+
+/// #517: a database that takes no writes, as on a full disk, keeps the store from opening neither when nothing changed nor when
+/// something did. Whatever can be written is.
+#[tokio::test]
+async fn the_store_opens_when_the_count_cannot_be_written() {
+    let hosted = Hosted::new().await;
+    for site in [GARDEN, MEADOW] {
+        hosted.create(site).await;
+        let _version = hosted.version(site, b"one").await;
+    }
+    let bytes = |id: i64| format!("SELECT bytes FROM site_drafts WHERE site_id = {id}");
+    let said = |hosted: &Hosted| hosted.log.text().contains("broken");
+    hosted.tamper(
+        "CREATE TRIGGER broken BEFORE UPDATE ON site_drafts BEGIN SELECT RAISE(ABORT, 'broken'); END",
+    );
+    // Nothing changed, so nothing is written.
+    let hosted = hosted.restarted().await;
+    assert!(hosted.app.state.hosting().opened().is_some());
+    assert!(!said(&hosted));
+    hosted.tamper(
+        "DROP TRIGGER broken; UPDATE site_drafts SET bytes = 9;
+         CREATE TRIGGER broken BEFORE UPDATE ON site_drafts WHEN NEW.site_id = 1
+         BEGIN SELECT RAISE(ABORT, 'broken'); END",
+    );
+    let hosted = hosted.restarted().await;
+    assert!(hosted.app.state.hosting().opened().is_some());
+    assert!(said(&hosted));
+    assert_eq!((hosted.number(&bytes(1)), hosted.number(&bytes(2))), (9, 3));
+}
+
+/// #517: a version that nobody knows and that cannot be deleted ends neither the comparison nor the deletion of the others.
+#[tokio::test]
+async fn the_store_opens_when_an_unknown_version_cannot_be_deleted() {
+    let hosted = Hosted::new().await;
+    for number in 0..3 {
+        let draft = DraftId::from_bytes([number; 16]);
+        hosted.store.create(&draft).await.unwrap();
+    }
+    let _before = hosted.store.calls();
+    let Hosted {
+        app,
+        store,
+        log,
+        capture: _capture,
+        ..
+    } = hosted;
+    let app = app
+        .started_again()
+        .hosting(Hosting::new(Some(std::path::PathBuf::from("sites"))));
+    store.fail("discard", Fault::Broken(When::Before));
+    let again = Store::new(std::sync::Arc::new(store.clone()), Vec::new);
+    assert!(take_into_use(&app.state, again).await);
+    assert_eq!(store.drafts().await.unwrap().len(), 1);
+    assert_eq!(log.text().matches("deleting an unknown version").count(), 1);
+}
+
+/// #517: the same for versions whose files are gone.
+#[tokio::test]
+async fn the_store_opens_when_a_version_cannot_be_dropped() {
+    let hosted = Hosted::new().await;
+    for site in [GARDEN, MEADOW] {
+        hosted.create(site).await;
+        let _version = hosted.version(site, b"one").await;
+    }
+    for draft in hosted.store.drafts().await.unwrap() {
+        hosted.store.discard(&draft).await.unwrap();
+    }
+    hosted.tamper(
+        "CREATE TRIGGER broken BEFORE DELETE ON site_drafts WHEN OLD.site_id = 1
+         BEGIN SELECT RAISE(ABORT, 'broken'); END",
+    );
+    let hosted = hosted.restarted().await;
+    assert!(hosted.app.state.hosting().opened().is_some());
+    assert_eq!(hosted.number("SELECT sum(site_id) FROM site_drafts"), 1);
+}
+
 /// A row that cannot be read is said with its id, and nothing is said without one.
 #[tokio::test]
 async fn a_site_that_cannot_be_read_is_reported() {

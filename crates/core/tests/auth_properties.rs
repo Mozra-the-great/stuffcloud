@@ -12,7 +12,7 @@ use proptest::prelude::*;
 use stuffcloud_core::authorization::{Authorization, MAX_CREDENTIAL_LEN, classify, is_credential};
 use stuffcloud_core::cookie::{HostCookie, Lookup, SameSite, lookup};
 use stuffcloud_core::csrf::{CsrfPass, CsrfRequest, Origin, OriginError, check, is_safe_method};
-use stuffcloud_core::session::{SessionAge, Timeouts};
+use stuffcloud_core::session::{CLOCK_TOLERANCE_MS, SessionAge, Timeouts, starts_ahead};
 use stuffcloud_core::token::{TOKEN_HEX_LEN, Token, constant_time_eq};
 
 fn app() -> Origin {
@@ -169,7 +169,10 @@ proptest! {
         if let SessionAge::Active { idle_expires_at, absolute_expires_at } = age {
             prop_assert!(now < idle_expires_at && now < absolute_expires_at);
             prop_assert!(absolute_expires_at - created == absolute);
-        } else {
+            // However wrong the clock was: nobody has a session for longer than this (#43).
+            prop_assert!(absolute_expires_at - now <= absolute + CLOCK_TOLERANCE_MS);
+            prop_assert!(!starts_ahead(created, now));
+        } else if !starts_ahead(created, now) {
             prop_assert!(!timeouts.evaluate(created, last_seen, now + later).is_active());
         }
         if now >= created {

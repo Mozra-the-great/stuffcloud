@@ -32,7 +32,7 @@ use crate::account::{MAX_PASSWORD_BYTES, bounded, token_field};
 use crate::body::Action;
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
 use crate::recovery::RecoveryCode;
-use crate::session::{HOUR_MS, MINUTE_MS};
+use crate::session::{HOUR_MS, MINUTE_MS, starts_ahead};
 use crate::throttle::{Failures, Rule};
 use crate::totp::Code;
 
@@ -201,12 +201,12 @@ pub const fn pending_totp_expires_at(started_at: i64) -> i64 {
 }
 
 /// Whether a pending authenticator started at `started_at` has run out at `now`: the
-/// millisecond of [`pending_totp_expires_at`] is the first one that is too late. A clock that
-/// went back keeps it alive, which costs nothing: it can still only be confirmed from the session
-/// that started it.
+/// millisecond of [`pending_totp_expires_at`] is the first one that is too late. One that was
+/// started while the clock ran ahead has run out as well ([`starts_ahead`]): it would wait for as long
+/// as the clock was wrong.
 #[must_use]
 pub const fn pending_totp_expired(started_at: i64, now: i64) -> bool {
-    now >= pending_totp_expires_at(started_at)
+    now >= pending_totp_expires_at(started_at) || starts_ahead(started_at, now)
 }
 
 /// When a step-up made at `stepped_up_at` ends (Unix milliseconds).
@@ -937,9 +937,11 @@ mod tests {
             started,
             started + PENDING_TOTP_TTL_MS + 1
         ));
-        // A clock that went back does not end it early.
+        // A small correction of the clock does not end it; a start further ahead is no start (#43).
         assert!(!pending_totp_expired(started, started - 1));
-        assert!(!pending_totp_expired(started, 0));
+        assert!(!pending_totp_expired(started, started - 60_000));
+        assert!(pending_totp_expired(started, started - 60_001));
+        assert!(pending_totp_expired(started, 0));
         // Saturating arithmetic: a start at the end of time never expires before it.
         assert!(!pending_totp_expired(i64::MAX, i64::MAX - 1));
     }

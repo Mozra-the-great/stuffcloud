@@ -157,7 +157,8 @@ fn answer(options: &Value, key: &mut Authenticator) -> Value {
     json!({"ceremony": options["ceremony"], "credential": key.get(&options["public_key"])})
 }
 
-async fn log_in(app: &TestApp, key: &mut Authenticator) -> Reply {
+/// A login with a passkey alone.
+pub(crate) async fn log_in(app: &TestApp, key: &mut Authenticator) -> Reply {
     let options = login_options(app, None).await;
     post(app, LOGIN, &csrf_headers(), Some(&answer(&options, key))).await
 }

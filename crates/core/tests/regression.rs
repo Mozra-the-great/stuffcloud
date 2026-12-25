@@ -1090,8 +1090,8 @@ fn slow_guessing_of_the_second_factor_ends_in_a_lock_that_time_does_not_lift() {
 
 /// A-05, #284: an authenticator that was started and never confirmed does not wait for ever. A
 /// secret that nobody confirmed, in a session nobody watches any more, stops being confirmable
-/// 15 minutes after it was issued, to the millisecond, and a clock that goes back does not end
-/// it early.
+/// 15 minutes after it was issued, to the millisecond, and a small correction of the clock does not
+/// end it early. One that was started while the clock ran far ahead is over (#43).
 #[test]
 fn a_pending_authenticator_that_nobody_confirms_runs_out() {
     use stuffcloud_core::second_factor::{
@@ -1105,6 +1105,8 @@ fn a_pending_authenticator_that_nobody_confirms_runs_out() {
     assert!(pending_totp_expired(AT, AT + 900_000));
     assert!(pending_totp_expired(AT, AT + 365 * 24 * 3_600_000));
     assert!(!pending_totp_expired(AT, AT - 1));
+    assert!(!pending_totp_expired(AT, AT - 60_000));
+    assert!(pending_totp_expired(AT, AT - 60_001));
 }
 
 /// A-05, #289: the right second factor of the owner restarts the count of wrong codes in a row,

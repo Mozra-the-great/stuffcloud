@@ -333,6 +333,95 @@ fn a_last_use_from_the_future_does_not_extend_the_idle_timeout() {
     );
 }
 
+/// #43: a session that was made while the clock ran ahead would live longer by as much. More than a minute
+/// ahead it is over, at the lookup, for a request that still runs, and also while nothing can be written.
+#[test]
+fn a_session_from_the_future_is_over() {
+    let made_at = 5 * TOUCH_INTERVAL_MS;
+    let corrected = made_at - 60_001;
+    let (dir, db) = db();
+    let user = person(&db, "alice", Role::User);
+    let made = login(&db, &user, 1, made_at);
+    // As far ahead as the tolerance: a small correction of the clock ends nothing.
+    assert!(db.session_goes_on(&made, &T, corrected + 1).unwrap());
+    let kept = active(db.find_session(&hash(1), &T, corrected + 1).unwrap());
+    assert_eq!(kept.id, made.id);
+    assert!(!db.session_goes_on(&made, &T, corrected).unwrap());
+    let over = SessionLookup::Expired(SessionAge::AbsoluteExpired);
+    let other = hold_write_lock(&dir);
+    assert_eq!(
+        look_up(&db, 1, corrected),
+        (over.clone(), vec![LOCKED.to_owned()])
+    );
+    other.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(look_up(&db, 1, corrected), (over, Vec::new()));
+    assert!(security(&db).contains(&row(None, "session.expired", SESSION_KIND, made.id)));
+    // It is gone, so it does not wake up when its time comes.
+    assert_eq!(
+        db.find_session(&hash(1), &T, made_at).unwrap(),
+        SessionLookup::Unknown
+    );
+}
+
+/// #43: nobody looks up a session that is not used, so the purge ends it: the periodic one those of
+/// everybody, a login those of its account.
+#[test]
+fn a_purge_ends_the_sessions_from_the_future() {
+    let made_at = 5 * TOUCH_INTERVAL_MS;
+    for (now, left) in [(made_at - 60_000, 1), (made_at - 60_001, 0)] {
+        let (_dir, db) = db();
+        let alice = person(&db, "alice", Role::User);
+        let bob = person(&db, "bob", Role::User);
+        let future = login(&db, &alice, 1, made_at);
+        let of_bob = login(&db, &bob, 2, made_at);
+        // The login of Bob ends his own only.
+        let new = login(&db, &bob, 3, now);
+        let kept = if left == 1 {
+            vec![of_bob.id, new.id]
+        } else {
+            vec![new.id]
+        };
+        assert_eq!(db.session_ids(bob.id).unwrap(), kept, "{now}");
+        assert_eq!(db.session_count(alice.id).unwrap(), 1);
+        let purged = db.purge_expired_sessions(&T, now).unwrap();
+        assert_eq!(purged, 1 - left, "{now}");
+        assert_eq!(db.session_count(alice.id).unwrap(), left, "{now}");
+        assert_eq!(
+            security(&db).contains(&row(None, "session.expired", SESSION_KIND, future.id)),
+            left == 0
+        );
+    }
+}
+
+/// An event that somebody can repeat has one row a minute for each action, kind and key; one from the
+/// future holds nothing back.
+#[test]
+fn a_sparse_row_comes_once_a_minute() {
+    let (_dir, db) = db();
+    let note = |now: i64, action: &str, kind: &str, key: &str| {
+        let mut conn = db.lock().unwrap();
+        let tx = db.begin(&mut conn).unwrap();
+        let is_new = audit_sparsely(&tx, now, Some("user:1"), action, kind, key).unwrap();
+        tx.commit().unwrap();
+        is_new
+    };
+    let at = 10_000_000;
+    assert!(note(at, "a", "user", "1"));
+    assert!(!note(at, "a", "user", "1"));
+    assert!(!note(at + 59_999, "a", "user", "1"));
+    // Another action, kind or key has a row of its own.
+    assert!(note(at, "b", "user", "1"));
+    assert!(note(at, "a", "session", "1"));
+    assert!(note(at, "a", "user", "2"));
+    assert!(note(at + 60_000, "a", "user", "1"));
+    // The clock is set back: within the tolerance the last row counts, further away it does not.
+    assert!(!note(at - 60_000, "a", "user", "1"));
+    assert!(note(at - 60_001, "a", "user", "1"));
+    let rows = security(&db);
+    let wanted = row(Some("user:1"), "a", "user", 1);
+    assert_eq!(rows.iter().filter(|found| **found == wanted).count(), 3);
+}
+
 /// #348: an expired session is refused although its row cannot be deleted, each time, and the
 /// first lookup that gets the lock deletes and audits it.
 #[test]
@@ -806,8 +895,8 @@ fn a_login_purges_only_its_own_accounts_expired_sessions() {
     assert!(log.contains(&row(None, "session.expired", SESSION_KIND, old.id)));
     assert!(!log.contains(&row(None, "session.expired", SESSION_KIND, young.id)));
     // The periodic purge takes what the logins left: bob's session, and alice's and carol's that
-    // have idled since (last seen at 1).
-    assert_eq!(db.purge_expired_sessions(&T, T.idle_ms + 1).unwrap(), 3);
+    // have idled since (last seen at 1). Carol's younger one begins days after this moment (#43).
+    assert_eq!(db.purge_expired_sessions(&T, T.idle_ms + 1).unwrap(), 4);
     let log = security(&db);
     assert!(log.contains(&row(None, "session.expired", SESSION_KIND, others.id)));
     assert!(log.contains(&row(None, "session.expired", SESSION_KIND, edge.id)));

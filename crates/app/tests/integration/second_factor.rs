@@ -2121,8 +2121,8 @@ async fn a_step_up_or_a_confirmation_that_fails_in_the_server_costs_nothing() {
 async fn a_step_up_after_the_clock_was_set_back_answers_and_counts() {
     let app = TestApp::frozen(Policy::Production);
     let alice = enrol(&app, "alice").await;
-    // Ten minutes back: before the login of the session.
-    app.clock.advance(-10 * 60_000);
+    // 50 seconds back: before the login of the session, and close enough for it to go on (#43).
+    app.clock.advance(-50_000);
     post(&app, RECOVERY, &alice.browser.write_headers(), None)
         .await
         .assert_problem(403, "step-up-required");
@@ -2136,7 +2136,7 @@ async fn a_step_up_after_the_clock_was_set_back_answers_and_counts() {
     // Not a 500 after the commit: the new tokens arrive, and the session is fresh as the answer
     // says, to the millisecond.
     let browser = rotated(&alice.browser, &granted);
-    assert_eq!(granted.json()["expires_at"], "2025-11-18T23:55:00Z");
+    assert_eq!(granted.json()["expires_at"], "2025-11-19T00:04:10Z");
     app.clock.advance(STEP_UP_MS - 1);
     let fresh = post(&app, RECOVERY, &browser.write_headers(), None).await;
     assert_eq!(fresh.status.as_u16(), 200, "{}", fresh.text());
@@ -2144,6 +2144,71 @@ async fn a_step_up_after_the_clock_was_set_back_answers_and_counts() {
     post(&app, RECOVERY, &browser.write_headers(), None)
         .await
         .assert_problem(403, "step-up-required");
+}
+
+/// #43: a session whose login lies further ahead has an age that nobody knows. It is over for reads and writes,
+/// and stays over when the time of its login comes; the person logs in again.
+#[tokio::test]
+async fn a_session_from_the_future_does_nothing() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    let unused = app.session_for(alice.user.id);
+    let ten_minutes = 10 * 60_000;
+    app.clock.advance(-ten_minutes);
+    post(&app, RECOVERY, &alice.browser.write_headers(), None)
+        .await
+        .assert_problem(401, "unauthenticated");
+    // Nobody presents the other one; the purge finds it.
+    let _purged = stuffcloud_app::maintenance::purge_once(&app.state).await;
+    assert_eq!(app.db.session_count(alice.user.id).unwrap(), 0);
+    app.clock.advance(ten_minutes);
+    for browser in [&alice.browser, &unused] {
+        let headers = browser.read_headers();
+        let state = app.call(Method::GET, SESSION, &headers, None).await.json();
+        assert_eq!(state["authenticated"], false, "{state}");
+    }
+    let expired = app
+        .audit_actions()
+        .iter()
+        .filter(|action| *action == "session.expired")
+        .count();
+    assert_eq!(expired, 2);
+    let challenge = challenge_of(&app, "alice").await;
+    let entered = second(&app, &challenge, &alice.codes[0]).await;
+    assert_eq!(entered.status.as_u16(), 200, "{}", entered.text());
+}
+
+/// #43: the right password of an account with a second factor leaves a row, whoever gave it, and a wrong one
+/// does not. The answer is the same whether a row was written or not.
+#[tokio::test]
+async fn a_login_that_stops_at_the_second_step_leaves_a_trace() {
+    let app = TestApp::frozen(Policy::Production);
+    let alice = enrol(&app, "alice").await;
+    let traces = || {
+        let log = app.db.audit_log().unwrap().into_iter();
+        log.filter(|entry| entry.action == "login.second_step_started")
+            .map(|entry| (entry.actor, entry.key))
+            .collect::<Vec<_>>()
+    };
+    login(&app, "alice", "a wrong passphrase")
+        .await
+        .assert_problem(401, "invalid-credentials");
+    assert_eq!(traces(), []);
+    let id = alice.user.id;
+    let row = (Some(format!("user:{id}")), id.to_string());
+    let mut shapes = Vec::new();
+    for _ in 0..2 {
+        let reply = login(&app, "alice", PASSPHRASE).await;
+        assert_eq!(reply.status.as_u16(), 202, "{}", reply.text());
+        let mut body = reply.json();
+        body["challenge"] = Value::Null;
+        shapes.push(body);
+        assert_eq!(traces(), std::slice::from_ref(&row));
+    }
+    assert_eq!(shapes[0], shapes[1]);
+    app.clock.advance(60_000);
+    let _challenge = challenge_of(&app, "alice").await;
+    assert_eq!(traces().len(), 2);
 }
 
 /// Eleven wrong step-ups from a stolen session of `user`: the next one from any session waits.
@@ -2240,23 +2305,19 @@ async fn a_password_reset_ends_the_wait_a_stolen_session_caused() {
     let _owner = rotated(&owner, &stepped);
 }
 
-/// #331: a session that began while the clock ran ahead is not fresh now, and does not become
+/// #331: a session that began while the clock ran a little ahead is not fresh now, and does not become
 /// fresh when the time of its login comes round.
 #[tokio::test]
 async fn a_login_from_the_future_never_becomes_a_fresh_proof() {
     let app = TestApp::frozen(Policy::Production);
     let alice = enrol(&app, "alice").await;
-    app.clock.advance(-10 * 60_000);
+    app.clock.advance(-60_000);
     let headers = alice.browser.write_headers();
     let state = app.call(Method::GET, SESSION, &headers, None).await.json();
     assert_eq!(state["authenticated"], true, "{state}");
     assert!(state["step_up_expires_at"].is_null(), "{state}");
-    // A use on the way: the idle timeout (10 minutes) counts from the corrected last use (#357).
-    app.clock.advance(5 * 60_000);
-    let state = app.call(Method::GET, SESSION, &headers, None).await.json();
-    assert_eq!(state["authenticated"], true, "{state}");
     // The time of the login, and a minute later.
-    for minutes in [5, 1] {
+    for minutes in [1, 1] {
         app.clock.advance(minutes * 60_000);
         post(&app, RECOVERY, &headers, None)
             .await

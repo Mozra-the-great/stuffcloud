@@ -8,7 +8,8 @@
 //!   session is deleted on sight, [`Database::create_session`] purges the expired sessions of the
 //!   account that logs in (through the account's index, so a login never scans every session
 //!   under the write lock, #307), and the periodic purge ([`Database::purge_expired_sessions`])
-//!   those of every account.
+//!   those of every account. A session from the future is one of them (the clock ran ahead and was
+//!   corrected, #43): nobody knows how old it is, and unused it would wake up when its time comes.
 //! - A new session never reuses a presented one (session fixation): login replaces it
 //!   ([`NewSession::replaces`]), [`Database::rotate_session`] gives an existing session a new
 //!   token, and a role change ends every session of the account ([`Database::set_role`]).
@@ -26,7 +27,7 @@ use rusqlite::types::{FromSql, FromSqlResult, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use stuffcloud_core::second_factor::{NO_PROOF, proof_is_ahead};
-use stuffcloud_core::session::{Role, SessionAge, Timeouts, UserKind};
+use stuffcloud_core::session::{MINUTE_MS, Role, SessionAge, Timeouts, UserKind, latest_start};
 use stuffcloud_core::token::Token;
 
 use crate::admin_accounts::{is_disabled, revoke_own_invitations};
@@ -278,6 +279,36 @@ pub(crate) fn audit(
     Ok(())
 }
 
+/// [`audit`], but at most once a minute for the same `action`, `kind` and `key`, for an event that somebody
+/// can cause again and again. A row from the future (the clock was set back) holds nothing back.
+/// Returns whether a row was written.
+pub(crate) fn audit_sparsely(
+    conn: &Transaction<'_>,
+    now: i64,
+    actor: Option<&str>,
+    action: &str,
+    kind: &str,
+    key: &str,
+) -> Result<bool, DbError> {
+    // The index on `at` leaves the rows of one minute to look at.
+    let is_noted: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM audit_log
+                        WHERE at > ?1 AND at <= ?2 AND action = ?3 AND kind = ?4 AND key = ?5)",
+        params![
+            now.saturating_sub(MINUTE_MS),
+            latest_start(now),
+            action,
+            kind,
+            key
+        ],
+        |row| row.get(0),
+    )?;
+    if !is_noted {
+        audit(conn, now, actor, action, kind, key)?;
+    }
+    Ok(!is_noted)
+}
+
 /// Adds a security event that changed one value: `event` is its action, kind and key, `values` the
 /// value before and after. The values are names from a fixed set (roles, states) or numbers, never a text
 /// somebody typed.
@@ -488,7 +519,7 @@ fn session_ids(
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Deletes the sessions that have expired at `now`, one audit row each: those of every account
+/// Deletes the sessions that have expired at `now` or begin in the future ([`latest_start`]), one audit row each: those of every account
 /// (`None`, the periodic purge), or only those of one account (a login: the account's index
 /// finds them, so the write lock is not held for a scan of every session, #307).
 fn purge_expired(
@@ -499,17 +530,20 @@ fn purge_expired(
 ) -> Result<usize, DbError> {
     let created_before = now.saturating_sub(timeouts.absolute_ms);
     let seen_before = now.saturating_sub(timeouts.idle_ms);
+    let created_after = latest_start(now);
     let expired = match user_id {
         None => session_ids(
             conn,
-            "SELECT id FROM sessions WHERE created_at <= ?1 OR last_seen_at <= ?2 ORDER BY id",
-            params![created_before, seen_before],
+            "SELECT id FROM sessions
+             WHERE created_at <= ?1 OR last_seen_at <= ?2 OR created_at > ?3 ORDER BY id",
+            params![created_before, seen_before, created_after],
         )?,
         Some(user_id) => session_ids(
             conn,
             "SELECT id FROM sessions
-             WHERE user_id = ?3 AND (created_at <= ?1 OR last_seen_at <= ?2) ORDER BY id",
-            params![created_before, seen_before, user_id],
+             WHERE user_id = ?4 AND (created_at <= ?1 OR last_seen_at <= ?2 OR created_at > ?3)
+             ORDER BY id",
+            params![created_before, seen_before, created_after, user_id],
         )?,
     };
     for id in &expired {
@@ -807,8 +841,9 @@ impl Database {
     }
 
     /// Looks up the session of a token hash at `now`. A valid session's use is recorded
-    /// (at most every [`TOUCH_INTERVAL_MS`]); an expired one is deleted and audited. A login or
-    /// step-up in the future (the clock was set back since) stops counting for good.
+    /// (at most every [`TOUCH_INTERVAL_MS`]); an expired one is deleted and audited, and so is one
+    /// that began more than a minute in the future (the clock was set back since, #43). A login or
+    /// step-up in the future stops counting for good.
     ///
     /// The lookup is a read-only (deferred) transaction first: an unknown token and a valid
     /// session that needs no touch never take the write lock, so a client that sends random

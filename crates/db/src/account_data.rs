@@ -15,6 +15,7 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 use stuffcloud_core::account_limits::AccountLimits;
+use stuffcloud_core::session::latest_start;
 
 use crate::account_limits::own_limits;
 use crate::admin_accounts::read_details;
@@ -553,7 +554,7 @@ pub(crate) fn identities(conn: &Connection, user_id: i64) -> Result<Vec<LinkedId
 /// The rows of `sql` for the account that still work at `now`.
 fn valid(conn: &Connection, sql: &str, user_id: i64, now: i64) -> Result<Vec<Validity>, DbError> {
     let mut statement = conn.prepare(sql)?;
-    let rows = statement.query_map(params![user_id, now], |row| {
+    let rows = statement.query_map(params![user_id, now, latest_start(now)], |row| {
         Ok(Validity {
             created_at: row.get(0)?,
             expires_at: row.get(1)?,
@@ -580,13 +581,14 @@ fn read(conn: &Connection, user_id: i64, now: i64) -> Result<AccountData, DbErro
         invitations: valid(
             conn,
             "SELECT created_at, expires_at FROM invitations
-             WHERE created_by = ?1 AND expires_at > ?2 ORDER BY id",
+             WHERE created_by = ?1 AND expires_at > ?2 AND created_at <= ?3 ORDER BY id",
             user_id,
             now,
         )?,
         reset_link: valid(
             conn,
-            "SELECT created_at, expires_at FROM password_resets WHERE user_id = ?1 AND expires_at > ?2",
+            "SELECT created_at, expires_at FROM password_resets
+             WHERE user_id = ?1 AND expires_at > ?2 AND created_at <= ?3",
             user_id,
             now,
         )?

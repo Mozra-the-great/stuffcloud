@@ -188,6 +188,81 @@ fn a_login_of_an_account_with_a_second_factor_opens_a_challenge_instead() {
     assert_eq!(db.challenge_owner(&hash(52), 151).unwrap(), None);
 }
 
+/// #43: whoever stops after the right password leaves a trace, with the password step itself and at most once
+/// a minute for an account. A login without a second step has its session instead.
+#[test]
+fn a_right_password_before_the_second_step_leaves_a_trace() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let bob = person(&db, "bob", Role::User);
+    let carol = person(&db, "carol", Role::User);
+    second_factor(&db, alice.id, true);
+    second_factor(&db, bob.id, true);
+    let traces = |user: &User| {
+        db.audit_log()
+            .unwrap()
+            .into_iter()
+            .filter(|entry| {
+                entry.action == "login.second_step_started" && entry.key == user.id.to_string()
+            })
+            .map(|entry| (entry.actor, entry.kind, entry.category))
+            .collect::<Vec<_>>()
+    };
+    let at = 1_000_000;
+    // A password that is no longer the right one leaves none.
+    assert_eq!(
+        complete(&db, alice.id, 1, "phc-of-before", None, at),
+        PasswordLogin::PasswordChanged
+    );
+    assert_eq!(traces(&alice), []);
+    for (token, now, rows) in [(2, at, 1), (3, at + 59_999, 1), (4, at + 60_000, 2)] {
+        assert!(matches!(
+            complete(&db, alice.id, token, FIRST, None, now),
+            PasswordLogin::Challenge { .. }
+        ));
+        assert_eq!(traces(&alice).len(), rows, "{now}");
+    }
+    assert_eq!(
+        traces(&alice)[0],
+        (
+            Some(actor(alice.id)),
+            USER_KIND.to_owned(),
+            "security".to_owned()
+        )
+    );
+    // Each account has a minute of its own.
+    let _challenge = complete(&db, bob.id, 5, FIRST, None, at + 60_000);
+    assert_eq!(traces(&bob).len(), 1);
+    assert!(matches!(
+        complete(&db, carol.id, 6, FIRST, None, at),
+        PasswordLogin::Session(_)
+    ));
+    assert_eq!(traces(&carol), []);
+}
+
+/// #43: the trace and the challenge are one write: when the challenge cannot be stored, there is neither.
+#[test]
+fn a_challenge_that_cannot_be_stored_leaves_no_trace() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    second_factor(&db, alice.id, true);
+    let _taken = db.create_challenge(alice.id, &hash(51), 150).unwrap();
+    let before = actions(&db);
+    let failed = db.complete_password_login(
+        &CheckedLogin {
+            session: &new_session(alice.id, 1),
+            challenge: &hash(51),
+            verified: FIRST,
+            rehash: None,
+            is_usable: &|_passkey| true,
+        },
+        &T,
+        150,
+    );
+    assert!(matches!(failed, Err(DbError::Sqlite(_))));
+    assert_eq!(actions(&db), before);
+}
+
 /// #307: the login read the hash, a reset or a change committed while Argon2 ran, then the
 /// login wrote. It starts nothing, and never writes a hash of the old password over the new one.
 #[test]

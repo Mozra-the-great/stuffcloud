@@ -577,7 +577,7 @@ fn empty_sites_go_after_a_while() {
     let gone = |since| {
         scene
             .db
-            .delete_empty_sites(since, at_most(2), NOW + 9)
+            .delete_empty_sites(since, 0, at_most(2), NOW + 9)
             .unwrap()
             .deleted
     };
@@ -604,6 +604,32 @@ fn empty_sites_go_after_a_while() {
         let _id = scene.site(name, &scene.bob, NOW);
     }
     assert_eq!([gone(NOW), gone(NOW), gone(NOW)], [2, 1, 0]);
+}
+
+/// #517: whoever goes on after the last one gets past the rows that cannot be read.
+#[test]
+fn the_next_empty_sites_come_after_the_last_ones() {
+    let scene = Scene::new(3);
+    let ids = ["one", "two", "three"].map(|name| scene.site(name, &scene.alice, NOW));
+    scene
+        .db
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "PRAGMA ignore_check_constraints = ON;
+             UPDATE sites SET visibility = 'x' WHERE name <> 'one';
+             PRAGMA ignore_check_constraints = OFF;",
+        )
+        .unwrap();
+    let batch = |after| {
+        let limit = at_most(2);
+        let batch = scene.db.delete_empty_sites(NOW, after, limit, NOW).unwrap();
+        (batch.deleted, batch.last, batch.unreadable)
+    };
+    assert_eq!(batch(0), (1, Some(ids[1]), vec![ids[1]]));
+    assert_eq!(batch(ids[1]), (0, Some(ids[2]), vec![ids[2]]));
+    assert_eq!(batch(ids[2]), (0, None, vec![]));
+    assert_eq!(batch(0), (0, Some(ids[2]), vec![ids[1], ids[2]]));
 }
 
 #[test]

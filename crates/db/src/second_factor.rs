@@ -54,19 +54,28 @@ use stuffcloud_core::second_factor::{
     MAX_CHALLENGES_PER_USER, PENDING_TOTP_TTL_MS, SecondFactor, Standing, Window,
     alert as alert_after, in_window, next_failures, pending_totp_expired, standing,
 };
-use stuffcloud_core::session::Timeouts;
+use stuffcloud_core::session::{Timeouts, latest_start, starts_ahead};
 use stuffcloud_core::sign_in_change::SignInChange;
 use stuffcloud_core::token::constant_time_eq;
 use stuffcloud_core::totp::{Code, Secret, verify};
 use zeroize::Zeroizing;
 
 use crate::accounts::stored_password;
-use crate::auth::{SESSION_KIND, USER_KIND, actor, audit, insert_session, rotate_in};
+use crate::auth::{
+    SESSION_KIND, USER_KIND, actor, audit, audit_sparsely, insert_session, rotate_in,
+};
 use crate::passkeys::{IsUsable, count_passkeys, remove_all, second_step_is_stuck, second_step_on};
 use crate::sign_in_changes::record as record_change;
 use crate::totp_secrets;
 use crate::{Database, DbError, NewSession, Rotation, Session, TokenHash};
 
+/// Audit action of a right password of an account with a second factor: the login waits for its second step.
+/// At most once a minute for an account. Without a login after it (`session.created`), somebody may
+/// know the password who has no second factor (#43).
+pub const LOGIN_SECOND_STEP_STARTED: &str = "login.second_step_started";
+/// Audit action of a wrong code at the confirmation of a new authenticator app, at most once a minute for an
+/// account.
+pub const TOTP_CONFIRMATION_FAILED: &str = "totp.confirmation_failed";
 /// Audit action of a wrong second factor in the second step of a login (the row's key is the
 /// account's internal id). Never sampled: it is the signal "password right, code wrong".
 pub const LOGIN_SECOND_FACTOR_FAILED: &str = "login.second_factor_failed";
@@ -180,7 +189,7 @@ pub enum Confirmation {
     /// The pending credential was started by another session (or before sessions were
     /// recorded): only the session that started it can confirm it.
     OtherSession,
-    /// The code is wrong or outside the window.
+    /// The code is wrong or outside the window ([`TOTP_CONFIRMATION_FAILED`]).
     WrongCode,
     /// The pending secret does not open, so no code could be checked: nothing was changed.
     Unavailable(Unavailable),
@@ -675,22 +684,23 @@ fn consume_factor(
     }
 }
 
-/// Deletes the sign-in challenges that have expired at `now`; returns how many.
+/// Deletes the sign-in challenges that have expired at `now` or begin in the future ([`latest_start`]);
+/// returns how many.
 pub(crate) fn purge_challenges(conn: &Transaction<'_>, now: i64) -> Result<usize, DbError> {
     Ok(conn.execute(
-        "DELETE FROM second_factor_challenges WHERE expires_at <= ?1",
-        [now],
+        "DELETE FROM second_factor_challenges WHERE expires_at <= ?1 OR created_at > ?2",
+        [now, latest_start(now)],
     )?)
 }
 
 /// Deletes the pending TOTP credentials that ran out at `now` (a secret nobody confirmed does not
 /// stay in the database); returns how many. The boundary is [`pending_totp_expired`]: a credential
-/// started exactly [`PENDING_TOTP_TTL_MS`] ago is gone.
+/// started exactly [`PENDING_TOTP_TTL_MS`] ago is gone, and so is one from the future.
 pub(crate) fn purge_pending_totp(conn: &Transaction<'_>, now: i64) -> Result<usize, DbError> {
     Ok(conn.execute(
         "DELETE FROM credentials
-         WHERE kind = 'totp' AND confirmed_at IS NULL AND created_at <= ?1",
-        [now.saturating_sub(PENDING_TOTP_TTL_MS)],
+         WHERE kind = 'totp' AND confirmed_at IS NULL AND (created_at <= ?1 OR created_at > ?2)",
+        [now.saturating_sub(PENDING_TOTP_TTL_MS), latest_start(now)],
     )?)
 }
 
@@ -726,19 +736,20 @@ fn settle_challenge(
     factor: &SecondFactor,
     now: i64,
 ) -> Result<Option<FactorOutcome>, DbError> {
-    let row: Option<(i64, i64, u32)> = tx
+    let row: Option<(i64, i64, i64, u32)> = tx
         .query_row(
-            "SELECT id, expires_at, failures FROM second_factor_challenges
+            "SELECT id, created_at, expires_at, failures FROM second_factor_challenges
              WHERE token_hash = ?1 AND user_id = ?2",
             params![&challenge[..], user_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let Some((id, expires_at, failures)) = row else {
+    let Some((id, created_at, expires_at, failures)) = row else {
         return Ok(None);
     };
-    // Expired, or the account switched its second factor off since: nothing to check.
-    let outcome = if now >= expires_at || !second_step_on(tx, user_id)? {
+    // Expired, from the future, or the account switched its second factor off since: nothing to check.
+    let is_over = now >= expires_at || starts_ahead(created_at, now);
+    let outcome = if is_over || !second_step_on(tx, user_id)? {
         None
     } else {
         Some(consume_factor(
@@ -773,8 +784,8 @@ pub(crate) fn refuse_passkey_in(
     let open: Option<(i64, u32)> = tx
         .query_row(
             "SELECT id, failures FROM second_factor_challenges
-             WHERE token_hash = ?1 AND user_id = ?2 AND expires_at > ?3",
-            params![&challenge[..], user_id, now],
+             WHERE token_hash = ?1 AND user_id = ?2 AND expires_at > ?3 AND created_at <= ?4",
+            params![&challenge[..], user_id, now, latest_start(now)],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
@@ -1023,6 +1034,16 @@ impl Database {
             Err(reason) => return Ok(Confirmation::Unavailable(reason)),
         };
         let Some(step) = verify(&secret, now.div_euclid(1000), *code, None) else {
+            // The row is the result of this attempt: keep it.
+            let _is_noted = audit_sparsely(
+                &tx,
+                now,
+                Some(&actor(user_id)),
+                TOTP_CONFIRMATION_FAILED,
+                USER_KIND,
+                &user_id.to_string(),
+            )?;
+            tx.commit()?;
             return Ok(Confirmation::WrongCode);
         };
         let _rows = tx.execute(
@@ -1205,8 +1226,8 @@ impl Database {
             .lock()?
             .query_row(
                 "SELECT user_id FROM second_factor_challenges
-                 WHERE token_hash = ?1 AND expires_at > ?2",
-                params![&token_hash[..], now],
+                 WHERE token_hash = ?1 AND expires_at > ?2 AND created_at <= ?3",
+                params![&token_hash[..], now, latest_start(now)],
                 |row| row.get(0),
             )
             .optional()?)

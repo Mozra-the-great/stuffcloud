@@ -963,7 +963,7 @@ async fn act(
         written(change.into(), Some(&before), after, None, &ctx)
     })
     .await?;
-    if written.result == WriteChange::Deleted {
+    if written.result == WriteChange::Deleted && !written.dry_run {
         state.hosting().wake();
     }
     Ok(response(written))
@@ -1217,7 +1217,7 @@ async fn admin_inner(
         admin_step(db, id, step, &preconditions, &ctx)
     })
     .await?;
-    if step == AdminStep::Delete {
+    if step == AdminStep::Delete && !written.dry_run {
         state.hosting().wake();
     }
     Ok(response(written))

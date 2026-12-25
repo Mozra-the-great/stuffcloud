@@ -1061,6 +1061,15 @@ fn spawn_keepers(state: &AppState) -> [Option<JoinHandle<()>>; 4] {
     ]
 }
 
+/// Hosting as the configuration has it. The log says what the running app does, not what the variable says.
+fn configured_hosting(config: &Config) -> Hosting {
+    let hosting = Hosting::new(config.sites_dir.clone()).with_reserve(config.sites_reserve_bytes);
+    if hosting.is_configured() {
+        tracing::info!(target: "stuffcloud::server", reserve_bytes = hosting.reserve_bytes(), "hosting is on; uploads leave this much of the disk free (0: nobody looks)");
+    }
+    hosting
+}
+
 /// Opens and migrates the database, runs the bootstrap, then serves until SIGTERM or
 /// Ctrl+C.
 ///
@@ -1134,7 +1143,7 @@ pub fn start(config: &Config) -> Result<(), String> {
     .with_vault(vault)
     .with_audit_retention(config.audit_retention_days)
     .with_site_routes(site_routes)
-    .with_hosting(Arc::new(Hosting::new(config.sites_dir.clone())));
+    .with_hosting(Arc::new(configured_hosting(config)));
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -1222,11 +1231,13 @@ mod tests {
     #[test]
     fn a_missing_directory_for_the_routes_is_no_reason_to_refuse_the_start() {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("stuffcloud.sqlite3")).unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let db = Database::open(&data.join("stuffcloud.sqlite3")).unwrap();
         let _ = db.migrate().unwrap();
         let env = MapEnvironment::default()
             .with("STUFFCLOUD_APP_URL", "https://stuff.example.org")
-            .with("STUFFCLOUD_DATA_DIR", dir.path().to_str().unwrap());
+            .with("STUFFCLOUD_DATA_DIR", data.to_str().unwrap());
         assert!(!start_routes(&config::from_env(&env).unwrap(), &db).enabled());
         assert!(!warn_about_zones_without_routes(&db));
         crate::stranded::tests::with_a_site(&db);
@@ -1243,10 +1254,12 @@ mod tests {
     #[test]
     fn a_command_without_a_directory_for_the_routes_warns() {
         let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
         let env = MapEnvironment::default()
             .with("STUFFCLOUD_APP_URL", "https://stuff.example.org")
-            .with("STUFFCLOUD_DATA_DIR", dir.path().to_str().unwrap());
-        let db = Database::open(&dir.path().join("stuffcloud.sqlite3")).unwrap();
+            .with("STUFFCLOUD_DATA_DIR", data.to_str().unwrap());
+        let db = Database::open(&data.join("stuffcloud.sqlite3")).unwrap();
         let _ = db.migrate().unwrap();
         let _ = db.bootstrap(&[], None, 1000).unwrap();
         crate::stranded::tests::with_a_site(&db);

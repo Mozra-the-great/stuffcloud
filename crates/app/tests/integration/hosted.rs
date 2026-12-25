@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 use std::future::Future;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
@@ -23,8 +24,8 @@ use stuffcloud_core::session::Role;
 use stuffcloud_core::zone::{Domain, Zone};
 use stuffcloud_db::{Preconditions, WriteContext};
 use stuffcloud_storage::{
-    BoxFuture, Changed, DraftId, FileEntry, FsStorage, Limits, Object, Published, SiteKey, Source,
-    StorageBackend, StorageError, Stored, Tree, Usage,
+    BoxFuture, Changed, DraftId, FileEntry, FilePage, Free, FsStorage, Limits, Object, Published,
+    SiteKey, Source, StorageBackend, StorageError, Stored, Tree, Usage,
 };
 use tokio::sync::Semaphore;
 use tower::ServiceExt;
@@ -136,6 +137,8 @@ pub(crate) struct Flaky {
     unsettled: Arc<Mutex<Vec<String>>>,
     /// How many bytes too many (or too few) the next `get` announces.
     wrong_by: Arc<AtomicI64>,
+    /// What the disk says it has: much, however full that of this machine is.
+    free: Arc<Mutex<Free>>,
 }
 
 fn broken() -> StorageError {
@@ -152,12 +155,24 @@ impl Flaky {
             plan: Arc::default(),
             unsettled: Arc::default(),
             wrong_by: Arc::default(),
+            free: Arc::new(Mutex::new(Free {
+                bytes: Some(1 << 50),
+                entries: Some(1 << 40),
+            })),
         }
     }
 
     /// The next file that is read is said to be larger by this than it is, as one that somebody changes meanwhile.
     pub(crate) fn wrong_size(&self, by: i64) {
         self.wrong_by.store(by, Ordering::SeqCst);
+    }
+
+    /// The disk has this much left from now on.
+    pub(crate) fn free_space(&self, bytes: u64, entries: Option<u64>) {
+        *self.free.lock().unwrap() = Free {
+            bytes: Some(bytes),
+            entries,
+        };
     }
 
     /// What the store says about publishes that need the operator.
@@ -293,6 +308,20 @@ impl StorageBackend for Flaky {
 
     fn list<'a>(&'a self, tree: &'a Tree) -> BoxFuture<'a, Vec<FileEntry>> {
         self.run("list", self.store.list(tree))
+    }
+
+    fn page<'a>(
+        &'a self,
+        tree: &'a Tree,
+        after: Option<&'a str>,
+        limit: NonZeroUsize,
+    ) -> BoxFuture<'a, FilePage> {
+        self.run("page", self.store.page(tree, after, limit))
+    }
+
+    fn free(&self) -> BoxFuture<'_, Free> {
+        let free = *self.free.lock().unwrap();
+        self.run("free", Box::pin(async move { Ok(free) }))
     }
 
     fn usage<'a>(&'a self, tree: &'a Tree) -> BoxFuture<'a, Usage> {

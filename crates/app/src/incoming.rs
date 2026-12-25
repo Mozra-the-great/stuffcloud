@@ -10,6 +10,8 @@ use hyper::body::Body as _;
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::time::{Instant, Sleep, sleep};
 
+use crate::hosting::UploadLimits;
+
 /// Why a body did not arrive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Broken {
@@ -21,6 +23,8 @@ pub(crate) enum Broken {
     Stalled,
     /// It took too long in all.
     TooSlow,
+    /// The client sends less in a second than it has to.
+    Crawling,
 }
 
 /// A body on its way in.
@@ -29,26 +33,31 @@ pub(crate) struct Incoming {
     chunk: Bytes,
     /// How many bytes are still to come, those in `chunk` not among them.
     missing: u64,
-    idle: Duration,
+    limits: UploadLimits,
+    received: u64,
+    /// How long the client has let us wait in all.
+    waited: Duration,
     /// When the wait for the next bytes is too long. Counted from the moment nothing was there: a slow disk is no fault of
     /// the client.
     stalled: Pin<Box<Sleep>>,
-    waiting: bool,
+    waiting_since: Option<Instant>,
     end: Pin<Box<Sleep>>,
     broken: Option<Broken>,
 }
 
 impl Incoming {
-    /// A body of `length` bytes that waits for the next ones `idle` at most, and takes `longest` in all.
-    pub(crate) fn new(body: Body, length: u64, idle: Duration, longest: Duration) -> Self {
+    /// A body of `length` bytes that comes as fast as `limits` want it.
+    pub(crate) fn new(body: Body, length: u64, limits: UploadLimits) -> Self {
         Self {
             body,
             chunk: Bytes::new(),
             missing: length,
-            idle,
-            stalled: Box::pin(sleep(idle)),
-            waiting: false,
-            end: Box::pin(sleep(longest)),
+            limits,
+            received: 0,
+            waited: Duration::ZERO,
+            stalled: Box::pin(sleep(limits.idle)),
+            waiting_since: None,
+            end: Box::pin(sleep(limits.longest)),
             broken: None,
         }
     }
@@ -69,9 +78,9 @@ impl Incoming {
             let frame = match Pin::new(&mut self.body).poll_frame(cx) {
                 Poll::Ready(frame) => frame,
                 Poll::Pending => {
-                    if !self.waiting {
-                        self.waiting = true;
-                        self.stalled.set(sleep(self.idle));
+                    if self.waiting_since.is_none() {
+                        self.waiting_since = Some(Instant::now());
+                        self.stalled.set(sleep(self.limits.idle));
                     }
                     if self.end.as_mut().poll(cx).is_ready() {
                         return Poll::Ready(Err(Broken::TooSlow));
@@ -94,11 +103,18 @@ impl Incoming {
             if data.is_empty() {
                 continue;
             }
-            self.waiting = false;
+            if let Some(since) = self.waiting_since.take() {
+                self.waited = self.waited.saturating_add(since.elapsed());
+            }
             let length = u64::try_from(data.len()).unwrap_or(u64::MAX);
             match self.missing.checked_sub(length) {
                 Some(missing) => self.missing = missing,
                 None => return Poll::Ready(Err(Broken::TooLong)),
+            }
+            self.received = self.received.saturating_add(length);
+            // Whoever has sent everything holds no place any more.
+            if self.missing > 0 && self.limits.too_slow(self.waited, self.received) {
+                return Poll::Ready(Err(Broken::Crawling));
             }
             return Poll::Ready(Ok(data));
         }

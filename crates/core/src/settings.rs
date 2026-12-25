@@ -380,7 +380,8 @@ pub struct Quotas {
     )]
     pub site_folders: u32,
     /// The most megabytes of all sites of an account together, with the versions that are being uploaded (1 to
-    /// 100000000, default 5000). A lower number only refuses the next upload.
+    /// 100000000, default 5000). Each file and each directory counts 4096 bytes on top of its content, because an empty one
+    /// takes space on the disk too. A lower number only refuses the next upload.
     #[serde(default = "default_storage_megabytes")]
     #[cfg_attr(
         feature = "openapi",
@@ -415,6 +416,20 @@ impl Default for Quotas {
             storage_megabytes: DEFAULT_STORAGE_MEGABYTES,
         }
     }
+}
+
+/// What each file and each directory of a site counts on top of its content, in the storage of an account: the block that
+/// most file systems use for its name, its attributes and its last bytes.
+pub const BYTES_PER_ENTRY: u64 = 4096;
+
+/// What files with `bytes` of content in `files` files and `folders` directories count in the storage of an account
+/// ([`Quotas::storage_megabytes`]).
+#[must_use]
+pub const fn storage_of(bytes: u64, files: u64, folders: u64) -> u64 {
+    files
+        .saturating_add(folders)
+        .saturating_mul(BYTES_PER_ENTRY)
+        .saturating_add(bytes)
 }
 
 impl Quotas {
@@ -517,6 +532,16 @@ mod tests {
         ReservedNames {
             names: list.iter().map(|name| (*name).to_owned()).collect(),
         }
+    }
+
+    #[test]
+    fn an_empty_file_counts_a_block() {
+        assert_eq!(storage_of(0, 0, 0), 0);
+        assert_eq!(storage_of(0, 1, 0), 4096);
+        assert_eq!(storage_of(0, 0, 1), 4096);
+        assert_eq!(storage_of(7, 2, 3), 20_487);
+        assert_eq!(storage_of(1, u64::MAX, 1), u64::MAX);
+        assert_eq!(storage_of(u64::MAX, 1, 0), u64::MAX);
     }
 
     #[test]

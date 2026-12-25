@@ -135,7 +135,7 @@ pub struct HostingUsage {
 }
 
 /// SQLite counts to `i64::MAX`, more than any disk holds.
-fn stored(number: u64) -> i64 {
+pub(crate) fn stored(number: u64) -> i64 {
     i64::try_from(number).unwrap_or(i64::MAX)
 }
 
@@ -841,12 +841,40 @@ impl Database {
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn site_removals(&self, after: i64, limit: u32) -> Result<Vec<SiteRemoval>, DbError> {
+        self.site_removals_up_to(after, i64::MAX, limit)
+    }
+
+    /// The id of the newest entry of [`Database::site_removals`]; 0 when there is none.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn last_site_removal(&self) -> Result<i64, DbError> {
+        Ok(self.lock()?.query_row(
+            "SELECT coalesce(max(id), 0) FROM site_removals",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// As [`Database::site_removals`], without the entries after `last`: what comes in while somebody works through them is for
+    /// the next time.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::site_removals`].
+    pub fn site_removals_up_to(
+        &self,
+        after: i64,
+        last: i64,
+        limit: u32,
+    ) -> Result<Vec<SiteRemoval>, DbError> {
         let conn = self.lock()?;
         let mut statement = conn.prepare(
             "SELECT id, site_base, name, draft, requested_at FROM site_removals
-             WHERE id > ?1 ORDER BY id LIMIT ?2",
+             WHERE id > ?1 AND id <= ?2 ORDER BY id LIMIT ?3",
         )?;
-        let rows = statement.query_map(params![after, limit], |row| {
+        let rows = statement.query_map(params![after, last, limit], |row| {
             let (base, name): (Option<String>, Option<String>) = (row.get(1)?, row.get(2)?);
             Ok(SiteRemoval {
                 id: row.get(0)?,
@@ -888,34 +916,40 @@ impl Database {
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn hosting_usage(&self, user_id: i64) -> Result<HostingUsage, DbError> {
-        let numbers: [i64; 5] = self.lock()?.query_row(
-            "SELECT count(*), count(d.site_id), coalesce(sum(s.bytes + coalesce(d.bytes, 0)), 0),
-                    coalesce(sum(s.files + coalesce(d.files, 0)), 0),
-                    coalesce(sum(s.folders + coalesce(d.folders, 0)), 0)
-             FROM sites s LEFT JOIN site_drafts d ON d.site_id = s.id WHERE s.owner_id = ?1",
-            [user_id],
-            |row| {
-                Ok([
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ])
-            },
-        )?;
-        let [sites, drafts, bytes, files, folders] =
-            numbers.map(|number| u64::try_from(number).unwrap_or_default());
-        Ok(HostingUsage {
-            sites,
-            drafts,
-            usage: SiteUsage {
-                bytes,
-                files,
-                folders,
-            },
-        })
+        hosting_usage(&*self.lock()?, user_id)
     }
+}
+
+/// See [`Database::hosting_usage`].
+pub(crate) fn hosting_usage(conn: &Connection, user_id: i64) -> Result<HostingUsage, DbError> {
+    // `total` instead of `sum` would never fail, but counts in floating point.
+    let numbers: [i64; 5] = conn.query_row(
+        "SELECT count(*), count(d.site_id), coalesce(sum(s.bytes + coalesce(d.bytes, 0)), 0),
+                coalesce(sum(s.files + coalesce(d.files, 0)), 0),
+                coalesce(sum(s.folders + coalesce(d.folders, 0)), 0)
+         FROM sites s LEFT JOIN site_drafts d ON d.site_id = s.id WHERE s.owner_id = ?1",
+        [user_id],
+        |row| {
+            Ok([
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ])
+        },
+    )?;
+    let [sites, drafts, bytes, files, folders] =
+        numbers.map(|number| u64::try_from(number).unwrap_or_default());
+    Ok(HostingUsage {
+        sites,
+        drafts,
+        usage: SiteUsage {
+            bytes,
+            files,
+            folders,
+        },
+    })
 }
 
 /// Whether the version of the site on its way in is this one.

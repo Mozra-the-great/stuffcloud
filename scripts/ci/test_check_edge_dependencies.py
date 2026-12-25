@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -74,6 +75,11 @@ class CheckTest(unittest.TestCase):
     def test_what_only_tests_need_does_not_count(self) -> None:
         self.assertEqual(self.edge('[dev-dependencies]\ntempfile = "1"\nstuffcloud-app.workspace = true\n'), [])
 
+    def test_a_table_for_one_platform_hides_no_other(self) -> None:
+        more = "reqwest = \"1\"\n[target.'cfg(unix)'.dependencies]\naxum = \"1\"\n[target.'cfg(windows)'.dependencies]\nhyper = \"1\"\n"
+        expected = [f"stuffcloud-edge depends on {name}, which is not reviewed for edge" for name in ("axum", "reqwest")]
+        self.assertEqual(self.edge(more), expected)
+
     def test_without_the_crate_there_is_nothing_to_trust(self) -> None:
         self.assertEqual(self.findings({"core": ""}), ["there is no crate stuffcloud-edge"])
 
@@ -89,6 +95,11 @@ class MainTest(unittest.TestCase):
         self.assertEqual(ced.check(REPO), [])
         self.assertEqual(self.run_main(), (0, ""))
         self.assertEqual(self.run_main(str(REPO)), (0, ""))
+
+    def test_without_an_argument_it_is_the_repository_of_the_script(self) -> None:
+        with mock.patch.object(ced, "check", return_value=[]) as check:
+            self.assertEqual(self.run_main(), (0, ""))
+        check.assert_called_once_with(REPO)
 
     def test_a_finding_fails(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

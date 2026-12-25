@@ -9645,7 +9645,7 @@
             }
           },
           "429": {
-            "description": "Too many new sites in a short time; see Retry-After",
+            "description": "Too many new sites or too many changes in a short time; see Retry-After",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9935,7 +9935,7 @@
             }
           },
           "429": {
-            "description": "Too many new sites in a short time; see Retry-After",
+            "description": "Too many new sites or too many changes in a short time; see Retry-After",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10411,6 +10411,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many changes to the sites of the account in a short time; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -10552,6 +10562,16 @@
           },
           "412": {
             "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many changes to the sites of the account in a short time; see Retry-After",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10867,7 +10887,7 @@
             }
           },
           "429": {
-            "description": "Too many requests for files at once, of the account or in all; see Retry-After",
+            "description": "Too many requests for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10877,7 +10897,7 @@
             }
           },
           "503": {
-            "description": "The storage of the sites cannot be used",
+            "description": "The storage of the sites cannot be used, or has no room to spare",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11360,7 +11380,7 @@
             }
           },
           "429": {
-            "description": "Too many uploads at once, of the account or in all; see Retry-After",
+            "description": "Too many uploads at once, of the account or in all, or too many files in a short time; see Retry-After",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11370,7 +11390,7 @@
             }
           },
           "503": {
-            "description": "The storage of the sites cannot be used (storage-unavailable), or the file came too slowly (timeout)",
+            "description": "The storage of the sites cannot be used or has no room to spare (storage-unavailable), or the file came too slowly (timeout)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11503,7 +11523,7 @@
             }
           },
           "429": {
-            "description": "Too many requests for files at once, of the account or in all; see Retry-After",
+            "description": "Too many requests for files at once, of the account or in all, or too many files in a short time; see Retry-After",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11722,7 +11742,7 @@
             }
           },
           "429": {
-            "description": "Too many requests for files at once, of the account or in all; see Retry-After",
+            "description": "Too many requests for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14365,7 +14385,7 @@
               "storage_megabytes": {
                 "type": "integer",
                 "format": "int32",
-                "description": "The most megabytes of all sites of an account together, with the versions that are being uploaded (1 to\n100000000, default 5000). A lower number only refuses the next upload.",
+                "description": "The most megabytes of all sites of an account together, with the versions that are being uploaded (1 to\n100000000, default 5000). Each file and each directory counts 4096 bytes on top of its content, because an empty one\ntakes space on the disk too. A lower number only refuses the next upload.",
                 "example": 5000,
                 "maximum": 100000000,
                 "minimum": 1
@@ -15392,7 +15412,9 @@
           "max_days",
           "grace_days",
           "site_limits",
-          "storage_bytes"
+          "storage_bytes",
+          "storage_used_bytes",
+          "entry_bytes"
         ],
         "properties": {
           "default_lifetime": {
@@ -15402,6 +15424,12 @@
           "enabled": {
             "type": "boolean",
             "description": "Whether this instance hosts sites. `false`: every write that needs their files is refused."
+          },
+          "entry_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What a file or a directory counts on top of its content, also an empty one.",
+            "minimum": 0
           },
           "grace_days": {
             "type": "integer",
@@ -15422,7 +15450,13 @@
           "storage_bytes": {
             "type": "integer",
             "format": "int64",
-            "description": "The bytes that all sites of the account can have together.",
+            "description": "The bytes that all sites of the account can take together, with the versions that are not published yet. Each file and each\ndirectory counts `entry_bytes` on top of its content.",
+            "minimum": 0
+          },
+          "storage_used_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many of them they take now.",
             "minimum": 0
           },
           "zones": {
@@ -16575,7 +16609,7 @@
           "storage_megabytes": {
             "type": "integer",
             "format": "int32",
-            "description": "The most megabytes of all sites of an account together, with the versions that are being uploaded (1 to\n100000000, default 5000). A lower number only refuses the next upload.",
+            "description": "The most megabytes of all sites of an account together, with the versions that are being uploaded (1 to\n100000000, default 5000). Each file and each directory counts 4096 bytes on top of its content, because an empty one\ntakes space on the disk too. A lower number only refuses the next upload.",
             "example": 5000,
             "maximum": 100000000,
             "minimum": 1

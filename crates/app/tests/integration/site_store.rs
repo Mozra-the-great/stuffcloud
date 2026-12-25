@@ -532,18 +532,155 @@ async fn uploads_at_once_share_the_limit() {
         assert_eq!(running.await.unwrap().status(), 201);
     }
     assert_eq!(hosted.counted(), 800_000);
-    // The last byte fits.
+    // The last byte fits, with 4096 for each of the three files.
     assert_eq!(
         hosted
-            .upload(&garden, "b.bin", &CONTENT[..200_000])
+            .upload(&garden, "b.bin", &CONTENT[..187_712])
             .await
             .status,
         201
     );
     hosted
-        .upload(&garden, "c.bin", b"x")
+        .upload(&garden, "c.bin", b"")
         .await
         .assert_problem(409, "limit-reached");
+}
+
+/// #503: the database is often on the same disk, so uploads leave some of it free. What gives room back always works.
+#[tokio::test]
+async fn uploads_leave_room_on_the_disk() {
+    const RESERVE: u64 = 1_000_000_000;
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    hosted.create(MEADOW).await;
+    let version = hosted.version(GARDEN, b"old").await;
+    let counted = hosted.counted();
+    let line = "the disk of STUFFCLOUD_SITES_DIR is nearly full";
+    // Three bytes, the file and its two directories.
+    let needs = 3 + 3 * 4096;
+    let send_file = || hosted.upload(&version, "a/b/c.html", b"abc");
+    for (bytes, entries) in [
+        (RESERVE + needs - 1, None),
+        (RESERVE + needs, Some(RESERVE / 16_384 + 2)),
+    ] {
+        hosted.store.free_space(bytes, entries);
+        let refused = send_file().await;
+        refused.assert_problem(503, "storage-unavailable");
+        assert!(refused.text().contains("nearly full"), "{}", refused.text());
+        assert_eq!(hosted.counted(), counted);
+    }
+    assert_eq!(hosted.logged(line), 1);
+    // Another upload that runs needs its room first.
+    hosted
+        .store
+        .free_space(RESERVE + needs, Some(RESERVE / 16_384 + 3));
+    let gate = hosted.store.hold("put", When::Before);
+    let path = format!("{version}/files/other.html");
+    let request = Hosted::upload_request(&hosted.alice, &path, Some("0"), Body::empty());
+    let running = send(&hosted, request);
+    gate.arrived().await;
+    let refused = send_file().await;
+    refused.assert_problem(503, "storage-unavailable");
+    gate.open();
+    assert_eq!(running.await.unwrap().status(), 201);
+    assert_eq!(send_file().await.status, 201);
+
+    // A new version has a directory.
+    hosted.store.free_space(RESERVE + 4095, None);
+    let refused = hosted.post(&format!("{MEADOW}/versions"), None).await;
+    refused.assert_problem(503, "storage-unavailable");
+    assert!(meta(&hosted, MEADOW).await.get("version").is_none());
+    hosted.store.free_space(RESERVE + 4096, None);
+    let _version = hosted.start(MEADOW).await;
+
+    hosted.store.free_space(0, Some(0));
+    let file = format!("{version}/files/a/b/c.html");
+    let removed = hosted.ask(&hosted.alice, Method::DELETE, &file, None).await;
+    assert_eq!(removed.status, 200);
+    assert_eq!(publish(&hosted, &version).await.status, 200);
+    let deleted = hosted.ask(&hosted.alice, Method::DELETE, GARDEN, None);
+    assert_eq!(deleted.await.status, 200);
+    hosted.keep_store().await;
+    assert_eq!(hosted.served(), Vec::<String>::new());
+    // A disk that does not answer has no room to promise.
+    hosted.store.free_space(u64::MAX, None);
+    hosted.store.fail("free", Fault::Broken(When::Before));
+    let refused = hosted.post(&format!("{GARDEN}/versions"), None).await;
+    refused.assert_problem(503, "storage-unavailable");
+}
+
+/// A file that fits into no site is refused before it takes the room of others.
+#[tokio::test]
+async fn a_file_larger_than_a_site_is_not_received() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let version = hosted.start(GARDEN).await;
+    let path = format!("{version}/files/a.bin");
+    let _calls = hosted.store.calls();
+    for (size, status, calls) in [
+        ("200000001", 409, &[][..]),
+        ("200000000", 400, &["free", "put"][..]),
+    ] {
+        let request = Hosted::upload_request(&hosted.alice, &path, Some(size), Script::body([]));
+        let reply = hosted.app.send(request).await;
+        assert_eq!(reply.status, status, "{}", reply.text());
+        assert_eq!(hosted.store.calls(), calls);
+        assert_eq!(hosted.counted(), 0);
+    }
+}
+
+/// #503: somebody who sends a few bytes now and then does not keep a place for an hour.
+#[tokio::test]
+async fn an_upload_that_crawls_ends() {
+    let limits = UploadLimits {
+        grace: Duration::ZERO,
+        bytes_per_second: u64::MAX,
+        ..UploadLimits::default()
+    };
+    let hosted = Hosted::with_uploads(limits).await;
+    hosted.create(GARDEN).await;
+    let version = hosted.start(GARDEN).await;
+    let path = format!("{version}/files/index.html");
+    let pieces = || {
+        [
+            Piece::Data(b"a"),
+            Piece::Pause(Duration::from_millis(20)),
+            Piece::Data(b"b"),
+        ]
+    };
+    let request = Hosted::upload_request(&hosted.alice, &path, Some("3"), Script::body(pieces()));
+    let reply = hosted.app.send(request).await;
+    reply.assert_problem(503, "timeout");
+    assert!(
+        reply.text().contains("fewer files at once"),
+        "{}",
+        reply.text()
+    );
+    assert_eq!(hosted.counted(), 0);
+}
+
+/// #503: a pass deletes what was there when it began. Otherwise somebody who deletes all the time keeps the task from the rest.
+#[tokio::test]
+async fn a_pass_leaves_new_deletions_to_the_next_one() {
+    const REMOVALS: &str = "SELECT count(*) FROM site_removals";
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    hosted.publish(MEADOW, b"two").await;
+    let delete = |site: &'static str| hosted.ask(&hosted.alice, Method::DELETE, site, None);
+    assert_eq!(delete(GARDEN).await.status, 200);
+    let gate = hosted.store.hold("remove", When::Before);
+    let state = hosted.app.state.clone();
+    let pass =
+        tokio::spawn(async move { keep_store(&state, false, &mut Vec::new()).await.is_ok() });
+    gate.arrived().await;
+    assert_eq!(delete(MEADOW).await.status, 200);
+    gate.open();
+    assert!(pass.await.unwrap());
+    assert_eq!(hosted.number(REMOVALS), 1);
+    assert_eq!(hosted.served(), ["example.org/meadow/index.html"]);
+    hosted.keep_store().await;
+    assert_eq!(hosted.number(REMOVALS), 0);
+    assert_eq!(hosted.served(), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -659,7 +796,7 @@ fn lists_that_hang_leave_threads_to_the_database() {
             }
             request.body(Body::empty()).unwrap()
         };
-        let hung = hosted.store.hang("list", 100);
+        let hung = hosted.store.hang("page", 100);
         let running: Vec<_> = (0..60)
             .map(|number| send(&hosted, request(number % 3)))
             .collect();
@@ -734,7 +871,7 @@ async fn every_call_of_the_store_has_a_place() {
             request
         };
         // All places are taken.
-        let hung = hosted.store.hang("list", 4);
+        let hung = hosted.store.hang("page", 4);
         let running: Vec<_> = (0..4).map(|_| send(&hosted, list())).collect();
         eventually(|| hung.count() == 4).await;
         let refused = hosted.app.send(request()).await;
@@ -752,7 +889,7 @@ async fn every_call_of_the_store_has_a_place() {
         let given_up = send(&hosted, request());
         gate.arrived().await;
         given_up.abort();
-        let hung = hosted.store.hang("list", 4);
+        let hung = hosted.store.hang("page", 4);
         let running: Vec<_> = (0..3).map(|_| send(&hosted, list())).collect();
         eventually(|| hung.count() == 3).await;
         let fourth = hosted.app.send(list()).await;

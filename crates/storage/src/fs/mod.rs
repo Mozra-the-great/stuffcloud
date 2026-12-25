@@ -34,12 +34,12 @@ use stuffcloud_core::path::SafeRelPath;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use crate::backend::{
-    BoxFuture, FileEntry, Object, Published, Source, StorageBackend, Stored, Tree,
+    BoxFuture, FileEntry, FilePage, Object, Published, Source, StorageBackend, Stored, Tree,
 };
 use crate::error::{During as _, StorageError};
 use crate::index::Index;
 use crate::key::{DraftId, SiteKey};
-use crate::usage::{Changed, Limits, Usage};
+use crate::usage::{Changed, Free, Limits, Usage};
 use folder::{FOLDER_MODE, Folder, Kind, PRIVATE_MODE, Probe, Step};
 use upload::Upload;
 
@@ -376,6 +376,18 @@ impl StorageBackend for FsStorage {
         })
     }
 
+    fn page<'a>(
+        &'a self,
+        tree: &'a Tree,
+        after: Option<&'a str>,
+        limit: NonZeroUsize,
+    ) -> BoxFuture<'a, FilePage> {
+        let (tree, after) = (tree.clone(), after.map(str::to_owned));
+        self.blocking(move |store| {
+            store.read(&tree, |folder| tree::page(folder, after.as_deref(), limit))
+        })
+    }
+
     fn usage<'a>(&'a self, tree: &'a Tree) -> BoxFuture<'a, Usage> {
         let tree = tree.clone();
         self.blocking(move |store| {
@@ -390,6 +402,10 @@ impl StorageBackend for FsStorage {
 
     fn sites(&self) -> BoxFuture<'_, Vec<SiteKey>> {
         self.blocking(|store| store.site_keys())
+    }
+
+    fn free(&self) -> BoxFuture<'_, Free> {
+        self.blocking(|store| store.root.free())
     }
 
     fn sweep(&self) -> BoxFuture<'_, ()> {

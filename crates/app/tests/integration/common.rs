@@ -464,7 +464,8 @@ impl TestApp {
     /// The same app with the files of sites in a directory of its own, opened as at a start.
     pub(crate) async fn with_hosting(self) -> Self {
         std::fs::create_dir_all(self.sites_dir()).unwrap();
-        let hosting = Hosting::new(Some(self.sites_dir()));
+        // How full the disk of this machine is decides nothing.
+        let hosting = Hosting::new(Some(self.sites_dir())).with_reserve(0);
         let app = self.hosting(hosting);
         assert!(open_store(&app.state).await);
         app

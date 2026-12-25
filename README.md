@@ -93,7 +93,8 @@ disappear. Host commands (`stuffcloud-app zone ...`) need the same variable, and
 
 **Hosting a site.** Sites need three things: a zone, `STUFFCLOUD_ROUTES_DIR`, and `STUFFCLOUD_SITES_DIR`, a directory that exists,
 writable for `app` alone and read-only for Caddy, which runs with the group of `app` ([ADR 0057](docs/adr/0057-hosting-in-the-running-app.md)).
-It cannot be the data directory, nor inside or around it, because Caddy would get the database. Without it nobody can host, and
+It cannot be the data directory, nor inside or around it, because Caddy would get the database. Nor can it overlap with the
+directory of the routes. `STUFFCLOUD_SITES_RESERVE_MB` (default 1000) is what uploads leave free on its disk. Without the directory nobody can host, and
 the answer of the API says so. In the dev stack both are set, and Caddy serves the zone `hosted.localhost`. There is no page for it yet
 (#58), so this is the way with the API; a token works from anywhere, and the secret is shown once:
 

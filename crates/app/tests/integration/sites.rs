@@ -1,14 +1,19 @@
 //! Hosted sites through the API with a real store (H-05, ADR 0057): what an owner, somebody else, an admin and a service
 //! account get, what then lies on the disk, and which sites the web server is told about.
 
+use std::sync::Arc;
+
 use axum::body::Body;
 use axum::http::Method;
 use serde_json::{Value, json};
 use stuffcloud_app::hosting::Hosting;
+use stuffcloud_app::server::router;
 use stuffcloud_app::site_work::keep_time;
 use stuffcloud_core::Subdomain;
 use stuffcloud_core::session::Role;
+use stuffcloud_core::throttle::Pace;
 use stuffcloud_core::zone::Zone;
+use tower::ServiceExt;
 
 use crate::common::{Policy, Reply, TestApp, bearer};
 use crate::hosted::{DAY, GARDEN, HOUR, Hosted, open_zone, put_zone};
@@ -606,6 +611,8 @@ async fn an_account_learns_what_it_can_host() {
             "grace_days": 7,
             "site_limits": {"bytes": 200_000_000, "files": 5000, "folders": 5000},
             "storage_bytes": 5_000_000_000_u64,
+            "storage_used_bytes": 0,
+            "entry_bytes": 4096,
         })
     );
 }
@@ -639,7 +646,7 @@ async fn a_version_can_be_seen_and_dropped_at_any_time() {
 async fn a_site_has_its_limits() {
     static MEGABYTE: [u8; 1_000_000] = [0; 1_000_000];
     let hosted = Hosted::new().await;
-    put_quotas(&hosted, quotas(3, 1, 2, 3)).await;
+    put_quotas(&hosted, quotas(3, 1, 2, 4)).await;
     hosted.create(GARDEN).await;
     let version = hosted.version(GARDEN, b"").await;
     assert_eq!(
@@ -663,9 +670,24 @@ async fn a_site_has_its_limits() {
     hosted.create(MEADOW).await;
     let other = hosted.start(MEADOW).await;
     assert_eq!(hosted.upload(&other, "a.bin", &MEGABYTE).await.status, 201);
-    let full = hosted.upload(&other, "b.bin", b"x").await;
+    // Three million bytes in four files and a directory, each with 4096 more, and those of the new file.
+    let left = 4_000_000 - 3_000_000 - 5 * 4096 - 4096;
+    let full = hosted.upload(&other, "b.bin", &MEGABYTE[..=left]).await;
     full.assert_problem(409, "limit-reached");
-    assert!(full.text().contains("3000000 bytes"), "{}", full.text());
+    for said in ["4000000 bytes", "They take 3020480", "up to 979521 more"] {
+        assert!(full.text().contains(said), "{}", full.text());
+    }
+    // The way out, which works for a smaller version of the same site too.
+    let way_out = "drop a version that is not published, or delete a site";
+    assert!(full.text().contains(way_out), "{}", full.text());
+    let last = hosted.upload(&other, "b.bin", &MEGABYTE[..left]).await;
+    assert_eq!(last.status, 201);
+    // #503: a file without content takes room as well.
+    let empty = hosted.upload(&other, "c.bin", b"").await;
+    empty.assert_problem(409, "limit-reached");
+    let used = hosted.get("/api/v1/hosting").await.json();
+    assert_eq!(used["storage_used_bytes"], 4_000_000);
+    assert_eq!(used["storage_bytes"], 4_000_000);
     // Files of a dropped version count for nobody, also before they are deleted.
     assert_eq!(
         hosted
@@ -674,10 +696,10 @@ async fn a_site_has_its_limits() {
             .status,
         200
     );
-    assert_eq!(hosted.upload(&other, "b.bin", b"x").await.status, 201);
+    assert_eq!(hosted.upload(&other, "c.bin", b"").await.status, 201);
 
     // A limit that is lowered meanwhile holds at the publish.
-    put_quotas(&hosted, quotas(1, 1, 2, 3)).await;
+    put_quotas(&hosted, quotas(1, 1, 2, 4)).await;
     let late = hosted
         .post(&format!("{other}/publish"), Some(json!({})))
         .await;
@@ -746,6 +768,110 @@ async fn an_account_makes_sites_at_a_pace() {
     hosted.app.clock.advance(1);
     assert_eq!(make().await.status, 200);
     make().await.assert_problem(429, "too-many-requests");
+}
+
+/// #503: every change of a site counts, whatever it is, whether it works and whether it is only tried. What makes something go
+/// never waits.
+#[tokio::test]
+async fn an_account_changes_its_sites_at_a_pace() {
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    let version = hosted.start(GARDEN).await;
+    let unknown = format!("{MEADOW}/put-up?dry_run=true");
+    // Creating, starting twice and publishing were four.
+    for _ in 0..296 {
+        let reply = hosted.post(&unknown, None).await;
+        reply.assert_problem(404, "not-found");
+    }
+    let gone = |method: &Method, path: &str| {
+        path.ends_with("/take-down") || (*method == Method::DELETE && !path.contains("/files/"))
+    };
+    let mut writes = owner_routes(MEADOW);
+    writes.retain(|(method, _, _)| *method != Method::GET);
+    let visibility = json!({"visibility": "internal"});
+    writes.push((Method::PUT, MEADOW.to_owned(), Some(visibility)));
+    let new = json!({"zone": "example.org", "visibility": "internal"});
+    writes.push((Method::POST, "/api/v1/sites".to_owned(), Some(new)));
+    let mut free = 0;
+    for (method, path, body) in &writes {
+        let reply = hosted
+            .ask(&hosted.alice, method.clone(), path, body.clone())
+            .await;
+        if gone(method, path) || path.contains("/files/") {
+            reply.assert_problem(404, "not-found");
+            free += 1;
+        } else {
+            reply.assert_problem(429, "too-many-requests");
+            assert_eq!(reply.header("retry-after"), Some("30"), "{method} {path}");
+        }
+    }
+    assert_eq!((writes.len(), free), (10, 4));
+    let take_down = format!("{GARDEN}/take-down");
+    let drop = || hosted.ask(&hosted.alice, Method::DELETE, &version, None);
+    let delete = || hosted.ask(&hosted.alice, Method::DELETE, GARDEN, None);
+    // Each works, and again it changes nothing and leaves no trace.
+    let rows = || hosted.app.db.audit_log().unwrap().len();
+    let before = rows();
+    for (repeated, taken, dropped) in [(false, "updated", 200), (true, "unchanged", 404)] {
+        let reply = hosted.post(&take_down, None).await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        assert_eq!(reply.json()["result"], taken, "{repeated}");
+        assert_eq!(drop().await.status, dropped);
+        assert_eq!(rows(), before + 2);
+    }
+    assert_eq!(delete().await.status, 200);
+    delete().await.assert_problem(404, "not-found");
+    assert_eq!(rows(), before + 3);
+    // Reading does not count, and others have their own.
+    hosted.get(MEADOW).await.assert_problem(404, "not-found");
+    let change = |who| hosted.ask(who, Method::POST, &unknown, None);
+    change(&hosted.bob).await.assert_problem(404, "not-found");
+    hosted.app.clock.advance(29_999);
+    change(&hosted.alice)
+        .await
+        .assert_problem(429, "too-many-requests");
+    hosted.app.clock.advance(1);
+    change(&hosted.alice).await.assert_problem(404, "not-found");
+}
+
+/// #503: sending and removing a file count for one pace, and a change of a site does not wait for it.
+#[tokio::test]
+async fn an_account_changes_its_files_at_a_pace() {
+    let hosted = Hosted::new().await;
+    let Hosted { app, alice, .. } = &hosted;
+    let two = Pace {
+        interval_ms: 100,
+        burst: 2,
+    };
+    // There is no store, so what is let through ends with 503.
+    let hosting = Hosting::new(Some(app.sites_dir())).with_file_pace(two);
+    let state = app.state.clone().with_hosting(Arc::new(hosting));
+    let router = router(state);
+    let file = format!("{MEADOW}/versions/{}/files/a.html", "0".repeat(32));
+    let ask = async |method: Method| {
+        let mut request = Hosted::upload_request(alice, &file, Some("1"), Body::from("x"));
+        *request.method_mut() = method;
+        let answer = router.clone().oneshot(request).await.unwrap();
+        answer.status().as_u16()
+    };
+    assert_eq!(ask(Method::PUT).await, 503);
+    assert_eq!(ask(Method::DELETE).await, 503);
+    assert_eq!(ask(Method::PUT).await, 429);
+    assert_eq!(ask(Method::DELETE).await, 429);
+    app.clock.advance(100);
+    assert_eq!(ask(Method::PUT).await, 503);
+    assert_eq!(ask(Method::DELETE).await, 429);
+}
+
+/// #503: somebody who cleans up what a spammer left must not wait.
+#[tokio::test]
+async fn an_admin_cleans_up_without_a_pace() {
+    let hosted = Hosted::new().await;
+    for _ in 0..301 {
+        let path = "/api/v1/admin/sites/77";
+        let reply = hosted.ask(&hosted.root, Method::DELETE, path, None).await;
+        reply.assert_problem(404, "not-found");
+    }
 }
 
 /// What only the owner of a file would notice: the size does not fit, or something was asked that files do not have.

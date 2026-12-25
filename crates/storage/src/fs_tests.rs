@@ -688,7 +688,7 @@ async fn a_replaced_version_does_not_come_back_for_a_new_draft() {
             result.unwrap_err().to_string(),
             "the storage failed while renaming"
         );
-        assert!(world.storage.drafts().await.unwrap().is_empty());
+        assert_eq!(world.storage.drafts().await.unwrap(), []);
     }
     world.script.clear();
     world.storage.create(&id(2)).await.unwrap();
@@ -1753,7 +1753,9 @@ async fn a_publish_goes_on_when_its_caller_gives_up() {
     });
     let storage = world.storage.clone();
     let request = tokio::spawn(async move { Action::Publish.run(&storage).await });
-    let arrival = tokio::task::spawn_blocking(move || arrival.recv());
+    // Bounded: a hook that is never asked has to fail here, not to keep the test going (#372).
+    let arrival =
+        tokio::task::spawn_blocking(move || arrival.recv_timeout(Duration::from_secs(30)));
     arrival.await.unwrap().unwrap();
     request.abort();
     assert!(request.await.unwrap_err().is_cancelled());
@@ -2272,7 +2274,7 @@ async fn a_discard_does_not_report_the_trash_of_others() {
         Ok(())
     });
     world.storage.discard(&id(2)).await.unwrap();
-    assert!(world.storage.drafts().await.unwrap().is_empty());
+    assert_eq!(world.storage.drafts().await.unwrap(), []);
     let _error = world.storage.sweep().await.unwrap_err();
     world.script.clear();
     world.storage.sweep().await.unwrap();

@@ -8,7 +8,7 @@ use serde::Serialize;
 use stuffcloud_core::hosting::SiteClass;
 use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::unzip::{
-    Event, FREE_BYTES, MAX_NAME_BYTES, Reason, Refused, ZipLimits, ZipReader,
+    Event, FREE_BLOCKS, FREE_BYTES, MAX_NAME_BYTES, Reason, Refused, ZipLimits, ZipReader,
 };
 use stuffcloud_storage::{Limits, Rehearsal, StorageError, Usage};
 use utoipa::ToSchema;
@@ -145,6 +145,7 @@ impl Trial {
                 entries: usize::try_from(entries).unwrap_or(usize::MAX),
                 left_out_bytes: limits.bytes,
                 free_bytes: FREE_BYTES,
+                free_blocks: FREE_BLOCKS,
                 name_bytes: MAX_NAME_BYTES,
                 class: SiteClass::Account,
             }),

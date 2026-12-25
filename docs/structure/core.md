@@ -20,7 +20,8 @@ Domain types and validation, API building blocks. No I/O.
 - `site_route.rs`: the file that switches a site on, what has to change; ADR 0050
 - `site_state.rs`: the life of a site: states, versions, the grace clock; ADR 0056
 - `subdomain.rs`: `Subdomain`, the name of a site
-- `unzip.rs`: strict reader of ZIP archives that arrive, piece by piece; ADR 0065
+- `unzip.rs`: strict reader of ZIP archives that arrive, piece by piece; ADR 0065. `unzip/inflater.rs`: DEFLATE block by block, `unzip/marks.rs`:
+  no place where another program would begin to read something else
 - `zip.rs`: writer of ZIP archives that are sent while they are made; ADR 0058
 - `zone.rs`: domains, sub-levels, the document of a zone, derived names, the hold of a name; ADR 0047
 

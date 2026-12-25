@@ -6,25 +6,28 @@
 //!
 //! - **There is one way to read an archive.** Its entries lie one after the other from the first byte on, the directory at the end
 //!   has the same entries in the same order with the same numbers, and nothing is before, between or after them. So entries
-//!   cannot overlap, no second directory can say something else than the first, and what a program that starts
-//!   at the end shows is what is unpacked here.
+//!   cannot overlap, and no second directory can say something else than the first. No other end is in it that a program could
+//!   begin at which looks for the end first, wherever that would be (`unzip/marks.rs`), so that shows what is unpacked here.
 //! - **Nothing that the archive says about itself is believed.** Sizes and checksums are those of the content as it was
 //!   unpacked. A number that says something else refuses the archive.
 //! - **Every name is a [`SafeRelPath`]**, those of directories and of what is left out too. An entry that is no plain file or
 //!   directory is refused. ZIP says that only in the directory at the end, so that comes last.
 //! - **Work is bounded while it is done**: the number of entries, the length of all names, and how much may come out of how
-//!   much ([`MAX_RATIO`]). How much a site may have is for the store to say, with every piece.
+//!   much ([`MAX_RATIO`]), and the blocks that content is packed in, which cost time even when they are empty ([`BYTES_PER_BLOCK`]). How much a site may have is for the store to say, with every piece.
 //! - An archive in the archive is a file like any other. Nobody looks into it.
 
 use std::fmt;
-
-use miniz_oxide::inflate::stream::{InflateState, inflate};
-use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus};
 
 use crate::content_type::{ContentRule, Delivery};
 use crate::hosting::SiteClass;
 use crate::path::{MAX_PATH_BYTES, PathError, SafeRelPath};
 use crate::zip::Crc32;
+
+mod inflater;
+mod marks;
+
+use inflater::{At, Damaged, Inflater};
+use marks::Marks;
 
 /// The page that every site has.
 pub const INDEX: &str = "index.html";
@@ -35,6 +38,17 @@ pub const FREE_BYTES: u64 = 16_000_000;
 /// Beyond [`ZipLimits::free_bytes`], how many bytes may come out for each byte of the archive. Text packs to a tenth or a twentieth. DEFLATE
 /// can say up to 1 032 bytes with one, which takes somebody no time to send and the server a disk to store.
 pub const MAX_RATIO: u64 = 100;
+
+/// So many blocks of DEFLATE behind which another follows are free in any archive of an upload ([`ZipLimits::free_blocks`]).
+pub const FREE_BLOCKS: u64 = 65_536;
+
+/// Beyond [`ZipLimits::free_blocks`], so many bytes have to come out for each block. A block sets up codes of its own, which takes about as long as some hundred
+/// bytes of text, and it can be empty. Programs that pack make a block of some thousand bytes, or two of them whenever somebody flushes.
+pub const BYTES_PER_BLOCK: u64 = 64;
+
+/// The places in an archive that are remembered to know where another program would begin, eight bytes each. Its own directory has one for
+/// each entry, and so has every archive in it that is not packed again.
+const MARKED_PLACES: usize = 1_048_576;
 
 /// The most that the names of all entries of an upload take together ([`ZipLimits::name_bytes`]). They are in memory until the directory was compared with them.
 pub const MAX_NAME_BYTES: usize = 16 * 1024 * 1024;
@@ -61,6 +75,8 @@ const LOCAL_BYTES: usize = 30;
 const LINE_BYTES: usize = 46;
 /// The ZIP64 end with its locator, which always follows it.
 const WIDE_END_BYTES: usize = 56 + 20;
+/// Where in it the locator is.
+const WIDE_END_ALONE: u64 = 56;
 const END_BYTES: usize = 22;
 
 /// Encrypted (bit 0), strongly encrypted (bit 6), with a hidden directory (bit 13).
@@ -69,6 +85,9 @@ const ENCRYPTED: u16 = 0x2041;
 const LATER: u16 = 0x0008;
 /// A patch for a file that somebody else has.
 const PATCH: u16 = 0x0020;
+
+/// "It is a directory", in the attributes of MS-DOS. Programs on other systems write it too.
+const DOS_DIRECTORY: u8 = 0x10;
 
 const STORED: u16 = 0;
 const DEFLATE: u16 = 8;
@@ -94,7 +113,7 @@ pub enum Reason {
     AfterTheEnd,
     /// The directory at the end does not have the entries that are there.
     Directory,
-    /// The comment has the mark of an end in it: a program that searches from the back could find another archive.
+    /// The mark of an end is where none was read: a program that looks for the end first could find another archive.
     SecondEnd,
     /// The name is not UTF-8.
     NotUtf8,
@@ -106,7 +125,7 @@ pub enum Reason {
     Link,
     /// It is a device, a pipe or a socket.
     Special,
-    /// It is a directory by its mode and a file by its name.
+    /// It is a directory by its mode or its attributes and a file by its name.
     FileOrDirectory,
     /// A directory has content.
     DirectoryWithContent,
@@ -132,6 +151,8 @@ pub enum Reason {
     Names,
     /// Far more comes out than went in: more than this, and than [`MAX_RATIO`] allows.
     Ratio(u64),
+    /// The content is packed in far more blocks than it needs, which only costs time: more than this, and than [`BYTES_PER_BLOCK`] allows.
+    Blocks(u64),
     /// What is left out is larger than a site can be.
     LeftOut,
     /// There is no page to begin with.
@@ -146,13 +167,13 @@ impl fmt::Display for Reason {
             Self::Truncated => "the archive ends too early",
             Self::AfterTheEnd => "something follows the end of the archive",
             Self::Directory => "the directory at the end of the archive says something else than its entries",
-            Self::SecondEnd => "the comment of the archive has the end of another archive in it",
+            Self::SecondEnd => "it has the mark of a second end in it, so another program could find other files than these",
             Self::NotUtf8 => "the name is not UTF-8",
             Self::Path(error) => return error.fmt(f),
             Self::SecondName => "the entry has two different names",
             Self::Link => "it is a link",
             Self::Special => "it is a device, a pipe or a socket",
-            Self::FileOrDirectory => "it is a directory by its mode and a file by its name",
+            Self::FileOrDirectory => "it is a directory by its mode or its attributes and a file by its name",
             Self::DirectoryWithContent => "it is a directory and has content",
             Self::Encrypted => "it is encrypted",
             Self::Method(method) => {
@@ -167,6 +188,7 @@ impl fmt::Display for Reason {
             Self::Entries => "the archive has more entries than a site can have files and directories",
             Self::Names => "the names of all entries are too long together",
             Self::Ratio(free) => return write!(f, "far more comes out of the archive than went in: after the first {free} bytes it can be {MAX_RATIO} times its size"),
+            Self::Blocks(free) => return write!(f, "the content of the archive is packed in too many blocks: after the first {free} each has to have {BYTES_PER_BLOCK} bytes on average"),
             Self::LeftOut => "the files that are left out are larger than a site can be",
             Self::NoIndex => "there is no index.html at the top of the archive, nor in a folder that everything else lies in",
         })
@@ -211,6 +233,8 @@ pub struct ZipLimits {
     pub left_out_bytes: u64,
     /// This much may come out of any archive, however small it is; an upload has [`FREE_BYTES`].
     pub free_bytes: u64,
+    /// So many blocks of DEFLATE behind which another follows are free; an upload has [`FREE_BLOCKS`].
+    pub free_blocks: u64,
     /// The most that the names of all entries take together; an upload has [`MAX_NAME_BYTES`].
     pub name_bytes: usize,
     /// Whose site it is, which decides about some types of files.
@@ -298,8 +322,7 @@ struct Seen {
 /// What came of a piece of the content.
 struct Piece {
     given: usize,
-    /// Whether that was the last of it.
-    over: bool,
+    at: At,
 }
 
 /// Where the reader is.
@@ -333,7 +356,10 @@ pub struct ZipReader {
     record: Vec<u8>,
     /// How many bytes of the archive were taken.
     at: u64,
-    inflater: Box<InflateState>,
+    inflater: Inflater,
+    /// How many blocks were unpacked, without the last of each entry: the number of entries has a limit of its own.
+    blocks: u64,
+    marks: Marks,
     seen: Vec<Seen>,
     names: Vec<u8>,
     /// How many lines of the directory were read, and where it begins.
@@ -641,7 +667,9 @@ impl ZipReader {
             state: State::Record,
             record: Vec::new(),
             at: 0,
-            inflater: InflateState::new_boxed(DataFormat::Raw),
+            inflater: Inflater::new(),
+            blocks: 0,
+            marks: Marks::new(MARKED_PLACES),
             seen: Vec::new(),
             names: Vec::new(),
             directory: None,
@@ -728,11 +756,11 @@ impl ZipReader {
                 Ok(event?.unwrap_or(Event::Between))
             }
             State::Content(mut open) => {
-                let Piece { given, over } = self
+                let Piece { given, at } = self
                     .unpack(&mut open, input, out)
                     .map_err(|reason| self.about_current(reason))?;
                 let sort = open.sort;
-                self.state = if over {
+                self.state = if at == At::End {
                     State::ContentEnd(open)
                 } else {
                     State::Content(open)
@@ -741,16 +769,16 @@ impl ZipReader {
                     return Ok(Event::Data(given));
                 }
                 // There is always room for something, so only the input can be what is missing.
-                if given == 0 && !over {
+                if given == 0 && at == At::Within {
                     return Ok(Event::Hungry);
                 }
                 Ok(Event::Between)
             }
             State::ContentEnd(open) => {
                 let wanted = open.descriptor_bytes();
-                let before = input.len();
+                let before = *input;
                 let whole = fill(&mut self.record, input, wanted);
-                self.took(before.saturating_sub(input.len()));
+                self.took(before, input);
                 if !whole {
                     self.state = State::ContentEnd(open);
                     return Ok(Event::Hungry);
@@ -787,8 +815,11 @@ impl ZipReader {
         }
     }
 
-    fn took(&mut self, bytes: usize) {
-        self.at = self.at.saturating_add(count(bytes));
+    /// Notes what was taken from the front of `before`, when `rest` is left of it.
+    fn took(&mut self, before: &[u8], rest: &[u8]) {
+        let length = before.len().saturating_sub(rest.len());
+        self.at = self.at.saturating_add(count(length));
+        self.marks.saw(before.get(..length).unwrap_or_default());
     }
 
     /// The name of the entry that is read: the last one, which is not among the seen yet.
@@ -812,9 +843,9 @@ impl ZipReader {
             if self.record.len() == wanted {
                 return Ok(true);
             }
-            let before = input.len();
+            let before = *input;
             let whole = fill(&mut self.record, input, wanted);
-            self.took(before.saturating_sub(input.len()));
+            self.took(before, input);
             if !whole {
                 return Ok(false);
             }
@@ -903,7 +934,7 @@ impl ZipReader {
                 Some(Event::File(path))
             }
         };
-        self.inflater.reset(DataFormat::Raw);
+        self.inflater.restart();
         self.state = State::Content(open);
         Ok(event)
     }
@@ -936,7 +967,7 @@ impl ZipReader {
         input: &mut &[u8],
         out: &mut [u8],
     ) -> Result<Piece, Reason> {
-        let (taken, given, over) = if open.method == STORED {
+        let (taken, given, at) = if open.method == STORED {
             if open.said.size != open.said.packed {
                 return Err(Reason::Size);
             }
@@ -948,19 +979,20 @@ impl ZipReader {
             if let (Some(from), Some(to)) = (input.get(..piece), out.get_mut(..piece)) {
                 to.copy_from_slice(from);
             }
-            (piece, piece, count(piece) == left)
-        } else {
-            let result = inflate(&mut self.inflater, input, out, MZFlush::None);
-            let over = match result.status {
-                Ok(status) => status == MZStatus::StreamEnd,
-                // It wants more, and there is none.
-                Err(MZError::Buf) => false,
-                Err(_damaged) => return Err(Reason::Content),
+            let at = if count(piece) == left {
+                At::End
+            } else {
+                At::Within
             };
-            (result.bytes_consumed, result.bytes_written, over)
+            (piece, piece, at)
+        } else {
+            self.inflater
+                .read(input, out)
+                .map_err(|Damaged| Reason::Content)?
         };
+        let before = *input;
         *input = input.get(taken..).unwrap_or_default();
-        self.took(taken);
+        self.took(before, input);
         let content = out.get(..given).unwrap_or_default();
         open.crc.add(content);
         let size = count(given);
@@ -977,6 +1009,16 @@ impl ZipReader {
         if self.unpacked > most {
             return Err(Reason::Ratio(self.limits.free_bytes));
         }
+        if at == At::Block {
+            self.blocks = self.blocks.saturating_add(1);
+        }
+        let most = self
+            .limits
+            .free_blocks
+            .saturating_add(self.unpacked / BYTES_PER_BLOCK);
+        if self.blocks > most {
+            return Err(Reason::Blocks(self.limits.free_blocks));
+        }
         match open.sort {
             Sort::Directory if size > 0 => return Err(Reason::DirectoryWithContent),
             Sort::LeftOut => {
@@ -987,7 +1029,7 @@ impl ZipReader {
             }
             _ => {}
         }
-        Ok(Piece { given, over })
+        Ok(Piece { given, at })
     }
 
     /// A line of the directory: it has to say what the entry of the same number is.
@@ -1016,7 +1058,7 @@ impl ZipReader {
         let _comment_length = fields.two()?;
         let disk = fields.two()?;
         let _internal = fields.two()?;
-        let [_dos_low, _dos_high, mode @ ..] = fields.array::<4>()?;
+        let [dos, _dos_high, mode @ ..] = fields.array::<4>()?;
         let offset = fields.four()?;
         let name = fields.bytes(name_length)?;
         let extra = fields.bytes(extra_length)?;
@@ -1024,6 +1066,9 @@ impl ZipReader {
             return Err(entry(Reason::Directory));
         }
         check_mode(u16::from_le_bytes(mode), name).map_err(entry)?;
+        if dos & DOS_DIRECTORY != 0 && !name.ends_with(b"/") {
+            return Err(entry(Reason::FileOrDirectory));
+        }
         if flags & ENCRYPTED != 0 {
             return Err(entry(Reason::Encrypted));
         }
@@ -1079,7 +1124,7 @@ impl ZipReader {
     }
 
     /// The end, with the comment.
-    fn read_end(&self, start: u64, fields: &mut Fields<'_>) -> Result<(), Reason> {
+    fn read_end(&mut self, start: u64, fields: &mut Fields<'_>) -> Result<(), Reason> {
         let directory = self.directory_start()?;
         let disks = fields.four()?;
         let counts = [fields.two()?, fields.two()?];
@@ -1102,8 +1147,11 @@ impl ZipReader {
         if !right {
             return Err(Reason::Directory);
         }
-        let end = END.to_le_bytes();
-        if fields.0.windows(end.len()).any(|window| window == end) {
+        let mut read = vec![start];
+        if let Some(wide_end) = self.wide_end {
+            read.extend([wide_end, wide_end.saturating_add(WIDE_END_ALONE)]);
+        }
+        if self.marks.are_ambiguous(directory, &read) {
             return Err(Reason::SecondEnd);
         }
         Ok(())

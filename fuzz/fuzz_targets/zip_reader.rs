@@ -3,8 +3,8 @@
 //!
 //! - the size of the pieces that come in and go out changes what comes out, or which entry is at fault;
 //! - more comes out than the ratio allows, or a path that a site cannot have;
-//! - an archive that is taken says something else to a reader that begins at its end, as most programs do: the two would see
-//!   different files.
+//! - an archive that is taken says something else to a reader that looks for its end first, as most programs do, wherever one of
+//!   them looks: the two would see different files.
 #![no_main]
 
 #[path = "../../crates/core/tests/crafted/mod.rs"]
@@ -14,7 +14,7 @@ mod crafted;
 #[expect(dead_code, reason = "the tests of the reader use the rest of it")]
 mod drive;
 
-use crafted::{END, Entry, LINE, LINK, WIDE_END};
+use crafted::{END, Entry, LINE, LINK, LOCATOR, WIDE_END};
 use drive::{Unpacked, WIDE, blame, read, read_in};
 use libfuzzer_sys::fuzz_target;
 use miniz_oxide::inflate::decompress_to_vec;
@@ -52,10 +52,10 @@ fn build(mut input: &[u8]) -> Vec<u8> {
             2 => Entry::packed(&name, &content).later(),
             _ => Entry::packed(&name, &content).later_wide(),
         };
-        entries.push(entry.with(|entry| {
-            if way & 28 == 28 {
-                entry.mode = LINK;
-            }
+        entries.push(entry.with(|entry| match way & 28 {
+            28 => entry.mode = LINK,
+            24 => entry.comment = entry.content.iter().copied().take(60_000).collect(),
+            _ => {}
         }));
     }
     let mut archive = crafted::archive(&entries);
@@ -72,18 +72,64 @@ fn number(bytes: &[u8], at: usize, length: usize) -> usize {
         .fold(0, |number, &byte| (number << 8) | usize::from(byte))
 }
 
+/// How many lines of the directory other programs read, and from where on. Each way is that of a program that people use.
+fn beginnings(archive: &[u8]) -> Vec<(usize, usize)> {
+    let is = |at: usize, mark: u32| {
+        archive
+            .get(at..)
+            .is_some_and(|rest| rest.starts_with(&mark.to_le_bytes()))
+    };
+    let near = archive.len().saturating_sub(66_000)..archive.len();
+    let last = |mark| near.clone().rev().find(|&at| is(at, mark));
+    let short = |end: usize| (number(archive, end + 10, 2), number(archive, end + 16, 4));
+    let wide = |at: usize| (number(archive, at + 32, 8), number(archive, at + 48, 8));
+    // The number of a locator can be larger than any archive.
+    let led_to = |locator: usize| {
+        archive
+            .get(locator + 8..locator + 16)
+            .map(|_place| number(archive, locator + 8, 8))
+            .filter(|&place| place < archive.len() && is(place, WIDE_END))
+    };
+    let end = last(END).expect("an archive has an end");
+    let mut found = Vec::new();
+    // Go, Java, 7-Zip, `yauzl`: the last end, and the ZIP64 end when a number of it has no place there.
+    let (count, line) = short(end);
+    if count == 0xFFFF || line == 0xFFFF_FFFF || number(archive, end + 12, 4) == 0xFFFF_FFFF {
+        let at = led_to(end - 20).expect("the numbers are in the ZIP64 end");
+        found.push(wide(at));
+    } else {
+        found.push((count, line));
+    }
+    // Python and Info-ZIP: the ZIP64 end whenever there is a locator right before the end.
+    if let Some(locator) = end.checked_sub(20).filter(|&at| is(at, LOCATOR)) {
+        found.push(wide(
+            led_to(locator).expect("a locator leads to a ZIP64 end"),
+        ));
+    }
+    // `minizip`: the last locator, wherever it is, if it leads to something.
+    found.extend(last(LOCATOR).and_then(led_to).map(wide));
+    // `adm-zip`: goes on for 20 bytes before the end and takes what it finds.
+    for at in end.saturating_sub(20)..end {
+        assert!(
+            !is(at, END) && !is(at, WIDE_END),
+            "a second end right before the end"
+        );
+    }
+    // Older versions of `libzip`: the first end of all that lead to a line.
+    found.extend(
+        near.clone()
+            .filter(|&at| at + 22 <= archive.len() && is(at, END))
+            .map(short)
+            .filter(|&(_count, line)| is(line, LINE)),
+    );
+    found
+}
+
 /// Every entry as a program sees it that looks for the end first and believes the directory: name and content.
 fn from_the_end(archive: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
-    let mark = |mark: u32| {
-        let mark = mark.to_le_bytes();
-        archive.windows(4).rposition(|bytes| bytes == mark)
-    };
-    let end = mark(END).expect("an archive has an end");
-    let (mut count, mut line) = (number(archive, end + 10, 2), number(archive, end + 16, 4));
-    if count == 0xFFFF || line == 0xFFFF_FFFF {
-        let wide = mark(WIDE_END).expect("the numbers are in the ZIP64 end");
-        (count, line) = (number(archive, wide + 32, 8), number(archive, wide + 48, 8));
-    }
+    let ways = beginnings(archive);
+    let (count, mut line) = ways[0];
+    assert!(ways.iter().all(|way| *way == ways[0]), "{ways:?}");
     (0..count)
         .map(|_line| {
             assert_eq!(number(archive, line, 4), usize::try_from(LINE).unwrap());

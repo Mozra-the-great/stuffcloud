@@ -432,7 +432,7 @@ async fn unpack(
     limits: Limits,
     hosting: &Hosting,
     mut sink: Option<&mut Sink>,
-) -> Result<Outcome, Problem> {
+) -> Result<(Outcome, Usage), Problem> {
     let mut reading = Reading::new(limits);
     loop {
         reading.from = 0;
@@ -458,9 +458,11 @@ async fn unpack(
             }
         }
     }
+    let usage = reading.trial.usage();
     reading
         .trial
         .finish()
+        .map(|outcome| (outcome, usage))
         .map_err(|fault| fault.problem(&limits))
 }
 
@@ -525,8 +527,8 @@ async fn receive(state: AppState, archive: Archive) -> Result<SiteArchiveWritten
     };
     let mut incoming = Incoming::new(body, length, hosting.upload_limits());
     if ctx.dry_run {
-        let outcome = unpack(&mut incoming, started.limits, &hosting, None).await?;
-        let usage = &outcome.document.usage;
+        // As the unpacking counts it, with the folder that everything lies in: it is lifted when all files are there.
+        let (outcome, usage) = unpack(&mut incoming, started.limits, &hosting, None).await?;
         let wanted = SiteUsage {
             bytes: usage.bytes,
             files: usage.files,
@@ -551,7 +553,7 @@ async fn receive(state: AppState, archive: Archive) -> Result<SiteArchiveWritten
     };
     let unpacked = match files.create(&sink.draft).await {
         Ok(()) => match unpack(&mut incoming, started.limits, &hosting, Some(&mut sink)).await {
-            Ok(outcome) => sink
+            Ok((outcome, _usage)) => sink
                 .finish(&outcome, &ctx)
                 .await
                 .map(|site| (site, outcome)),

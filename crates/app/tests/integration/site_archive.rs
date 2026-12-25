@@ -261,6 +261,28 @@ async fn a_dry_run_knows_what_fits() {
     let _version = version_in(&unpack(&hosted, &fits).await);
 }
 
+/// The folder that everything lies in needs its room until all files are there, whether they are stored or not.
+#[tokio::test]
+async fn a_dry_run_counts_the_folder_that_goes() {
+    let hosted = with_a_site().await;
+    put_quotas(&hosted, [3, 3, 1, 1]).await;
+    let left = 1_000_000 - (3 + 4096) - 3 * 4096;
+    for (size, dry, real) in [(left + 1, 409, 409), (left, 200, 201)] {
+        let archive = archive(&[
+            Entry::stored("garden/index.html", b""),
+            Entry::packed("garden/a.bin", &ZEROS[..size]),
+        ]);
+        for (path, status) in [("archive?dry_run=true", dry), ("archive", real)] {
+            let path = format!("{GARDEN}/{path}");
+            let reply = hosted
+                .app
+                .send(request(&hosted.alice, &path, &archive))
+                .await;
+            assert_eq!(reply.status, status, "{size} {path}: {}", reply.text());
+        }
+    }
+}
+
 /// Everything that is refused says which entry it was, and leaves nothing.
 #[tokio::test]
 async fn a_bad_archive_leaves_nothing() {
@@ -335,16 +357,17 @@ async fn a_bad_archive_leaves_nothing() {
 #[tokio::test]
 async fn an_archive_that_is_too_much_ends_in_the_middle() {
     let hosted = with_a_site().await;
-    put_quotas(&hosted, [10, 10, 1, 1]).await;
+    put_quotas(&hosted, [10, 10, 1, 2]).await;
     let half: Vec<u8> = vec![0; 500_000];
     let files = |number: usize| {
         site((0..number).map(|index| Entry::packed(&format!("{index}.bin"), &half).later()))
     };
-    // More than a site can have.
+    // More than a site can have, and the account has room.
     let reply = unpack(&hosted, &files(3)).await;
     let problem = reply.problem(409, "limit-reached");
     assert_eq!(problem["entry"], "1.bin");
     nothing_is_left(&hosted, "site").await;
+    put_quotas(&hosted, [10, 10, 1, 1]).await;
     // Not more, but the account has another one.
     hosted.create(MEADOW).await;
     let other = hosted.start(MEADOW).await;

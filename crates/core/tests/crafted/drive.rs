@@ -2,7 +2,7 @@
 
 use stuffcloud_core::hosting::SiteClass;
 use stuffcloud_core::unzip::{
-    Event, FREE_BYTES, LeftOut, MAX_NAME_BYTES, Refused, ZipLimits, ZipReader,
+    Event, FREE_BLOCKS, FREE_BYTES, LeftOut, MAX_NAME_BYTES, Refused, ZipLimits, ZipReader,
 };
 
 /// Limits that no small archive reaches.
@@ -10,6 +10,7 @@ pub(crate) const WIDE: ZipLimits = ZipLimits {
     entries: 1_000,
     left_out_bytes: 1_000_000,
     free_bytes: FREE_BYTES,
+    free_blocks: FREE_BLOCKS,
     name_bytes: MAX_NAME_BYTES,
     class: SiteClass::Account,
 };

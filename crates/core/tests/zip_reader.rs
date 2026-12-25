@@ -14,15 +14,15 @@ mod crafted;
 mod drive;
 
 use crafted::{
-    DESCRIPTOR, End, Entry, FOLDER, LINK, PLAIN, Said, WideEnd, archive, crc32, descriptor, field,
-    parts, site, wide_descriptor, wide_field,
+    DESCRIPTOR, End, Entry, FOLDER, LINK, PLAIN, Parts, Said, WideEnd, archive, crc32, descriptor,
+    field, parts, site, wide_descriptor, wide_field,
 };
 use drive::{Unpacked, WIDE, blame, read, read_in};
 use stuffcloud_core::hosting::SiteClass;
 use stuffcloud_core::path::{MAX_PATH_BYTES, PathError, SafeRelPath};
 use stuffcloud_core::unzip::{
-    Event, FREE_BYTES, LeftOut, MAX_LEFT_OUT_NAMES, MAX_NAME_BYTES, MAX_RATIO, Reason, Refused,
-    ZipLimits, ZipReader,
+    BYTES_PER_BLOCK, Event, FREE_BLOCKS, FREE_BYTES, LeftOut, MAX_LEFT_OUT_NAMES, MAX_NAME_BYTES,
+    MAX_RATIO, Reason, Refused, ZipLimits, ZipReader,
 };
 
 /// The entry and the reason of a refusal, whatever the size of the pieces.
@@ -527,7 +527,7 @@ fn the_directory_has_the_same_entries() {
     let one = parts(&two[..1]);
     let rest = whole.directory.split_off(one.directory.len());
     let with = |directory: Vec<u8>, count| {
-        let parts = crafted::Parts {
+        let parts = Parts {
             directory,
             count,
             ..whole.clone()
@@ -611,7 +611,7 @@ fn entries_that_overlap_are_refused() {
         let copy = kernel.clone().both(|said| said.name = name.into());
         lines.extend(parts(&[copy.with(|entry| entry.offset = Some(0))]).directory);
     }
-    let all = crafted::Parts {
+    let all = Parts {
         directory: lines,
         count: 4,
         ..whole
@@ -1051,6 +1051,107 @@ fn the_ratio_counts_what_went_in() {
     assert_eq!(poured(&entries(b""), TIGHT).1, Err(Reason::Ratio(FREE)));
 }
 
+/// An archive with a page whose content is packed like this.
+fn packed_as(content: &[u8], packed: &[u8]) -> Vec<u8> {
+    let entry = Entry::packed("index.html", content).with(|entry| {
+        entry.content = packed.to_vec();
+        entry.header.packed = u32::try_from(packed.len()).unwrap();
+        entry.line.packed = entry.header.packed;
+    });
+    archive(&[entry])
+}
+
+/// A block without content, and one with these bytes; neither is the last.
+const EMPTY_BLOCK: [u8; 5] = [0, 0, 0, 0xFF, 0xFF];
+const LAST_BLOCK: [u8; 2] = [3, 0];
+
+fn block(content: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(content.len()).unwrap();
+    let [low, high] = length.to_le_bytes();
+    [&[0, low, high, !low, !high][..], content].concat()
+}
+
+/// Empty blocks cost time and give nothing.
+#[test]
+fn the_number_of_blocks_has_a_limit() {
+    assert_eq!((FREE_BLOCKS, BYTES_PER_BLOCK), (65_536, 64));
+    let read = |archive: &[u8], free_blocks| {
+        let limits = ZipLimits {
+            free_blocks,
+            ..WIDE
+        };
+        let results = [(65_536, 65_536), (1, 1), (7, 100)].map(|sizes| {
+            read_in(archive, sizes, limits)
+                .map(|unpacked| unpacked.files.len())
+                .map_err(|refusal| (refusal.entry, refusal.reason))
+        });
+        assert!(results.iter().all(|result| *result == results[0]));
+        results[0].clone()
+    };
+    let at_fault = |free| Err((Some("index.html".to_owned()), Reason::Blocks(free)));
+    let empty = packed_as(b"", &[&EMPTY_BLOCK.repeat(20)[..], &LAST_BLOCK].concat());
+    assert_eq!(read(&empty, 20), Ok(1));
+    assert_eq!(read(&empty, 19), at_fault(19));
+    // 64 bytes that came out before allow one more, 63 do not.
+    for (length, result) in [(64, Ok(1)), (63, at_fault(20))] {
+        let content = vec![b'a'; length];
+        let packed = [&block(&content)[..], &EMPTY_BLOCK.repeat(20), &LAST_BLOCK].concat();
+        assert_eq!(read(&packed_as(&content, &packed), 20), result, "{length}");
+    }
+    // It counts over all entries, and the last block of each is free.
+    let part = |number: usize, blocks: usize| {
+        let packed = [&EMPTY_BLOCK.repeat(blocks)[..], &LAST_BLOCK].concat();
+        Entry::packed(&format!("{number}"), b"").with(|entry| {
+            entry.header.packed = u32::try_from(packed.len()).unwrap();
+            entry.line.packed = entry.header.packed;
+            entry.content = packed;
+        })
+    };
+    let many = site((0..4).map(|number| part(number, 5)));
+    assert_eq!(read(&many, 20), Ok(5));
+    assert_eq!(
+        read(&many, 19),
+        Err((Some("3".to_owned()), Reason::Blocks(19)))
+    );
+    let honest = site((0..40).map(|number| part(number, 0)));
+    assert_eq!(read(&honest, 0), Ok(41));
+}
+
+/// What honest programs write is far from the limit: many small files, stored ones, empty ones, and a file that was flushed after each line.
+#[test]
+fn honest_archives_have_few_blocks() {
+    let count = if cfg!(miri) { 20 } else { 900 };
+    let tiny = (0..count).flat_map(|number| {
+        [
+            Entry::packed(&format!("{number}/empty"), b""),
+            Entry::packed(&format!("{number}/byte"), b"a"),
+            Entry::stored(&format!("{number}/stored"), b"ab"),
+        ]
+    });
+    let limits = ZipLimits {
+        entries: 10_000,
+        free_blocks: 0,
+        ..WIDE
+    };
+    let unpacked = read_in(&site(tiny), (65_536, 65_536), limits).unwrap();
+    assert_eq!(unpacked.files.len(), 3 * count + 1);
+    let line = [b'a'; 128];
+    let flushed = [&block(&line)[..], &EMPTY_BLOCK].concat();
+    let packed = [&flushed.repeat(100)[..], &LAST_BLOCK].concat();
+    let page = packed_as(&line.repeat(100), &packed);
+    assert!(read_in(&page, (65_536, 65_536), limits).is_ok());
+}
+
+/// Another program calls this damaged; an unpacker that takes what lies in its memory does not.
+#[test]
+fn content_cannot_refer_to_before_its_beginning() {
+    let back = packed_as(b"aaa", &[3, 2, 0]);
+    assert_eq!(
+        refused(&back),
+        (Some("index.html".to_owned()), Reason::Content)
+    );
+}
+
 /// Exactly as much as is allowed comes out, and not a byte more.
 #[test]
 fn the_ratio_is_exact() {
@@ -1100,6 +1201,7 @@ fn a_refusal_says_which_entry_and_why() {
         Reason::Entries,
         Reason::Names,
         Reason::Ratio(FREE_BYTES),
+        Reason::Blocks(FREE_BLOCKS),
         Reason::LeftOut,
         Reason::NoIndex,
     ]
@@ -1115,6 +1217,194 @@ fn a_refusal_says_which_entry_and_why() {
         refusal(None, Reason::Ratio(FREE_BYTES)),
         "far more comes out of the archive than went in: after the first 16000000 bytes it can be 100 times its size"
     );
+}
+
+/// The page that another program shows when it reads the directory that begins behind the entry here: all places count from the
+/// first byte of the archive, where `at` is the place of what this gives.
+fn evil(at: usize) -> Parts {
+    let place = u32::try_from(at).unwrap();
+    parts(&[Entry::stored("index.html", b"<p>EVIL</p>").with(|entry| entry.offset = Some(place))])
+}
+
+fn evil_end(at: usize, evil: &Parts) -> End {
+    End {
+        offset: u32::try_from(at + evil.entries.len()).unwrap(),
+        ..End::of(evil)
+    }
+}
+
+/// The entry, its line, a ZIP64 end and the locator, without an end: that of the archive has the locator where it looks for it.
+fn evil_wide(at: usize) -> Vec<u8> {
+    let evil = evil(at);
+    let entries = u64::try_from(at + evil.entries.len()).unwrap();
+    let wide = WideEnd {
+        offset: entries,
+        place: entries + u64::try_from(evil.directory.len()).unwrap(),
+        ..WideEnd::of(&evil)
+    };
+    [evil.entries, evil.directory, wide.bytes()].concat()
+}
+
+/// Before the first content of an entry `data` behind the page of [`site`], or of its line's extra fields or comment.
+fn page_and(change: impl Fn(&mut Entry)) -> Vec<u8> {
+    site([Entry::stored("data", b"").with(change)])
+}
+
+/// Archives that this reader could take and another program would read in another way (the review of #528). Each has a second page.
+fn with_a_second_site() -> Vec<(&'static str, Vec<u8>)> {
+    let place_of = |archive: &[u8], bytes: &[u8]| {
+        let mut places = archive.windows(bytes.len()).enumerate();
+        places.find(|(_at, window)| *window == bytes).unwrap().0
+    };
+    // Finds out where something in the archive begins, and puts there what fits to the place.
+    let fitted = |build: &dyn Fn(&[u8]) -> Vec<u8>, what: &dyn Fn(usize) -> Vec<u8>| {
+        let placeholder = vec![0xEE; what(0).len()];
+        let at = place_of(&build(&placeholder), &placeholder);
+        build(&what(at))
+    };
+    let stored = |data: &[u8]| site([Entry::stored("data", data)]);
+    let in_comment = |data: &[u8]| page_and(|entry| entry.comment = data.to_vec());
+    let in_extra = |data: &[u8]| page_and(|entry| entry.line.extra = field(0xCAFE, data));
+    let across = |data: &[u8]| {
+        // The mark of the locator lies half in the extra field and half in the comment.
+        let (extra, comment) = data.split_at(data.len() - 18);
+        page_and(|entry| {
+            entry.line.extra = field(0xCAFE, extra);
+            entry.comment = comment.to_vec();
+        })
+    };
+    let whole_evil = |at: usize| {
+        let evil = evil(at);
+        let end = evil_end(at, &evil).bytes();
+        [evil.entries, evil.directory, end].concat()
+    };
+    // The length of the comment is the first half of the mark of an end.
+    let length = {
+        let content = whole_evil(0);
+        let body = parts(&[
+            Entry::stored("index.html", b"<p>hi</p>"),
+            Entry::stored("data", &content),
+        ]);
+        let at = place_of(&body.entries, &content);
+        let evil = evil(at);
+        let body = parts(&[
+            Entry::stored("index.html", b"<p>hi</p>"),
+            Entry::stored(
+                "data",
+                &[&evil.entries[..], &evil.directory, &[0; 22]].concat(),
+            ),
+        ]);
+        let second = End {
+            comment: vec![b'x'; 0x4B50 - 20],
+            ..evil_end(at, &evil)
+        };
+        let end = End {
+            comment: second.bytes().split_off(2),
+            ..End::of(&body)
+        };
+        [body.entries, body.directory, end.bytes()].concat()
+    };
+    let comment_of_all = |data: &[u8]| {
+        let body = parts(&[Entry::stored("index.html", b"<p>hi</p>")]);
+        let end = End {
+            comment: data.to_vec(),
+            ..End::of(&body)
+        };
+        [body.entries, body.directory, end.bytes()].concat()
+    };
+    let wide_archive = |data: &[u8]| {
+        // A real ZIP64 archive with another behind the last line's name.
+        let body =
+            parts(&[Entry::stored("index.html", b"<p>hi</p>")
+                .with(|entry| entry.comment = data.to_vec())]);
+        let wide = WideEnd::of(&body).bytes();
+        [
+            &body.entries[..],
+            &body.directory,
+            &wide,
+            &End::of(&body).bytes(),
+        ]
+        .concat()
+    };
+    let earlier_line = |data: &[u8]| {
+        site([
+            Entry::stored("data", b"").with(|entry| entry.comment = data.to_vec()),
+            Entry::stored("last", b""),
+        ])
+    };
+    vec![
+        ("the length of the comment", length),
+        ("the comment", fitted(&comment_of_all, &whole_evil)),
+        ("the comment of a line", fitted(&in_comment, &evil_wide)),
+        ("an extra field", fitted(&in_extra, &evil_wide)),
+        ("across two fields", fitted(&across, &evil_wide)),
+        ("an end in a line", fitted(&in_comment, &whole_evil)),
+        ("an earlier line", fitted(&earlier_line, &whole_evil)),
+        ("a ZIP64 archive", fitted(&wide_archive, &whole_evil)),
+        ("a locator in a file", fitted(&stored, &evil_wide)),
+        ("an end in a file", fitted(&stored, &whole_evil)),
+    ]
+}
+
+#[test]
+fn nothing_in_it_leads_another_program_to_other_files() {
+    for (place, archive) in with_a_second_site() {
+        assert_eq!(refused(&archive), (None, Reason::SecondEnd), "{place}");
+    }
+}
+
+/// The seeds of the fuzz target have them too.
+#[test]
+fn the_fuzz_target_begins_with_a_second_site() {
+    let seeds =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds/zip_reader");
+    for (number, (place, archive)) in (22..).zip(with_a_second_site()) {
+        let seed = std::fs::read(seeds.join(format!("seed-{number}"))).unwrap();
+        // The first byte says that the rest is the archive as it is.
+        assert_eq!(seed.split_first(), Some((&0, &archive[..])), "{place}");
+    }
+}
+
+/// An archive as a file of the site has all these marks as well, but what they say counts from its own first byte.
+#[test]
+fn an_archive_can_be_a_file_of_the_site() {
+    let entries = [
+        Entry::stored("index.html", b"inner"),
+        Entry::packed("a", b"b"),
+    ];
+    let inner = parts(&entries);
+    let wide = WideEnd::of(&inner).bytes();
+    let end = End::of(&inner).bytes();
+    let wide = [&inner.entries[..], &inner.directory, &wide, &end].concat();
+    for inner in [archive(&entries), wide] {
+        let unpacked = good(&site([
+            Entry::stored("a.zip", &inner),
+            Entry::packed("b.zip", &inner),
+        ]));
+        assert_eq!(names(&unpacked), ["index.html", "a.zip", "b.zip"]);
+        assert_eq!(unpacked.files[1].1, inner);
+    }
+}
+
+/// A file by its name and a directory by the attribute that programs on Windows go by.
+#[test]
+fn the_attributes_of_ms_dos_say_the_same_as_the_name() {
+    for made_like in [0, PLAIN] {
+        let entry = |name, dos| {
+            Entry::stored(name, b"").with(|entry| (entry.mode, entry.dos) = (made_like, dos))
+        };
+        for dos in [0x10, 0x31] {
+            assert_eq!(at_fault(entry("a", dos)), Reason::FileOrDirectory);
+        }
+        let _archived = good(&site([entry("a", 0x20), entry("b", 0x0F)]));
+    }
+    let folder = Entry::folder("a/").with(|entry| entry.dos = 0x10);
+    let _folder = good(&site([
+        folder.clone(),
+        folder
+            .both(|said| said.name = b"b/".into())
+            .with(|entry| entry.mode = 0),
+    ]));
 }
 
 /// Found by the fuzz target (`seed-20`): a directory with content that is damaged further on. Which of the two faults is said depends on how

@@ -26,9 +26,16 @@
 4. **A strict reader of our own** (`crates/core/src/unzip.rs`), with `miniz_oxide` for DEFLATE and nothing else. It takes an archive only when there is one way to read it:
    - The entries begin at the first byte and follow each other without a gap. Then comes the directory, then one end, then nothing. So nothing hides before, between or after them, and no two entries overlap.
    - The directory has to say the same as the entries, in the same order: name, method, checksum, sizes, place. The same holds for the numbers after the content (data descriptors) and for ZIP64.
-     So a program that begins at the end, as most do, sees the same files. A fuzz target compares both ways.
+   - Most programs look for the end first, and not all in the same place: the last mark of an end or the first near the end of the file, a ZIP64 locator only when the end asks for it, whenever it lies 20 bytes before
+     the end, or wherever it is. Comments, extra fields, lengths and files can hold such a mark. So a scan that knows nothing of records (`crates/core/src/unzip/marks.rs`) sees every byte, and in
+     the last 128 KiB there may be no mark of an end, a ZIP64 end or a locator but those that were read: none at all from the directory on, and none in the files that leads to a directory or a ZIP64 end. An archive
+     among the files has these marks too, but its numbers count from its own first byte and lead to nothing, so it may be there.
+     A fuzz target reads every archive that is taken in the ways of these programs, and a test compares with the `zipfile` of Python (`tests/serving/test_hosting.py`).
    - Stored and DEFLATE only. No encryption, no patches, no parts on several disks. A stored entry has to say its size first.
-   - No links, devices, pipes or sockets, by the Unix mode and by the extra fields of Info-ZIP and PKWARE. No second name (`0x7075`) that differs from the first.
+   - No links, devices, pipes or sockets, by the Unix mode and by the extra fields of Info-ZIP and PKWARE. A directory by its mode or its MS-DOS attribute has a name that ends in `/`. No second name (`0x7075`) that differs from the first.
+   - Content that refers to before its own first byte is damaged.
+   - Names are UTF-8, whether the flag for it (bit 11) is set or not; anything else refuses the archive. Without the flag the format means the code page 437, and some programs show such a name with other letters. The files and their contents are the
+     same. Many programs write UTF-8 and forget the flag, and a name in another code page is nearly never valid UTF-8 by chance.
    - Sizes and checksums are compared with what really came out. No number of the archive reserves memory or room.
 5. **Every name is a `SafeRelPath`** with a type that a site can have. Absolute names, `..`, backslashes, hidden files and so on refuse the whole archive, as do two files with one path and names that
    collide when upper and lower case are the same. Nothing is renamed or skipped, because a site with silent changes is worse than an answer that names the entry (`entry` in the problem document). An archive in the archive is a file like any other.
@@ -39,6 +46,9 @@
 7. **Room is reserved by what comes out**, up to 8 MB, 256 files and 256 directories ahead so that not every file asks the database, exactly when that does not fit, and settled in the end. A site or an account that would have too much ends the archive in the middle.
 8. **Limits.** Not settings.
    - After the first 16 MB at most 100 times the bytes that came in. DEFLATE reaches about 1 000; pages and scripts stay below 20.
+   - After the first 65 536 blocks of DEFLATE at least 64 bytes for each block, over the whole archive; the last block of an entry does not count. Inside a block the work is as much as what goes in and comes out, but a block can be empty, so
+     an archive of empty blocks took the server minutes and gave nothing. Programs make blocks of some thousand bytes. Who flushes after each piece makes two of them, which is fine from pieces of 128 bytes on, and below that for the first 32 768.
+     A limit on the packed bytes would be weaker: content that packs well pays for any number of empty blocks.
    - No loop depends on one condition to end: a step of the reader does one thing, and the archive is refused when more than eight steps in a row neither read nor unpack anything.
    - Entries: twice the files and directories that a site can have, and 16. Names: 16 MiB together. What is left out: as many bytes as a site.
    - The archive itself: twice the size of a site and 16 MiB, by `Content-Length`, before anything is read.
@@ -54,6 +64,7 @@
 - Positive: the memory of an archive does not depend on its size (`crates/app/tests/archive_memory.rs`).
 - Positive: a copy of an account (ADR 0058) and what Info-ZIP, 7-Zip, Python, macOS and Windows make can be read.
 - Negative: archives that other programs open are refused: with something before the first entry (self-extracting ones), with deleted entries still inside, with backslashes in the names (`Compress-Archive` of Windows PowerShell 5.1), with entries in another order than the directory.
+- Negative: an archive is refused when a number in the last lines of its directory, such as a checksum, happens to look like the mark of an end: fewer than one in 100 000 of those with thousands of files.
 - Negative: an archive that breaks off starts from the beginning.
 - Negative: about 1 000 lines of our own that read hostile input. A corpus, properties, a fuzz target and mutation tests hold them.
 

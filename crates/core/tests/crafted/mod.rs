@@ -39,6 +39,8 @@ pub(crate) struct Entry {
     pub(crate) gap: Vec<u8>,
     pub(crate) line: Said,
     pub(crate) mode: u16,
+    /// The attributes of MS-DOS.
+    pub(crate) dos: u16,
     pub(crate) disk: u16,
     /// Where the line says that the entry begins; `None`: where it does.
     pub(crate) offset: Option<u32>,
@@ -113,6 +115,7 @@ impl Entry {
             gap: Vec::new(),
             line: said,
             mode: if name.ends_with(b"/") { FOLDER } else { PLAIN },
+            dos: 0,
             disk: 0,
             offset: None,
             comment: Vec::new(),
@@ -217,7 +220,8 @@ pub(crate) fn parts(entries: &[Entry]) -> Parts {
         entry.line.numbers(&mut directory);
         directory.extend(two(entry.comment.len()).to_le_bytes());
         directory.extend(entry.disk.to_le_bytes());
-        directory.extend([0; 4]);
+        directory.extend([0; 2]);
+        directory.extend(entry.dos.to_le_bytes());
         directory.extend(entry.mode.to_le_bytes());
         directory.extend(offset.to_le_bytes());
         directory.extend(&entry.line.name);

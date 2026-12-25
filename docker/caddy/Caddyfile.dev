@@ -12,7 +12,7 @@
 #                           it from the container `connector` (README, "Local development stack")
 # Host names come from the environment (compose.dev.yml, `.env.example`). The sites are the three of
 # docker/caddy/sites, one of each kind, and those of the zone `hosted.localhost`, which `app` writes (H-05;
-# LAN listener only). `edge` does not exist yet (H-19): its routes
+# LAN listener only). `edge` is not in the stack yet (part 2 of H-19): its routes
 # answer 502.
 {
 	admin off

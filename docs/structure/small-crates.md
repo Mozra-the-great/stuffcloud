@@ -1,5 +1,32 @@
 # The small crates
 
+## `crates/edge`
+
+The only process that the internet can reach: site passwords (H-19, ADR 0060). Never depends on `app` or `db`; a new
+dependency goes into `scripts/ci/check_edge_dependencies.py`. Reviews follow `docs/security/edge-review.md`. What a
+visitor sends is parsed in `crates/core`. Not in use before `app` writes its file (part 2 of #104).
+
+- `src/answer.rs`: the answers with their header sets; the only place that sets a cookie
+- `src/cli.rs`: `serve` and `healthcheck`
+- `src/config.rs`: the environment
+- `src/limits.rs`: attempts of clients, lines and sites, in memory and without addresses; password checks, a few at
+  once and one of each site
+- `src/logging.rs`: the log; no site, address, path or cookie is in it
+- `src/server.rs`: one listener for each of Caddy's, limits of time, size and connections
+- `src/service.rs`: what a request gets; method and path count as they arrive
+- `tests/common/`: one side with a real listener
+- `tests/log.rs`: what is logged; a program of its own
+- `tests/process.rs`: the real program
+- `tests/server.rs`: the limits of the listeners
+
+## `crates/edge-db`
+
+The file that `app` writes for `edge` (ADR 0060): replaced as a whole, never changed. Nothing about accounts, sessions
+or files belongs in it.
+
+- `src/lib.rs`: writer and reader; an error means that nobody gets in
+- `src/schema.sql`: the schema; a change raises `FORMAT`
+
 ## `crates/mail`
 
 Optional mailer, delivery side (lettre); ADR 0015.

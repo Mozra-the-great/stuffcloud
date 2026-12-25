@@ -1,0 +1,297 @@
+use std::path::PathBuf;
+
+use super::*;
+
+fn key(byte: u8) -> PassKey {
+    PassKey::new([byte; KEY_BYTES])
+}
+
+fn site(host: &str, public: bool, byte: u8) -> ProtectedSite {
+    ProtectedSite {
+        host: host.to_owned(),
+        public,
+        password_hash: format!("hash {byte}"),
+        version: PasswordVersion([byte; VERSION_BYTES]),
+    }
+}
+
+fn contents() -> Contents {
+    Contents {
+        sites: vec![
+            site("open.example.org", true, 1),
+            site("home.example.org", false, 2),
+        ],
+        keys: vec![key(7), key(8)],
+    }
+}
+
+fn directory() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
+}
+
+fn names(directory: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+fn protection(byte: u8) -> Protection {
+    Protection {
+        password_hash: format!("hash {byte}"),
+        version: PasswordVersion([byte; VERSION_BYTES]),
+        signs: key(8),
+        keys: vec![key(8), key(7)],
+    }
+}
+
+#[test]
+fn each_side_finds_its_sites() {
+    let dir = directory();
+    write(dir.path(), &contents()).unwrap();
+    let find = |side, host| find(dir.path(), side, host).unwrap();
+    assert_eq!(find(Side::Lan, "open.example.org"), Some(protection(1)));
+    assert_eq!(
+        find(Side::Internet, "open.example.org"),
+        Some(protection(1))
+    );
+    assert_eq!(find(Side::Lan, "home.example.org"), Some(protection(2)));
+    assert_eq!(find(Side::Internet, "home.example.org"), None);
+    for host in [
+        "",
+        "never.example.org",
+        "OPEN.example.org",
+        "open.example.org.",
+        "%",
+    ] {
+        assert_eq!(find(Side::Lan, host), None, "{host}");
+        assert_eq!(find(Side::Internet, host), None, "{host}");
+    }
+    check(dir.path()).unwrap();
+}
+
+#[test]
+fn a_new_file_replaces_the_old_one_as_a_whole() {
+    let dir = directory();
+    write(dir.path(), &contents()).unwrap();
+    // A reader that is in the middle of the old one goes on with it.
+    let reader = open(dir.path()).unwrap();
+    // A writer was cut off.
+    fs::write(dir.path().join(NEW_FILE_NAME), "half of a file").unwrap();
+    let next = Contents {
+        sites: vec![site("home.example.org", true, 3)],
+        keys: vec![key(9)],
+    };
+    write(dir.path(), &next).unwrap();
+    assert_eq!(names(dir.path()), [FILE_NAME]);
+    let count: i64 = reader
+        .query_row("SELECT count(*) FROM protected_sites", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(
+        find(dir.path(), Side::Lan, "open.example.org").unwrap(),
+        None
+    );
+    let found = find(dir.path(), Side::Internet, "home.example.org")
+        .unwrap()
+        .unwrap();
+    assert_eq!((found.signs, found.keys), (key(9), vec![key(9)]));
+}
+
+#[test]
+fn a_write_that_fails_leaves_the_old_file() {
+    let dir = directory();
+    write(dir.path(), &contents()).unwrap();
+    let twice = Contents {
+        sites: vec![
+            site("a.example.org", true, 1),
+            site("a.example.org", true, 2),
+        ],
+        keys: vec![key(1)],
+    };
+    assert!(matches!(
+        write(dir.path(), &twice),
+        Err(EdgeDbError::Sqlite(_))
+    ));
+    let without_key = Contents {
+        sites: Vec::new(),
+        keys: Vec::new(),
+    };
+    assert!(matches!(
+        write(dir.path(), &without_key),
+        Err(EdgeDbError::NoKey)
+    ));
+    assert!(
+        find(dir.path(), Side::Lan, "open.example.org")
+            .unwrap()
+            .is_some()
+    );
+    // Something in the way that is no file.
+    fs::remove_file(dir.path().join(NEW_FILE_NAME)).unwrap();
+    fs::create_dir(dir.path().join(NEW_FILE_NAME)).unwrap();
+    assert!(matches!(
+        write(dir.path(), &contents()),
+        Err(EdgeDbError::Io(_))
+    ));
+    assert!(matches!(
+        write(&dir.path().join("missing"), &contents()),
+        Err(EdgeDbError::Io(_))
+    ));
+}
+
+/// Writes a file, changes it, and says what a reader makes of it.
+fn read_after(change: &str) -> EdgeDbError {
+    let dir = directory();
+    write(dir.path(), &contents()).unwrap();
+    let conn = Connection::open(dir.path().join(FILE_NAME)).unwrap();
+    conn.execute_batch(change).unwrap();
+    drop(conn);
+    check(dir.path()).unwrap_err()
+}
+
+#[test]
+fn a_file_that_cannot_be_used_is_an_error() {
+    assert!(matches!(
+        read_after("PRAGMA user_version = 2"),
+        EdgeDbError::Format(2)
+    ));
+    assert!(matches!(
+        read_after("PRAGMA user_version = 0"),
+        EdgeDbError::Format(0)
+    ));
+    assert!(matches!(
+        read_after("DELETE FROM pass_keys"),
+        EdgeDbError::NoKey
+    ));
+    assert!(matches!(
+        read_after("DROP TABLE protected_sites"),
+        EdgeDbError::Sqlite(_)
+    ));
+    let dir = directory();
+    assert!(matches!(check(dir.path()), Err(EdgeDbError::Sqlite(_))));
+    assert_eq!(
+        names(dir.path()),
+        Vec::<String>::new(),
+        "a reader makes no file"
+    );
+    for damaged in [
+        "",
+        "this is not a database, and it is long enough to be looked at by SQLite, which reads 100 bytes first",
+    ] {
+        fs::write(dir.path().join(FILE_NAME), damaged).unwrap();
+        assert!(check(dir.path()).is_err());
+    }
+}
+
+#[test]
+fn a_reader_cannot_write() {
+    let dir = directory();
+    write(dir.path(), &contents()).unwrap();
+    let conn = open(dir.path()).unwrap();
+    assert!(conn.execute("DELETE FROM protected_sites", []).is_err());
+    let trusted: i64 = conn
+        .query_row("PRAGMA trusted_schema", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(trusted, 0);
+    let checked: i64 = conn
+        .query_row("PRAGMA cell_size_check", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(checked, 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_file_is_no_link_and_the_directory_may_be_one() {
+    let dir = directory();
+    let real = dir.path().join("real");
+    fs::create_dir(&real).unwrap();
+    write(&real, &contents()).unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    check(&link).unwrap();
+    let planted = dir.path().join("planted");
+    fs::create_dir(&planted).unwrap();
+    std::os::unix::fs::symlink(real.join(FILE_NAME), planted.join(FILE_NAME)).unwrap();
+    assert!(matches!(check(&planted), Err(EdgeDbError::Sqlite(_))));
+}
+
+/// The acceptance criterion of #104: no accounts, sessions or credentials.
+#[test]
+fn the_file_holds_these_columns_and_no_others() {
+    let dir = directory();
+    write(dir.path(), &contents()).unwrap();
+    let conn = open(dir.path()).unwrap();
+    let mut statement = conn
+        .prepare(
+            "SELECT tables.name || '.' || columns.name FROM sqlite_schema AS tables, pragma_table_info(tables.name) AS columns
+             ORDER BY 1",
+        )
+        .unwrap();
+    let columns: Vec<String> = statement
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        columns,
+        [
+            "pass_keys.id",
+            "pass_keys.key",
+            "protected_sites.host",
+            "protected_sites.is_public",
+            "protected_sites.password_hash",
+            "protected_sites.password_version",
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn only_the_owner_can_read_the_file() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = directory();
+    write(dir.path(), &contents()).unwrap();
+    let path: PathBuf = dir.path().join(FILE_NAME);
+    let mode = fs::metadata(path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+/// `edge` has its directory from a mount that it cannot write to, and `app` may be down.
+#[cfg(unix)]
+#[test]
+fn a_directory_without_write_permission_is_enough_for_a_reader() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = directory();
+    write(dir.path(), &contents()).unwrap();
+    let mode = |bits| fs::set_permissions(dir.path(), fs::Permissions::from_mode(bits)).unwrap();
+    mode(0o500);
+    let found = find(dir.path(), Side::Internet, "open.example.org");
+    mode(0o700);
+    assert_eq!(found.unwrap(), Some(protection(1)));
+}
+
+#[test]
+fn the_messages_name_no_site() {
+    assert_eq!(EdgeDbError::NoKey.to_string(), "the file has no key");
+    assert_eq!(
+        EdgeDbError::Format(4).to_string(),
+        "the file has format 4, this build reads 1"
+    );
+    assert_eq!(
+        EdgeDbError::Io(io::Error::other("full")).to_string(),
+        "file system: full"
+    );
+    let dir = directory();
+    let twice = Contents {
+        sites: vec![
+            site("secret-name.example.org", true, 1),
+            site("secret-name.example.org", true, 2),
+        ],
+        keys: vec![key(1)],
+    };
+    let error = write(dir.path(), &twice).unwrap_err();
+    assert!(error.to_string().starts_with("sqlite: "));
+    assert!(!format!("{error} {error:?}").contains("secret-name"));
+}

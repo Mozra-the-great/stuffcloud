@@ -27,7 +27,7 @@
 //! by its /64, which one subscriber usually holds entirely); it is never stored or logged.
 
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 
 /// An address block: an address and a prefix length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,6 +196,29 @@ fn walk(peer: IpAddr, forwarded_for: &[&[u8]], trusted: &ProxyList) -> Hops {
 #[must_use]
 pub fn client_address(peer: IpAddr, forwarded_for: &[&[u8]], trusted: &ProxyList) -> IpAddr {
     walk(peer, forwarded_for, trusted).client
+}
+
+/// The client that the web server names to `edge`: the one address in the one `X-Forwarded-For` field, which it writes itself
+/// (ADR 0049). `None` for anything else.
+#[must_use]
+pub fn named_client(forwarded_for: &[&[u8]]) -> Option<IpAddr> {
+    let [one] = forwarded_for else {
+        return None;
+    };
+    std::str::from_utf8(one).ok()?.parse().ok().map(canonical)
+}
+
+/// The line that an address stands for: an IPv4 address itself, and of an IPv6 address the first 56 bits. That is what one
+/// home usually gets, with 256 networks of the size of a [`Bucket`] in it.
+#[must_use]
+pub fn line_of(address: IpAddr) -> IpAddr {
+    match canonical(address) {
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+        IpAddr::V6(v6) => {
+            let [a, b, c, d, ..] = v6.segments();
+            IpAddr::V6(Ipv6Addr::new(a, b, c, d & 0xff00, 0, 0, 0, 0))
+        }
+    }
 }
 
 /// Whether an address belongs to a local network rather than to the internet: loopback,
@@ -568,5 +591,41 @@ mod tests {
             ))),
             Bucket::V6([0x20, 0x01, 0x0d, 0xb8, 0x12, 0x34, 0x56, 0x78])
         );
+    }
+
+    #[test]
+    fn a_line_is_an_ipv4_address_or_56_bits_of_ipv6() {
+        for (address, line) in [
+            ("192.0.2.1", "192.0.2.1"),
+            ("::ffff:192.0.2.1", "192.0.2.1"),
+            ("2001:db8:1:2ff:3:4:5:6", "2001:db8:1:200::"),
+            ("2001:db8:1:200::", "2001:db8:1:200::"),
+            ("2001:db8:1:300::1", "2001:db8:1:300::"),
+        ] {
+            assert_eq!(line_of(ip(address)), ip(line), "{address}");
+        }
+    }
+
+    #[test]
+    fn the_web_server_names_one_client() {
+        let named = |fields: &[&str]| {
+            let fields: Vec<&[u8]> = fields.iter().map(|field| field.as_bytes()).collect();
+            named_client(&fields).map(|address| address.to_string())
+        };
+        assert_eq!(named(&["192.0.2.1"]).unwrap(), "192.0.2.1");
+        assert_eq!(named(&["2001:db8::1"]).unwrap(), "2001:db8::1");
+        assert_eq!(named(&["::ffff:192.0.2.1"]).unwrap(), "192.0.2.1");
+        for fields in [
+            &[][..],
+            &["192.0.2.1", "192.0.2.1"],
+            &["192.0.2.1, 192.0.2.2"],
+            &["192.0.2.1 "],
+            &["192.0.2.1:80"],
+            &["unknown"],
+            &[""],
+        ] {
+            assert_eq!(named(fields), None, "{fields:?}");
+        }
+        assert_eq!(named_client(&[b"\xff"]), None);
     }
 }

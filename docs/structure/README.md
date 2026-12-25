@@ -10,7 +10,8 @@ which rules hold for it. The specification is `docs/SPEC.md`, decisions are in `
 - [db.md](db.md): `crates/db`, the SQLite database
 - [docs.md](docs.md): `docs/` and `changelog.d/`
 - [ops.md](ops.md): containers, compose files, CI, CI helpers, fuzzing, the files in the root
-- [small-crates.md](small-crates.md): `crates/mail`, `crates/oidc`, `crates/passkey`, `crates/storage`
+- [small-crates.md](small-crates.md): `crates/edge`, `crates/edge-db`, `crates/mail`, `crates/oidc`, `crates/passkey`,
+  `crates/storage`
 - [web-account.md](web-account.md): the account pages and the admin area of the web app
 - [web-app.md](web-app.md): the shell of the web app, its texts, styles and assets, the API client
 - [web-checks.md](web-checks.md): tests, browser tests, budgets, measurements and scripts of `web/`
@@ -21,6 +22,8 @@ which rules hold for it. The specification is `docs/SPEC.md`, decisions are in `
 - `crates/app`: LAN API (axum) and CLI, the binary `stuffcloud-app` ([app.md](app.md))
 - `crates/core`: domain types and validation, no I/O ([core.md](core.md))
 - `crates/db`: SQLite: migrations, resource store, accounts, sessions, zones, sites ([db.md](db.md))
+- `crates/edge`: the only process that the internet can reach ([small-crates.md](small-crates.md))
+- `crates/edge-db`: the file that `app` writes for `edge` ([small-crates.md](small-crates.md))
 - `crates/mail`: the delivery side of the optional mailer ([small-crates.md](small-crates.md))
 - `crates/oidc`: check of what an OpenID provider answers ([small-crates.md](small-crates.md))
 - `crates/passkey`: check of WebAuthn answers ([small-crates.md](small-crates.md))

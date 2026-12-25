@@ -188,12 +188,16 @@ class SetCookieHeaderTest(unittest.TestCase):
     def test_set_cookie_only_in_the_cookie_module(self) -> None:
         source = 'use axum::http::header::SET_COOKIE;\nlet name = "Set-Cookie";\n'
         self.assertEqual(findings_of(APP, source), [])
+        # The one module of `edge` (ADR 0060); no other file of that crate.
+        self.assertEqual(findings_of("crates/edge/src/answer.rs", source), [])
+        self.assertEqual(len(findings_of("crates/edge/src/service.rs", source)), 2)
+        modules = f"{APP}, crates/edge/src/answer.rs"
         findings = findings_of(OTHER, source)
         self.assertEqual(
             findings,
             [
-                f"{OTHER}:1: uses SET_COOKIE outside the cookie module ({APP})",
-                f"{OTHER}:2: names the Set-Cookie header outside the cookie module ({APP})",
+                f"{OTHER}:1: uses SET_COOKIE outside the cookie module ({modules})",
+                f"{OTHER}:2: names the Set-Cookie header outside the cookie module ({modules})",
             ],
         )
         # A comment may talk about it.

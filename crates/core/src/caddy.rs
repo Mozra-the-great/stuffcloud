@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use crate::content_type::{CONTENT_RULES, Delivery, OTHER, PLAIN_TEXT};
 use crate::headers::{FRAME_ANCESTORS, HeaderSet, NO_STORE, REVALIDATE, STRICT_TRANSPORT_SECURITY};
 use crate::hosting::{SiteClass, Visibility};
+use crate::platform_page::{PAGES, Page, UNLOCK_PATH};
 use crate::site_route::{NO_INTERSTITIAL, SiteKind};
 
 /// The whole file.
@@ -64,6 +65,17 @@ const HEAD: &str = "\
 # Generated from crates/core/src/caddy.rs, do not edit:
 #   cargo run -q -p stuffcloud-app -- caddyfile > docker/caddy/serving.caddy
 # The header sets are those of docs/security/hosting.md, section 6. ADR 0049 says how it fits together.
+#
+# What it cannot set itself, the global options of the Caddyfile that imports it have to, or `edge` cannot do its work (ADR 0060):
+#   servers <address of the tunnel listener> {
+#       trusted_proxies static <address of the tunnel connector>
+#       client_ip_headers <the header in which the tunnel names the client>
+#       timeouts {
+#           read_body 10s
+#       }
+#   }
+# Without the first two everybody on the internet looks like one client, and nobody is slowed down for guessing. The third
+# ends requests that send their body drop by drop; the LAN listener needs more time, because uploads go through it.
 ";
 
 /// A `header` block that sets every header of `set`.
@@ -138,115 +150,13 @@ fn app() -> String {
     )
 }
 
-/// What a visitor reads on a page of ours. English and German on the same page: it has no script and nobody asks who
-/// reads it.
-struct Page {
-    snippet: &'static str,
-    status: &'static str,
-    english: (&'static str, &'static str),
-    german: (&'static str, &'static str),
-    /// Links below each text, English and German.
-    links: &'static [(&'static str, &'static str, &'static str)],
-}
-
-const REPORT: (&str, &str, &str) = (
-    "/.stuffcloud/report",
-    "Report this site",
-    "Diese Seite melden",
-);
-
-const PAGES: [Page; 5] = [
-    // The answer for every name that is not served here, whatever the reason. No link: it would lead back here.
-    Page {
-        snippet: "unknown",
-        status: "404",
-        english: ("Nothing here", "There is no site at this address."),
-        german: (
-            "Hier ist nichts",
-            "Unter dieser Adresse gibt es keine Seite.",
-        ),
-        links: &[],
-    },
-    Page {
-        snippet: "missing",
-        status: "404",
-        english: ("Not found", "This site has no such page."),
-        german: ("Nicht gefunden", "Diese Seite gibt es hier nicht."),
-        links: &[("/", "Start page", "Startseite"), REPORT],
-    },
-    Page {
-        snippet: "worker",
-        status: "403",
-        english: ("Not allowed", "Sites here cannot install a service worker."),
-        german: (
-            "Nicht erlaubt",
-            "Seiten können hier keinen Service Worker einrichten.",
-        ),
-        links: &[],
-    },
-    Page {
-        snippet: "error",
-        status: "{err.status_code}",
-        english: ("That did not work", "Please try again later."),
-        german: (
-            "Das hat nicht geklappt",
-            "Bitte später noch einmal versuchen.",
-        ),
-        links: &[],
-    },
-    Page {
-        snippet: "interstitial",
-        status: "200",
-        english: (
-            "This site was made by a user",
-            "It does not belong to the operator of this server, and nobody has checked it. Do not enter passwords or payment details here.",
-        ),
-        german: (
-            "Diese Seite stammt von einem Nutzer",
-            "Sie gehört nicht zum Betreiber dieses Servers, und niemand hat sie geprüft. Gib hier keine Passwörter oder Zahlungsdaten ein.",
-        ),
-        links: &[("", "Continue to the site", "Weiter zur Seite"), REPORT],
-    },
-];
-
-impl Page {
-    fn section(&self, german: bool) -> String {
-        let (heading, text) = if german { self.german } else { self.english };
-        let level = if german { "h2" } else { "h1" };
-        let mut html = format!(
-            "\t\t<section{}>\n\t\t<{level}>{heading}</{level}>\n\t\t<p>{text}</p>\n",
-            if german { " lang=\"de\"" } else { "" }
-        );
-        for (address, link_english, link_german) in self.links {
-            let link = if german { link_german } else { link_english };
-            let _ = writeln!(html, "\t\t<p><a href=\"{address}\">{link}</a></p>");
-        }
-        html.push_str("\t\t</section>\n");
-        html
+/// A page as the body of a heredoc: Caddy takes this indentation off again.
+fn indented(page: &Page) -> String {
+    let mut text = String::new();
+    for line in page.html().lines() {
+        let _ = writeln!(text, "\t\t{line}");
     }
-
-    /// The document. `respond` takes braces for placeholders, so there are none in it: styles are attributes.
-    fn html(&self) -> String {
-        format!(
-            "\t\t<!DOCTYPE html>
-\t\t<html lang=\"en\">
-\t\t<head>
-\t\t<meta charset=\"utf-8\">
-\t\t<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
-\t\t<meta name=\"color-scheme\" content=\"light dark\">
-\t\t<title>{}</title>
-\t\t</head>
-\t\t<body style=\"font: 1.125rem/1.6 system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; padding: 0 1.5rem\">
-\t\t<main>
-{}{}\t\t</main>
-\t\t</body>
-\t\t</html>
-",
-            self.english.0,
-            self.section(false),
-            self.section(true),
-        )
-    }
+    text
 }
 
 /// The pages stuffcloud writes itself on a site address (section 6.4). `edge` writes those with a form.
@@ -266,19 +176,17 @@ fn platform_pages() -> String {
 ",
         header_block(HeaderSet::Page, "\t")
     );
-    for page in PAGES {
+    for (snippet, status, page) in PAGES {
+        let html = indented(&page);
         let _ = write!(
             text,
             "
-(stuffcloud_page_{}) {{
+(stuffcloud_page_{snippet}) {{
 	import stuffcloud_page
 	respond <<HTML
-{}		HTML {}
+{html}		HTML {status}
 }}
-",
-            page.snippet,
-            page.html(),
-            page.status
+"
         );
     }
     text
@@ -385,8 +293,13 @@ const EDGE: &str = "
 		max_size 64KB
 	}
 	rewrite * {args[1]}
+	# The whole form is here before `edge` hears of it, so a client that sends it drop by drop keeps no place there.
 	reverse_proxy {args[0]} {
 		header_up X-Forwarded-For {client_ip}
+		request_buffers 64KB
+		transport http {
+			response_header_timeout 20s
+		}
 	}
 }
 ";
@@ -394,7 +307,7 @@ const EDGE: &str = "
 /// The routes of `edge`: the name of the matcher, the methods, the path.
 const EDGE_ROUTES: [(&str, &str, &str); 3] = [
     ("report", "GET POST", "/.stuffcloud/report"),
-    ("unlock", "POST", "/.stuffcloud/unlock"),
+    ("unlock", "POST", UNLOCK_PATH),
     ("view", "POST", "/.stuffcloud/view"),
 ];
 
@@ -461,6 +374,9 @@ fn site_parts() -> String {
 	forward_auth {{args[0]}} {{
 		uri /authorize?
 		header_up X-Forwarded-For {{client_ip}}
+		transport http {{
+			response_header_timeout 20s
+		}}
 	}}
 }}
 "

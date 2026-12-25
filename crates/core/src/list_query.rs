@@ -75,7 +75,7 @@ impl std::error::Error for ListQueryError {}
 
 /// Decodes a value: `+` is a space and `%XX` a byte. `None` for a broken escape or bytes that are no
 /// UTF-8.
-fn decode(value: &str) -> Option<String> {
+pub(crate) fn decode(value: &str) -> Option<String> {
     let mut bytes = Vec::with_capacity(value.len());
     let mut rest = value.bytes();
     while let Some(byte) = rest.next() {

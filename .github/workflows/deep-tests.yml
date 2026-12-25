@@ -255,7 +255,9 @@ jobs:
           - leg: secrets
             targets: --test second_factor_properties --test secret_properties --test passkey_properties --test oidc_properties
           - leg: archives
-            targets: --test zip_reader --test zip_reader_properties
+            targets: --test zip_reader
+          - leg: archive-properties
+            targets: --test zip_reader_properties
           - leg: regression
             targets: --test regression
     steps:

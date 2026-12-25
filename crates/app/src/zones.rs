@@ -372,7 +372,7 @@ async fn put_inner(
     let query = resource_query(&parts)?;
     let preconditions = preconditions(&parts.headers)?;
     require_json(&parts.headers)?;
-    let bytes = read_body(body, state.limits().max_body_bytes).await?;
+    let bytes = read_body(&parts, body).await?;
     let zone: Zone = parse_document(&bytes)?;
     let ctx = WriteContext {
         now: state.now_millis(),

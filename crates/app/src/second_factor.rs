@@ -618,7 +618,7 @@ async fn confirm_inner(state: &AppState, request: Request<Body>) -> Result<Respo
     let (parts, body) = request.into_parts();
     let (user, session) = browser_identity(&parts)?;
     let user_id = user.id;
-    let form: TotpConfirmRequest = parse_body(state, &parts, body).await?;
+    let form: TotpConfirmRequest = parse_body(&parts, body).await?;
     let code = Code::parse(&form.code).map_err(|error| Problem::internal(&error))?;
     let client = client_of(state, &parts);
     let method = parts.method.as_str();
@@ -725,6 +725,7 @@ async fn confirm_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         (status = 401, description = "Not authenticated, or the session ended while the request was handled (nothing was changed)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "A browser session is needed (not an API token), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "No authenticator is waiting for a code, it waited longer than 15 minutes, or another session started it", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: not six digits, a wrong code", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted. From the sixth such answer in a row on, the next ones to the same account come without another look, until Retry-After", body = ProblemBody, content_type = "application/problem+json"),
@@ -883,7 +884,7 @@ fn invalid_second_factor() -> Problem {
 
 async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
-    let form: SecondFactorLoginRequest = parse_body(state, &parts, body).await?;
+    let form: SecondFactorLoginRequest = parse_body(&parts, body).await?;
     let method = parts.method.as_str();
     let client = client_of(state, &parts);
     let now = state.now_millis();
@@ -977,6 +978,7 @@ async fn login_second_inner(state: &AppState, request: Request<Body>) -> Result<
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "The code is wrong, or the challenge is unknown, used up (five wrong codes or passkeys) or expired: the same answer for all of them", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "Origin or CSRF check failed, or the authenticator app is locked after 20 wrong codes in a row (second-factor-locked): a recovery code works, and so does the operator's reset", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: the challenge is not a token, the code is neither six digits nor a recovery code", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted; a recovery code works. From the sixth such answer in a row on, the next ones to the same account come without another look, until Retry-After", body = ProblemBody, content_type = "application/problem+json"),
@@ -1005,7 +1007,7 @@ fn wrong_password() -> Problem {
 async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let (_user, session) = browser_identity(&parts)?;
-    let form: StepUpRequest = parse_body(state, &parts, body).await?;
+    let form: StepUpRequest = parse_body(&parts, body).await?;
     let factor = form
         .code
         .as_deref()
@@ -1124,6 +1126,7 @@ async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated, or the session ended while the request was handled (nothing was changed)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "A browser session is needed (not an API token), the Origin or CSRF check failed, or the authenticator app is locked after 20 wrong codes in a row (second-factor-locked): a recovery code works", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: a wrong password, a missing or wrong code", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The server cannot open the secret of the authenticator app, because its secrets key is missing or another one (second-factor-unavailable): the code was not checked, nothing was counted; a recovery code works. From the sixth such answer in a row on, the next ones to the same account come without another look, until Retry-After", body = ProblemBody, content_type = "application/problem+json"),

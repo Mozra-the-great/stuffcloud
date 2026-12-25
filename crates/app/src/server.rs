@@ -45,6 +45,9 @@ use crate::passkey_api::{
     get_passkey, list_passkeys, login_passkey, put_passkey, step_up_passkey,
 };
 use crate::problem::{Problem, ProblemKind};
+use crate::request_body::{
+    LEGAL, NAMES, NEW_PASSKEY, PASSKEY_ANSWER, PROVIDER, PROVIDER_ANSWER, SMALL, Takes, ZONE,
+};
 use crate::second_factor::{
     LOGIN_SECOND_FACTOR_PATH, RECOVERY_CODES_PATH, SECOND_FACTOR_PATH, STEP_UP_PATH,
     TOTP_CONFIRM_PATH, TOTP_PATH, begin_totp, confirm_totp, disable_totp, get_second_factor,
@@ -104,8 +107,8 @@ fn v1(path: &str) -> String {
     format!("{API_V1}{path}")
 }
 
-/// Every route of the application with the requirement it declares (A-07). This is the only
-/// place that registers routes: a route cannot be added without saying who may use it, and
+/// Every route of the application with the requirement it declares (A-07) and what it takes as its body
+/// ([`Takes`], #532). This, with the tables it calls, is the only place that registers routes: a route cannot be added without saying who may use it and how much it reads, and
 /// `access::verify` (run at startup) fails the start when the OpenAPI document and this table differ. The
 /// table is rendered to `docs/api/permissions.md` (`stuffcloud-app permissions`).
 ///
@@ -145,16 +148,6 @@ fn v1(path: &str) -> String {
 /// changes no value and sends nothing anywhere, so a token can be used to schedule it. The state of
 /// the secrets (counts per key id, never a value) needs `admin:settings:read`.
 fn table(endpoints: Endpoints) -> Endpoints {
-    let read_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Read));
-    let write_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Write));
-    let step_up_settings = Requirement::StepUp(Permission::new(Area::AdminSettings, Level::Write));
-    let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));
-    // A change of how the account is protected needs the password again (A-05, ADR 0020).
-    let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));
-    let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
-    let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
-    let read_audit = Requirement::Permit(Permission::new(Area::AdminAudit, Level::Read));
-    let step_up_users = Requirement::StepUp(Permission::new(Area::AdminUsers, Level::Write));
     let endpoints = endpoints
         .get("/healthz", Requirement::Public, health::live)
         .get("/readyz", Requirement::Public, health::ready)
@@ -163,90 +156,238 @@ fn table(endpoints: Endpoints) -> Endpoints {
             &v1("/openapi.json"),
             Requirement::Public,
             openapi::openapi_json,
-        )
+        );
+    let endpoints = bounds_table(settings_table(users_table(account_table(endpoints))));
+    limits_table(token_table(oidc_table(passkey_table(endpoints))))
+}
+
+/// The routes of the login and of the own account.
+fn account_table(endpoints: Endpoints) -> Endpoints {
+    let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));
+    // A change of how the account is protected needs the password again (A-05, ADR 0020).
+    let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));
+    endpoints
         .get(&v1(SESSION_PATH), Requirement::Public, get_session)
         .delete(&v1(SESSION_PATH), Requirement::Session, delete_session)
         .delete(&v1(SESSIONS_PATH), Requirement::Session, delete_sessions)
-        .post(&v1(LOGIN_PATH), Requirement::Public, login)
-        .post(&v1(REGISTER_PATH), Requirement::Public, register)
-        .post(&v1(RESET_PATH), Requirement::Public, reset_password)
+        .post(
+            &v1(LOGIN_PATH),
+            Requirement::Public,
+            Takes::Json(SMALL),
+            login,
+        )
+        .post(
+            &v1(REGISTER_PATH),
+            Requirement::Public,
+            Takes::Json(SMALL),
+            register,
+        )
+        .post(
+            &v1(RESET_PATH),
+            Requirement::Public,
+            Takes::Json(SMALL),
+            reset_password,
+        )
         .post(
             &v1(RESET_REQUEST_PATH),
             Requirement::Public,
+            Takes::Json(SMALL),
             request_password_reset,
         )
         .get(&v1(FEATURES_PATH), Requirement::Public, get_features)
         .get(&v1(ACCOUNT_PATH), read_account, get_account)
         // Neither can be undone, so both ask for a confirmed session (A-11, ADR 0045).
         .delete(&v1(ACCOUNT_PATH), step_up_account, delete_account)
-        .post(&v1(EXPORT_PATH), step_up_account, export_account)
-        .post(&v1(PASSWORD_PATH), step_up_account, change_password)
+        .post(
+            &v1(EXPORT_PATH),
+            step_up_account,
+            Takes::Nothing,
+            export_account,
+        )
+        .post(
+            &v1(PASSWORD_PATH),
+            step_up_account,
+            Takes::Json(SMALL),
+            change_password,
+        )
         .get(&v1(SECOND_FACTOR_PATH), read_account, get_second_factor)
         .get(
             &v1(SIGN_IN_CHANGES_PATH),
             read_account,
             list_sign_in_changes,
         )
-        .post(&v1(TOTP_PATH), step_up_account, begin_totp)
-        .post(&v1(TOTP_CONFIRM_PATH), Requirement::Session, confirm_totp)
+        .post(&v1(TOTP_PATH), step_up_account, Takes::Nothing, begin_totp)
+        .post(
+            &v1(TOTP_CONFIRM_PATH),
+            Requirement::Session,
+            Takes::Json(SMALL),
+            confirm_totp,
+        )
         .delete(&v1(TOTP_PATH), step_up_account, disable_totp)
         .post(
             &v1(RECOVERY_CODES_PATH),
             step_up_account,
+            Takes::Nothing,
             regenerate_recovery_codes,
         )
         .post(
             &v1(LOGIN_SECOND_FACTOR_PATH),
             Requirement::Public,
+            Takes::Json(SMALL),
             login_second_factor,
         )
-        .post(&v1(STEP_UP_PATH), Requirement::Session, step_up)
-        .post(&v1(INVITATIONS_PATH), write_users, create_invitation)
+        .post(
+            &v1(STEP_UP_PATH),
+            Requirement::Session,
+            Takes::Json(SMALL),
+            step_up,
+        )
+}
+
+/// The routes with which an admin manages people, and the audit log.
+fn users_table(endpoints: Endpoints) -> Endpoints {
+    let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
+    let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
+    let step_up_users = Requirement::StepUp(Permission::new(Area::AdminUsers, Level::Write));
+    let read_audit = Requirement::Permit(Permission::new(Area::AdminAudit, Level::Read));
+    endpoints
+        .post(
+            &v1(INVITATIONS_PATH),
+            write_users,
+            Takes::Json(SMALL),
+            create_invitation,
+        )
         .get(&v1(INVITATIONS_PATH), read_users, list_invitations)
         .delete(&v1(INVITATION_PATH), write_users, revoke_invitation)
-        .post(&v1(RESET_LINK_PATH), step_up_users, create_reset_link)
+        .post(
+            &v1(RESET_LINK_PATH),
+            step_up_users,
+            Takes::Nothing,
+            create_reset_link,
+        )
         .get(&v1(AUDIT_PATH), read_audit, list_audit_log)
         .get(&v1(USERS_PATH), read_users, list_users)
         .get(&v1(USER_PATH), read_users, get_user)
-        .put(&v1(USER_PATH), step_up_users, put_user)
+        .put(&v1(USER_PATH), step_up_users, Takes::Json(SMALL), put_user)
         .delete(&v1(USER_PATH), step_up_users, delete_user)
+}
+
+/// The routes of the settings groups, but for those of [`oidc_table`] and [`bounds_table`], and of the stored secrets.
+fn settings_table(endpoints: Endpoints) -> Endpoints {
+    let read_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Read));
+    let write_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Write));
+    let step_up_settings = Requirement::StepUp(Permission::new(Area::AdminSettings, Level::Write));
+    endpoints
         .get(
             &v1(RESERVED_NAMES_PATH),
             Requirement::Public,
             get_reserved_names,
         )
-        .put(&v1(RESERVED_NAMES_PATH), write_settings, put_reserved_names)
+        .put(
+            &v1(RESERVED_NAMES_PATH),
+            write_settings,
+            Takes::Json(NAMES),
+            put_reserved_names,
+        )
         .delete(
             &v1(RESERVED_NAMES_PATH),
             write_settings,
             delete_reserved_names,
         )
         .get(&v1(SIGNUP_PATH), Requirement::Public, get_signup)
-        .put(&v1(SIGNUP_PATH), step_up_settings, put_signup)
+        .put(
+            &v1(SIGNUP_PATH),
+            step_up_settings,
+            Takes::Json(SMALL),
+            put_signup,
+        )
         .delete(&v1(SIGNUP_PATH), step_up_settings, delete_signup)
         .get(&v1(SMTP_PATH), read_settings, get_smtp)
-        .put(&v1(SMTP_PATH), step_up_settings, put_smtp)
+        .put(
+            &v1(SMTP_PATH),
+            step_up_settings,
+            Takes::Json(SMALL),
+            put_smtp,
+        )
         .delete(&v1(SMTP_PATH), step_up_settings, delete_smtp)
         .get(&v1(SECRETS_PATH), read_settings, get_secrets_status)
-        .post(&v1(REWRAP_PATH), write_settings, rewrap_secrets)
+        .post(
+            &v1(REWRAP_PATH),
+            write_settings,
+            Takes::Nothing,
+            rewrap_secrets,
+        )
         .get(&v1(APPEARANCE_PATH), Requirement::Public, get_appearance)
-        .put(&v1(APPEARANCE_PATH), write_settings, put_appearance)
+        .put(
+            &v1(APPEARANCE_PATH),
+            write_settings,
+            Takes::Json(SMALL),
+            put_appearance,
+        )
         .delete(&v1(APPEARANCE_PATH), write_settings, delete_appearance)
         .get(&v1(LEGAL_PATH), Requirement::Public, get_legal)
-        .put(&v1(LEGAL_PATH), write_settings, put_legal)
+        .put(
+            &v1(LEGAL_PATH),
+            write_settings,
+            Takes::Json(LEGAL),
+            put_legal,
+        )
         .delete(&v1(LEGAL_PATH), write_settings, delete_legal)
         .get(
             &v1(TOOL_SWITCHES_PATH),
             Requirement::Public,
             get_tool_switches,
         )
-        .put(&v1(TOOL_SWITCHES_PATH), write_settings, put_tool_switches)
+        .put(
+            &v1(TOOL_SWITCHES_PATH),
+            write_settings,
+            Takes::Json(SMALL),
+            put_tool_switches,
+        )
         .delete(
             &v1(TOOL_SWITCHES_PATH),
             write_settings,
             delete_tool_switches,
-        );
-    limits_table(token_table(oidc_table(passkey_table(endpoints))))
+        )
+}
+
+/// The routes of the settings groups that say how long and how much: tokens, sites and what is in them.
+fn bounds_table(endpoints: Endpoints) -> Endpoints {
+    let read_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Read));
+    let write_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Write));
+    endpoints
+        .get(
+            &v1(TOKENS_SETTINGS_PATH),
+            Requirement::Public,
+            get_token_settings,
+        )
+        .put(
+            &v1(TOKENS_SETTINGS_PATH),
+            write_settings,
+            Takes::Json(SMALL),
+            put_token_settings,
+        )
+        .delete(
+            &v1(TOKENS_SETTINGS_PATH),
+            write_settings,
+            delete_token_settings,
+        )
+        .get(&v1(LIFETIMES_PATH), read_settings, get_lifetimes)
+        .put(
+            &v1(LIFETIMES_PATH),
+            write_settings,
+            Takes::Json(SMALL),
+            put_lifetimes,
+        )
+        .delete(&v1(LIFETIMES_PATH), write_settings, delete_lifetimes)
+        .get(&v1(QUOTAS_PATH), read_settings, get_quotas)
+        .put(
+            &v1(QUOTAS_PATH),
+            write_settings,
+            Takes::Json(SMALL),
+            put_quotas,
+        )
+        .delete(&v1(QUOTAS_PATH), write_settings, delete_quotas)
 }
 
 /// The routes of hosted sites (H-05, ADR 0057). The matrix lets everyone have `sites:write`, for the anonymous sites of
@@ -260,24 +401,49 @@ fn site_table(endpoints: Endpoints) -> Endpoints {
     endpoints
         .get(&v1(HOSTING_PATH), read, get_hosting)
         .get(&v1(SITES_PATH), read, list_sites)
-        .post(&v1(SITES_PATH), own, create_site)
+        .post(&v1(SITES_PATH), own, Takes::Json(SMALL), create_site)
         .get(&v1(SITE_PATH), read, get_site)
-        .put(&v1(SITE_PATH), own, put_site)
+        .put(&v1(SITE_PATH), own, Takes::Json(SMALL), put_site)
         .delete(&v1(SITE_PATH), own, delete_site)
-        .put(&v1(SITE_LIFETIME_PATH), own, set_site_lifetime)
-        .put(&v1(SITE_PASSWORD_PATH), own, set_site_password)
+        .put(
+            &v1(SITE_LIFETIME_PATH),
+            own,
+            Takes::Json(SMALL),
+            set_site_lifetime,
+        )
+        .put(
+            &v1(SITE_PASSWORD_PATH),
+            own,
+            Takes::Json(SMALL),
+            set_site_password,
+        )
         .delete(&v1(SITE_PASSWORD_PATH), own, remove_site_password)
-        .post(&v1(SITE_TAKE_DOWN_PATH), own, take_site_down)
-        .post(&v1(SITE_PUT_UP_PATH), own, put_site_up)
+        .post(
+            &v1(SITE_TAKE_DOWN_PATH),
+            own,
+            Takes::Nothing,
+            take_site_down,
+        )
+        .post(&v1(SITE_PUT_UP_PATH), own, Takes::Nothing, put_site_up)
         .get(&v1(SITE_TEXT_PATH), read, get_site_text)
-        .put(&v1(SITE_TEXT_PATH), own, put_site_text)
+        .put(&v1(SITE_TEXT_PATH), own, Takes::Pieces, put_site_text)
         .get(&v1(SITE_FILES_PATH), read, list_site_files)
-        .post(&v1(VERSIONS_PATH), own, start_site_version)
-        .post(&v1(ARCHIVE_PATH), own, start_site_version_from_archive)
+        .post(&v1(VERSIONS_PATH), own, Takes::Nothing, start_site_version)
+        .post(
+            &v1(ARCHIVE_PATH),
+            own,
+            Takes::Pieces,
+            start_site_version_from_archive,
+        )
         .delete(&v1(VERSION_PATH), own, drop_site_version)
-        .post(&v1(PUBLISH_PATH), own, publish_site_version)
+        .post(
+            &v1(PUBLISH_PATH),
+            own,
+            Takes::Json(SMALL),
+            publish_site_version,
+        )
         .get(&v1(VERSION_FILES_PATH), read, list_version_files)
-        .put(&v1(VERSION_FILE_PATH), own, put_site_file)
+        .put(&v1(VERSION_FILE_PATH), own, Takes::Pieces, put_site_file)
         .delete(&v1(VERSION_FILE_PATH), own, delete_site_file)
         .get(&v1(ADMIN_SITES_PATH), read_all, list_all_sites)
         .get(&v1(ADMIN_SITE_PATH), read_all, get_any_site)
@@ -285,9 +451,15 @@ fn site_table(endpoints: Endpoints) -> Endpoints {
         .post(
             &v1(ADMIN_SITE_TAKE_DOWN_PATH),
             write_all,
+            Takes::Nothing,
             take_any_site_down,
         )
-        .post(&v1(PASS_KEYS_REPLACE_PATH), write_all, replace_pass_keys)
+        .post(
+            &v1(PASS_KEYS_REPLACE_PATH),
+            write_all,
+            Takes::Nothing,
+            replace_pass_keys,
+        )
 }
 
 /// The routes of the limits of one account and of what all of them use (SF53, ADR 0053, ADR 0062). A limit is a number and gives no right, so a
@@ -299,7 +471,12 @@ fn limits_table(endpoints: Endpoints) -> Endpoints {
     site_table(endpoints)
         .get(&v1(OWN_LIMITS_PATH), read_account, get_own_limits)
         .get(&v1(USER_LIMITS_PATH), read_users, get_user_limits)
-        .put(&v1(USER_LIMITS_PATH), write_users, put_user_limits)
+        .put(
+            &v1(USER_LIMITS_PATH),
+            write_users,
+            Takes::Json(SMALL),
+            put_user_limits,
+        )
         .get(&v1(USAGE_PATH), read_users, list_account_usage)
         .get(&v1(DISK_PATH), read_users, get_disk_usage)
 }
@@ -315,31 +492,55 @@ fn oidc_table(endpoints: Endpoints) -> Endpoints {
     let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));
     endpoints
         .get(&v1(OIDC_PATH), read_settings, get_oidc)
-        .put(&v1(OIDC_PATH), step_up_settings, put_oidc)
+        .put(
+            &v1(OIDC_PATH),
+            step_up_settings,
+            Takes::Json(PROVIDER),
+            put_oidc,
+        )
         .delete(&v1(OIDC_PATH), step_up_settings, delete_oidc)
         .post(
             &v1(OIDC_LOGIN_OPTIONS_PATH),
             Requirement::Public,
+            Takes::Nothing,
             begin_oidc_login,
         )
-        .post(&v1(OIDC_LOGIN_PATH), Requirement::Public, login_oidc)
+        .post(
+            &v1(OIDC_LOGIN_PATH),
+            Requirement::Public,
+            Takes::Json(PROVIDER_ANSWER),
+            login_oidc,
+        )
         .post(
             &v1(OIDC_ACCOUNT_PATH),
             Requirement::Public,
+            Takes::Json(SMALL),
             create_oidc_account,
         )
         .post(
             &v1(OIDC_STEP_UP_OPTIONS_PATH),
             Requirement::Session,
+            Takes::Nothing,
             begin_oidc_step_up,
         )
-        .post(&v1(OIDC_STEP_UP_PATH), Requirement::Session, step_up_oidc)
+        .post(
+            &v1(OIDC_STEP_UP_PATH),
+            Requirement::Session,
+            Takes::Json(PROVIDER_ANSWER),
+            step_up_oidc,
+        )
         .post(
             &v1(IDENTITY_OPTIONS_PATH),
             step_up_account,
+            Takes::Nothing,
             begin_identity_link,
         )
-        .post(&v1(IDENTITIES_PATH), Requirement::Session, link_identity)
+        .post(
+            &v1(IDENTITIES_PATH),
+            Requirement::Session,
+            Takes::Json(PROVIDER_ANSWER),
+            link_identity,
+        )
         .get(&v1(IDENTITIES_PATH), read_account, list_identities)
         .delete(&v1(IDENTITY_PATH), step_up_account, unlink_identity)
 }
@@ -354,28 +555,47 @@ fn passkey_table(endpoints: Endpoints) -> Endpoints {
         .post(
             &v1(PASSKEY_LOGIN_OPTIONS_PATH),
             Requirement::Public,
+            Takes::Json(SMALL),
             begin_passkey_login,
         )
-        .post(&v1(PASSKEY_LOGIN_PATH), Requirement::Public, login_passkey)
+        .post(
+            &v1(PASSKEY_LOGIN_PATH),
+            Requirement::Public,
+            Takes::Json(PASSKEY_ANSWER),
+            login_passkey,
+        )
         .post(
             &v1(PASSKEY_STEP_UP_OPTIONS_PATH),
             Requirement::Session,
+            Takes::Nothing,
             begin_passkey_step_up,
         )
         .post(
             &v1(PASSKEY_STEP_UP_PATH),
             Requirement::Session,
+            Takes::Json(PASSKEY_ANSWER),
             step_up_passkey,
         )
         .post(
             &v1(PASSKEY_OPTIONS_PATH),
             step_up_account,
+            Takes::Nothing,
             begin_passkey_registration,
         )
-        .post(&v1(PASSKEYS_PATH), Requirement::Session, add_passkey)
+        .post(
+            &v1(PASSKEYS_PATH),
+            Requirement::Session,
+            Takes::Json(NEW_PASSKEY),
+            add_passkey,
+        )
         .get(&v1(PASSKEYS_PATH), read_account, list_passkeys)
         .get(&v1(PASSKEY_PATH), read_account, get_passkey)
-        .put(&v1(PASSKEY_PATH), step_up_account, put_passkey)
+        .put(
+            &v1(PASSKEY_PATH),
+            step_up_account,
+            Takes::Json(SMALL),
+            put_passkey,
+        )
         .delete(&v1(PASSKEY_PATH), step_up_account, delete_passkey)
 }
 
@@ -383,8 +603,6 @@ fn passkey_table(endpoints: Endpoints) -> Endpoints {
 /// rotating a token is `Requirement::Issue` (a fresh step-up for a session, the scope for a
 /// token), and so is the role of a service account, which decides what its tokens may do (ADR 0046).
 fn token_table(endpoints: Endpoints) -> Endpoints {
-    let read_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Read));
-    let write_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Write));
     let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
     let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
     let read_zones = Requirement::Permit(Permission::new(Area::AdminZones, Level::Read));
@@ -397,33 +615,22 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
     let issue_all_tokens = Requirement::Issue(Permission::new(Area::AdminTokens, Level::Write));
     let issue_users = Requirement::Issue(Permission::new(Area::AdminUsers, Level::Write));
     endpoints
-        .get(
-            &v1(TOKENS_SETTINGS_PATH),
-            Requirement::Public,
-            get_token_settings,
-        )
-        .put(
-            &v1(TOKENS_SETTINGS_PATH),
-            write_settings,
-            put_token_settings,
-        )
-        .delete(
-            &v1(TOKENS_SETTINGS_PATH),
-            write_settings,
-            delete_token_settings,
-        )
-        .get(&v1(LIFETIMES_PATH), read_settings, get_lifetimes)
-        .put(&v1(LIFETIMES_PATH), write_settings, put_lifetimes)
-        .delete(&v1(LIFETIMES_PATH), write_settings, delete_lifetimes)
-        .get(&v1(QUOTAS_PATH), read_settings, get_quotas)
-        .put(&v1(QUOTAS_PATH), write_settings, put_quotas)
-        .delete(&v1(QUOTAS_PATH), write_settings, delete_quotas)
         .get(&v1(TOKENS_PATH), read_tokens, list_own_tokens)
         .delete(&v1(TOKENS_PATH), write_tokens, revoke_all_own_tokens)
         .get(&v1(TOKEN_PATH), read_tokens, get_own_token)
-        .put(&v1(TOKEN_PATH), issue_tokens, put_own_token)
+        .put(
+            &v1(TOKEN_PATH),
+            issue_tokens,
+            Takes::Json(SMALL),
+            put_own_token,
+        )
         .delete(&v1(TOKEN_PATH), write_tokens, revoke_own_token)
-        .post(&v1(TOKEN_ROTATE_PATH), issue_tokens, rotate_own_token)
+        .post(
+            &v1(TOKEN_ROTATE_PATH),
+            issue_tokens,
+            Takes::Nothing,
+            rotate_own_token,
+        )
         .get(&v1(ADMIN_TOKENS_PATH), read_all_tokens, list_all_tokens)
         .get(&v1(USER_TOKENS_PATH), read_all_tokens, list_user_tokens)
         .delete(
@@ -432,11 +639,17 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
             revoke_all_user_tokens,
         )
         .get(&v1(USER_TOKEN_PATH), read_all_tokens, get_user_token)
-        .put(&v1(USER_TOKEN_PATH), issue_all_tokens, put_user_token)
+        .put(
+            &v1(USER_TOKEN_PATH),
+            issue_all_tokens,
+            Takes::Json(SMALL),
+            put_user_token,
+        )
         .delete(&v1(USER_TOKEN_PATH), write_all_tokens, revoke_user_token)
         .post(
             &v1(USER_TOKEN_ROTATE_PATH),
             issue_all_tokens,
+            Takes::Nothing,
             rotate_user_token,
         )
         .get(
@@ -445,7 +658,12 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
             list_service_accounts,
         )
         .get(&v1(SERVICE_ACCOUNT_PATH), read_users, get_service_account)
-        .put(&v1(SERVICE_ACCOUNT_PATH), issue_users, put_service_account)
+        .put(
+            &v1(SERVICE_ACCOUNT_PATH),
+            issue_users,
+            Takes::Json(SMALL),
+            put_service_account,
+        )
         .delete(
             &v1(SERVICE_ACCOUNT_PATH),
             write_users,
@@ -453,7 +671,7 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
         )
         .get(&v1(ZONES_PATH), read_zones, list_zones)
         .get(&v1(ZONE_PATH), read_zones, get_zone)
-        .put(&v1(ZONE_PATH), write_zones, put_zone)
+        .put(&v1(ZONE_PATH), write_zones, Takes::Json(ZONE), put_zone)
         .delete(&v1(ZONE_PATH), write_zones, delete_zone)
         .get(&v1(HELD_NAMES_PATH), read_zones, list_held_names)
         .delete(&v1(HELD_NAME_PATH), write_zones, release_held_name)

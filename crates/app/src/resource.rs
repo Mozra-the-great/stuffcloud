@@ -43,6 +43,7 @@ use zeroize::Zeroizing;
 
 use crate::auth::Authentication;
 use crate::problem::{Problem, ProblemKind};
+use crate::request_body::limit_of;
 use crate::secrets::{
     SecretFieldChange, SecretMeta, SecretWriteChange, Vault, refused, secret_writes, secrets_meta,
 };
@@ -414,12 +415,13 @@ pub fn require_json(headers: &HeaderMap) -> Result<(), Problem> {
     }
 }
 
-/// Reads the body up to the configured limit.
+/// Reads the body up to the limit of the route ([`crate::request_body`]).
 ///
 /// # Errors
 ///
 /// A 413 problem when the body is larger.
-pub async fn read_body(body: Body, limit: usize) -> Result<Vec<u8>, Problem> {
+pub async fn read_body(parts: &Parts, body: Body) -> Result<Vec<u8>, Problem> {
+    let limit = limit_of(parts);
     to_bytes(body, limit)
         .await
         .map(Vec::from)
@@ -620,7 +622,7 @@ pub async fn put<T: Writable + ToSchema + Send + 'static>(
     let preconditions = preconditions(&parts.headers)?;
     require_json(&parts.headers)?;
     // The body may hold a secret: its memory is overwritten as soon as it was read.
-    let bytes = Zeroizing::new(read_body(body, state.limits().max_body_bytes).await?);
+    let bytes = Zeroizing::new(read_body(&parts, body).await?);
     let Draft {
         canonical,
         after,
@@ -700,6 +702,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::request_body::Takes;
 
     fn headers(pairs: &[(&HeaderName, &str)]) -> HeaderMap {
         let mut map = HeaderMap::new();
@@ -997,8 +1000,13 @@ mod tests {
 
     #[tokio::test]
     async fn body_limit() {
-        assert_eq!(read_body(Body::from("12345"), 5).await.unwrap(), b"12345");
-        let problem = read_body(Body::from("123456"), 5).await.unwrap_err();
+        let read = async |text: &'static str| {
+            let request = Takes::Json(5).limit(Request::new(Body::from(text)), 100);
+            let (parts, body) = request.into_parts();
+            read_body(&parts, body).await
+        };
+        assert_eq!(read("12345").await.unwrap(), b"12345");
+        let problem = read("123456").await.unwrap_err();
         assert_eq!(problem.kind(), ProblemKind::PayloadTooLarge);
         assert_eq!(
             problem.body().detail.as_deref(),

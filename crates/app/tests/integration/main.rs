@@ -20,6 +20,7 @@ mod auth;
 #[path = "../../../passkey/tests/authenticator/mod.rs"]
 mod authenticator;
 mod authz;
+mod bodies;
 mod common;
 mod conventions;
 #[path = "../../../core/tests/crafted/mod.rs"]

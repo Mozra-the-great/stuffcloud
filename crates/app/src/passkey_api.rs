@@ -292,7 +292,7 @@ async fn login_options_inner(
     request: Request<Body>,
 ) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
-    let form: PasskeyLoginOptionsRequest = parse_body(state, &parts, body).await?;
+    let form: PasskeyLoginOptionsRequest = parse_body(&parts, body).await?;
     let site = state.passkeys().site()?;
     let client = client_of(state, &parts);
     let now = state.now_millis();
@@ -356,6 +356,7 @@ async fn login_options_inner(
         (status = 401, description = "The challenge of the password step is unknown, used up or expired", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The app address cannot have passkeys (passkeys-unavailable)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: the challenge is not a token", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many failed attempts (only with a challenge); see Retry-After", body = ProblemBody, content_type = "application/problem+json",
@@ -400,7 +401,7 @@ async fn book_refused_login(
 
 async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
-    let form: PasskeyAssertionRequest = parse_body(state, &parts, body).await?;
+    let form: PasskeyAssertionRequest = parse_body(&parts, body).await?;
     let site = state.passkeys().site()?;
     let method = parts.method.as_str();
     let client = client_of(state, &parts);
@@ -587,7 +588,7 @@ fn refused_in_session() -> Problem {
 async fn step_up_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let (user, session) = browser_identity(&parts)?;
-    let form: PasskeyAssertionRequest = parse_body(state, &parts, body).await?;
+    let form: PasskeyAssertionRequest = parse_body(&parts, body).await?;
     let site = state.passkeys().site()?;
     let method = parts.method.as_str();
     let client = client_of(state, &parts);
@@ -822,7 +823,7 @@ fn new_passkey(
 async fn register_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let (user, session) = browser_identity(&parts)?;
-    let form: PasskeyRegistrationRequest = parse_body(state, &parts, body).await?;
+    let form: PasskeyRegistrationRequest = parse_body(&parts, body).await?;
     let site = state.passkeys().site()?;
     let caller = Authentication::of(&parts);
     state.still_admits(&caller).await?;
@@ -1005,7 +1006,7 @@ async fn put_inner(
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     require_json(&parts.headers)?;
-    let bytes = read_body(body, state.limits().max_body_bytes).await?;
+    let bytes = read_body(&parts, body).await?;
     let spec: PasskeySpec = parse_document(&bytes)?;
     let written = on_own(state, &parts, move |db, user, rp_id| {
         passkeys::rename(db, user, &id, &spec, &preconditions, &ctx, rp_id)

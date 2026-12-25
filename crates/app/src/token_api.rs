@@ -220,7 +220,7 @@ async fn put_inner(
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     require_json(&parts.headers)?;
-    let bytes = read_body(body, state.limits().max_body_bytes).await?;
+    let bytes = read_body(&parts, body).await?;
     let spec: TokenSpec = parse_document(&bytes)?;
     let request = TokenRequest {
         grantor: Grantor::of(&Authentication::of(&parts), ctx.now),
@@ -735,7 +735,7 @@ async fn put_service_inner(
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     require_json(&parts.headers)?;
-    let bytes = read_body(body, state.limits().max_body_bytes).await?;
+    let bytes = read_body(&parts, body).await?;
     let spec: ServiceAccountSpec = parse_document(&bytes)?;
     let written: ServiceAccountWritten = write(state, &parts, move |db| {
         tokens::put_service_account(db, &login, spec, &preconditions, &ctx)

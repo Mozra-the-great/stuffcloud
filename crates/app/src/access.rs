@@ -5,8 +5,8 @@
 //! without a decision:
 //!
 //! - A route is registered only through [`Endpoints`], which takes the route's
-//!   [`Requirement`] together with its handler and puts a guard in front of the handler. There
-//!   is no way to add a route without declaring what it needs. A test fails when `server.rs`
+//!   [`Requirement`] and what it takes as its body ([`Takes`]) together with its handler and puts a guard in front of the
+//!   handler. There is no way to add a route without declaring both. A test fails when `server.rs`
 //!   registers a route any other way.
 //! - [`verify`] compares the declared routes with the operations of the OpenAPI document and
 //!   fails (at startup, in `cli::start`) when one has no declared policy or a
@@ -41,6 +41,7 @@ use utoipa::openapi::OpenApi as Document;
 
 use crate::auth::{Authentication, note_rejection};
 use crate::problem::{Problem, ProblemKind};
+use crate::request_body::Takes;
 use crate::sampler::Admission;
 use crate::state::AppState;
 
@@ -76,6 +77,8 @@ pub struct Declared {
     pub path: String,
     /// What the route needs.
     pub requirement: Requirement,
+    /// What it takes as its body.
+    pub takes: Takes,
 }
 
 /// The routes of the application and their requirements. Build it, add routes with
@@ -93,6 +96,7 @@ pub struct Endpoints {
 struct Guard {
     state: AppState,
     requirement: Requirement,
+    takes: Takes,
 }
 
 impl Endpoints {
@@ -117,58 +121,56 @@ impl Endpoints {
         }
     }
 
-    /// Adds a `GET` route.
+    /// Adds a `GET` route, which takes no body.
     #[must_use]
     pub fn get<H, T>(self, path: &str, requirement: Requirement, handler: H) -> Self
     where
         H: Handler<T, AppState>,
         T: 'static,
     {
-        self.add(Method::GET, MethodFilter::GET, path, requirement, handler)
+        let route = (Method::GET, MethodFilter::GET);
+        self.add(route, path, requirement, Takes::Nothing, handler)
     }
 
     /// Adds a `PUT` route.
     #[must_use]
-    pub fn put<H, T>(self, path: &str, requirement: Requirement, handler: H) -> Self
+    pub fn put<H, T>(self, path: &str, requirement: Requirement, takes: Takes, handler: H) -> Self
     where
         H: Handler<T, AppState>,
         T: 'static,
     {
-        self.add(Method::PUT, MethodFilter::PUT, path, requirement, handler)
+        let route = (Method::PUT, MethodFilter::PUT);
+        self.add(route, path, requirement, takes, handler)
     }
 
     /// Adds a `POST` route (actions, SPEC 10.2).
     #[must_use]
-    pub fn post<H, T>(self, path: &str, requirement: Requirement, handler: H) -> Self
+    pub fn post<H, T>(self, path: &str, requirement: Requirement, takes: Takes, handler: H) -> Self
     where
         H: Handler<T, AppState>,
         T: 'static,
     {
-        self.add(Method::POST, MethodFilter::POST, path, requirement, handler)
+        let route = (Method::POST, MethodFilter::POST);
+        self.add(route, path, requirement, takes, handler)
     }
 
-    /// Adds a `DELETE` route.
+    /// Adds a `DELETE` route, which takes no body.
     #[must_use]
     pub fn delete<H, T>(self, path: &str, requirement: Requirement, handler: H) -> Self
     where
         H: Handler<T, AppState>,
         T: 'static,
     {
-        self.add(
-            Method::DELETE,
-            MethodFilter::DELETE,
-            path,
-            requirement,
-            handler,
-        )
+        let route = (Method::DELETE, MethodFilter::DELETE);
+        self.add(route, path, requirement, Takes::Nothing, handler)
     }
 
     fn add<H, T>(
         mut self,
-        method: Method,
-        filter: MethodFilter,
+        (method, filter): (Method, MethodFilter),
         path: &str,
         requirement: Requirement,
+        takes: Takes,
         handler: H,
     ) -> Self
     where
@@ -181,6 +183,7 @@ impl Endpoints {
                 Guard {
                     state: state.clone(),
                     requirement,
+                    takes,
                 },
                 enforce,
             )),
@@ -192,6 +195,7 @@ impl Endpoints {
             // The document has no name for a part that goes over several segments.
             path: path.replace("{*", "{"),
             requirement,
+            takes,
         });
         self
     }
@@ -202,7 +206,7 @@ impl Endpoints {
     }
 }
 
-/// The guard in front of every route: decides, and refuses with a problem document.
+/// The guard in front of every route: decides, and refuses with a problem document. Whoever passes sends no more than the route takes.
 async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Response {
     let (decision, refused) = {
         let fallback = Authentication::Anonymous;
@@ -219,7 +223,10 @@ async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Re
         )
     };
     match decision {
-        Decision::Allow => next.run(request).await,
+        Decision::Allow => {
+            let most = guard.state.limits().max_body_bytes;
+            next.run(guard.takes.limit(request, most)).await
+        }
         Decision::Deny(denial) => {
             refuse(
                 &guard.state,
@@ -689,8 +696,12 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
          browser session, while an API token passes with the permission; the tokens it makes hold\n\
          only what it has itself (A-08, ADR 0023, ADR 0046).\n\
          \n\
-         | Method | Path | Requirement |\n\
-         |---|---|---|\n",
+         `Body` is the largest JSON document that a route takes; a larger one is 413 `payload-too-large`.\n\
+         `STUFFCLOUD_MAX_BODY_BYTES` can only lower it. `its own`: files, archives and texts of sites, which have\n\
+         limits of their own (`GET /api/v1/hosting`, ADR 0057, ADR 0065, ADR 0067). `none`: a body is not read.\n\
+         \n\
+         | Method | Path | Requirement | Body |\n\
+         |---|---|---|---|\n",
     );
     let mut routes: Vec<&Declared> = declared.iter().collect();
     routes.sort_by(|a, b| {
@@ -708,8 +719,10 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
         };
         let _line = writeln!(
             out,
-            "| {} | `{}` | {requirement} |",
-            route.method, route.path
+            "| {} | `{}` | {requirement} | {} |",
+            route.method,
+            route.path,
+            route.takes.label()
         );
     }
     out
@@ -728,6 +741,7 @@ mod tests {
             // The document has no name for a part that goes over several segments.
             path: path.replace("{*", "{"),
             requirement,
+            takes: Takes::Nothing,
         }
     }
 
@@ -1106,7 +1120,10 @@ mod tests {
     #[test]
     fn the_markdown_lists_the_matrix_and_the_routes() {
         let text = permissions_markdown(&[
-            declared(Method::PUT, "/b", write_settings()),
+            Declared {
+                takes: Takes::Json(16 * 1024),
+                ..declared(Method::PUT, "/b", write_settings())
+            },
             declared(Method::GET, "/b", Requirement::Public),
             declared(Method::DELETE, "/a", Requirement::Session),
             declared(
@@ -1127,12 +1144,12 @@ mod tests {
         assert!(text.contains("| `admin:settings:write` | no | no | no | yes |\n"));
         assert!(text.contains("| `moderation:read` | no | no | yes | yes |\n"));
         assert!(text.ends_with(
-            "| Method | Path | Requirement |\n|---|---|---|\n\
-             | DELETE | `/a` | session |\n\
-             | GET | `/b` | public |\n\
-             | PUT | `/b` | `admin:settings:write` |\n\
-             | POST | `/c` | `account:write` with step-up |\n\
-             | PUT | `/d` | `tokens:write`, with step-up for a session |\n"
+            "| Method | Path | Requirement | Body |\n|---|---|---|---|\n\
+             | DELETE | `/a` | session | none |\n\
+             | GET | `/b` | public | none |\n\
+             | PUT | `/b` | `admin:settings:write` | 16 KiB |\n\
+             | POST | `/c` | `account:write` with step-up | none |\n\
+             | PUT | `/d` | `tokens:write`, with step-up for a session | none |\n"
         ));
         assert_eq!(text.matches("\n| `").count(), 20);
     }

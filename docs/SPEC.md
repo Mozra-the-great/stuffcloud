@@ -764,6 +764,9 @@ configuration can be managed as code.
 - A settings group can carry the mark "managed as code" (ADR 0010 addendum): `PUT ...?managed=true|false` sets
   or clears it, any other write keeps it, `meta.managed` shows it. The UI warns before an edit; nothing is
   refused because of it, so it locks nobody out.
+- A body costs about its length in memory, whatever is in it (ADR 0010 addendum, #532): each route has a limit for its bytes
+  (`docs/api/permissions.md`), a document has at most 5000 values, and what is ignored or refused is never built. A member that is
+  there twice is an error.
 - Errors are RFC 9457 problem details with a stable `type` and every invalid field at once
   (JSON Pointer per field); the types are documented in `docs/api/problems.md`.
 - Secrets are never *returned* by the API. A settings field that needs one (OIDC client secret,

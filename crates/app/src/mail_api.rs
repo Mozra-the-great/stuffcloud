@@ -133,7 +133,7 @@ pub async fn get_features(State(state): State<AppState>) -> Response {
 
 async fn request_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
-    let form: ResetMailRequest = parse_body(state, &parts, body).await?;
+    let form: ResetMailRequest = parse_body(&parts, body).await?;
     if !mail_works(state).await? {
         return Err(Problem::with_detail(
             ProblemKind::MailNotConfigured,
@@ -181,6 +181,7 @@ async fn request_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "This instance sends no mail (mail-not-configured); ask an administrator for a link", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields (empty or too long)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many requests from this client, or too many mails waiting; see Retry-After", body = ProblemBody, content_type = "application/problem+json",

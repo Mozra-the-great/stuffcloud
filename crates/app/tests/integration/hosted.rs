@@ -19,6 +19,7 @@ use stuffcloud_app::config::{LogFormat, LogLevel};
 use stuffcloud_app::hosting::{CopyLimits, Hosting, Store, UploadLimits};
 use stuffcloud_app::site_work::{keep_store, take_into_use};
 use stuffcloud_app::telemetry;
+use stuffcloud_app::text_answers::AnswerLimits;
 use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::session::Role;
 use stuffcloud_core::zone::{Domain, Zone};
@@ -494,13 +495,22 @@ pub(crate) fn tamper(app: &TestApp, statements: &str) {
         .unwrap();
 }
 
-async fn opened(app: TestApp, (uploads, copies): (UploadLimits, CopyLimits)) -> (TestApp, Flaky) {
+/// The limits of an instance, for a test that needs others.
+#[derive(Default)]
+struct Bounds {
+    uploads: UploadLimits,
+    copies: CopyLimits,
+    answers: AnswerLimits,
+}
+
+async fn opened(app: TestApp, bounds: Bounds) -> (TestApp, Flaky) {
     let _ = std::fs::create_dir_all(app.sites_dir());
     let store = Flaky::open(app.sites_dir()).await;
     let lines = Arc::clone(&store.unsettled);
     let hosting = Hosting::new(Some(app.sites_dir()))
-        .with_upload_limits(uploads)
-        .with_copy_limits(copies);
+        .with_upload_limits(bounds.uploads)
+        .with_copy_limits(bounds.copies)
+        .with_answer_limits(bounds.answers);
     let app = app.hosting(hosting);
     let open = Store::new(Arc::new(store.clone()), move || {
         lines.lock().unwrap().clone()
@@ -511,20 +521,36 @@ async fn opened(app: TestApp, (uploads, copies): (UploadLimits, CopyLimits)) -> 
 
 impl Hosted {
     pub(crate) async fn new() -> Self {
-        Self::with_limits((UploadLimits::default(), CopyLimits::default())).await
+        Self::with_limits(Bounds::default()).await
     }
 
     pub(crate) async fn with_uploads(uploads: UploadLimits) -> Self {
-        Self::with_limits((uploads, CopyLimits::default())).await
+        Self::with_limits(Bounds {
+            uploads,
+            ..Bounds::default()
+        })
+        .await
     }
 
     pub(crate) async fn with_copies(copies: CopyLimits) -> Self {
-        Self::with_limits((UploadLimits::default(), copies)).await
+        Self::with_limits(Bounds {
+            copies,
+            ..Bounds::default()
+        })
+        .await
     }
 
-    async fn with_limits(limits: (UploadLimits, CopyLimits)) -> Self {
+    pub(crate) async fn with_answers(answers: AnswerLimits) -> Self {
+        Self::with_limits(Bounds {
+            answers,
+            ..Bounds::default()
+        })
+        .await
+    }
+
+    async fn with_limits(bounds: Bounds) -> Self {
         let (log, capture) = Log::captured();
-        let (app, store) = opened(TestApp::frozen(Policy::Production), limits).await;
+        let (app, store) = opened(TestApp::frozen(Policy::Production), bounds).await;
         put_zone(&app, "example.org", &open_zone());
         Self {
             log,
@@ -549,11 +575,7 @@ impl Hosted {
             capture,
         } = self;
         drop(store);
-        let (app, store) = opened(
-            app.started_again(),
-            (UploadLimits::default(), CopyLimits::default()),
-        )
-        .await;
+        let (app, store) = opened(app.started_again(), Bounds::default()).await;
         Self {
             app,
             store,

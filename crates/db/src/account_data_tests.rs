@@ -383,7 +383,7 @@ fn has_text(site: &Site) {
     assert_eq!(text.record.title, "personal-wanda-title");
     assert_eq!(text.record.files[0].name, "personal-wanda-file");
     assert_eq!(
-        (text.renderer, text.rewrite_failed_at),
+        (text.page.renderer, text.rewrite_failed_at),
         (4722, Some(NOW + 37))
     );
 }

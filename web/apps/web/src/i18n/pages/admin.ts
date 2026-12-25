@@ -124,6 +124,26 @@ export const en = {
   'admin.lifetimes.invalid': 'Enter a whole number from {min} to {max}.',
   'admin.lifetimes.reset':
     'Then 30 days are suggested, the latest end is 365 days away, and a site that is over is deleted after 7 days.',
+  'admin.texts.title': 'Texts',
+  'admin.texts.about':
+    'How large a text can be that somebody shares, and whether it can show pictures.',
+  'admin.texts.files': 'Files per text',
+  'admin.texts.filesHint':
+    'From 1 to {max}. The sizes count for new texts and new versions. What is there already stays.',
+  'admin.texts.fileSize': 'Size of a file in kilobytes',
+  'admin.texts.fileSizeHint': 'From 1 to {max}.',
+  'admin.texts.textSize': 'Size of all files of a text in kilobytes',
+  'admin.texts.textSizeHint':
+    'From 1 to {max}. When it is smaller, it counts for a single file too.',
+  'admin.texts.kilobytes': '{count} KB',
+  'admin.texts.pictures': 'Pictures from other servers',
+  'admin.texts.picturesHint':
+    'Whoever shares a text can then show its pictures. They are off at first for each text. A picture is loaded from the server it is on, and that server learns the network address of everybody who reads the text. Without this, a text has a link to each picture, also one that shows them now.',
+  'admin.texts.allowed': 'Allowed',
+  'admin.texts.forbidden': 'Not allowed',
+  'admin.texts.invalid': 'Enter a whole number from 1 to {max}.',
+  'admin.texts.reset':
+    'Then a text can have 50 files with 1,000 KB each and 2,000 KB together, and it can show pictures from other servers.',
   'admin.limits.open': 'Limits',
   'admin.limits.of': 'Limits of {login}',
   'admin.limits.now': {
@@ -699,6 +719,26 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.lifetimes.invalid': 'Gib eine ganze Zahl von {min} bis {max} ein.',
   'admin.lifetimes.reset':
     'Dann werden 30 Tage vorgeschlagen, das späteste Ende liegt 365 Tage entfernt, und eine abgelaufene Seite wird nach 7 Tagen gelöscht.',
+  'admin.texts.title': 'Texte',
+  'admin.texts.about':
+    'Wie groß ein Text sein kann, den jemand teilt, und ob er Bilder zeigen kann.',
+  'admin.texts.files': 'Dateien pro Text',
+  'admin.texts.filesHint':
+    'Von 1 bis {max}. Die Größen gelten für neue Texte und neue Fassungen. Was schon da ist, bleibt.',
+  'admin.texts.fileSize': 'Größe einer Datei in Kilobyte',
+  'admin.texts.fileSizeHint': 'Von 1 bis {max}.',
+  'admin.texts.textSize': 'Größe aller Dateien eines Textes in Kilobyte',
+  'admin.texts.textSizeHint':
+    'Von 1 bis {max}. Ist sie kleiner, gilt sie auch für eine einzelne Datei.',
+  'admin.texts.kilobytes': '{count} KB',
+  'admin.texts.pictures': 'Bilder von anderen Servern',
+  'admin.texts.picturesHint':
+    'Wer einen Text teilt, kann dann seine Bilder zeigen. Bei jedem Text ist das zuerst aus. Ein Bild kommt von dem Server, auf dem es liegt, und dieser erfährt die Netzwerkadresse von allen, die den Text lesen. Ohne das hat ein Text einen Link zu jedem Bild, auch einer, der sie jetzt zeigt.',
+  'admin.texts.allowed': 'Erlaubt',
+  'admin.texts.forbidden': 'Nicht erlaubt',
+  'admin.texts.invalid': 'Gib eine ganze Zahl von 1 bis {max} ein.',
+  'admin.texts.reset':
+    'Dann kann ein Text 50 Dateien mit je 1.000 KB und zusammen 2.000 KB haben, und er kann Bilder von anderen Servern zeigen.',
   'admin.limits.open': 'Grenzen',
   'admin.limits.of': 'Grenzen von {login}',
   'admin.limits.now': {

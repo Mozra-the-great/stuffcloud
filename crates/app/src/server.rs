@@ -57,12 +57,14 @@ use crate::secrets_api::{REWRAP_PATH, SECRETS_PATH, get_secrets_status, rewrap_s
 use crate::sessions::{SESSION_PATH, SESSIONS_PATH, delete_session, delete_sessions, get_session};
 use crate::settings::{
     APPEARANCE_PATH, LEGAL_PATH, LIFETIMES_PATH, OIDC_PATH, QUOTAS_PATH, RESERVED_NAMES_PATH,
-    SIGNUP_PATH, SMTP_PATH, TOKENS_SETTINGS_PATH, TOOL_SWITCHES_PATH, delete_appearance,
-    delete_legal, delete_lifetimes, delete_oidc, delete_quotas, delete_reserved_names,
-    delete_signup, delete_smtp, delete_token_settings, delete_tool_switches, get_appearance,
-    get_legal, get_lifetimes, get_oidc, get_quotas, get_reserved_names, get_signup, get_smtp,
-    get_token_settings, get_tool_switches, put_appearance, put_legal, put_lifetimes, put_oidc,
-    put_quotas, put_reserved_names, put_signup, put_smtp, put_token_settings, put_tool_switches,
+    SIGNUP_PATH, SMTP_PATH, TEXTS_PATH, TOKENS_SETTINGS_PATH, TOOL_SWITCHES_PATH,
+    delete_appearance, delete_legal, delete_lifetimes, delete_oidc, delete_quotas,
+    delete_reserved_names, delete_signup, delete_smtp, delete_text_settings, delete_token_settings,
+    delete_tool_switches, get_appearance, get_legal, get_lifetimes, get_oidc, get_quotas,
+    get_reserved_names, get_signup, get_smtp, get_text_settings, get_token_settings,
+    get_tool_switches, put_appearance, put_legal, put_lifetimes, put_oidc, put_quotas,
+    put_reserved_names, put_signup, put_smtp, put_text_settings, put_token_settings,
+    put_tool_switches,
 };
 use crate::sign_in_changes::{SIGN_IN_CHANGES_PATH, list_sign_in_changes};
 use crate::site_archive::{ARCHIVE_PATH, start_site_version_from_archive};
@@ -380,6 +382,14 @@ fn bounds_table(endpoints: Endpoints) -> Endpoints {
             put_lifetimes,
         )
         .delete(&v1(LIFETIMES_PATH), write_settings, delete_lifetimes)
+        .get(&v1(TEXTS_PATH), read_settings, get_text_settings)
+        .put(
+            &v1(TEXTS_PATH),
+            write_settings,
+            Takes::Json(SMALL),
+            put_text_settings,
+        )
+        .delete(&v1(TEXTS_PATH), write_settings, delete_text_settings)
         .get(&v1(QUOTAS_PATH), read_settings, get_quotas)
         .put(
             &v1(QUOTAS_PATH),

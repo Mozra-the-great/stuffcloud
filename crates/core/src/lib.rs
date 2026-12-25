@@ -114,6 +114,7 @@ pub mod site_state;
 pub mod site_text;
 pub mod smtp;
 pub mod subdomain;
+pub mod text_settings;
 pub mod throttle;
 pub mod token;
 pub mod tool_switches;

@@ -13,7 +13,7 @@
 use std::time::{Duration, Instant};
 
 use stuffcloud_text::limits::{MAX_FILE_BYTES, MAX_TEXT_BYTES};
-use stuffcloud_text::{NewFile, Text};
+use stuffcloud_text::{NewFile, Pictures, Text};
 
 fn text(contents: Vec<String>) -> Text {
     let files = (0..)
@@ -33,7 +33,7 @@ fn time(content: &str, tries: usize) -> Duration {
     (0..tries)
         .map(|_| {
             let start = Instant::now();
-            assert_ne!(text.page(), "");
+            assert_ne!(text.page(Pictures::Shown), "");
             start.elapsed()
         })
         .min()
@@ -88,6 +88,8 @@ fn repeated_pieces_take_time_in_proportion() {
         "`` ",
         "[",
         "![",
+        "![a](https://a ",
+        "](https://b)",
         "]",
         "[]",
         "[a](b '",
@@ -156,6 +158,12 @@ fn worst() -> Vec<String> {
         fill("*", "a", "*"),
         fill("[", "", "](b)"),
         fill("![", "a", "](b)"),
+        fill("![", "a", "](https://b)"),
+        fill(
+            "![a](https://b.example)",
+            "",
+            "![*`a`* <https://c>](https://b)\n\n",
+        ),
         fill("[a][b]", "\n\n", "[b]: https://a.example/\n"),
         fill(
             "- - - - - - - - - - - - a\n",
@@ -176,6 +184,7 @@ fn worst() -> Vec<String> {
         defined("https://a.example/", "[a] "),
         defined(&format!("https://{}\u{200b}", "a".repeat(1_980)), "[a][a]"),
         defined("https://a", "![[a][a][a]](https://b.example)\n\n"),
+        defined("https://a", "![a]"),
         format!(
             "[a]: {}\n\n{}",
             "x&".repeat(half / 2),
@@ -245,15 +254,17 @@ fn the_largest_text_takes_a_moment() {
                 .sum::<usize>()
                 <= MAX_TEXT_BYTES
         );
-        let time = Instant::now();
-        let page = text.page();
-        let took = time.elapsed();
-        assert!(took < Duration::from_secs(20), "{start:?}: {took:?}");
-        assert!(
-            page.len() <= MAX_TEXT_BYTES * 8 + 2_500_000,
-            "{start:?}: {}",
-            page.len()
-        );
+        for pictures in [Pictures::AsLinks, Pictures::Shown] {
+            let time = Instant::now();
+            let page = text.page(pictures);
+            let took = time.elapsed();
+            assert!(took < Duration::from_secs(20), "{start:?}: {took:?}");
+            assert!(
+                page.len() <= MAX_TEXT_BYTES * 8 + 2_500_000,
+                "{start:?}: {}",
+                page.len()
+            );
+        }
         #[cfg(target_os = "linux")]
         {
             // The most that this program has ever had, with its texts and pages.

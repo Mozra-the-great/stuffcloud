@@ -171,7 +171,7 @@ pub fn report_site_settings(db: &Database) -> usize {
         tracing::error!(
             target: "stuffcloud::error",
             error = %error,
-            "until this settings group is replaced nobody can create a site, or with lifetimes give one an end (PUT /api/v1/settings/<group>, or stuffcloud-app settings put <group>)"
+            "until this settings group is replaced nobody can create a site, with lifetimes give one an end, or with texts store a text (PUT /api/v1/settings/<group>, or stuffcloud-app settings put <group>)"
         );
     }
     broken.len()

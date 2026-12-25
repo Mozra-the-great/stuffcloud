@@ -32,6 +32,7 @@ use stuffcloud_core::site_request::{
     LifetimeRequest, NewSiteRequest, PublishRequest, SitePasswordRequest, SiteSpec,
 };
 use stuffcloud_core::smtp::Smtp;
+use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_core::tool_switches::{TOOL_IDS, ToolSwitches};
 use stuffcloud_core::zone::Zone;
 
@@ -209,7 +210,7 @@ fn largest(method: &Method, path: &str) -> Largest {
                     "zone": domain(189), "name": "n".repeat(63), "address": domain(253), "name_chosen": false, "state": "unpublished",
                     "expires_at": time, "usage": usage, "has_password": false, "id": i64::MAX, "etag": "0".repeat(34), "created_at": time,
                     "updated_at": time,
-                    "text": {"title": "\u{1f345}".repeat(200), "files": 50, "etag": "0".repeat(34), "rewrite_failed_at": time},
+                    "text": {"title": "\u{1f345}".repeat(200), "files": 50, "pictures_shown": false, "etag": "0".repeat(34), "rewrite_failed_at": time},
                     "version": {"id": "0".repeat(32), "state": "publishing", "usage": usage, "created_at": time, "updated_at": time},
                 }),
             )
@@ -253,6 +254,9 @@ fn largest(method: &Method, path: &str) -> Largest {
             Some("smtp") => resource::<Smtp>(json!({
                 "host": domain(253), "port": 65_535, "security": "starttls", "username": "u".repeat(256), "password": {"value": password},
                 "from": email, "from_name": "\u{1f345}".repeat(64),
+            })),
+            Some("texts") => resource::<TextSettings>(json!({
+                "max_files": 50, "file_kilobytes": 1000, "text_kilobytes": 2000, "pictures": false,
             })),
             Some("tokens") => resource::<TokenLimits>(json!({"admin_max_days": 365})),
             Some("tools") => resource::<ToolSwitches>(json!({"disabled": TOOL_IDS[..]})),

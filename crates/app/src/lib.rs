@@ -117,6 +117,7 @@ pub mod sites;
 pub mod state;
 pub mod stranded;
 pub mod telemetry;
+pub mod text_answers;
 pub mod throttle;
 mod tls_provider;
 pub mod token_api;

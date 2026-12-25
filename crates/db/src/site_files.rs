@@ -19,12 +19,13 @@ use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::settings::Quotas;
 use stuffcloud_core::site_request::SiteQuery;
 use stuffcloud_core::site_state::{Refusal, Version};
+use stuffcloud_core::text_settings::TextSettings;
 
 use crate::account_limits::quotas_of;
 use crate::site_life::{hosting_usage, stored};
 use crate::sites::{
     Site, SiteHost, SiteOwner, SiteUsage, Whose, decide, delete_in, lifetimes, select,
-    select_readable,
+    select_readable, text_settings,
 };
 use crate::store::WriteContext;
 use crate::zones::{StoredZone, read_readable_zones};
@@ -110,6 +111,8 @@ pub struct HostingOptions {
     pub zones: Vec<HostingZone>,
     /// How long sites live.
     pub lifetimes: Lifetimes,
+    /// What a text can be.
+    pub texts: TextSettings,
     /// The limits of the account, its own included.
     pub quotas: Quotas,
     /// The ids of the zones that cannot be read. Nobody can host there.
@@ -304,6 +307,7 @@ impl Database {
             zones,
             unreadable_zones,
             lifetimes: lifetimes(&conn)?,
+            texts: text_settings(&conn)?,
             quotas: quotas_of(&conn, owner.user_id())?,
         })
     }

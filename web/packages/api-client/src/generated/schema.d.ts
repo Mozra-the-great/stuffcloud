@@ -1121,6 +1121,25 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/settings/texts": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/settings/texts`. */
+        readonly get: operations["getTextSettings"];
+        /** `PUT /api/v1/settings/texts`. */
+        readonly put: operations["putTextSettings"];
+        readonly post?: never;
+        /** `DELETE /api/v1/settings/texts` (reset to the defaults). */
+        readonly delete: operations["deleteTextSettings"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/settings/tokens": {
         readonly parameters: {
             readonly query?: never;
@@ -2380,6 +2399,38 @@ export interface components {
             readonly meta: components["schemas"]["ResourceMeta"];
         };
         /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
+        readonly Envelope_TextSettings: {
+            /**
+             * Format: int32
+             * @description The size of one file in kilobytes of 1000 bytes (1 to 1000, default 1000).
+             * @example 1000
+             */
+            readonly file_kilobytes: number;
+            /**
+             * Format: int32
+             * @description How many files a text can have (1 to 50, default 50).
+             * @example 50
+             */
+            readonly max_files: number;
+            /**
+             * @description Whether the owner of a text can have its pictures shown (default `true`; each text has a switch of its own, which is off at
+             *     first). A picture is loaded from the server that the text names, so **that server learns the network address of every reader**.
+             *     `false`: every page has links instead, also those with the switch on. The web server stops loading pictures at once, and the pages are
+             *     written again bit by bit.
+             */
+            readonly pictures: boolean;
+            /**
+             * Format: int32
+             * @description The size of all files of a text together, in the same kilobytes (1 to 2000, default 2000). When it is smaller than
+             *     `file_kilobytes`, it counts for one file too.
+             * @example 2000
+             */
+            readonly text_kilobytes: number;
+        } & {
+            /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
+            readonly meta: components["schemas"]["ResourceMeta"];
+        };
+        /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
         readonly Envelope_TokenLimits: {
             /**
              * Format: int32
@@ -2599,6 +2650,8 @@ export interface components {
         readonly ExportedText: {
             /** @description Its files, in the order of the page. */
             readonly files: readonly components["schemas"]["ExportedTextFile"][];
+            /** @description Whether its pictures were wanted on the page. */
+            readonly pictures: boolean;
             /** @description Its title. */
             readonly title: string;
         };
@@ -2829,6 +2882,8 @@ export interface components {
              * @description How many of them they take now.
              */
             readonly storage_used_bytes: number;
+            /** @description What a new text can be. */
+            readonly texts: components["schemas"]["TextLimitsDocument"];
             /** @description The zones in which the caller may make sites. */
             readonly zones: readonly components["schemas"]["HostingZoneDocument"][];
         };
@@ -4033,6 +4088,8 @@ export interface components {
             readonly etag?: string | null;
             /** @description How many files it has. */
             readonly files: number;
+            /** @description Whether its page shows pictures from other servers now, which learn the network address of every reader. */
+            readonly pictures_shown: boolean;
             /**
              * @description When the server tried in vain to write the page again after an update (RFC 3339, UTC); for a moment also while it tries. The page is still
              *     the old one, and the server tries again a day later. Absent: nothing failed.
@@ -4155,6 +4212,29 @@ export interface components {
              */
             readonly name: string;
         };
+        /** @description What a text can be that is stored now (`PUT /api/v1/sites/{domain}/{name}/text`). */
+        readonly TextLimitsDocument: {
+            /**
+             * Format: int64
+             * @description The bytes of all its files together.
+             * @example 2000000
+             */
+            readonly bytes: number;
+            /**
+             * Format: int64
+             * @description The bytes of one file.
+             * @example 1000000
+             */
+            readonly file_bytes: number;
+            /**
+             * Format: int32
+             * @description How many files it can have.
+             * @example 50
+             */
+            readonly files: number;
+            /** @description Whether the admin allows a text to show its pictures. Each has a switch of its own (`pictures`). */
+            readonly pictures: boolean;
+        };
         /** @description The read-only facts of a text. */
         readonly TextMeta: {
             /**
@@ -4164,6 +4244,11 @@ export interface components {
             readonly address: string;
             /** @description The entity tag of the text, as in the `ETag` header. */
             readonly etag: string;
+            /**
+             * @description Whether the page shows its pictures now. Not when the admin allows none, and for a moment after a change of that also while the
+             *     page is still to be written again.
+             */
+            readonly pictures_shown: boolean;
             /**
              * @description Where each file is as it was sent, below the address and in the order of `files`. It is served as
              *     `text/plain; charset=utf-8`, whatever its name says.
@@ -4178,10 +4263,53 @@ export interface components {
              */
             readonly rewrite_failed_at?: string | null;
         };
+        /**
+         * @description Settings group `texts`: what a text can be (SPEC 8.1). A group that was never written means the defaults.
+         *
+         *     The sizes count when a text is stored. One that is there already stays as it is, can be read, and its page is still written again.
+         */
+        readonly TextSettings: {
+            /**
+             * Format: int32
+             * @description The size of one file in kilobytes of 1000 bytes (1 to 1000, default 1000).
+             * @example 1000
+             */
+            readonly file_kilobytes: number;
+            /**
+             * Format: int32
+             * @description How many files a text can have (1 to 50, default 50).
+             * @example 50
+             */
+            readonly max_files: number;
+            /**
+             * @description Whether the owner of a text can have its pictures shown (default `true`; each text has a switch of its own, which is off at
+             *     first). A picture is loaded from the server that the text names, so **that server learns the network address of every reader**.
+             *     `false`: every page has links instead, also those with the switch on. The web server stops loading pictures at once, and the pages are
+             *     written again bit by bit.
+             */
+            readonly pictures: boolean;
+            /**
+             * Format: int32
+             * @description The size of all files of a text together, in the same kilobytes (1 to 2000, default 2000). When it is smaller than
+             *     `file_kilobytes`, it counts for one file too.
+             * @example 2000
+             */
+            readonly text_kilobytes: number;
+        };
         /** @description `PUT /api/v1/sites/{domain}/{name}/text`: the whole text. */
         readonly TextSpec: {
-            /** @description The files, in the order of the page: 1 to 50, each 1 000 000 bytes at most and 2 000 000 together. */
+            /**
+             * @description The files, in the order of the page: 1 to 50, each 1 000 000 bytes at most and 2 000 000 together. The admin can allow less
+             *     (`texts` in `GET /api/v1/hosting`), which does not count for files that are stored already.
+             */
             readonly files: readonly components["schemas"]["TextFileSpec"][];
+            /**
+             * @description Whether the page shows the pictures that Markdown names with an `https:` address. `false`: there is a link to each. **A picture is
+             *     loaded from the server that it is on, and that server learns the network address of everybody who reads the page**, but neither
+             *     the address of the page nor anything in it. When the admin allows no pictures, the choice is kept and the page has links
+             *     (`meta.pictures_shown`).
+             */
+            readonly pictures: boolean;
             /**
              * @description The title of the page, 200 characters at most. Empty: the name of the first file.
              * @example Tomatoes in May
@@ -4669,6 +4797,26 @@ export interface components {
             readonly dry_run: boolean;
             readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Smtp"] | null;
+            /** @description What happened. */
+            readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description What happened (or would happen) to each stored secret; absent when none was touched. A new
+             *     value is always `set` or `replaced`, never compared with the stored one.
+             */
+            readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
+        };
+        /** @description The answer to a write. */
+        readonly WriteResult_TextSettings: {
+            /**
+             * @description Every field that changed (or would change). When the stored document was changed outside the app, also what
+             *     is lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.
+             *     A value that may be a secret shows as `[redacted]`.
+             */
+            readonly diff: readonly components["schemas"]["FieldChange"][];
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
+            readonly resource?: components["schemas"]["Envelope_TextSettings"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
             /**
@@ -11637,6 +11785,233 @@ export interface operations {
             };
         };
     };
+    readonly getTextSettings: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description What a text can be */
+            readonly 200: {
+                headers: {
+                    /** @description Strong entity tag, for If-Match */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["Envelope_TextSettings"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:settings:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written; the defaults apply (50 files, 1000 kilobytes each and 2000 together, pictures allowed) */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putTextSettings: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report the diff, change nothing */
+                readonly dry_run?: boolean;
+                /** @description Set (true) or clear (false) the mark "managed as code" (meta.managed); without it the mark stays as it is */
+                readonly managed?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description `*`: create only */
+                readonly "If-None-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The full writable shape; a `meta` member is ignored */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["TextSettings"];
+            };
+        };
+        readonly responses: {
+            /** @description Updated or unchanged (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_TextSettings"];
+                };
+            };
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_TextSettings"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields, all of them listed */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly deleteTextSettings: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would be deleted, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Delete only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Deleted (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_TextSettings"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly getTokenSettings: {
         readonly parameters: {
             readonly query?: never;
@@ -13432,7 +13807,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many requests for files or answers with a text at once, of the account or in all; see Retry-After. A place is free again when the client has taken its answer */
+            /** @description Too many requests for files or answers with a text at once, of the account or in all, or the account took its answers too slowly or read too many in a short time; see Retry-After. A place is free again when the client has taken its answer */
             readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;

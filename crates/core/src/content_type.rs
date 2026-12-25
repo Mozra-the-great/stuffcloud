@@ -118,7 +118,8 @@ impl ContentRule {
     #[must_use]
     pub const fn delivery(&self, class: SiteClass) -> Delivery {
         match class {
-            SiteClass::Anonymous => self.anonymous,
+            // A text has its page and files that end in `.txt`. Should there be anything else, it may do nothing.
+            SiteClass::Anonymous | SiteClass::Text | SiteClass::PicturedText => self.anonymous,
             SiteClass::Account => self.account,
         }
     }

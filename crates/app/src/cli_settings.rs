@@ -12,6 +12,7 @@ use stuffcloud_core::list_query::Parameter;
 use stuffcloud_core::oidc::Oidc;
 use stuffcloud_core::settings::{Appearance, Quotas, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
+use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_core::tool_switches::ToolSwitches;
 use stuffcloud_db::{DbError, Document, Preconditions};
 use utoipa::ToSchema;
@@ -55,7 +56,7 @@ impl Group {
 }
 
 /// Every settings group (a test compares them with the `OpenAPI` document).
-const GROUPS: [Group; 10] = [
+const GROUPS: [Group; 11] = [
     Group::new::<Appearance>(Appearance::GROUP),
     Group::new::<Legal>(Legal::GROUP),
     Group::new::<Lifetimes>(Lifetimes::GROUP),
@@ -64,6 +65,7 @@ const GROUPS: [Group; 10] = [
     Group::new::<ReservedNames>(ReservedNames::GROUP),
     Group::new::<Signup>(Signup::GROUP),
     Group::new::<Smtp>(Smtp::GROUP),
+    Group::new::<TextSettings>(TextSettings::GROUP),
     Group::new::<TokenLimits>(TokenLimits::GROUP),
     Group::new::<ToolSwitches>(ToolSwitches::GROUP),
 ];

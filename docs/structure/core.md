@@ -21,6 +21,7 @@ Domain types and validation, API building blocks. No I/O.
 - `site_state.rs`: the life of a site: states, versions, the grace clock; ADR 0056
 - `site_text.rs`: what the database keeps of a text besides its raw files; ADR 0067
 - `subdomain.rs`: `Subdomain`, the name of a site
+- `text_settings.rs`: how large a text can be and whether it can have pictures, the settings group `texts`; ADR 0068
 - `unzip.rs`: strict reader of ZIP archives, piece by piece while they arrive; ADR 0065
 - `unzip/inflater.rs`: DEFLATE block by block, so that the blocks can be counted; ADR 0065
 - `unzip/marks.rs`: no place in an archive where another program would begin to read something else; ADR 0065

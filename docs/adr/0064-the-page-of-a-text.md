@@ -25,7 +25,7 @@
    fixed list of elements. Nothing of the text gets into an attribute but the address of a link and the first number of a list.
    - HTML in Markdown is shown as text. There is no sanitiser that would have to recognise bad HTML, because none is ever written.
    - Links lead to `https:`, `http:`, `mailto:` or to another file of the same text. Every other link is only its text. They send no referrer.
-   - A picture is a link to it. Loading it would tell its server about every visitor.
+   - A picture is a link to it. Loading it would tell its server about every visitor. When the admin allows it and the owner of the text wants it, the picture is shown ([ADR 0068](0068-pictures-in-texts.md)).
    - It is not all of CommonMark: entries of a list are always paragraphs, a definition and its title are on one line, few characters have a name (`&amp;`), a block of HTML ends with the next empty line. What it does not know is shown as it was written.
    - **The bound.** Time and memory are in proportion to the length of the text (the marks of a paragraph are sorted once), by construction and not by a list of bad patterns. A line is compared with 26 open blocks at most. The text of a block is
      read once: the ends of code are known before it starts, a bracket is forgotten when it is closed, a mark of emphasis that finds no partner is remembered for all of its kind, and the search for the end of a title stops at the next title. An address has at
@@ -55,8 +55,7 @@
 ## Open points
 
 - **Pages of an older renderer**: solved by [ADR 0067](0067-texts-as-sites.md), decision 4. The number of the renderer is kept with each page, and the regular pass writes old pages again from their raw files.
-- **The size limits become settings of the admin** in part 2 of #51 (decided by the owner on 2026-12-25). The numbers of decision 6 are the defaults, and a fixed upper bound stays in the program, because rendering costs time and memory.
-- **Pictures become a setting too**, in part 2 (decided by the owner on 2026-12-25): the admin allows or forbids them for the instance, and each site has a switch of its own that is off at first. Off means a link, as here.
+- The size limits as settings of the admin, and pictures: solved by [ADR 0068](0068-pictures-in-texts.md).
 - Who may change a text, and links for that: the next parts of #51. Anonymous creation stays closed until #54.
 
 ## Alternatives considered

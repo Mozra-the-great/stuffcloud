@@ -14,9 +14,11 @@ use rusqlite::hooks::Action;
 use stuffcloud_core::Subdomain;
 use stuffcloud_core::hosting::{SiteClass, Visibility};
 use stuffcloud_core::site_route::{NO_INTERSTITIAL, Routes, SiteKind, is_site_base};
+use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_core::zone::site_address;
 
 use crate::site_passwords::{GuardedSite, SitePassword, password_of};
+use crate::site_texts::pictures_allowed;
 use crate::{Database, DbError, WriteContext};
 
 thread_local! {
@@ -58,13 +60,26 @@ pub(crate) fn answers_for_routes(ctx: &WriteContext) {
 }
 
 /// Notes a committed change that decides about sites without a write to them, and the answer to it: one of an account that has
-/// some, or of the keys of `edge`. The hooks do not count it: they watch the zones and the sites, and accounts are written at
+/// some, of the keys of `edge`, or of the settings group `texts`. The hooks do not count it: they watch the zones and the sites, and accounts are written at
 /// every turn for other reasons.
 pub(crate) fn moved_sites(ctx: &WriteContext) {
     if !ctx.dry_run {
         COMMITTED.set(COMMITTED.get().wrapping_add(1));
     }
     answers_for_routes(ctx);
+}
+
+/// Notes that a resource is now as it was asked for, `written` just now or before, if it decides about sites: with the settings group
+/// `texts` an admin forbids pictures, and the web server has to stop loading them.
+pub(crate) fn moves_routes(resource: (&str, &str), written: bool, ctx: &WriteContext) {
+    if resource != ("settings", TextSettings::GROUP) {
+        return;
+    }
+    if written {
+        moved_sites(ctx);
+    } else {
+        answers_for_routes(ctx);
+    }
 }
 
 /// Counts the writes of `conn`. SQLite calls the hooks on the thread that runs the statement.
@@ -109,6 +124,8 @@ struct SiteRow {
     visibility: String,
     /// Whether an account owns it.
     owned: bool,
+    /// Whether it is a text, and then whether its page may load pictures.
+    text: Option<bool>,
     password: Option<SitePassword>,
 }
 
@@ -120,10 +137,11 @@ fn route_of(site: &SiteRow, public_sites: bool) -> Option<(Subdomain, SiteKind)>
     if visibility == Visibility::Public && !public_sites {
         return None;
     }
-    let class = if site.owned {
-        SiteClass::Account
-    } else {
-        SiteClass::Anonymous
+    let class = match (site.owned, site.text) {
+        (false, _) => SiteClass::Anonymous,
+        (true, None) => SiteClass::Account,
+        (true, Some(false)) => SiteClass::Text,
+        (true, Some(true)) => SiteClass::PicturedText,
     };
     let kind = SiteKind::new(visibility, class, site.password.is_some())?;
     Some((name, kind))
@@ -134,14 +152,22 @@ fn route_of(site: &SiteRow, public_sites: bool) -> Option<(Subdomain, SiteKind)>
 /// that, so it is as before once the account is enabled. **Only a published site has a file** ([ADR 0056]): the files of
 /// one in any other state may lie in their place. What else keeps a site offline (a block, #55) is one more condition here.
 ///
+/// **A text loads pictures only while the admin allows them** ([ADR 0068]), whatever is in its page. When the setting cannot be read, none does.
+///
+/// [ADR 0068]: https://github.com/Mozra-the-great/stuffcloud/blob/main/docs/adr/0068-pictures-in-texts.md
 /// [ADR 0056]: https://github.com/Mozra-the-great/stuffcloud/blob/main/docs/adr/0056-the-life-of-a-site.md
 /// [ADR 0050]: https://github.com/Mozra-the-great/stuffcloud/blob/main/docs/adr/0050-routes-follow-the-database.md
-const SERVED: &str = "SELECT zones.site_base, zones.interstitial, zones.public_sites,
-            sites.name, sites.visibility, sites.owner_id IS NOT NULL, sites.password_hash, sites.password_version
-     FROM zones LEFT JOIN sites ON sites.zone_id = zones.id AND sites.state = 'published'
+const SERVED: &str = concat!(
+    "SELECT zones.site_base, zones.interstitial, zones.public_sites,
+            sites.name, sites.visibility, sites.owner_id IS NOT NULL, sites.password_hash, sites.password_version,
+            CASE WHEN site_texts.site_id IS NOT NULL THEN site_texts.pictures AND ",
+    pictures_allowed!(),
+    " END FROM zones LEFT JOIN sites ON sites.zone_id = zones.id AND sites.state = 'published'
           AND NOT EXISTS (
               SELECT 1 FROM users WHERE users.id = sites.owner_id AND users.disabled_at IS NOT NULL)
-     WHERE zones.enabled = 1 AND (?1 IS NULL OR sites.owner_id = ?1)";
+          LEFT JOIN site_texts ON site_texts.site_id = sites.id
+     WHERE zones.enabled = 1 AND (?1 IS NULL OR sites.owner_id = ?1)"
+);
 
 fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     let name: Option<String> = row.get(3)?;
@@ -155,6 +181,7 @@ fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
                 visibility: row.get(4)?,
                 owned: row.get(5)?,
                 password: password_of(row.get(6)?, row.get(7)?),
+                text: row.get(8)?,
             }),
             None => None,
         },

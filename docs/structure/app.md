@@ -38,6 +38,7 @@ LAN API (axum) and command line, the binary `stuffcloud-app`.
 - `password.rs`: Argon2id, dummy hash, offline breached list
 - `sessions.rs`: session endpoints
 - `sign_in_changes.rs`: what changed about the own login: route + CLI; the mails are sent by `mail.rs`
+- `text_answers.rs`: answers with a text: their places, how slow a client may be, and how long one account may hold one
 - `throttle.rs`: login throttles
 - `token_api.rs`: the routes of `tokens.rs`
 - `tokens.rs`: API tokens and service accounts: secrets, the grant check, per-token pace; shared by the routes and the

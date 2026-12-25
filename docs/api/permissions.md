@@ -148,6 +148,9 @@ limits of their own (`GET /api/v1/hosting`, ADR 0057, ADR 0065, ADR 0067). `none
 | DELETE | `/api/v1/settings/smtp` | `admin:settings:write` with step-up | none |
 | GET | `/api/v1/settings/smtp` | `admin:settings:read` | none |
 | PUT | `/api/v1/settings/smtp` | `admin:settings:write` with step-up | 16 KiB |
+| DELETE | `/api/v1/settings/texts` | `admin:settings:write` | none |
+| GET | `/api/v1/settings/texts` | `admin:settings:read` | none |
+| PUT | `/api/v1/settings/texts` | `admin:settings:write` | 16 KiB |
 | DELETE | `/api/v1/settings/tokens` | `admin:settings:write` | none |
 | GET | `/api/v1/settings/tokens` | public | none |
 | PUT | `/api/v1/settings/tokens` | `admin:settings:write` | 16 KiB |

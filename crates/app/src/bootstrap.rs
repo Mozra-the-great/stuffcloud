@@ -13,7 +13,7 @@
 //! ```
 //!
 //! Only the resources that exist so far are accepted (the settings groups `reserved-names`,
-//! `signup`, `smtp`, `oidc`, `appearance`, `legal`, `tokens`, `quotas`, `lifetimes` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
+//! `signup`, `smtp`, `oidc`, `appearance`, `legal`, `tokens`, `quotas`, `lifetimes`, `texts` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
 //! the app refuses to start. The file never holds secrets (ADR 0010 decision 4). YAML
 //! arrives with the CLI's `validate`/`plan`/`apply` (H-13, #57), which shares this format.
 //! The first admin (`STUFFCLOUD_BOOTSTRAP_ADMIN_*`, the local break-glass admin) is created in
@@ -40,6 +40,7 @@ use stuffcloud_core::secret::{stored_in, values_in};
 use stuffcloud_core::session::Role;
 use stuffcloud_core::settings::{Appearance, Quotas, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
+use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_core::tool_switches::ToolSwitches;
 use stuffcloud_db::{BootstrapOutcome, Change, Database, DbError, NewAccount, TokenFields};
 
@@ -217,6 +218,11 @@ pub fn parse_file(bytes: &[u8]) -> Result<Vec<BootstrapWrite>, BootstrapError> {
                         Some((
                             Lifetimes::GROUP,
                             parse_resource::<Lifetimes>(document, &group_at),
+                        ))
+                    } else if group == TextSettings::GROUP {
+                        Some((
+                            TextSettings::GROUP,
+                            parse_resource::<TextSettings>(document, &group_at),
                         ))
                     } else if group == Quotas::GROUP {
                         Some((Quotas::GROUP, parse_resource::<Quotas>(document, &group_at)))
@@ -847,11 +853,12 @@ mod tests {
         let writes = parse_file(
             br#"{"version":1,"settings":{
                 "lifetimes":{"default_lifetime":"7d","max_days":90,"grace_days":3},
+                "texts":{"max_files":5,"file_kilobytes":10,"text_kilobytes":20,"pictures":false},
                 "quotas":{"sites_per_account":5,"site_megabytes":6,"site_files":7,"site_folders":8,"storage_megabytes":9}}}"#,
         )
         .unwrap();
         let groups: Vec<_> = writes.iter().map(|write| write.1).collect();
-        assert_eq!(groups, ["lifetimes", "quotas"]);
+        assert_eq!(groups, ["lifetimes", "quotas", "texts"]);
         assert!(writes[0].2.contains("\"grace_days\":3"));
         assert!(writes[1].2.contains("\"sites_per_account\":5"));
     }

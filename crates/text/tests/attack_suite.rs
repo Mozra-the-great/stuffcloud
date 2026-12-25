@@ -16,16 +16,27 @@ use std::path::Path;
 
 use attacks::{everything, file, payloads};
 use sha2::{Digest, Sha256};
-use strict::{Page, read, shown};
+use strict::{Page, Section, read, shown};
 use stuffcloud_text::language::LANGUAGES;
-use stuffcloud_text::page::POLICY;
-use stuffcloud_text::{NewFile, RENDERER, Text};
+use stuffcloud_text::page::{POLICY, POLICY_WITH_PICTURES};
+use stuffcloud_text::{NewFile, Pictures, RENDERER, Text};
 
 fn page_of(title: &str, files: Vec<NewFile>) -> Page {
     let text = Text::new(title, files).unwrap();
-    let page = read(&text.page()).unwrap_or_else(|error| panic!("{error}\n{text:?}"));
+    let page = read(&text.page(Pictures::AsLinks)).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(page.policy, POLICY);
+    for section in &page.sections {
+        assert_eq!(section.pictures, Vec::<String>::new());
+    }
     page
+}
+
+/// The first file of a page with pictures.
+fn with_pictures(content: &str) -> Section {
+    let text = Text::new("", vec![file("a.md", None, content)]).unwrap();
+    let mut page = read(&text.page(Pictures::Shown)).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(page.policy, POLICY_WITH_PICTURES);
+    page.sections.remove(0)
 }
 
 fn every_payload() -> Vec<String> {
@@ -62,7 +73,14 @@ fn as_markdown_nothing_but_harmless_elements_is_left() {
         ] {
             let content = around.replace('@', &payload);
             let page = page_of("", vec![file("a.md", None, &content)]);
-            for link in &page.sections[0].links {
+            let pictured = with_pictures(&content);
+            for picture in &pictured.pictures {
+                assert!(
+                    picture.starts_with("https://evil.example/"),
+                    "{picture} from {content}"
+                );
+            }
+            for link in page.sections[0].links.iter().chain(&pictured.links) {
                 assert!(
                     link.starts_with("https://evil.example/") || link == "https://example.org/",
                     "{link} from {content}"
@@ -92,7 +110,7 @@ fn a_title_is_text() {
         let Ok(text) = Text::new(&payload, vec![file("a", None, "")]) else {
             continue;
         };
-        let page = read(&text.page()).unwrap();
+        let page = read(&text.page(Pictures::AsLinks)).unwrap();
         assert_eq!(
             (page.title.as_str(), page.heading.as_str()),
             (payload.trim(), payload.trim())
@@ -127,15 +145,33 @@ fn decoded(address: &str) -> String {
 fn the_site_in_the_repository_is_the_one_that_is_made() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/serving/attack_site");
     let text = everything();
-    let page = text.page();
-    let markdown = read(&page).unwrap().sections.remove(0);
-    for element in ["a", "ol", "table", "blockquote", "code", "h3", "em", "ul"] {
+    let (page, pictured) = (text.page(Pictures::AsLinks), text.page(Pictures::Shown));
+    let mut markdown = read(&page).unwrap().sections.remove(0);
+    assert_eq!(markdown.elements.get("img"), None);
+    markdown
+        .elements
+        .extend(read(&pictured).unwrap().sections.remove(0).elements);
+    for element in [
+        "a",
+        "ol",
+        "table",
+        "blockquote",
+        "code",
+        "h3",
+        "em",
+        "ul",
+        "img",
+    ] {
         assert!(
             markdown.elements.contains_key(element),
             "no {element} is tried"
         );
     }
-    let mut files = vec![("index.html".to_owned(), page.as_str())];
+    // The same text on a site that shows pictures has the second page as its `index.html`.
+    let mut files = vec![
+        ("index.html".to_owned(), page.as_str()),
+        ("pictures.html".to_owned(), pictured.as_str()),
+    ];
     for file in text.files() {
         files.push((file.raw_path().to_string(), file.content()));
     }
@@ -161,13 +197,17 @@ fn the_site_in_the_repository_is_the_one_that_is_made() {
 /// different, raise `RENDERER` and put the new pair here. When only the attacks are others, the hash is enough.
 #[test]
 fn the_number_of_the_renderer_changes_with_its_pages() {
-    let hash = Sha256::digest(everything().page().as_bytes());
+    let mut hash = Sha256::new();
+    for pictures in [Pictures::AsLinks, Pictures::Shown] {
+        hash.update(everything().page(pictures));
+    }
+    let hash = hash.finalize();
     let hash: Vec<_> = hash.iter().map(|byte| format!("{byte:02x}")).collect();
     assert_eq!(
         (RENDERER, hash.concat().as_str()),
         (
-            1,
-            "9b3d3f04f76161c4371d82a34f88f48539f88cb46e01e05186914948b717801a"
+            2,
+            "b8163c260369ceba043b3ec74b3fd99b0ea2c4d6a3f2842ca431c9bc4d7455ea"
         )
     );
 }

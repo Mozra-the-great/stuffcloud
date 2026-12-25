@@ -653,9 +653,10 @@ async fn read(state: AppState, key: SiteKeyPath, host: Host) -> Result<TextDocum
 
 async fn get_inner(state: &AppState, key: SiteKeyPath, parts: &Parts) -> Result<Response, Problem> {
     let host = Host::of(parts)?;
-    let answer_place = state.hosting().begin_text_answer(host.user_id())?;
+    let answers = &state.hosting().text_answers;
+    let answer_place = answers.begin(host.user_id()).await?;
     let place = state.hosting().begin_call(host.user_id())?;
-    let limits = state.hosting().copy_limits();
+    let patience = answers.limits.patience;
     let state = state.clone();
     // The place of the answer goes along: a request that goes away leaves this running.
     let (etag, bytes, answer_place) = to_the_end(async move {
@@ -670,7 +671,7 @@ async fn get_inner(state: &AppState, key: SiteKeyPath, parts: &Parts) -> Result<
     .await?;
     let length = bytes.len();
     let mut response =
-        body(|client| send_bytes(bytes, answer_place, limits, client)).into_response();
+        body(|client| send_bytes(bytes, answer_place, patience, client)).into_response();
     let headers = response.headers_mut();
     let _none = headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     // So a client knows when it did not get all of it.
@@ -852,17 +853,24 @@ pub(crate) async fn rewrite_texts(
             let Ok(Some(site)) = now_there else {
                 continue;
             };
-            let Some(record) = site.text.as_ref().map(|text| text.record.clone()) else {
+            let Some(saved) = &site.text else {
                 continue;
             };
+            let (record, before) = (saved.record.clone(), saved.rewrite_failed_at);
             let outcome = rewrite(state, files, &site, &record).await;
-            let failed_at = outcome.is_err().then(|| state.now_millis());
+            // Without a failure it is as it was before the try, which had noted itself: an older failure is still one.
+            let failed_at = if outcome.is_err() {
+                Some(state.now_millis())
+            } else {
+                before
+            };
             let noted = state
                 .db(move |db| db.note_rewrite(id, (&record, RENDERER), failed_at))
                 .await?;
             match outcome {
                 Ok(Rewrite::Done) => done = done.saturating_add(1),
-                Ok(Rewrite::Overtaken) => {}
+                // Nothing was written, so it is none of the ten.
+                Ok(Rewrite::Overtaken) => continue,
                 Ok(Rewrite::NoRoom) => break 'pass,
                 // Not when the text is gone meanwhile: then there was nothing to write.
                 Err(problem) if noted => {

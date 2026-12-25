@@ -6,7 +6,8 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Method, Request};
 use serde_json::{Value, json};
-use stuffcloud_app::hosting::{CopyLimits, UploadLimits};
+use stuffcloud_app::hosting::{Patience, UploadLimits};
+use stuffcloud_app::text_answers::AnswerLimits;
 use stuffcloud_core::zone::Zone;
 use stuffcloud_storage::StorageError;
 
@@ -762,60 +763,89 @@ fn reading(hosted: &Hosted, who: &Browser) -> tokio::task::JoinHandle<axum::resp
 /// An answer that nobody takes is in memory, so there are only a few.
 #[tokio::test]
 async fn an_unread_answer_has_a_place_until_it_is_gone() {
-    let hosted = Hosted::new().await;
+    let hosted = Hosted::with_answers(AnswerLimits {
+        wait: Duration::from_millis(200),
+        ..AnswerLimits::default()
+    })
+    .await;
     hosted.text(GARDEN, &"\"x\" ".repeat(200_000)).await;
-    let mut unread = Vec::new();
-    for _ in 0..2 {
-        let answer = reading(&hosted, &hosted.alice).await.unwrap();
-        assert_eq!(answer.status(), 200);
-        unread.push(answer);
-    }
-    let third = hosted.get(&path(GARDEN)).await;
-    third.assert_problem(429, "too-many-requests");
+    let unread = reading(&hosted, &hosted.alice).await.unwrap();
+    assert_eq!(unread.status(), 200);
+    let second = hosted.get(&path(GARDEN)).await;
+    second.assert_problem(429, "too-many-requests");
     assert!(
-        third.text().contains("2 answers with a text"),
+        second.text().contains("1 answers with a text"),
         "{}",
-        third.text()
+        second.text()
     );
     // Everything else goes on, also for this account.
     assert_eq!(hosted.put_text(GARDEN, &notes("two")).await.status, 200);
-    // One is dropped, the other one is read.
-    drop(unread.pop());
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(hosted.first_file(GARDEN).await, "two");
-    let last = unread.pop().unwrap();
-    let length: usize = last.headers()["content-length"]
+    // It is read as it was, and whoever waited for that is next.
+    let next = reading(&hosted, &hosted.alice);
+    let length: usize = unread.headers()["content-length"]
         .to_str()
         .unwrap()
         .parse()
         .unwrap();
-    let body = axum::body::to_bytes(last.into_body(), usize::MAX).await;
+    let body = axum::body::to_bytes(unread.into_body(), usize::MAX).await;
     assert_eq!(body.unwrap().len(), length);
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    let answers = [
-        reading(&hosted, &hosted.alice).await.unwrap(),
-        reading(&hosted, &hosted.alice).await.unwrap(),
-    ];
-    assert!(answers.iter().all(|answer| answer.status() == 200));
+    let next = next.await.unwrap();
+    assert_eq!(next.status(), 200);
+    // One that is dropped gives its place back too.
+    drop(next);
+    assert_eq!(hosted.first_file(GARDEN).await, "two");
 }
 
 #[tokio::test]
 async fn a_client_that_takes_nothing_is_cut_off() {
-    let hosted = Hosted::with_copies(CopyLimits {
-        stalled: Duration::from_millis(100),
-        ..CopyLimits::default()
+    let hosted = Hosted::with_answers(AnswerLimits {
+        patience: Patience {
+            stalled: Duration::from_millis(100),
+            ..AnswerLimits::default().patience
+        },
+        ..AnswerLimits::default()
     })
     .await;
     hosted.text(GARDEN, &"x ".repeat(400_000)).await;
     let first = reading(&hosted, &hosted.alice).await.unwrap();
-    let second = reading(&hosted, &hosted.alice).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    // Their places are free, and what is left of them does not end well.
-    assert_eq!(hosted.get(&path(GARDEN)).await.status, 200);
-    for answer in [first, second] {
-        let body = axum::body::to_bytes(answer.into_body(), usize::MAX).await;
-        assert!(body.is_err());
+    // Its place is free after a while, and what is left of it does not end well.
+    assert_eq!(hosted.first_file(GARDEN).await, "x ".repeat(400_000));
+    let body = axum::body::to_bytes(first.into_body(), usize::MAX).await;
+    assert!(body.is_err());
+}
+
+/// Whoever holds a place for long waits for the next one, and nobody else does.
+#[tokio::test]
+async fn one_account_does_not_hold_a_place_all_the_time() {
+    let hosted = Hosted::with_answers(AnswerLimits {
+        reserve: Duration::from_millis(300),
+        ..AnswerLimits::default()
+    })
+    .await;
+    hosted.text(GARDEN, &"x ".repeat(400_000)).await;
+    let unread = reading(&hosted, &hosted.alice).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    drop(unread);
+    let mut refused = hosted.get(&path(GARDEN)).await;
+    // The place is free a moment after the answer is gone.
+    for _ in 0..100 {
+        if refused.status == 429 {
+            break;
+        }
+        refused = hosted.get(&path(GARDEN)).await;
     }
+    refused.assert_problem(429, "too-many-requests");
+    assert!(
+        refused
+            .text()
+            .contains("took its answers with a text too slowly"),
+        "{}",
+        refused.text()
+    );
+    assert!(refused.header("retry-after").is_some());
+    let mut request = sent(&hosted.bob, &path(GARDEN), "");
+    *request.method_mut() = Method::GET;
+    assert_eq!(hosted.app.send(request).await.status, 404);
 }
 
 /// What the owner wrote is nobody else's business, and an entity tag tells whether a guess is right.
@@ -1232,6 +1262,38 @@ async fn one_pass_writes_ten_pages() {
         hosted.keep_store().await;
         assert_eq!(old(), left);
     }
+    // Those that somebody was faster with are none of the ten.
+    hosted.tamper(
+        "UPDATE site_texts SET renderer = 0;
+         CREATE TRIGGER faster BEFORE UPDATE ON site_texts
+         WHEN old.site_id < (SELECT max(site_id) - 1 FROM site_texts) BEGIN SELECT RAISE(IGNORE); END",
+    );
+    hosted.keep_store().await;
+    assert_eq!(old(), 10);
+}
+
+/// A version of the app with another record of a text wrote it in another form. It is the same text, so its page is written again, and what
+/// goes wrong is noted.
+#[tokio::test]
+async fn a_text_in_another_form_is_written_again() {
+    let hosted = Hosted::new().await;
+    hosted.text(GARDEN, "one").await;
+    let page = hosted.on_disk("garden/index.html");
+    let etag = hosted.meta(GARDEN).await["text"]["etag"].clone();
+    // With a space that no version writes.
+    hosted.tamper(r#"UPDATE site_texts SET record = replace(record, '"files"', ' "files"')"#);
+    hosted.make_old();
+    hosted.store.fail("create", Fault::Broken(When::Before));
+    hosted.keep_store().await;
+    assert_eq!(hosted.logged("could not be written again"), 1);
+    assert_ne!(
+        hosted.meta(GARDEN).await["text"]["rewrite_failed_at"],
+        Value::Null
+    );
+    hosted.tamper("UPDATE site_texts SET rewrite_failed_at = NULL");
+    hosted.keep_store().await;
+    assert_eq!(hosted.on_disk("garden/index.html"), page);
+    assert_eq!(hosted.meta(GARDEN).await["text"]["etag"], etag);
 }
 
 #[tokio::test]
@@ -1289,6 +1351,16 @@ async fn a_full_disk_is_no_fault_of_a_text() {
     assert_eq!(hosted.on_disk("garden/index.html"), "an old page");
     let text = &hosted.meta(GARDEN).await["text"];
     assert_eq!(text["rewrite_failed_at"], Value::Null);
+    // Nor does it make an older failure undone.
+    let failed_at = EPOCH - 2 * DAY;
+    hosted.tamper(&format!(
+        "UPDATE site_texts SET rewrite_failed_at = {failed_at}"
+    ));
+    hosted.keep_store().await;
+    assert_eq!(
+        hosted.meta(GARDEN).await["text"]["rewrite_failed_at"],
+        stuffcloud_app::resource::rfc3339(failed_at).unwrap()
+    );
     // The next pass has room.
     hosted.store.free_space(1 << 50, None);
     hosted.keep_store().await;

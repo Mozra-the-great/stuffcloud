@@ -19,7 +19,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use stuffcloud_core::settings::Quotas;
 use stuffcloud_core::throttle::Pace;
@@ -32,6 +32,7 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
 use crate::problem::{Problem, ProblemKind};
 use crate::sampler::LogSampler;
+use crate::text_answers::{AnswerLimits, TextAnswers};
 use crate::tokens::TokenPaces;
 
 /// How fast one account makes sites: 20 at once, then one a minute.
@@ -88,7 +89,7 @@ pub struct UploadLimits {
 }
 
 impl UploadLimits {
-    /// As [`CopyLimits::too_slow`], for a client that sent `bytes`.
+    /// As [`Patience::too_slow`], for a client that sent `bytes`.
     #[must_use]
     pub fn too_slow(&self, waited: Duration, bytes: u64) -> bool {
         too_slow((self.grace, self.bytes_per_second), waited, bytes)
@@ -150,10 +151,25 @@ pub const MAX_TEXT_BODIES: usize = 8;
 /// See [`MAX_TEXT_BODIES`].
 pub const MAX_TEXT_BODIES_PER_ACCOUNT: usize = 2;
 
-/// How many answers with a text are in memory at once, until the client has taken them, and how many of one account.
-pub const MAX_TEXT_ANSWERS: usize = 8;
-/// See [`MAX_TEXT_ANSWERS`].
-pub const MAX_TEXT_ANSWERS_PER_ACCOUNT: usize = 2;
+/// How slow a client may be that something is sent to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Patience {
+    /// How long it may take nothing.
+    pub stalled: Duration,
+    /// How long it may be slower than [`Patience::bytes_per_second`].
+    pub grace: Duration,
+    /// How much it has to take in a second, on average over the time that the server waited for it.
+    pub bytes_per_second: u64,
+}
+
+impl Patience {
+    /// Whether a client that took `bytes`, and that the server waited for this long, holds its place for too long. The time that the
+    /// server needed itself does not count.
+    #[must_use]
+    pub fn too_slow(&self, waited: Duration, bytes: u64) -> bool {
+        too_slow((self.grace, self.bytes_per_second), waited, bytes)
+    }
+}
 
 /// What copies of accounts with the files of their sites may take while they are sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,11 +209,14 @@ impl Default for CopyLimits {
 }
 
 impl CopyLimits {
-    /// Whether a client that took `bytes`, and that the copy waited for this long, holds its place for too long. The time that the
-    /// server needed itself does not count.
+    /// How slow a client may be.
     #[must_use]
-    pub fn too_slow(&self, waited: Duration, bytes: u64) -> bool {
-        too_slow((self.grace, self.bytes_per_second), waited, bytes)
+    pub const fn patience(&self) -> Patience {
+        Patience {
+            stalled: self.stalled,
+            grace: self.grace,
+            bytes_per_second: self.bytes_per_second,
+        }
     }
 }
 
@@ -283,7 +302,7 @@ pub struct Hosting {
     publishing: Mutex<BTreeSet<i64>>,
     rendering: Arc<Semaphore>,
     text_bodies: Arc<Places>,
-    text_answers: Arc<Places>,
+    pub(crate) text_answers: TextAnswers,
     creations: TokenPaces,
     writes: TokenPaces,
     file_writes: TokenPaces,
@@ -327,7 +346,7 @@ impl Hosting {
             publishing: Mutex::default(),
             rendering: Arc::new(Semaphore::new(MAX_RENDERINGS)),
             text_bodies: Arc::default(),
-            text_answers: Arc::default(),
+            text_answers: TextAnswers::default(),
             creations: TokenPaces::new(CREATION_PACE),
             writes: TokenPaces::new(WRITE_PACE),
             file_writes: TokenPaces::new(FILE_PACE),
@@ -372,6 +391,13 @@ impl Hosting {
     #[must_use]
     pub const fn with_copy_limits(mut self, copies: CopyLimits) -> Self {
         self.copies = copies;
+        self
+    }
+
+    /// The same with other limits for answers with a text.
+    #[must_use]
+    pub fn with_answer_limits(mut self, limits: AnswerLimits) -> Self {
+        self.text_answers = TextAnswers::new(limits);
         self
     }
 
@@ -506,6 +532,7 @@ impl Hosting {
         let _idle = self.creations.sweep(now);
         let _idle = self.writes.sweep(now);
         let _idle = self.file_writes.sweep(now);
+        self.text_answers.sweep(Instant::now());
     }
 
     /// Whether the disk has room for `needs` and for what the uploads that run may still need, without the reserve. The room is
@@ -647,19 +674,6 @@ impl Hosting {
             user_id,
             (MAX_TEXT_BODIES, MAX_TEXT_BODIES_PER_ACCOUNT),
             "requests with a text",
-        )
-    }
-
-    /// A place for an answer with a text. Whoever sends it keeps it to the end.
-    ///
-    /// # Errors
-    ///
-    /// As [`Hosting::begin_upload`].
-    pub(crate) fn begin_text_answer(&self, user_id: i64) -> Result<Place, Problem> {
-        self.text_answers.take(
-            user_id,
-            (MAX_TEXT_ANSWERS, MAX_TEXT_ANSWERS_PER_ACCOUNT),
-            "answers with a text",
         )
     }
 
@@ -838,12 +852,12 @@ fn cause(error: &StorageError) -> Option<String> {
 
 /// What runs of one kind, by account.
 #[derive(Debug, Default)]
-struct Places {
+pub(crate) struct Places {
     running: Mutex<BTreeMap<i64, usize>>,
 }
 
 impl Places {
-    fn take(
+    pub(crate) fn take(
         self: &Arc<Self>,
         user_id: i64,
         (total, per_account): (usize, usize),

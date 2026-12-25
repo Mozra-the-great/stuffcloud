@@ -261,7 +261,11 @@ fn copies_have_places_and_a_least_speed() {
         (grace + second * 11, 65_536 * 10, true),
         (Duration::MAX, u64::MAX, true),
     ] {
-        assert_eq!(limits.too_slow(elapsed, bytes), slow, "{elapsed:?} {bytes}");
+        assert_eq!(
+            limits.patience().too_slow(elapsed, bytes),
+            slow,
+            "{elapsed:?} {bytes}"
+        );
     }
     // One memory for all, given back with the copy.
     let all = limits.memory_bytes;
@@ -279,7 +283,7 @@ fn copies_have_places_and_a_least_speed() {
         bytes_per_second: 0,
         ..limits
     };
-    assert!(!without.too_slow(Duration::MAX, 0));
+    assert!(!without.patience().too_slow(Duration::MAX, 0));
 }
 
 #[test]

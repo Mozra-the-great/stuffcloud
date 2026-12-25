@@ -309,7 +309,7 @@ impl Database {
         if site.version.is_some() {
             return Ok(SiteStep::Refused(Refusal::VersionExists));
         }
-        if site.text.is_none_or(|text| text.record != *record) {
+        if site.text.is_none_or(|text| text.record.etag != record.etag) {
             return Ok(SiteStep::Refused(Refusal::NoVersion));
         }
         let next = NextText {
@@ -341,7 +341,7 @@ impl Database {
         close(tx, step, &ctx)
     }
 
-    /// Notes when the app tried in vain to write the page of the text `record` of a site again; `None`: it did not. `false`: there is nothing to
+    /// Notes when the app tried in vain to write the page of the text `record` of a site again; `None`: it never did. `false`: there is nothing to
     /// note, because the site is gone, has another text by now, or a page of `renderer`.
     ///
     /// # Errors
@@ -356,8 +356,10 @@ impl Database {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let rows = tx.execute(
-            "UPDATE site_texts SET rewrite_failed_at = ?4 WHERE site_id = ?1 AND record = ?2 AND renderer <> ?3",
-            params![id, record.to_json(), renderer, failed_at],
+            // The tag and not the whole record: another version of the app wrote it in another form, and it is the same text.
+            "UPDATE site_texts SET rewrite_failed_at = ?4
+             WHERE site_id = ?1 AND json_extract(record, '$.etag') = ?2 AND renderer <> ?3",
+            params![id, record.etag, renderer, failed_at],
         )?;
         tx.commit()?;
         Ok(rows > 0)

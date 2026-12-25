@@ -4,6 +4,7 @@ use stuffcloud_core::hosting::Visibility;
 use stuffcloud_db::SiteUsage;
 
 use super::*;
+use crate::hosting::CopyLimits;
 
 fn site(address: &str) -> Site {
     Site {
@@ -69,11 +70,11 @@ fn the_entries_have_the_time_of_the_copy() {
     assert_eq!(time_of(i64::MAX), DosTime::EARLIEST);
 }
 
-fn outlet(limits: CopyLimits) -> (Outlet, mpsc::Receiver<Sent>) {
+fn outlet(patience: Patience) -> (Outlet, mpsc::Receiver<Sent>) {
     let (client, receiver) = mpsc::channel(8);
     let outlet = Outlet {
         client,
-        limits,
+        patience,
         waited: Duration::ZERO,
         sent: 0,
     };
@@ -82,7 +83,7 @@ fn outlet(limits: CopyLimits) -> (Outlet, mpsc::Receiver<Sent>) {
 
 #[tokio::test]
 async fn what_is_large_goes_out_in_pieces() {
-    let (mut outlet, mut client) = outlet(CopyLimits::default());
+    let (mut outlet, mut client) = outlet(CopyLimits::default().patience());
     let long: Vec<u8> = (0..=250).cycle().take(2 * PIECE_BYTES + 1).collect();
     assert!(outlet.give(Vec::new()).await.is_ok());
     assert!(outlet.give(long.clone()).await.is_ok());
@@ -99,13 +100,13 @@ async fn what_is_large_goes_out_in_pieces() {
 
 #[tokio::test]
 async fn a_client_that_is_gone_or_too_slow_ends_the_copy() {
-    let (mut gone, client) = outlet(CopyLimits::default());
+    let (mut gone, client) = outlet(CopyLimits::default().patience());
     drop(client);
     assert!(gone.give(vec![1]).await.is_err());
-    let (mut slow, _client) = outlet(CopyLimits {
+    let (mut slow, _client) = outlet(Patience {
         grace: Duration::ZERO,
         bytes_per_second: 1,
-        ..CopyLimits::default()
+        ..CopyLimits::default().patience()
     });
     slow.waited = Duration::from_secs(3);
     assert!(slow.give(vec![1; 60]).await.is_ok());
@@ -116,12 +117,12 @@ async fn a_client_that_is_gone_or_too_slow_ends_the_copy() {
 /// The server may need as long as it likes for its own work (L5 of the review of #49).
 #[tokio::test]
 async fn the_time_of_the_server_is_not_that_of_the_client() {
-    let limits = CopyLimits {
+    let patience = Patience {
         grace: Duration::from_millis(100),
         bytes_per_second: u64::MAX,
-        ..CopyLimits::default()
+        ..CopyLimits::default().patience()
     };
-    let (mut quick, _client) = outlet(limits);
+    let (mut quick, _client) = outlet(patience);
     for _ in 0..3 {
         tokio::time::sleep(Duration::from_millis(60)).await;
         assert!(quick.give(vec![1]).await.is_ok());
@@ -130,7 +131,7 @@ async fn the_time_of_the_server_is_not_that_of_the_client() {
     let (client, mut receiver) = mpsc::channel(1);
     let mut slow = Outlet {
         client,
-        limits,
+        patience,
         waited: Duration::ZERO,
         sent: 0,
     };
@@ -145,7 +146,7 @@ async fn the_time_of_the_server_is_not_that_of_the_client() {
         taken += 1;
         assert!(taken < 50, "it is never too slow");
     }
-    assert!(slow.waited > limits.grace);
+    assert!(slow.waited > patience.grace);
     drop(slow);
     taking.await.unwrap();
 }

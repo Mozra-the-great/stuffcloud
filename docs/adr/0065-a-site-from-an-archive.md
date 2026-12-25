@@ -39,6 +39,7 @@
 7. **Room is reserved by what comes out**, up to 8 MB, 256 files and 256 directories ahead so that not every file asks the database, exactly when that does not fit, and settled in the end. A site or an account that would have too much ends the archive in the middle.
 8. **Limits.** Not settings.
    - After the first 16 MB at most 100 times the bytes that came in. DEFLATE reaches about 1 000; pages and scripts stay below 20.
+   - No loop depends on one condition to end: a step of the reader does one thing, and the archive is refused when more than eight steps in a row neither read nor unpack anything.
    - Entries: twice the files and directories that a site can have, and 16. Names: 16 MiB together. What is left out: as many bytes as a site.
    - The archive itself: twice the size of a site and 16 MiB, by `Content-Length`, before anything is read.
    - 8 archives at once, 1 for an account, and each is one of the uploads as well.

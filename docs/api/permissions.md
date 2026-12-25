@@ -83,6 +83,8 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | GET | `/api/v1/admin/sites/{id}` | `admin:zones:read` |
 | POST | `/api/v1/admin/sites/{id}/take-down` | `admin:zones:write` |
 | GET | `/api/v1/admin/tokens` | `admin:tokens:read` |
+| GET | `/api/v1/admin/usage` | `admin:users:read` |
+| GET | `/api/v1/admin/usage/disk` | `admin:users:read` |
 | GET | `/api/v1/admin/users` | `admin:users:read` |
 | DELETE | `/api/v1/admin/users/{login}` | `admin:users:write` with step-up |
 | GET | `/api/v1/admin/users/{login}` | `admin:users:read` |

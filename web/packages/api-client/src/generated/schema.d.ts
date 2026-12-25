@@ -452,6 +452,40 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/admin/usage": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/admin/usage`. */
+        readonly get: operations["listAccountUsage"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/admin/usage/disk": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/admin/usage/disk`. */
+        readonly get: operations["getDiskUsage"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/admin/users": {
         readonly parameters: {
             readonly query?: never;
@@ -1645,6 +1679,16 @@ export interface components {
          * @enum {string}
          */
         readonly AccountState: "active" | "disabled";
+        /** @description A page of what the accounts use. */
+        readonly AccountUsageList: {
+            /** @description The accounts with their limits and what they use (`meta.used`), the most storage first, then by login name. */
+            readonly accounts: readonly components["schemas"]["AccountLimitsDocument"][];
+            /**
+             * @description The value of `after` for the next page; absent on the last one.
+             * @example 4096-alice
+             */
+            readonly next?: string | null;
+        };
         /** @description A person's account as `GET` returns it. */
         readonly AdminAccountDocument: components["schemas"]["AdminAccountSpec"] & {
             /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
@@ -1990,6 +2034,37 @@ export interface components {
              * @example stuff
              */
             readonly name: string;
+        };
+        /** @description The room on the disk with the files of the sites. */
+        readonly DiskUsage: {
+            /**
+             * Format: int64
+             * @description The bytes that are free there, whoever fills the disk; absent when nobody can say.
+             * @example 80000000000
+             */
+            readonly free_bytes?: number | null;
+            /**
+             * Format: int64
+             * @description The files and directories that there is room for; absent when nobody can say, and on file systems without such a limit.
+             * @example 6000000
+             */
+            readonly free_files?: number | null;
+            /** @description Whether this instance hosts sites (`STUFFCLOUD_SITES_DIR`). Without it nothing else is known. */
+            readonly hosting: boolean;
+            /** @description Less than that is free: uploads are refused until there is more room. Publishing and deleting still work. */
+            readonly nearly_full: boolean;
+            /**
+             * Format: int64
+             * @description The bytes that uploads leave free (`STUFFCLOUD_SITES_RESERVE_MB`); 0: they fill the disk.
+             * @example 1000000000
+             */
+            readonly reserve_bytes: number;
+            /**
+             * Format: int64
+             * @description The files and directories that uploads leave free; it follows from `reserve_bytes`.
+             * @example 61035
+             */
+            readonly reserve_files: number;
         };
         /** @description `DELETE /api/v1/auth/sessions`. */
         readonly EndedSessions: {
@@ -6834,6 +6909,96 @@ export interface operations {
                 };
             };
             /** @description The account or token lacks the permission admin:tokens:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly listAccountUsage: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Continue after this account (`next` of the page before) */
+                readonly after?: string;
+                /** @description Accounts on the page, 1 to 200 (default 50) */
+                readonly limit?: number;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description A page of all accounts, of persons and of programs, sorted by the storage of their sites, the most first. An account whose storage changes between two pages can be on both or on none */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AccountUsageList"];
+                };
+            };
+            /** @description Invalid query (an unknown or repeated parameter, a value that is not allowed) */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:users:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getDiskUsage: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The room on the disk with the sites. It is asked for at each request */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["DiskUsage"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:users:read */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;

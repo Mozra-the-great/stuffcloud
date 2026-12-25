@@ -67,7 +67,7 @@ rounded up to a whole KiB (a budget of 0 stays 0: a tool without a worker that g
 
 | Page                                                   | Measured (KiB gzip) | Budget (KiB) |
 | ------------------------------------------------------ | ------------------- | ------------ |
-| `/account/tokens` (`src/account/tokens/Tokens.svelte`) | 53.26               | 64           |
+| `/account/tokens` (`src/account/tokens/Tokens.svelte`) | 53.26               | 65           |
 | `/account/data` (`src/account/data/Data.svelte`)       | 52.07               | 61           |
 
 The page of the own API tokens (#418) is the first page with a budget of its own, set by the same rule. Most of it is shared with the
@@ -104,6 +104,10 @@ leaves 130 B of the old budget, less than the 140 B that the rule keeps for the 
 Raised with the reasons for missing files in the copy of an account ([ADR 0058](adr/0058-the-copy-of-an-account-has-the-files-of-its-sites.md)), by
 the same rule: `/account/data` from 61 to 62 KiB. The page says for each of six reasons whether waiting or the operator helps, in both languages: 62446 B before and
 63117 B after in the unit-test build on Linux, 653 B over the old budget, and 59272 B after in `pnpm perf:build`. With the 140 B of the rule that gives 61.8, rounded up to 62.
+
+Raised with the pages of the storage used ([ADR 0062](adr/0062-usage-of-the-accounts.md)), by the same rule: `/account/tokens` from 64 to 65 KiB.
+The page itself did not change. It shares parts with the new pages, so the build cuts the common chunks a little differently: the unit-test
+build on the Linux CI measures 65647 B, 111 B over the old budget. With the 140 B of the rule that gives 64.2, rounded up to 65.
 
 Before T-25 the manifests carried budgets in minified, uncompressed KiB that nobody checked (for example
 `qr` 160, `json-yaml-xml` 150, 50 for most tools); the gzip numbers above replace them. Most tools were

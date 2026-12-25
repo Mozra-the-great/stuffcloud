@@ -47,5 +47,6 @@ mod tool_switches;
 mod totp_secrets;
 #[path = "../../../core/tests/unzip/mod.rs"]
 mod unzip;
+mod usage;
 mod users;
 mod zones;

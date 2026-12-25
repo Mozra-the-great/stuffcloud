@@ -155,7 +155,7 @@ fn differences(
     .map(move |(action, before, after)| (action, said(before), said(after)))
 }
 
-fn limits_of(
+pub(crate) fn limits_of(
     conn: &Connection,
     user_id: i64,
     login: &str,

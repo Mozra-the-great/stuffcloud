@@ -70,6 +70,9 @@ function scopeNameOf(path: string): string | undefined {
   if (parts[0] === 'account' && parts[1] === 'data') {
     return 'pages/data';
   }
+  if (parts[0] === 'account' && parts[1] === 'usage') {
+    return 'pages/usage';
+  }
   if (parts[0] === 'account') {
     return 'pages/account';
   }

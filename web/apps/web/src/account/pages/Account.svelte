@@ -27,6 +27,7 @@
     PASSWORD_PATH,
     SECOND_FACTOR_PATH,
     TOKENS_PATH,
+    USAGE_PATH,
   } from '../paths.ts';
   import { readSignInChanges, type ChangeGroup } from '../sign-in-changes.ts';
   import { sharedSession, type SessionStore, type SignOutResult } from '../session.ts';
@@ -216,6 +217,7 @@
       {#if provider}
         <p class="hint"><a href={LINKS_PATH}>{t('account.manageProvider')}</a></p>
       {/if}
+      <p class="hint"><a href={USAGE_PATH}>{t('account.usage')}</a></p>
       <p class="hint"><a href={TOKENS_PATH}>{t('account.manageTokens')}</a></p>
       <p class="hint"><a href={DATA_PATH}>{t('account.manageData')}</a></p>
       {#if profile?.role === 'admin'}

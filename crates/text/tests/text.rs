@@ -20,7 +20,7 @@ use stuffcloud_text::limits::{
     MAX_FILE_BYTES, MAX_FILES, MAX_NAME_BYTES, MAX_TEXT_BYTES, MAX_TITLE_CHARS,
 };
 use stuffcloud_text::page::POLICY;
-use stuffcloud_text::{NewFile, Text};
+use stuffcloud_text::{NewFile, Text, raw_path_of};
 
 fn file(name: &str, language: Option<&str>, content: &str) -> NewFile {
     NewFile {
@@ -276,11 +276,20 @@ fn a_raw_file_is_served_as_plain_text() {
         "a.svgz",
     ] {
         let text = Text::new("", vec![file(name, None, "")]).unwrap();
-        let rule = ContentRule::of(text.files()[0].raw_path());
+        let raw = text.files()[0].raw_path();
+        assert_eq!(raw_path_of(name).as_ref(), Some(raw));
+        let rule = ContentRule::of(raw);
         assert_eq!(rule.content_type, PLAIN_TEXT, "{name}");
         for class in [SiteClass::Anonymous, SiteClass::Account] {
             assert_eq!(rule.delivery(class), Delivery::Inline, "{name}");
         }
+    }
+}
+
+#[test]
+fn a_name_that_no_text_has_leads_to_no_raw_file() {
+    for name in ["", "..", "a/b", "a\\b", ".hidden", "../x"] {
+        assert_eq!(raw_path_of(name), None, "{name}");
     }
 }
 

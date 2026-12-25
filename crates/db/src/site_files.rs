@@ -170,6 +170,9 @@ impl Database {
         };
         match site.version {
             Some(version) if version.draft == request.draft => {
+                if version.text.is_some() {
+                    return Ok(UploadRoom::Refused(Refusal::Text));
+                }
                 match (version.stage, request.filling) {
                     (Version::Draft, false) | (Version::Filling, true) => {}
                     (Version::Filling, false) => {

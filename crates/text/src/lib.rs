@@ -24,4 +24,5 @@ mod rules;
 pub mod text;
 
 pub use language::Language;
-pub use text::{NewFile, Text, TextFile};
+pub use page::RENDERER;
+pub use text::{NewFile, Text, TextFile, raw_path_of};

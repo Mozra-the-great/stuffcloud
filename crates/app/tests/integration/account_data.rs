@@ -154,6 +154,10 @@ fn fill(app: &TestApp, name: &str, n: i64) {
          VALUES (1, '{name}-site', 0, {id}, 'public', {}, {}, {}, {}, 'expired', {}, 1, 4712, 4713, 4714);
          INSERT INTO site_drafts (site_id, draft, state, bytes, files, folders, created_at, updated_at)
          SELECT id, printf('%032x', id), 'draft', 4715, 4716, 4717, {}, {} FROM sites WHERE owner_id = {id};
+         INSERT INTO site_texts (site_id, record, renderer)
+         SELECT id, json_object('title', '{name}-title', 'etag', 'x',
+                                'files', json_array(json_object('name', '{name}-file', 'language', '{name}-language'))), 1
+         FROM sites WHERE owner_id = {id};
          INSERT INTO site_removals (site_base, name, owner_id, requested_at)
          VALUES ('sites.example.org', 'removed-{n}', {id}, {EPOCH});
          INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
@@ -226,6 +230,15 @@ fn found_in_copy(app: &TestApp, id: i64, text: &str) -> BTreeSet<String> {
             );
             for value in values {
                 match (shown, value) {
+                    // All of it but the entity tag, which is only for writes.
+                    (Column::Shown, Cell::Text(value)) if place == "site_texts.record" => {
+                        let record: Value = serde_json::from_str(&value).unwrap();
+                        let file = &record["files"][0];
+                        for part in [&record["title"], &file["name"], &file["language"]] {
+                            assert!(text.contains(&part.to_string()), "{place}: {part}");
+                        }
+                        let _new = looked_for.insert(place.clone());
+                    }
                     // Who did it is said in words, and a count or a mark is checked below.
                     (Column::Shown, Cell::Integer(at)) if at > EPOCH / 2 => {
                         assert!(text.contains(&rfc3339(at)), "{place}");

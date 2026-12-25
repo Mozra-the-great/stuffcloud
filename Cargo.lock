@@ -2677,6 +2677,7 @@ dependencies = [
  "stuffcloud-oidc",
  "stuffcloud-passkey",
  "stuffcloud-storage",
+ "stuffcloud-text",
  "tempfile",
  "time",
  "tokio",

@@ -73,6 +73,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0063](0063-the-password-of-a-site.md) | The password of a site, and how `app` writes the file for `edge`: write-only, hashed one at a time in the queue of the logins, first the file and then the routes, an old file is deleted when it says something that is over | Accepted | 2026-12-25 |
 | [0064](0064-the-page-of-a-text.md) | The server writes the page of a hosted text when it is saved: a lexer and a Markdown parser of our own, whose cost grows with the length of the text only, raw files that end in `.txt` | Accepted | 2026-12-25 |
 | [0065](0065-a-site-from-an-archive.md) | A site from an archive: one ZIP becomes a whole version or none, unpacked while it arrives by a strict reader of our own; an archive needs an `index.html`; no TAR | Accepted | 2026-12-25 |
+| [0067](0067-texts-as-sites.md) | A text is a site whose version is stored and published in one request; its raw files are the text, the database has the title, the names and one entity tag; pages of another renderer are written again, a few at a time | Accepted | 2026-12-25 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

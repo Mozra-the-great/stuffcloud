@@ -220,6 +220,7 @@ fn the_privacy_page_was_written_for_these_tables() {
         "site_drafts",
         "site_name_holds",
         "site_removals",
+        "site_texts",
         "sites",
         "users",
         "zone_hosters",

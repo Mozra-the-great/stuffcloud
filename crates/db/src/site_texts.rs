@@ -1,0 +1,378 @@
+//! Sites that are a text (H-07, #51, ADR 0067).
+//!
+//! - **What a site is, its published version says.** A site without one becomes a text with the first text, and a site like any other with
+//!   the first version that somebody fills; it stays what it is from then on.
+//! - **A text is replaced as a whole.** Its version is made, filled and published by one request, and nobody sends files into it. The record
+//!   comes and goes with its version, and becomes that of the site in the transaction that finishes the publish.
+//! - **A page can be written again** by a newer renderer, from the raw files. Nobody has changed the text then: neither its entity tag
+//!   nor the audit log says anything, and a site that is offline stays offline.
+
+use std::num::NonZeroU32;
+
+use rusqlite::{Connection, Transaction, params};
+use stuffcloud_core::etag::EntityTag;
+use stuffcloud_core::lifetime::{End, Lifetime};
+use stuffcloud_core::site_state::{Event, Moment, Refusal, SiteState};
+use stuffcloud_core::site_text::{NextText, TextRecord};
+
+use crate::account_limits::quotas_of;
+use crate::site_life::{
+    SiteBatch, SiteStep, close, grace_clock, grant, hosting_usage, site_of, step, stored,
+};
+use crate::sites::{Site, SiteOwner, SiteUsage, Whose, lifetimes, select_readable};
+use crate::store::{Change, Preconditions, WriteContext, finish};
+use crate::{Database, DbError};
+
+/// A text that somebody wants to have as a site.
+#[derive(Debug, Clone, Copy)]
+pub struct NewText<'a> {
+    /// The id of the site.
+    pub site: i64,
+    /// What the entity tag of its text has to be. Not that of the site.
+    pub preconditions: &'a Preconditions,
+    /// The id of the new version, which the caller has drawn and which was never used.
+    pub draft: &'a str,
+    /// The text.
+    pub record: &'a TextRecord,
+    /// The version of the renderer that wrote its page.
+    pub renderer: u32,
+    /// What its files use, the page included.
+    pub usage: SiteUsage,
+    /// The end of the site from now on. `None`: it keeps the one it has, and gets the default one when it has none or is over.
+    pub lifetime: Option<Lifetime>,
+}
+
+/// What became of a [`NewText`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextStart {
+    /// The version is noted and its files count for the account; or, in a dry run, the site as it would be with the text.
+    /// [`Change::Created`]: the site had none.
+    Started(Change, Box<Site>),
+    /// The site has this very text. Nothing is to be done.
+    Unchanged(Box<Site>),
+    /// There is no new version, for this reason; never [`SiteStep::Done`].
+    Stopped(SiteStep),
+    /// The account has no room for it.
+    StorageFull {
+        /// The bytes all its sites can take together.
+        most: u64,
+        /// What they take now.
+        used: u64,
+    },
+}
+
+/// Whether the version on its way in is a text.
+pub(crate) fn is_text(site: &Site) -> bool {
+    site.version
+        .as_ref()
+        .is_some_and(|version| version.text.is_some())
+}
+
+/// Makes the text of the version that of the site. Called in the transaction that finishes its publish.
+pub(crate) fn publish_text(tx: &Transaction<'_>, site: &Site) -> Result<(), DbError> {
+    let Some(text) = site
+        .version
+        .as_ref()
+        .and_then(|version| version.text.as_ref())
+    else {
+        return Ok(());
+    };
+    let _rows = tx.execute(
+        "INSERT INTO site_texts (site_id, record, renderer) VALUES (?1, ?2, ?3)
+         ON CONFLICT (site_id) DO UPDATE
+         SET record = excluded.record, renderer = excluded.renderer, rewrite_failed_at = NULL",
+        params![site.id, text.record.to_json(), text.renderer],
+    )?;
+    Ok(())
+}
+
+fn insert(
+    tx: &Transaction<'_>,
+    (site, draft): (i64, &str),
+    text: &NextText,
+    usage: &SiteUsage,
+    now: i64,
+) -> Result<(), DbError> {
+    let _rows = tx.execute(
+        "INSERT INTO site_drafts (site_id, draft, state, bytes, files, folders, created_at, updated_at, text)
+         VALUES (?1, ?2, 'draft', ?3, ?4, ?5, ?6, ?6, ?7)",
+        params![
+            site,
+            draft,
+            stored(usage.bytes),
+            stored(usage.files),
+            stored(usage.folders),
+            now,
+            text.to_json()
+        ],
+    )?;
+    Ok(())
+}
+
+/// What the end of a site becomes with a new text, and whether the site is in a state for one at all. `begun`: its version is there
+/// already.
+fn end_of(
+    conn: &Connection,
+    site: &Site,
+    owner: &SiteOwner<'_>,
+    (lifetime, begun): (Option<Lifetime>, bool),
+    now: i64,
+) -> Result<Result<Option<End>, SiteStep>, DbError> {
+    let permanent = match grant(conn, site, owner)? {
+        Ok(permanent) => permanent,
+        Err(denial) => return Ok(Err(SiteStep::Denied(denial))),
+    };
+    let at = Moment {
+        now,
+        grace: grace_clock(conn)?.shows,
+    };
+    let life = if begun {
+        Ok(site.life())
+    } else {
+        site.life().after(Event::StartVersion, at)
+    };
+    let life = match life {
+        Ok(life) => life,
+        Err(refusal) => return Ok(Err(SiteStep::Refused(refusal))),
+    };
+    let settings = lifetimes(conn)?;
+    let mut chosen = lifetime;
+    if chosen.is_none()
+        && life.after(Event::BeginReplace { end: None }, at) == Err(Refusal::NeedsEnd)
+    {
+        chosen = Some(Lifetime::Preset(settings.default_lifetime));
+    }
+    let end = match chosen.map(|chosen| settings.end(chosen, permanent, now)) {
+        None => None,
+        Some(Ok(end)) => Some(end),
+        Some(Err(error)) => return Ok(Err(SiteStep::Lifetime(error))),
+    };
+    Ok(match life.after(Event::BeginReplace { end }, at) {
+        Ok(_begun) => Ok(end),
+        Err(refusal) => Err(SiteStep::Refused(refusal)),
+    })
+}
+
+fn has_draft(site: &Site, draft: &str) -> bool {
+    site.version
+        .as_ref()
+        .is_some_and(|version| version.draft == draft && version.text.is_some())
+}
+
+impl Database {
+    /// Notes a text as the new version of a site of `owner`, before the store makes the draft, with all that its files will use. Whatever
+    /// could refuse it later is looked at now: whether the caller may host there, the end of the site, the room of the account.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::begin_publish`]. Every refusal is an outcome.
+    pub fn start_text(
+        &self,
+        new: &NewText<'_>,
+        owner: &SiteOwner<'_>,
+        ctx: &WriteContext,
+    ) -> Result<TextStart, DbError> {
+        let stopped = |step| Ok(TextStart::Stopped(step));
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let user_id = owner.user_id();
+        let site = site_of(&tx, new.site)?.filter(|site| Whose::Account(user_id).has(site));
+        let Some(site) = site else {
+            return stopped(SiteStep::NotFound);
+        };
+        let old = site.text.as_ref().map(|text| text.record.etag.as_str());
+        let tag = old.and_then(|etag| EntityTag::strong(etag).ok());
+        if !new.preconditions.allow(tag.as_ref()) {
+            return stopped(SiteStep::PreconditionFailed);
+        }
+        if site.text.is_none() && site.state != SiteState::Draft {
+            return stopped(SiteStep::Refused(Refusal::Files));
+        }
+        // A site that is over is not as somebody wants it who sends its text.
+        if old == Some(new.record.etag.as_str())
+            && new.lifetime.is_none()
+            && site.grace_from.is_none()
+        {
+            return Ok(TextStart::Unchanged(Box::new(site)));
+        }
+        let end = match end_of(&tx, &site, owner, (new.lifetime, false), ctx.now)? {
+            Ok(end) => end,
+            Err(refused) => return stopped(refused),
+        };
+        let most = quotas_of(&tx, user_id)?.storage_bytes();
+        let used = hosting_usage(&tx, user_id)?.usage.storage();
+        if used.saturating_add(new.usage.storage()) > most {
+            return Ok(TextStart::StorageFull { most, used });
+        }
+        let next = NextText {
+            record: new.record.clone(),
+            renderer: new.renderer,
+            rewrite: false,
+        };
+        insert(&tx, (site.id, new.draft), &next, &new.usage, ctx.now)?;
+        let change = if old.is_none() {
+            Change::Created
+        } else {
+            Change::Updated
+        };
+        let gone = || DbError::Corrupt("a site is gone after its change");
+        let mut site = site_of(&tx, new.site)?.ok_or_else(gone)?;
+        if ctx.dry_run {
+            // All of it, to show the site as it would be. Nothing of this stays.
+            let _begun = step(&tx, site, Event::BeginReplace { end }, ctx)?;
+            let begun = site_of(&tx, new.site)?.ok_or_else(gone)?;
+            publish_text(&tx, &begun)?;
+            let _finished = step(&tx, begun, Event::FinishPublish, ctx)?;
+            site = site_of(&tx, new.site)?.ok_or_else(gone)?;
+            site.usage = new.usage;
+        }
+        finish(tx, ctx.dry_run)?;
+        Ok(TextStart::Started(change, Box::new(site)))
+    }
+
+    /// As [`Database::begin_publish`], for a text whose files are all in the store: a site that somebody took offline stays offline, and
+    /// one that needs an end gets the default one without a `lifetime`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::begin_publish`]. Every refusal is an outcome.
+    pub fn begin_text(
+        &self,
+        id: i64,
+        draft: &str,
+        lifetime: Option<Lifetime>,
+        owner: &SiteOwner<'_>,
+        ctx: &WriteContext,
+    ) -> Result<SiteStep, DbError> {
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let site = site_of(&tx, id)?.filter(|site| Whose::Account(owner.user_id()).has(site));
+        let Some(site) = site else {
+            return Ok(SiteStep::NotFound);
+        };
+        if !has_draft(&site, draft) {
+            return Ok(SiteStep::Refused(Refusal::NoVersion));
+        }
+        let end = match end_of(&tx, &site, owner, (lifetime, true), ctx.now)? {
+            Ok(end) => end,
+            Err(refused) => return Ok(refused),
+        };
+        let step = step(&tx, site, Event::BeginReplace { end }, ctx)?;
+        close(tx, step, ctx)
+    }
+
+    /// The texts whose page another renderer wrote than `renderer`, by the ids of their sites and after the site `after`. Left out are
+    /// those that have a new version, those that are over (a new end brings them back here), and those for which it failed
+    /// after `tried_since`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn texts_to_rewrite(
+        &self,
+        renderer: u32,
+        tried_since: i64,
+        after: i64,
+        limit: NonZeroU32,
+    ) -> Result<SiteBatch, DbError> {
+        let (sites, unreadable) = select_readable(
+            &*self.lock()?,
+            "WHERE s.id IN (SELECT site_id FROM site_texts WHERE renderer <> ?1)
+                   AND s.state IN ('published', 'unpublished') AND s.grace_from IS NULL AND d.site_id IS NULL
+                   AND (t.rewrite_failed_at IS NULL OR t.rewrite_failed_at <= ?2) AND s.id > ?3
+             ORDER BY s.id LIMIT ?4",
+            params![renderer, tried_since, after, limit.get()],
+        )?;
+        Ok(SiteBatch { sites, unreadable })
+    }
+
+    /// Notes that the app writes the page of the text `record` of a site again, as a new version. The room of the account does not matter,
+    /// as it did not ask for this. [`Refusal::NoVersion`]: the site has another text by now.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`]. Every refusal is an outcome.
+    pub fn start_rewrite(
+        &self,
+        id: i64,
+        draft: &str,
+        (record, renderer): (&TextRecord, u32),
+        usage: &SiteUsage,
+        now: i64,
+    ) -> Result<SiteStep, DbError> {
+        let ctx = by_itself(now);
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let Some(site) = site_of(&tx, id)? else {
+            return Ok(SiteStep::NotFound);
+        };
+        if site.version.is_some() {
+            return Ok(SiteStep::Refused(Refusal::VersionExists));
+        }
+        if site.text.is_none_or(|text| text.record != *record) {
+            return Ok(SiteStep::Refused(Refusal::NoVersion));
+        }
+        let next = NextText {
+            record: record.clone(),
+            renderer,
+            rewrite: true,
+        };
+        insert(&tx, (id, draft), &next, usage, now)?;
+        let site = site_of(&tx, id)?.ok_or(DbError::Corrupt("a site is gone after its change"))?;
+        close(tx, SiteStep::Done(Change::Updated, Box::new(site)), &ctx)
+    }
+
+    /// Notes that the page is in the store and is about to be published ([`Database::begin_publish`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::start_rewrite`].
+    pub fn begin_rewrite(&self, id: i64, draft: &str, now: i64) -> Result<SiteStep, DbError> {
+        let ctx = by_itself(now);
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let Some(site) = site_of(&tx, id)? else {
+            return Ok(SiteStep::NotFound);
+        };
+        if !has_draft(&site, draft) {
+            return Ok(SiteStep::Refused(Refusal::NoVersion));
+        }
+        let step = step(&tx, site, Event::BeginReplace { end: None }, &ctx)?;
+        close(tx, step, &ctx)
+    }
+
+    /// Notes when the app tried in vain to write the page of the text `record` of a site again; `None`: it did not. `false`: there is nothing to
+    /// note, because the site is gone, has another text by now, or a page of `renderer`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn note_rewrite(
+        &self,
+        id: i64,
+        (record, renderer): (&TextRecord, u32),
+        failed_at: Option<i64>,
+    ) -> Result<bool, DbError> {
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let rows = tx.execute(
+            "UPDATE site_texts SET rewrite_failed_at = ?4 WHERE site_id = ?1 AND record = ?2 AND renderer <> ?3",
+            params![id, record.to_json(), renderer, failed_at],
+        )?;
+        tx.commit()?;
+        Ok(rows > 0)
+    }
+}
+
+/// The context of what the app does without anybody.
+const fn by_itself(now: i64) -> WriteContext {
+    WriteContext {
+        now,
+        actor: None,
+        dry_run: false,
+    }
+}
+
+#[cfg(test)]
+#[path = "site_texts_tests.rs"]
+mod tests;

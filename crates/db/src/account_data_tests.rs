@@ -218,6 +218,17 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
         &[&id, &(NOW + 34), &(NOW + 35)],
     );
     run(
+        "INSERT INTO site_texts (site_id, record, renderer, rewrite_failed_at)
+         SELECT id, ?2, 4722, ?3 FROM sites WHERE owner_id = ?1",
+        &[
+            &id,
+            &format!(
+                r#"{{"title":"{name}-title","files":[{{"name":"{name}-file","language":null}}],"etag":"x"}}"#
+            ),
+            &(NOW + 37),
+        ],
+    );
+    run(
         "INSERT INTO site_removals (site_base, name, owner_id, requested_at)
          VALUES ('example.org', ?1, ?2, ?3)",
         &[&format!("removed{first}"), &id, &(NOW + 36)],
@@ -365,6 +376,18 @@ fn the_document_names_every_table() {
     }
 }
 
+/// The text that [`fill`] gives the site.
+fn has_text(site: &Site) {
+    let text = site.text.as_ref().unwrap();
+    assert!(!format!("{site:?}").contains("site-hash"));
+    assert_eq!(text.record.title, "personal-wanda-title");
+    assert_eq!(text.record.files[0].name, "personal-wanda-file");
+    assert_eq!(
+        (text.renderer, text.rewrite_failed_at),
+        (4722, Some(NOW + 37))
+    );
+}
+
 #[test]
 fn an_account_is_read_with_all_that_is_stored_about_it() {
     let (_dir, db) = db();
@@ -437,7 +460,7 @@ fn an_account_is_read_with_all_that_is_stored_about_it() {
         site.password,
         Some(stuffcloud_core::site_pass::PasswordVersion([0; 16]))
     );
-    assert!(!format!("{data:?}").contains("site-hash"));
+    has_text(site);
     let usage = |bytes, files, folders| crate::SiteUsage {
         bytes,
         files,

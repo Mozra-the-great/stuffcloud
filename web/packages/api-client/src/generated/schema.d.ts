@@ -1299,6 +1299,24 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/sites/{domain}/{name}/text": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/sites/{domain}/{name}/text`. */
+        readonly get: operations["getSiteText"];
+        /** `PUT /api/v1/sites/{domain}/{name}/text`. */
+        readonly put: operations["putSiteText"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/sites/{domain}/{name}/versions": {
         readonly parameters: {
             readonly query?: never;
@@ -2558,6 +2576,7 @@ export interface components {
              * @example published
              */
             readonly state: string;
+            readonly text?: components["schemas"]["ExportedText"] | null;
             /** @description When it changed last. */
             readonly updated_at: string;
             /** @description What the published version uses. */
@@ -2569,6 +2588,23 @@ export interface components {
              * @example example.org
              */
             readonly zone: string;
+        };
+        /** @description The text that a site shows. */
+        readonly ExportedText: {
+            /** @description Its files, in the order of the page. */
+            readonly files: readonly components["schemas"]["ExportedTextFile"][];
+            /** @description Its title. */
+            readonly title: string;
+        };
+        /** @description A file of a text. */
+        readonly ExportedTextFile: {
+            /** @description The language that was chosen for it; null: none was. */
+            readonly language?: string | null;
+            /**
+             * @description Its name. Its content is the file `raw/<name>.txt` of the site.
+             * @example notes.md
+             */
+            readonly name: string;
         };
         /** @description Where the files of a version are. */
         readonly ExportedTree: {
@@ -3953,6 +3989,7 @@ export interface components {
              *     end has come; a new end brings it back until it is deleted. `unpublished`: somebody took it offline.
              */
             readonly state: components["schemas"]["SiteState"];
+            readonly text?: components["schemas"]["SiteTextFacts"] | null;
             /** @description What the published version uses. */
             readonly usage: components["schemas"]["UsageDocument"];
             readonly version?: components["schemas"]["VersionDocument"] | null;
@@ -3983,9 +4020,26 @@ export interface components {
          * @enum {string}
          */
         readonly SiteState: "draft" | "published" | "expired" | "unpublished";
+        /** @description What a site says of its text. */
+        readonly SiteTextFacts: {
+            /** @description The `ETag` of the text, not that of the site. Absent for admins: whoever guesses a text could check it with this. */
+            readonly etag?: string | null;
+            /** @description How many files it has. */
+            readonly files: number;
+            /**
+             * @description When the server tried in vain to write the page again after an update (RFC 3339, UTC); for a moment also while it tries. The page is still
+             *     the old one, and the server tries again a day later. Absent: nothing failed.
+             */
+            readonly rewrite_failed_at?: string | null;
+            /**
+             * @description Its title; it can be empty. Absent for admins, as it is content.
+             * @example Tomatoes in May
+             */
+            readonly title?: string | null;
+        };
         /** @description The answer to a write of a site. */
         readonly SiteWritten: {
-            /** @description What changed (or would change) of the visibility, the state, the end, the new version, and whether there is a password. */
+            /** @description What changed (or would change) of the visibility, the state, the end, the new version, whether there is a password, and the text. */
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
@@ -4071,6 +4125,62 @@ export interface components {
          * @enum {string}
          */
         readonly StrandingReason: "sub_level" | "public_sites" | "reserved_name" | "nested_zone" | "zone_deleted" | "app_address" | "account_deleted";
+        /** @description A text as `GET` returns it: the writable shape plus `meta`. */
+        readonly TextDocument: components["schemas"]["TextSpec"] & {
+            /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
+            readonly meta: components["schemas"]["TextMeta"];
+        };
+        /** @description One file of a text. */
+        readonly TextFileSpec: {
+            /**
+             * @description Its content.
+             * @example # Tomatoes
+             */
+            readonly content: string;
+            /**
+             * @description The id of its language, such as `rust`, `markdown` or `text`. `null` or absent: the name says it.
+             * @example markdown
+             */
+            readonly language?: string | null;
+            /**
+             * @description Its name, without a directory. It says the language when none is chosen.
+             * @example notes.md
+             */
+            readonly name: string;
+        };
+        /** @description The read-only facts of a text. */
+        readonly TextMeta: {
+            /**
+             * @description Where its page is.
+             * @example garden.example.org
+             */
+            readonly address: string;
+            /** @description The entity tag of the text, as in the `ETag` header. */
+            readonly etag: string;
+            /**
+             * @description Where each file is as it was sent, below the address and in the order of `files`. It is served as
+             *     `text/plain; charset=utf-8`, whatever its name says.
+             * @example [
+             *       "raw/notes.md.txt"
+             *     ]
+             */
+            readonly raw: readonly string[];
+            /**
+             * @description When the server tried in vain to write the page again after an update (RFC 3339, UTC); for a moment also while it tries. Absent: nothing
+             *     failed.
+             */
+            readonly rewrite_failed_at?: string | null;
+        };
+        /** @description `PUT /api/v1/sites/{domain}/{name}/text`: the whole text. */
+        readonly TextSpec: {
+            /** @description The files, in the order of the page: 1 to 50, each 1 000 000 bytes at most and 2 000 000 together. */
+            readonly files: readonly components["schemas"]["TextFileSpec"][];
+            /**
+             * @description The title of the page, 200 characters at most. Empty: the name of the first file.
+             * @example Tomatoes in May
+             */
+            readonly title: string;
+        };
         /** @description A token as `GET` returns it: the writable shape plus `meta`. Never the secret. */
         readonly TokenDocument: components["schemas"]["TokenSpec"] & {
             /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
@@ -12419,7 +12529,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The site has a new version already, or somebody dropped this one meanwhile (conflict), the site or the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured) */
+            /** @description The site is a text or has a new version already, or somebody dropped this one meanwhile (conflict), the site or the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -13149,6 +13259,256 @@ export interface operations {
             };
             /** @description If-Match / If-None-Match failed */
             readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getSiteText: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /**
+                 * @description The domain of the zone in lower case.
+                 * @example example.org
+                 */
+                readonly domain: string;
+                /**
+                 * @description The name of the site in lower case.
+                 * @example garden
+                 */
+                readonly name: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The text with all its files, also while the site is offline. A client that takes it too slowly is cut off */
+            readonly 200: {
+                headers: {
+                    /** @description The entity tag of the text */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TextDocument"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The token lacks the permission sites:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller has no such site, or it is not a text */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description This instance hosts no sites (hosting-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests for files or answers with a text at once, of the account or in all; see Retry-After. A place is free again when the client has taken its answer */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The storage of the sites cannot be used, or the files are not those of the text */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putSiteText: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report the diff, change nothing */
+                readonly dry_run?: boolean;
+                /**
+                 * @description The end of the site from now on: `1h`, `1d`, `7d`, `30d`, `permanent`, or a time (RFC 3339, UTC). Without it the site keeps its end; one that was never published, or is over, gets the default of the instance
+                 * @example 30d
+                 */
+                readonly lifetime?: string;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag of the text matches; that of the site is another one */
+                readonly "If-Match"?: string | null;
+                /** @description `*`: only if the site has no text yet */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /**
+                 * @description The domain of the zone in lower case.
+                 * @example example.org
+                 */
+                readonly domain: string;
+                /**
+                 * @description The name of the site in lower case.
+                 * @example garden
+                 */
+                readonly name: string;
+            };
+            readonly cookie?: never;
+        };
+        /** @description The full writable shape; a `meta` member is ignored. The body may be larger than that of other requests */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["TextSpec"];
+            };
+        };
+        readonly responses: {
+            /** @description The site shows this text, or did already (or a dry run). A site that was taken offline stays offline */
+            readonly 200: {
+                headers: {
+                    /** @description The entity tag of the text */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteWritten"];
+                };
+            };
+            /** @description The site had no text and shows this one now */
+            readonly 201: {
+                headers: {
+                    /** @description The entity tag of the text */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteWritten"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The token lacks the permission sites:write, the caller may not host such a site there any more, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller has no such site; it is made first, with PUT /api/v1/sites/{domain}/{name} or POST /api/v1/sites */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The site has files of its own, has a new version or is being published (conflict), the site or the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields, or a lifetime the site cannot have */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests with a text or for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The storage of the sites failed or has no room to spare (storage-unavailable), or the text came too slowly (timeout). When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done */
+            readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

@@ -12,6 +12,10 @@ pub(crate) fn push_text(html: &mut String, text: &str) {
             '>' => html.push_str("&gt;"),
             '"' => html.push_str("&#34;"),
             '\'' => html.push_str("&#39;"),
+            // They turn the direction of what comes after them, so that code looks different from what it does.
+            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
+                let _ = write!(html, "⟦U+{:04X}⟧", u32::from(c));
+            }
             other => html.push(shown(other)),
         }
     }
@@ -63,8 +67,8 @@ mod tests {
             "&lt;a b=&#34;c&#34; d=&#39;e&#39;&gt;&amp;lt;"
         );
         assert_eq!(
-            escaped("plain, ä 日 🦀\u{202e}\n\t"),
-            "plain, ä 日 🦀\u{202e}\n\t"
+            escaped("plain, ä 日 🦀\u{200f}\n\t"),
+            "plain, ä 日 🦀\u{200f}\n\t"
         );
     }
 
@@ -74,6 +78,18 @@ mod tests {
         assert_eq!(
             escaped("~\x7f\u{80}\u{9f}\u{a0}"),
             "~␡\u{fffd}\u{fffd}\u{a0}"
+        );
+    }
+
+    #[test]
+    fn what_turns_the_direction_is_shown() {
+        assert_eq!(
+            escaped("a\u{202a}\u{202e}b\u{2066}\u{2069}"),
+            "a⟦U+202A⟧⟦U+202E⟧b⟦U+2066⟧⟦U+2069⟧"
+        );
+        assert_eq!(
+            escaped("\u{2029}\u{202f}\u{2065}\u{206a}"),
+            "\u{2029}\u{202f}\u{2065}\u{206a}"
         );
     }
 

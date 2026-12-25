@@ -92,12 +92,16 @@ The page that shows a hosted text: colours, Markdown, raw files (ADR 0064). No I
 - `src/language.rs`: the languages, by id, file name or the label of a code block
 - `src/lexer.rs`: splits a source into pieces, once from start to end
 - `src/limits.rs`: how large a text may be, and how large its page
-- `src/markdown.rs`: Markdown, written by us from the events of `pulldown-cmark`
+- `src/line.rs`: one line of Markdown: its spaces, and what can start on it
+- `src/inline.rs`: emphasis, code and links inside a paragraph
+- `src/link.rs`: addresses and definitions of links, `&amp;` and `\*`
+- `src/markdown.rs`: Markdown: its blocks, and the HTML that is written for it
 - `src/page.rs`: the page, its styles and its content security policy
 - `src/rules.rs`: what is a comment, a string or a keyword in each language
 - `src/text.rs`: a text that was checked: title, files, languages
 - `tests/attack_suite.rs`: every attack in every place; writes `tests/serving/attack_site`
 - `tests/attacks/`: the attacks
+- `tests/cost.rs`: time and memory of texts that make a parser look back
 - `tests/properties.rs`: whatever is sent, the page is what the strict reader allows
 - `tests/strict/`: a reader that knows the few elements a page may have; shared with the fuzz target `text_page`
 - `tests/text.rs`: limits, names, the page, contrast of the colours

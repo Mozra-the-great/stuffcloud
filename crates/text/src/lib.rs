@@ -6,14 +6,18 @@
 //!   name the address of a link, nothing else. HTML in it is shown as text.
 //! - **The page is whole without scripts and without colours.** It brings a policy of its own that is stricter than that
 //!   of a site of an account ([`page::POLICY`]).
-//! - **No I/O, no clock, no regular expressions.** Highlighting and rendering take time and memory in proportion to the
-//!   text, whatever it is, and [`limits`] says how much there can be.
+//! - **No I/O, no clock, no regular expressions.** The lexer and the parser of Markdown are our own and read a text
+//!   from the start to the end, so time and memory grow with its length and with nothing else. `tests/cost.rs` tries it with texts
+//!   that repeat what makes parsers look back, and [`limits`] says how long a text can be.
 
 mod escape;
 mod highlight;
+mod inline;
 pub mod language;
 mod lexer;
 pub mod limits;
+mod line;
+mod link;
 mod markdown;
 pub mod page;
 mod rules;

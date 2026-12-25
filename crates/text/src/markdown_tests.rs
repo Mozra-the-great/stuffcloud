@@ -1,5 +1,5 @@
 use super::*;
-use crate::limits::MAX_ELEMENTS;
+use crate::limits::{MAX_ADDRESS_BYTES, MAX_ELEMENTS};
 use crate::text::{NewFile, Text};
 
 fn rendered(source: &str) -> String {
@@ -19,12 +19,15 @@ fn blocks() {
     );
     assert_eq!(
         rendered("- a\n- b"),
-        "<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n"
+        "<ul>\n<li><p>a</p>\n</li>\n<li><p>b</p>\n</li>\n</ul>\n"
     );
-    assert_eq!(rendered("7. a"), "<ol start=\"7\">\n<li>a</li>\n</ol>\n");
+    assert_eq!(
+        rendered("7. a"),
+        "<ol start=\"7\">\n<li><p>a</p>\n</li>\n</ol>\n"
+    );
     assert_eq!(
         rendered("- [ ] a\n- [x] b"),
-        "<ul>\n<li>☐ a</li>\n<li>☑ b</li>\n</ul>\n"
+        "<ul>\n<li><p>☐ a</p>\n</li>\n<li><p>☑ b</p>\n</li>\n</ul>\n"
     );
 }
 
@@ -90,12 +93,12 @@ fn links_lead_to_three_schemes() {
             "https://example.org/",
         ),
     ] {
-        let expected = format!("<p><a href=\"{address}\" rel=\"nofollow\">a</a></p>\n");
+        let expected = format!("<p><a href=\"{address}\" rel=\"nofollow noreferrer\">a</a></p>\n");
         assert_eq!(rendered(source), expected);
     }
     assert_eq!(
         rendered("<b@example.org>"),
-        "<p><a href=\"mailto:b@example.org\" rel=\"nofollow\">b@example.org</a></p>\n"
+        "<p><a href=\"mailto:b@example.org\" rel=\"nofollow noreferrer\">b@example.org</a></p>\n"
     );
     for address in [
         "javascript:a",
@@ -123,14 +126,14 @@ fn links_lead_to_three_schemes() {
 fn an_address_has_a_longest_length() {
     let longest = format!("https://{}", "a".repeat(MAX_ADDRESS_BYTES - 8));
     assert!(rendered(&format!("[a]({longest})")).contains("<a "));
-    assert_eq!(rendered(&format!("[a]({longest}b)")), "<p>a</p>\n");
+    assert!(!rendered(&format!("[a]({longest}b)")).contains("<a "));
 }
 
 #[test]
 fn a_link_without_a_text_shows_its_address() {
     assert_eq!(
         rendered("[](https://example.org/&)b"),
-        "<p><a href=\"https://example.org/&amp;\" rel=\"nofollow\">https://example.org/&amp;</a>b</p>\n"
+        "<p><a href=\"https://example.org/&amp;\" rel=\"nofollow noreferrer\">https://example.org/&amp;</a>b</p>\n"
     );
 }
 
@@ -138,13 +141,36 @@ fn a_link_without_a_text_shows_its_address() {
 fn a_picture_is_a_link_to_it() {
     assert_eq!(
         rendered("![a *b*](https://example.org/a.png \"c\")"),
-        "<p><a href=\"https://example.org/a.png\" rel=\"nofollow\">🖼 a <em>b</em></a></p>\n"
+        "<p><a href=\"https://example.org/a.png\" rel=\"nofollow noreferrer\">🖼 a <em>b</em></a></p>\n"
     );
     assert_eq!(rendered("![a](b.png)"), "<p>🖼 a</p>\n");
     // Only the outer link counts, and the next one is a link again.
     assert_eq!(
         rendered("[![a](https://example.org/a)](https://example.org/b) <https://example.org/c>"),
-        "<p><a href=\"https://example.org/b\" rel=\"nofollow\">🖼 a</a> <a href=\"https://example.org/c\" rel=\"nofollow\">https://example.org/c</a></p>\n"
+        "<p><a href=\"https://example.org/b\" rel=\"nofollow noreferrer\">🖼 a</a> <a href=\"https://example.org/c\" rel=\"nofollow noreferrer\">https://example.org/c</a></p>\n"
+    );
+}
+
+#[test]
+fn an_address_is_a_link_unless_it_is_in_one() {
+    assert_eq!(
+        rendered("<https://a.example/?b&c>"),
+        "<p><a href=\"https://a.example/?b&amp;c\" rel=\"nofollow noreferrer\">https://a.example/?b&amp;c</a></p>\n"
+    );
+    assert_eq!(
+        rendered("[a <https://a.example>](https://b.example)"),
+        "<p><a href=\"https://b.example\" rel=\"nofollow noreferrer\">a https://a.example</a></p>\n"
+    );
+    // A link that leads nowhere is none, so one in a picture of it counts.
+    assert_eq!(
+        rendered("![a [b](https://b.example) c](d) <https://c.example>")
+            .matches("<a ")
+            .count(),
+        2
+    );
+    assert_eq!(
+        rendered("![a [b](https://b.example) c](https://d.example)"),
+        "<p><a href=\"https://d.example\" rel=\"nofollow noreferrer\">🖼 a b c</a></p>\n"
     );
 }
 
@@ -164,45 +190,208 @@ fn a_link_to_another_file_leads_to_its_place() {
     .unwrap();
     assert_eq!(
         html,
-        "<p><a href=\"#file-2\" rel=\"nofollow\">a</a> <a href=\"#file-1\" rel=\"nofollow\">b</a> c</p>\n"
+        "<p><a href=\"#file-2\" rel=\"nofollow noreferrer\">a</a> <a href=\"#file-1\" rel=\"nofollow noreferrer\">b</a> c</p>\n"
     );
 }
 
 #[test]
 fn what_is_nested_too_deep_is_text() {
     let quotes = |depth: usize| rendered(&format!("{} a", ">".repeat(depth)));
-    // The paragraph is a level too.
-    let deepest = quotes(MAX_DEPTH - 1);
-    assert_eq!(deepest.matches("<blockquote>").count(), MAX_DEPTH - 1);
-    assert_eq!(deepest.matches("<p>a</p>").count(), 1);
-    let deeper = quotes(MAX_DEPTH);
-    assert_eq!(deeper.matches("<blockquote>").count(), MAX_DEPTH);
-    assert_eq!(deeper.matches("</blockquote>").count(), MAX_DEPTH);
-    assert!(!deeper.contains("<p>") && deeper.contains("a\n"));
+    let deepest = quotes(NESTED);
+    assert_eq!(deepest.matches("<blockquote>").count(), NESTED);
+    assert!(deepest.contains("<p>a</p>"));
+    let deeper = quotes(NESTED + 2);
+    assert_eq!(deeper.matches("<blockquote>").count(), NESTED);
+    assert!(deeper.contains("<p>&gt;&gt; a</p>"));
+    // A list has two levels.
+    let lists = |depth: usize| rendered(&format!("{}a", "- ".repeat(depth)));
+    assert_eq!(lists(NESTED / 2).matches("<li>").count(), NESTED / 2);
+    assert!(lists(NESTED / 2 + 1).contains("<p>- a</p>"));
 }
 
 #[test]
-fn a_table_or_a_list_is_there_as_a_whole_or_not_at_all() {
-    let inside = |depth: usize, content: &str| {
-        let mark = "> ".repeat(depth);
-        rendered(&format!(
-            "{mark}{}",
-            content.replace('\n', &format!("\n{mark}"))
-        ))
+fn emphasis_has_the_levels_that_the_blocks_leave() {
+    let nested = |depth: usize| format!("{}{}", "*a ".repeat(depth), " b*".repeat(depth));
+    let count = |quotes: usize, depth: usize| {
+        let html = rendered(&format!("{}{}", ">".repeat(quotes), nested(depth)));
+        assert_eq!(html.matches("<em>").count(), html.matches("</em>").count());
+        html.matches("<em>").count()
     };
-    let table = "|a|b|\n|-|-|\n|c|d|";
-    assert!(inside(MAX_DEPTH - 3, table).contains("<td>d</td>"));
-    let flat = inside(MAX_DEPTH - 2, table);
-    assert!(!flat.contains("<t") && flat.contains("a\nb\n"));
-    assert!(inside(MAX_DEPTH - 2, "- a").contains("<li>a</li>"));
-    let flat = inside(MAX_DEPTH - 1, "- a");
-    assert!(!flat.contains("<ul>") && !flat.contains("<li>") && flat.contains("a\n"));
+    assert_eq!(count(0, NESTED), NESTED);
+    assert_eq!(count(0, NESTED + 9), NESTED);
+    assert_eq!(count(4, NESTED), NESTED - 4);
+    assert_eq!(count(NESTED, 1), 0);
+    // What comes after it has them again.
+    let twice = format!("{0} {0}", nested(NESTED + 9));
+    assert_eq!(rendered(&twice).matches("<em>").count(), NESTED * 2);
 }
 
 #[test]
-fn a_block_after_a_deep_one_is_written_again() {
-    let html = rendered(&format!("{} a\n\n*b*", ">".repeat(MAX_DEPTH + 5)));
-    assert!(html.ends_with("</blockquote>\n<p><em>b</em></p>\n"));
+fn blocks_go_on_and_end() {
+    for (source, html) in [
+        // A line without `>` belongs to the text above it, unless it starts something.
+        ("> a\nb", "<blockquote>\n<p>a\nb</p>\n</blockquote>\n"),
+        (
+            "> a\n\nb",
+            "<blockquote>\n<p>a</p>\n</blockquote>\n<p>b</p>\n",
+        ),
+        (
+            "> a\n# b",
+            "<blockquote>\n<p>a</p>\n</blockquote>\n<h3>b</h3>\n",
+        ),
+        ("> a\n---", "<blockquote>\n<p>a</p>\n</blockquote>\n<hr>\n"),
+        ("> a\n===", "<blockquote>\n<p>a\n===</p>\n</blockquote>\n"),
+        (
+            "> ```\na",
+            "<blockquote>\n<pre><code></code></pre>\n</blockquote>\n<p>a</p>\n",
+        ),
+        (
+            "> a\n>\n> b",
+            "<blockquote>\n<p>a</p>\n<p>b</p>\n</blockquote>\n",
+        ),
+        ("   > a", "<blockquote>\n<p>a</p>\n</blockquote>\n"),
+        ("    > a", "<pre><code>&gt; a</code></pre>\n"),
+        (
+            ">     a",
+            "<blockquote>\n<pre><code>a</code></pre>\n</blockquote>\n",
+        ),
+        // Lists.
+        (
+            "- a\n\n  b\n- c",
+            "<ul>\n<li><p>a</p>\n<p>b</p>\n</li>\n<li><p>c</p>\n</li>\n</ul>\n",
+        ),
+        (
+            "- a\n  - b\n- c",
+            "<ul>\n<li><p>a</p>\n<ul>\n<li><p>b</p>\n</li>\n</ul>\n</li>\n<li><p>c</p>\n</li>\n</ul>\n",
+        ),
+        (
+            "- a\n+ b",
+            "<ul>\n<li><p>a</p>\n</li>\n</ul>\n<ul>\n<li><p>b</p>\n</li>\n</ul>\n",
+        ),
+        (
+            "1. a\n2. b\n3) c",
+            "<ol start=\"1\">\n<li><p>a</p>\n</li>\n<li><p>b</p>\n</li>\n</ol>\n<ol start=\"3\">\n<li><p>c</p>\n</li>\n</ol>\n",
+        ),
+        ("- a\n\nb", "<ul>\n<li><p>a</p>\n</li>\n</ul>\n<p>b</p>\n"),
+        (
+            "- > a\n- b",
+            "<ul>\n<li><blockquote>\n<p>a</p>\n</blockquote>\n</li>\n<li><p>b</p>\n</li>\n</ul>\n",
+        ),
+        (
+            "-     a",
+            "<ul>\n<li><pre><code>a</code></pre>\n</li>\n</ul>\n",
+        ),
+        ("-\n  a", "<ul>\n<li><p>a</p>\n</li>\n</ul>\n"),
+        ("-    a\n     b", "<ul>\n<li><p>a\nb</p>\n</li>\n</ul>\n"),
+        (
+            "10. a\n\n    b",
+            "<ol start=\"10\">\n<li><p>a</p>\n<p>b</p>\n</li>\n</ol>\n",
+        ),
+        (
+            "- [ ]a\n- b [ ] c",
+            "<ul>\n<li><p>[ ]a</p>\n</li>\n<li><p>b [ ] c</p>\n</li>\n</ul>\n",
+        ),
+        (
+            "- [X] a\n\n  [x] b",
+            "<ul>\n<li><p>☑ a</p>\n<p>[x] b</p>\n</li>\n</ul>\n",
+        ),
+        (
+            "- # a\n  [x] b",
+            "<ul>\n<li><h3>a</h3>\n<p>[x] b</p>\n</li>\n</ul>\n",
+        ),
+        ("[x] a", "<p>[x] a</p>\n"),
+        // In a text only what is clearly a list is one.
+        ("a\n1984. b\n-", "<h4>a\n1984. b</h4>\n"),
+        (
+            "a\n*\n1. b",
+            "<p>a\n*</p>\n<ol start=\"1\">\n<li><p>b</p>\n</li>\n</ol>\n",
+        ),
+        ("a\n- b", "<p>a</p>\n<ul>\n<li><p>b</p>\n</li>\n</ul>\n"),
+        (
+            "- a\n2. b",
+            "<ul>\n<li><p>a</p>\n</li>\n</ul>\n<ol start=\"2\">\n<li><p>b</p>\n</li>\n</ol>\n",
+        ),
+        ("- - -", "<hr>\n"),
+    ] {
+        assert_eq!(rendered(source), html, "{source}");
+    }
+}
+
+#[test]
+fn blocks_of_text_go_on_and_end() {
+    for (source, html) in [
+        // Code.
+        (
+            "    a\n\n      b\n\nc",
+            "<pre><code>a\n\n  b</code></pre>\n<p>c</p>\n",
+        ),
+        ("a\n    b", "<p>a\nb</p>\n"),
+        (
+            "  ```\n   a\n b\n  ```\nc",
+            "<pre><code> a\nb\n</code></pre>\n<p>c</p>\n",
+        ),
+        (
+            "````\n```\n    ````\n````",
+            "<pre><code>```\n    ````\n</code></pre>\n",
+        ),
+        ("```\na", "<pre><code>a\n</code></pre>\n"),
+        ("a\n~~~\nb\n~~~", "<p>a</p>\n<pre><code>b\n</code></pre>\n"),
+        // Headings.
+        ("a\nb\n===\nc\n-", "<h3>a\nb</h3>\n<h4>c</h4>\n"),
+        ("## *a* ##", "<h4><em>a</em></h4>\n"),
+        ("a\n# b\nc", "<p>a</p>\n<h3>b</h3>\n<p>c</p>\n"),
+        // HTML ends with an empty line.
+        (
+            "a\n  <p>\n  b\n\nc",
+            "<p>a</p>\n<pre><code>  &lt;p&gt;\n  b</code></pre>\n<p>c</p>\n",
+        ),
+        ("", ""),
+        ("\n \n", ""),
+    ] {
+        assert_eq!(rendered(source), html, "{source}");
+    }
+}
+
+#[test]
+fn a_table_has_the_cells_that_were_written() {
+    assert_eq!(
+        rendered("x\na|b\n-|-\nc\nd|e|`f\\|g`\n\nh"),
+        "<p>x</p>\n<table>\n<thead>\n<tr><th>a</th><th>b</th></tr>\n</thead>\n<tbody>\n<tr><td>c</td></tr>\n\
+         <tr><td>d</td><td>e</td><td><code>f|g</code></td></tr>\n</tbody>\n</table>\n<p>h</p>\n"
+    );
+    for (end, html) in [
+        ("# c", "<h3>c</h3>\n"),
+        ("***", "<hr>\n"),
+        ("<div>", "<pre><code>&lt;div&gt;</code></pre>\n"),
+        ("```", "<pre><code></code></pre>\n"),
+        ("> c", "<blockquote>\n<p>c</p>\n</blockquote>\n"),
+        ("- c", "<ul>\n<li><p>c</p>\n</li>\n</ul>\n"),
+        ("    c", "<pre><code>c</code></pre>\n"),
+    ] {
+        let expected = format!("</thead>\n<tbody>\n</tbody>\n</table>\n{html}");
+        assert!(
+            rendered(&format!("|a|\n|-|\n{end}")).ends_with(&expected),
+            "{end}"
+        );
+    }
+    // A line outside of the quote is none of its rows.
+    assert!(rendered("> |a|\n> |-|\nb").ends_with("</table>\n</blockquote>\n<p>b</p>\n"));
+    assert!(rendered("> a|b\n-|-").starts_with("<blockquote>\n<p>a|b\n-|-</p>"));
+}
+
+#[test]
+fn a_definition_is_not_shown() {
+    assert_eq!(
+        rendered("[a]: https://example.org\n[b]: c\nd"),
+        "<p>d</p>\n"
+    );
+    assert_eq!(rendered("[a]: https://example.org"), "");
+    // Below a definition there is no heading.
+    assert_eq!(rendered("[a]: b\n==="), "<p>===</p>\n");
+    assert_eq!(rendered("[a]: b\n---"), "<hr>\n");
+    assert_eq!(rendered("[a]: b\nc\n---"), "<h4>c</h4>\n");
+    // The second one with a name is shown.
+    assert_eq!(rendered("[a]: b\n[a]: c"), "<p>a: c</p>\n");
 }
 
 #[test]
@@ -239,15 +428,12 @@ fn a_few_bytes_cannot_become_many() {
     let html = render(&source(5), &[], &mut Budget::new()).unwrap();
     assert!(html.len() > 5 * 1_900);
     assert_eq!(render(&source(50), &[], &mut Budget::new()), None);
-    // What only has many elements is fine: a row that is one byte long gets all the cells of its table.
+    // What only has many elements is fine: an empty cell is one byte long, and nine on the page.
     let table = format!(
-        "{}\n{}\n{}",
-        "|a".repeat(50),
-        "|-".repeat(50),
-        "|b\n".repeat(500)
+        "a|b\n-|-\n{}",
+        format!("{}\n", "|".repeat(1_000)).repeat(90)
     );
     let html = render(&table, &[], &mut Budget::new()).unwrap();
-    assert_eq!(html.matches("<td>").count(), 50 * 500);
     assert!(html.len() > table.len() * MARKDOWN_GROWTH + MARKDOWN_EXTRA);
     let many = "&*a*".repeat(10_000);
     assert!(render(&many, &[], &mut Budget::new()).unwrap().len() > many.len() * 3);

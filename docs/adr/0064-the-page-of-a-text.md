@@ -21,12 +21,15 @@
 2. **One page has everything**: `index.html` with all files one below the other, the styles inside, no script and nothing that is loaded. It can be sent alone.
 3. **The colours come from a lexer of our own**: one pass over the text and a table for each language (comments, strings, numbers, keywords). It never goes back, so the time grows with the
    length of the text. It knows fewer details than a grammar would. A mistake costs a colour, never a character: a test and the fuzz target compare what the page shows with what was sent.
-4. **Markdown is read by `pulldown-cmark` and written by us.** Its own HTML writer is switched off. Ours knows a fixed list of elements, and nothing of the text gets into an attribute but the
-   address of a link and the first number of a list.
+4. **Markdown has a parser of our own too**, for the part of it that a page shows: headings, paragraphs, quotes, lists with tasks, code, tables, emphasis, links and their definitions. It writes the page while it reads, from a
+   fixed list of elements. Nothing of the text gets into an attribute but the address of a link and the first number of a list.
    - HTML in Markdown is shown as text. There is no sanitiser that would have to recognise bad HTML, because none is ever written.
-   - Links lead to `https:`, `http:`, `mailto:` or to another file of the same text. Every other link is only its text.
+   - Links lead to `https:`, `http:`, `mailto:` or to another file of the same text. Every other link is only its text. They send no referrer.
    - A picture is a link to it. Loading it would tell its server about every visitor.
-   - What is nested deeper than 32 levels is flat text.
+   - It is not all of CommonMark: entries of a list are always paragraphs, a definition and its title are on one line, few characters have a name (`&amp;`), a block of HTML ends with the next empty line. What it does not know is shown as it was written.
+   - **The bound.** Time and memory are in proportion to the length of the text (the marks of a paragraph are sorted once), by construction and not by a list of bad patterns. A line is compared with 26 open blocks at most. The text of a block is
+     read once: the ends of code are known before it starts, a bracket is forgotten when it is closed, a mark of emphasis that finds no partner is remembered for all of its kind, and the search for the end of a title stops at the next title. An address has at
+     most 2 000 bytes and 32 brackets inside each other. A table is not filled up: a row has the cells that were written. What is nested deeper than 32 elements is flat text.
 5. **The raw file of `<name>` is `raw/<name>.txt`.** The table of content types makes it `text/plain; charset=utf-8` with `nosniff` whatever the file is called. No rule for Caddy is needed, and two files never
    get the same one.
 6. **Limits**, as constants: 50 files, 1 000 000 bytes a file, 2 000 000 bytes a text, 100 000 coloured pieces and Markdown elements a page. After those a file has no colours, and a Markdown file that would need
@@ -38,28 +41,31 @@
 
 ## Consequences
 
-- One more parser of strangers' input in `app`. It is written in Rust without C code, and brings `bitflags`, `memchr` and `unicase`.
-- Measured on one machine (release, thin LTO, stripped, three jobs), against an empty program of 347 072 bytes that builds in 2.8 s:
-
-  | | Size of the program | Build | Crates |
-  |---|---|---|---|
-  | `pulldown-cmark` 0.13.6 without its HTML writer | 768 520 bytes | 5.0 s | 4 |
-  | `syntect` 5.3.0 with `fancy-regex` | 2 692 072 bytes | 20.8 s | about 35 |
-
-  27 hostile inputs of 500 KB took `pulldown-cmark` 45 ms at most.
-- A page is not rewritten when the renderer changes. An error in it is repaired for texts that are saved again, so a security fix needs a way to write all pages again.
-- A new language is a row in a table. A new element of Markdown has to be added to the writer and to the strict reader of the tests, which knows every element and attribute that a page may have.
-- Names and titles refuse characters that turn the direction of a text or are invisible. In the content they stay, because it is shown as it was sent: code can look different from what it does ("Trojan Source").
+- Two parsers of our own for strangers' input in `app`, about 2 100 lines without the tables of the languages. No new dependency. Whoever changes them has to keep the bound; `tests/cost.rs` and the fuzz target `text_repeat` look for mistakes in it.
+- **The worst case**, measured on one machine and one core (release build): a text of 2 MB of Markdown took 100 ms and 60 MB at most in 25 hostile inputs of that size, and pages
+  stay below 8 times the text and 2.4 MB. 158 000 random inputs of 120 KB, which repeat short pieces, took 10 ms at most, so about as long for each byte.
+  Several texts at once cost that each. The next part of #51 has to limit how many are rendered at the same time; a time limit around the work would end nothing.
+- `syntect` 5.3.0 with `fancy-regex` made an empty program of 347 072 bytes 2 692 072 bytes large and its build 20.8 s long instead of 2.8 s, with about 35 crates (stripped, thin LTO, three jobs).
+- Not everything that was written can be seen on the page of a Markdown file: definitions, titles and addresses of links that lead nowhere are hidden, as in every Markdown. A property test checks that no other word gets lost. **Moderation (#55) has
+  to look at the raw file**, never at the page alone.
+- A new language is a row in a table. A new element of Markdown has to be added to the parser and to the strict reader of the tests, which knows every element and attribute that a page may have.
+- Names and titles refuse characters that turn the direction of a text or are invisible. In the content the ones that turn the direction are shown as a sign (`⟦U+202E⟧`), so that code cannot look different from what it does ("Trojan Source"). The raw file has them as they were sent.
 - The colours are those of this page, not the tokens of the app: a page that is saved must not depend on a design that changes.
 
 ## Open points
 
+- **A page that is saved is not written again when the renderer changes**, so a repaired mistake would live on in old pages. This has to be solved in part 2 of #51, before the first page is saved for somebody: the version of the renderer is kept with
+  each text, and the regular pass writes the pages with an older one again from their raw files, a few at a time.
 - Whether the numbers of decision 6 become settings of the instance: the owner.
 - Whether a picture may be shown on the page: the owner. The safe answer is built.
 - Who may change a text, and links for that: the next parts of #51. Anonymous creation stays closed until #54.
 
 ## Alternatives considered
 
+- **`pulldown-cmark`** (first version of this part): a complete CommonMark, without its HTML writer. The security review found that its time and memory have no linear bound, and our limits only see what it hands out afterwards. Ways to keep it:
+  - *A filter before it and a small limit for Markdown*: a filter knows the patterns that somebody has found. What is left could not be stated, only measured for the inputs at hand.
+  - *Block by block*: one block, or one quote with everything in it, can be the whole text. It would need the same filter inside.
+  - *A process of its own with limits of the operating system*: a true bound, but a second program, its protocol and its rights in every container, to end work after seconds that takes milliseconds here.
 - **`syntect`**: better colours, but its grammars are regular expressions that go back, on lines that a stranger writes. 500 KB in one hostile line took up to 1.7 s and became up to 21 MB of HTML. Two of its
   dependencies are unmaintained (RUSTSEC-2025-0141, RUSTSEC-2024-0320), so `cargo deny` refuses it.
 - **`tree-sitter`**: grammars in C.

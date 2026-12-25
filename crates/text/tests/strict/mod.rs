@@ -135,7 +135,7 @@ fn allowed(element: &str, attributes: &[(String, String)]) -> bool {
         },
         "a" => match given {
             [("href", to), ("dir", "auto")] => number_after(to, "#file-"),
-            [("href", to), ("rel", "nofollow")] => is_link(to),
+            [("href", to), ("rel", "nofollow noreferrer")] => is_link(to),
             [("href", to), ("id", id), ("aria-labelledby", names)] => {
                 is_raw(to) && number_after(id, "raw-") && names.split(' ').count() == 2
             }
@@ -320,18 +320,22 @@ pub(crate) fn read(html: &str) -> Result<Page, String> {
     Ok(reader.page)
 }
 
-/// What a page shows for `content`: one kind of line end, and signs for control characters.
+/// What a page shows for `content`: one kind of line end, and signs for control characters and for those that turn the direction.
 pub(crate) fn shown(content: &str) -> String {
-    content
-        .replace("\r\n", "\n")
-        .chars()
-        .map(|c| match u32::from(c) {
-            0x0d => '\n',
-            0x09 | 0x0a => c,
-            code @ 0..=0x1f => char::from_u32(0x2400 + code).unwrap(),
-            0x7f => '\u{2421}',
-            0x80..=0x9f => '\u{fffd}',
-            _ => c,
-        })
-        .collect()
+    let mut shown = String::new();
+    for c in content.replace("\r\n", "\n").chars() {
+        match u32::from(c) {
+            0x0d => shown.push('\n'),
+            0x09 | 0x0a => shown.push(c),
+            code @ 0..=0x1f => shown.push(char::from_u32(0x2400 + code).unwrap()),
+            0x7f => shown.push('\u{2421}'),
+            0x80..=0x9f => shown.push('\u{fffd}'),
+            code @ (0x202a..=0x202e | 0x2066..=0x2069) => {
+                let sign = format!("\u{27e6}U+{code:X}\u{27e7}");
+                shown.push_str(&sign);
+            }
+            _ => shown.push(c),
+        }
+    }
+    shown
 }

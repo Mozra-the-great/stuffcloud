@@ -1,6 +1,7 @@
 //! A text as its sender wrote it, checked.
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use stuffcloud_core::field::{FieldError, FieldErrorCode, JsonPointer};
 use stuffcloud_core::path::{SafeRelPath, folded};
@@ -10,7 +11,7 @@ use crate::language::Language;
 use crate::limits::{MAX_FILE_BYTES, MAX_FILES, MAX_NAME_BYTES, MAX_TEXT_BYTES, MAX_TITLE_CHARS};
 
 /// One file as it was sent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct NewFile {
     /// Its name, without a folder.
     pub name: String,
@@ -20,13 +21,32 @@ pub struct NewFile {
     pub content: String,
 }
 
+/// Without a word of what somebody wrote: it could get into a log.
+impl fmt::Debug for NewFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "NewFile({} bytes)", self.content.len())
+    }
+}
+
 /// One file of a [`Text`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TextFile {
     name: SafeRelPath,
     raw: SafeRelPath,
     language: &'static Language,
     content: String,
+}
+
+/// See [`NewFile`].
+impl fmt::Debug for TextFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "TextFile({}, {} bytes)",
+            self.language.id,
+            self.content.len()
+        )
+    }
 }
 
 impl TextFile {
@@ -57,10 +77,17 @@ impl TextFile {
 }
 
 /// One or more files with a title. Everything in it is within the limits of [`crate::limits`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Text {
     title: String,
     files: Vec<TextFile>,
+}
+
+/// See [`NewFile`].
+impl fmt::Debug for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Text").field(&self.files).finish()
+    }
 }
 
 fn invalid(pointer: JsonPointer, detail: impl Into<String>) -> FieldError {

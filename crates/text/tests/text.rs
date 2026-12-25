@@ -253,6 +253,14 @@ fn every_error_is_there_at_once() {
     );
 }
 
+#[test]
+fn nothing_that_was_written_gets_into_a_log() {
+    let new = file("secret.rs", None, "secret");
+    assert_eq!(format!("{new:?}"), "NewFile(6 bytes)");
+    let text = Text::new("secret", vec![new]).unwrap();
+    assert_eq!(format!("{text:?}"), "Text([TextFile(rust, 6 bytes)])");
+}
+
 /// The rule of `docs/security/hosting.md`: raw links are always plain text, whatever the file is called.
 #[test]
 fn a_raw_file_is_served_as_plain_text() {

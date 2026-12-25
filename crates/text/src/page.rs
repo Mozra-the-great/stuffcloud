@@ -9,7 +9,7 @@ use crate::text::{Text, TextFile};
 
 /// The policy that the page brings along, next to the one in the headers of its site; a browser obeys both. Nothing runs,
 /// nothing is loaded and nothing is sent, and the only styles are those of `STYLE`, by their hash.
-pub const POLICY: &str = "default-src 'none'; style-src 'sha256-CYwTazRIqUyUo2MJmUwrPcwCvhAUz1VVQ2/Pz1OMuNc='; base-uri 'none'; form-action 'none'";
+pub const POLICY: &str = "default-src 'none'; style-src 'sha256-IjQjbapz5X/5IjA8TQrx80NutjSvCcQx3iHt1F3Lt3I='; base-uri 'none'; form-action 'none'";
 
 /// The styles. Each colour has a contrast of at least 4.5 to 1 on its ground (a test counts). Long lines wrap, so nothing on
 /// the page has to be scrolled sideways.
@@ -33,6 +33,7 @@ pre { margin: 0; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; 
 .md { padding: 0 1rem }
 .md pre, .md :not(pre) > code { background: var(--panel); border-radius: 4px }
 .md :not(pre) > code { padding: 0.1em 0.3em }
+.md li > p { margin: 0.25rem 0 }
 blockquote { margin: 1rem 0; padding: 0 1rem; border-left: 4px solid var(--line) }
 table { border-collapse: collapse }
 td, th { border: 1px solid var(--line); padding: 0.3rem 0.6rem; text-align: start }

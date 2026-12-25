@@ -265,9 +265,11 @@ and the services around it.
 
 **Reset the data.** `docker compose -f compose.dev.yml down --volumes` stops the stack and
 deletes its named volumes: the database of `app` (volume `app-data`, so the bootstrap file is
-applied again on the next start), and the storage of Caddy (volume `caddy-data`, so Caddy makes a new
-certificate authority for the tunnel listener on the next start,
-[ADR 0051](docs/adr/0051-tls-to-the-tunnel-listener.md)). Caddy's configuration directory and Mailpit's
+applied again on the next start), the files and routes of the sites made through the API (volumes
+`site-files` and `site-routes`, so those sites are gone), and the storage of Caddy (volume `caddy-data`,
+so Caddy makes a new certificate authority for the tunnel listener on the next start,
+[ADR 0051](docs/adr/0051-tls-to-the-tunnel-listener.md)). Reset `app-data` and `site-files` together:
+the app does not use an empty storage while its database knows sites with files. Caddy's configuration directory and Mailpit's
 messages live on tmpfs mounts and are gone whenever a container is recreated.
 
 **Login through authentik.** `compose.authentik.yml` is a stack of its own that tests the login against a real authentik;

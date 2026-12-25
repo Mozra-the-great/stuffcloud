@@ -5,6 +5,9 @@
 //! deployment configuration (`app` reads them from the environment). Times are Unix
 //! milliseconds; the arithmetic saturates, so no input can overflow.
 //!
+//! What was made while the clock ran ahead has an age nobody knows once the clock is right again.
+//! [`starts_ahead`] is the one rule for it: more than [`CLOCK_TOLERANCE_MS`] in the future is over (#43).
+//!
 //! [`Role`] and [`UserKind`] are the stored values of an account. The permission matrix that
 //! gives the roles their meaning is A-07 (#37); this module only names them.
 
@@ -17,6 +20,25 @@ pub const MINUTE_MS: i64 = 60_000;
 
 /// Milliseconds per hour.
 pub const HOUR_MS: i64 = 60 * MINUTE_MS;
+
+/// How far after the clock a stored beginning may lie and still count: 60 seconds, so that the small
+/// corrections of a time service end nothing.
+pub const CLOCK_TOLERANCE_MS: i64 = MINUTE_MS;
+
+/// The latest moment something that exists at `now` can have begun; for a query, the same rule as
+/// [`starts_ahead`].
+#[must_use]
+pub const fn latest_start(now: i64) -> i64 {
+    now.saturating_add(CLOCK_TOLERANCE_MS)
+}
+
+/// Whether something that is said to have begun at `started_at` comes from a clock that ran ahead and
+/// was corrected since. Its lifetime would be longer by the whole error, so it is over: a session, an
+/// invitation, a reset link, a sign-in challenge, an open set-up of an authenticator app.
+#[must_use]
+pub const fn starts_ahead(started_at: i64, now: i64) -> bool {
+    started_at > latest_start(now)
+}
 
 /// How long sessions may live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +76,7 @@ pub enum SessionAge {
     },
     /// Unused for too long.
     IdleExpired,
-    /// Older than the absolute timeout.
+    /// Older than the absolute timeout, or of an unknown age ([`starts_ahead`]).
     AbsoluteExpired,
 }
 
@@ -69,12 +91,14 @@ impl SessionAge {
 impl Timeouts {
     /// The state of a session created at `created_at` and last used at `last_seen_at`, at
     /// `now`. A session is expired from the exact millisecond its timeout is reached. The
-    /// absolute timeout wins when both are reached.
+    /// absolute timeout wins when both are reached. A session from the future ([`starts_ahead`]) is over
+    /// too: the absolute timeout is the only limit of a stolen session in constant use, and it would
+    /// be longer by as much as the clock was wrong.
     #[must_use]
     pub const fn evaluate(&self, created_at: i64, last_seen_at: i64, now: i64) -> SessionAge {
         let absolute_expires_at = created_at.saturating_add(self.absolute_ms);
         let idle_expires_at = last_seen_at.saturating_add(self.idle_ms);
-        if now >= absolute_expires_at {
+        if now >= absolute_expires_at || starts_ahead(created_at, now) {
             SessionAge::AbsoluteExpired
         } else if now >= idle_expires_at {
             SessionAge::IdleExpired
@@ -227,6 +251,36 @@ mod tests {
         assert_eq!(T.evaluate(0, 0, 5000), SessionAge::AbsoluteExpired);
         assert!(!SessionAge::IdleExpired.is_active());
         assert!(!SessionAge::AbsoluteExpired.is_active());
+    }
+
+    #[test]
+    fn a_session_from_the_future_is_over() {
+        assert_eq!(CLOCK_TOLERANCE_MS, 60_000);
+        let day = Timeouts::default();
+        let created = 1_000_000;
+        // As far ahead as the tolerance: it goes on.
+        assert!(day.evaluate(created, created, created - 60_000).is_active());
+        assert_eq!(
+            day.evaluate(created, created, created - 60_001),
+            SessionAge::AbsoluteExpired
+        );
+        // Whatever its last use says.
+        assert_eq!(
+            day.evaluate(created, 0, created - 60_001),
+            SessionAge::AbsoluteExpired
+        );
+    }
+
+    #[test]
+    fn a_start_ahead_of_the_clock() {
+        assert_eq!(latest_start(5), 60_005);
+        for (started_at, ahead) in [(0, false), (5, false), (60_005, false), (60_006, true)] {
+            assert_eq!(starts_ahead(started_at, 5), ahead, "{started_at}");
+        }
+        // At the ends of time nothing overflows.
+        assert!(!starts_ahead(i64::MAX, i64::MAX - 1));
+        assert!(starts_ahead(i64::MAX, i64::MIN));
+        assert!(!starts_ahead(i64::MIN, i64::MAX));
     }
 
     #[test]

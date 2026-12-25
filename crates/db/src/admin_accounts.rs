@@ -22,7 +22,7 @@ use stuffcloud_core::admin_account::{
     AccountQuery, AccountState, AdminAccountSpec, takes_the_last_admin,
 };
 use stuffcloud_core::etag::EntityTag;
-use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_core::session::{Role, UserKind, latest_start};
 
 use crate::accounts::{INVITATION_KIND, read_record};
 use crate::auth::{USER_KIND, audit, audit_change, change_role, end_all, user_from};
@@ -252,9 +252,10 @@ pub(crate) fn another_usable_admin(conn: &Connection, user_id: i64) -> Result<bo
 /// How many invitations and how many reset links work at `now`.
 pub(crate) fn live_links(conn: &Connection, now: i64) -> Result<(usize, usize), DbError> {
     let (invitations, reset_links): (i64, i64) = conn.query_row(
-        "SELECT (SELECT COUNT(*) FROM invitations WHERE expires_at > ?1),
-                (SELECT COUNT(*) FROM password_resets WHERE expires_at > ?1)",
-        [now],
+        "SELECT (SELECT COUNT(*) FROM invitations WHERE expires_at > ?1 AND created_at <= ?2),
+                (SELECT COUNT(*) FROM password_resets
+                 WHERE expires_at > ?1 AND created_at <= ?2)",
+        [now, latest_start(now)],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let count = |number| usize::try_from(number).map_err(|_| DbError::Corrupt("negative count"));

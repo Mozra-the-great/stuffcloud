@@ -241,3 +241,13 @@ problem it solves. The operator has `stuffcloud-app passkey list|get|rename|dele
 - **Decision 9, the reset keeps the passkeys.** The page that sets the new password says so, before and after, in German and
   English: passkeys and the second factor stay, remove every passkey you do not know, ask the administrator if you cannot
   sign in. Whoever added a passkey with a copied session keeps their way in until then.
+
+## Addendum 2026-12-25: whose ceremony makes way (#43)
+
+**Decision 4, "the oldest makes way".** With 64 places per address, 64 addresses filled the table of 4096 logins, and from then on the oldest one
+left, which was mostly a stranger's. Now whoever has most open loses the oldest of theirs, the new one counted. A person with one
+open login loses it only when nobody has two, so it takes about 4096 addresses instead of 64. The limits per address,
+session and account stay. The logins through a provider use the same table type, and so do ceremonies in a session.
+
+Not done: a wait for starting a login, as for wrong passwords. Starting one checks nothing, so it cannot be told from a
+person who opened the page again, and a shared address would wait for its neighbours.

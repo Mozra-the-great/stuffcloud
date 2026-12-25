@@ -2,6 +2,8 @@
 //! table in memory. Whatever is taken out is gone, so it works once; see [`crate::ceremonies`] for the
 //! rules, whose tests also cover this table.
 
+use std::collections::HashMap;
+use std::hash::Hash;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use stuffcloud_db::TokenHash;
@@ -28,6 +30,20 @@ fn is_open(opened_at: i64, now: i64, ttl_ms: i64) -> bool {
     (0..ttl_ms).contains(&now.saturating_sub(opened_at))
 }
 
+/// Which entry of a full table makes way for one of `new`: the oldest of the owner who has the most, with the
+/// new one counted. So whoever has one loses it only when nobody has two, and a few addresses that open
+/// as many as they may do not push out the login of a stranger (#43).
+fn makes_way<K: Copy + Eq + Hash, V>(entries: &[Entry<K, V>], new: K) -> Option<usize> {
+    let mut open: HashMap<K, usize> = HashMap::from([(new, 1)]);
+    for entry in entries {
+        let own = open.entry(entry.owner).or_default();
+        *own = own.saturating_add(1);
+    }
+    let of = |entry: &Entry<K, V>| open.get(&entry.owner).copied();
+    let most = entries.iter().map(of).max()?;
+    entries.iter().position(|entry| of(entry) == most)
+}
+
 /// What the owners of one kind have open, oldest first.
 #[derive(Debug)]
 pub(crate) struct Table<K: 'static, V> {
@@ -37,7 +53,7 @@ pub(crate) struct Table<K: 'static, V> {
     ttl_ms: i64,
 }
 
-impl<K, V> Table<K, V> {
+impl<K: Copy + Eq + Hash, V> Table<K, V> {
     /// A table of at most `capacity` entries, each open for `ttl_ms`.
     pub(crate) const fn new(shares: &'static [Share<K>], capacity: usize, ttl_ms: i64) -> Self {
         Self {
@@ -69,9 +85,13 @@ impl<K, V> Table<K, V> {
             let oldest = own.next()?;
             (own.count().saturating_add(1) >= *places).then_some(oldest)
         });
-        let oldest = crowded.or_else(|| (entries.len() >= self.capacity).then_some(0));
-        if let Some(oldest) = oldest {
-            let _evicted = entries.remove(oldest);
+        let leaving = crowded.or_else(|| {
+            (entries.len() >= self.capacity)
+                .then(|| makes_way(&entries, new.owner))
+                .flatten()
+        });
+        if let Some(leaving) = leaving {
+            let _evicted = entries.remove(leaving);
         }
         entries.push(new);
     }

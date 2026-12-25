@@ -20,23 +20,25 @@
 //! - A reset link records where it came from ([`ResetOrigin`]): only the operator's command line
 //!   reaches an admin account, and only a link the owner asked for is replaced by the owner's
 //!   next request (#307).
+//! - An invitation or a reset link that was made while the clock ran ahead is over once the clock is
+//!   right again ([`latest_start`], #43), and it holds back no new reset mail.
 
 use std::fmt;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use stuffcloud_core::account::{Email, Identifier, Login};
-use stuffcloud_core::session::{HOUR_MS, Role, Timeouts, UserKind};
+use stuffcloud_core::session::{HOUR_MS, Role, Timeouts, UserKind, latest_start};
 use stuffcloud_core::sign_in_change::SignInChange;
 
 use crate::admin_accounts::is_disabled;
 use crate::auth::{
-    NewSession, Session, USER_KIND, User, actor, audit, end_all, insert_session, read_user,
-    user_from,
+    NewSession, Session, USER_KIND, User, actor, audit, audit_sparsely, end_all, insert_session,
+    read_user, user_from,
 };
 use crate::passkeys::{IsUsable, has_usable_passkey, second_step_on};
 use crate::second_factor::{
-    forget_challenges, insert_challenge, is_active, purge_challenges, purge_pending_totp,
-    purge_window_failures,
+    LOGIN_SECOND_STEP_STARTED, forget_challenges, insert_challenge, is_active, purge_challenges,
+    purge_pending_totp, purge_window_failures,
 };
 use crate::sign_in_changes::record as record_change;
 use crate::tokens::revoke_account_tokens;
@@ -136,13 +138,13 @@ pub struct Invitation {
     pub actor: Option<String>,
 }
 
-/// The pending invitations at `?1`, oldest first. The action is written out so that the partial index
+/// The pending invitations at `?1` that began at `?2` or before, oldest first. The action is written out so that the partial index
 /// of migration 0017 serves the look for the audit row (#399).
 const PENDING_INVITATIONS: &str = "SELECT i.id, i.email, i.created_at, i.expires_at, u.login,
         (SELECT a.actor FROM audit_log a WHERE a.action = 'invitation.created'
             AND a.kind = 'invitation' AND a.key = CAST(i.id AS TEXT))
      FROM invitations i LEFT JOIN users u ON u.id = i.created_by
-     WHERE i.expires_at > ?1 ORDER BY i.id";
+     WHERE i.expires_at > ?1 AND i.created_at <= ?2 ORDER BY i.id";
 
 /// Result of [`Database::create_invitation`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -454,8 +456,9 @@ fn valid_invitation(
 ) -> Result<Option<(i64, Option<String>)>, DbError> {
     Ok(conn
         .query_row(
-            "SELECT id, email FROM invitations WHERE token_hash = ?1 AND expires_at > ?2",
-            params![&hash[..], now],
+            "SELECT id, email FROM invitations
+             WHERE token_hash = ?1 AND expires_at > ?2 AND created_at <= ?3",
+            params![&hash[..], now, latest_start(now)],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?)
@@ -493,8 +496,8 @@ fn valid_reset(
     let found: Option<(i64, i64, String)> = conn
         .query_row(
             "SELECT id, user_id, origin FROM password_resets
-             WHERE token_hash = ?1 AND expires_at > ?2",
-            params![&hash[..], now],
+             WHERE token_hash = ?1 AND expires_at > ?2 AND created_at <= ?3",
+            params![&hash[..], now, latest_start(now)],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
@@ -683,8 +686,8 @@ impl Database {
 
     /// Completes a login whose password matched, in one write transaction, but only while the
     /// stored hash is still `login.verified`: records the time of use and the new hash
-    /// (`login.rehash`), then opens the challenge when the account has a second factor, or starts
-    /// the session when it has none. When the password changed after it was checked (a reset or
+    /// (`login.rehash`), then opens the challenge when the account has a second factor, which is noted as
+    /// [`LOGIN_SECOND_STEP_STARTED`] at most once a minute, or starts the session when it has none. When the password changed after it was checked (a reset or
     /// a change committed during the slow check), nothing is written and the login fails
     /// ([`PasswordLogin::PasswordChanged`]): it neither starts a session for the old password nor
     /// overwrites the new password with a hash of the old one (#307).
@@ -711,6 +714,15 @@ impl Database {
             params![now, login.rehash, user_id],
         )?;
         let outcome = if second_step_on(&tx, user_id)? {
+            // Whoever stops here knows the password: the trace of it for the owner and the admin (#43).
+            let _is_noted = audit_sparsely(
+                &tx,
+                now,
+                Some(&actor(user_id)),
+                LOGIN_SECOND_STEP_STARTED,
+                USER_KIND,
+                &user_id.to_string(),
+            )?;
             PasswordLogin::Challenge {
                 expires_at: insert_challenge(&tx, user_id, login.challenge, now)?,
                 methods: SecondStepMethods {
@@ -793,8 +805,8 @@ impl Database {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let pending: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM invitations WHERE expires_at > ?1",
-            [now],
+            "SELECT COUNT(*) FROM invitations WHERE expires_at > ?1 AND created_at <= ?2",
+            [now, latest_start(now)],
             |row| row.get(0),
         )?;
         if usize::try_from(pending).unwrap_or(usize::MAX) >= MAX_PENDING_INVITATIONS {
@@ -846,7 +858,7 @@ impl Database {
     pub fn pending_invitations(&self, now: i64) -> Result<Vec<Invitation>, DbError> {
         let conn = self.lock()?;
         let mut statement = conn.prepare(PENDING_INVITATIONS)?;
-        let rows = statement.query_map([now], |row| {
+        let rows = statement.query_map([now, latest_start(now)], |row| {
             Ok(Invitation {
                 id: row.get(0)?,
                 email: row.get(1)?,
@@ -953,7 +965,8 @@ impl Database {
     /// by e-mail (self-service, A-10): `identifier` is the typed login name or address. Only a
     /// person's account that is not and was not an admin, has an address, got no token within `cooldown_ms`
     /// and has no valid link of origin `operator` or `admin` gets one ([`MailedReset`]; such a
-    /// link answers like the cool-down); an older token of origin `self` is replaced. The audit
+    /// link answers like the cool-down); an older token of origin `self` is replaced. What lies in the
+    /// future (the clock was set back since) holds nothing back. The audit
     /// row names the account by id and no actor (nobody is logged in).
     ///
     /// # Errors
@@ -992,9 +1005,11 @@ impl Database {
         if !has_password(&tx, user.id)? {
             return Ok(MailedReset::NoPassword);
         }
+        let latest = latest_start(now);
         let recent: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM password_resets WHERE user_id = ?1 AND created_at > ?2)",
-            params![user.id, now.saturating_sub(cooldown_ms)],
+            "SELECT EXISTS (SELECT 1 FROM password_resets
+                            WHERE user_id = ?1 AND created_at > ?2 AND created_at <= ?3)",
+            params![user.id, now.saturating_sub(cooldown_ms), latest],
             |row| row.get(0),
         )?;
         if recent {
@@ -1004,8 +1019,9 @@ impl Database {
         // operator's link has no `created_by` either, so the origin decides).
         let issued_link: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM password_resets
-                            WHERE user_id = ?1 AND origin <> 'self' AND expires_at > ?2)",
-            params![user.id, now],
+                            WHERE user_id = ?1 AND origin <> 'self' AND expires_at > ?2
+                              AND created_at <= ?3)",
+            params![user.id, now, latest],
             |row| row.get(0),
         )?;
         if issued_link {
@@ -1013,8 +1029,14 @@ impl Database {
         }
         let asked: i64 = tx.query_row(
             "SELECT COUNT(*) FROM audit_log
-             WHERE action = 'password.reset_requested' AND kind = ?1 AND key = ?2 AND at > ?3",
-            params![USER_KIND, user.id.to_string(), now.saturating_sub(HOUR_MS)],
+             WHERE action = 'password.reset_requested' AND kind = ?1 AND key = ?2 AND at > ?3
+               AND at <= ?4",
+            params![
+                USER_KIND,
+                user.id.to_string(),
+                now.saturating_sub(HOUR_MS),
+                latest
+            ],
             |row| row.get(0),
         )?;
         if asked >= MAX_MAILED_PER_HOUR {
@@ -1109,7 +1131,9 @@ impl Database {
     }
 
     /// Deletes the invitations, reset tokens, sign-in challenges, pending TOTP enrolments and
-    /// wrong codes of the rolling window that have expired at `now`; returns how many.
+    /// wrong codes of the rolling window that have expired at `now`, and of the first four also those that
+    /// begin in the future ([`latest_start`]), which would work again when their time comes; returns how
+    /// many.
     ///
     /// # Errors
     ///
@@ -1117,8 +1141,15 @@ impl Database {
     pub fn purge_expired_tokens(&self, now: i64) -> Result<usize, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let invitations = tx.execute("DELETE FROM invitations WHERE expires_at <= ?1", [now])?;
-        let resets = tx.execute("DELETE FROM password_resets WHERE expires_at <= ?1", [now])?;
+        let latest = latest_start(now);
+        let invitations = tx.execute(
+            "DELETE FROM invitations WHERE expires_at <= ?1 OR created_at > ?2",
+            [now, latest],
+        )?;
+        let resets = tx.execute(
+            "DELETE FROM password_resets WHERE expires_at <= ?1 OR created_at > ?2",
+            [now, latest],
+        )?;
         let challenges = purge_challenges(&tx, now)?;
         let pending = purge_pending_totp(&tx, now)?;
         let window = purge_window_failures(&tx, now)?;

@@ -436,7 +436,7 @@ fn the_list_says_who_made_an_invitation() {
         .prepare(&format!("EXPLAIN QUERY PLAN {PENDING_INVITATIONS}"))
         .unwrap();
     let plan: Vec<String> = explain
-        .query_map([20], |row| row.get(3))
+        .query_map([20, 60_020], |row| row.get(3))
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
@@ -672,6 +672,152 @@ fn expired_tokens_are_purged() {
     assert_eq!(db.purge_expired_tokens(101).unwrap(), 1);
 }
 
+/// #43: what was made while the clock ran ahead would work for longer by as much. More than a minute
+/// ahead it is over, counts for nothing, and the purge takes it, so that it does not work again later.
+#[test]
+fn links_and_invitations_from_the_future_are_over() {
+    let made_at = 50_000_000;
+    let ends = made_at + 3_600_000;
+    for (now, works) in [(made_at - 60_000, true), (made_at - 60_001, false)] {
+        let (_dir, db) = db();
+        let alice = created(register(&db, "alice", "alice@example.com", None));
+        let by = Some((alice.id, "user:1/session"));
+        let _made = db
+            .create_invitation(&hash(1), None, by, ends, made_at)
+            .unwrap();
+        let _made = db
+            .issue_password_reset(&login("alice"), &hash(2), None, ends, made_at)
+            .unwrap();
+        assert_eq!(
+            db.pending_invitations(now).unwrap().len(),
+            usize::from(works)
+        );
+        assert_eq!(
+            db.password_reset_target(&hash(2), now).unwrap().is_some(),
+            works
+        );
+        let live = crate::admin_accounts::live_links(&db.lock().unwrap(), now).unwrap();
+        assert_eq!(live, (usize::from(works), usize::from(works)));
+        let shown = db
+            .export_account(
+                alice.id,
+                &crate::WriteContext {
+                    actor: None,
+                    now,
+                    dry_run: true,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(shown.invitations.len(), usize::from(works));
+        assert_eq!(shown.reset_link.is_some(), works);
+        if !works {
+            assert_eq!(
+                db.redeem_password_reset(&hash(2), "new", now).unwrap(),
+                None
+            );
+            let refused = db
+                .register(
+                    &NewAccount {
+                        login: &login("bob"),
+                        email: None,
+                        role: Role::User,
+                        password_hash: "phc",
+                    },
+                    Some(&hash(1)),
+                    now,
+                )
+                .unwrap();
+            assert_eq!(refused, Registration::InvitationInvalid);
+        }
+        assert_eq!(
+            db.purge_expired_tokens(now).unwrap(),
+            if works { 0 } else { 2 }
+        );
+        assert_eq!(
+            db.password_reset_target(&hash(2), made_at)
+                .unwrap()
+                .is_some(),
+            works
+        );
+        assert_eq!(
+            db.pending_invitations(made_at).unwrap().len(),
+            usize::from(works)
+        );
+    }
+}
+
+/// #43: invitations from the future do not use up the number that may be pending.
+#[test]
+fn invitations_from_the_future_leave_room_for_new_ones() {
+    let (_dir, db) = db();
+    let _filled = db
+        .lock()
+        .unwrap()
+        .execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+             INSERT INTO invitations (token_hash, created_at, expires_at)
+             SELECT randomblob(32), 1000000, 9000000 FROM n",
+            [],
+        )
+        .unwrap();
+    let invite = |token: u8, now: i64| {
+        db.create_invitation(&hash(token), None, None, 9_000_000, now)
+            .unwrap()
+    };
+    assert_eq!(invite(1, 940_000), InvitationOutcome::TooMany);
+    assert!(matches!(invite(2, 939_999), InvitationOutcome::Created(_)));
+}
+
+/// #43: the mails and links of a clock that ran ahead kept the next reset mail back until it had caught up.
+#[test]
+fn a_reset_from_the_future_holds_no_mail_back() {
+    let ahead = 50_000_000;
+    let who = Identifier::Login(login("alice"));
+    // One mail: the cool-down. Three: the most of an hour. An operator's link: it is not replaced.
+    for sent in [1_u8, 3, 0] {
+        for (back, is_sent) in [(60_000, false), (60_001, true)] {
+            let (_dir, db) = db();
+            let _alice = created(register(&db, "alice", "alice@example.com", None));
+            let mut last = ahead;
+            for number in 0..sent {
+                last = ahead + i64::from(number) * COOLDOWN;
+                assert!(matches!(
+                    mailed(&db, &who, 10 + number, last),
+                    MailedReset::Issued { .. }
+                ));
+            }
+            if sent == 3 {
+                // Only the count of the hour is left to hold it back.
+                let _gone = db
+                    .lock()
+                    .unwrap()
+                    .execute("DELETE FROM password_resets", [])
+                    .unwrap();
+                let _same = db
+                    .lock()
+                    .unwrap()
+                    .execute(
+                        "UPDATE audit_log SET at = ?1 WHERE action = 'password.reset_requested'",
+                        [last],
+                    )
+                    .unwrap();
+            }
+            if sent == 0 {
+                let _link = db
+                    .issue_password_reset(&login("alice"), &hash(9), None, last + 1_000_000, last)
+                    .unwrap();
+            }
+            let answer = mailed(&db, &who, 1, last - back);
+            assert_eq!(
+                matches!(answer, MailedReset::Issued { .. }),
+                is_sent,
+                "{sent} {back}"
+            );
+        }
+    }
+}
+
 #[test]
 fn the_bootstrap_creates_the_first_admin_once() {
     let (_dir, db) = db();
@@ -767,7 +913,7 @@ fn a_reset_by_mail_is_issued_by_login_name_or_address_and_returns_the_stored_add
     );
     assert_eq!(db.password_reset_target(&hash(1), 1_000_001).unwrap(), None);
     assert!(
-        db.password_reset_target(&hash(2), 1_000_001)
+        db.password_reset_target(&hash(2), 1_000_001 + COOLDOWN)
             .unwrap()
             .is_some()
     );

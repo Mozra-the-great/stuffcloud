@@ -8,8 +8,9 @@
 //!   started by a session is finished by that session only.
 //! - Its age is checked with the clock of the app; one that seems to be from the future (the clock
 //!   was set back) cannot be answered, and the next [`Ceremonies::sweep`] drops it.
-//! - Their number is bounded (`open_table.rs`), for each client address, session and account and in all. The oldest
-//!   goes for a new one, never the new one: a full table refuses nobody. The ceremonies of strangers
+//! - Their number is bounded (`open_table.rs`), for each client address, session and account and in all. An old one
+//!   goes for a new one, never the new one: a full table refuses nobody. When it is full, whoever has the most
+//!   open makes way, so an address with one login loses it only when no address has two. The ceremonies of strangers
 //!   (the logins) and those of sessions are in **separate** tables, so a flood of logins that nobody
 //!   finishes cannot push out the registration or step-up of a person who is logged in. Nor can one
 //!   account that logs in again and again: all its sessions share [`CEREMONIES_PER_ACCOUNT`] places.
@@ -87,7 +88,7 @@ impl fmt::Debug for Ceremony {
 }
 
 /// The session that started a ceremony, and its account.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Starter {
     /// The account.
     pub user_id: i64,
@@ -490,6 +491,48 @@ mod tests {
         }
     }
 
+    /// #43: 64 addresses with 64 open logins each filled the table and pushed out everybody else's.
+    #[test]
+    fn a_few_addresses_do_not_push_out_the_login_of_a_stranger() {
+        let ceremonies = Ceremonies::with_capacity(5);
+        ceremonies.open_login(token(0), client(9), login(0), 0);
+        for number in 1..=3 {
+            ceremonies.open_login(token(number), client(1), login(1), 0);
+        }
+        ceremonies.open_login(token(4), client(2), login(1), 0);
+        // Full. The first address has the most, so its oldest goes, whoever comes.
+        ceremonies.open_login(token(5), client(3), login(1), 0);
+        assert_eq!(ceremonies.take_login(&token(1), 0), None);
+        // Two and two with the new one: the oldest of all those goes, and it is not the stranger's.
+        ceremonies.open_login(token(6), client(3), login(1), 0);
+        assert_eq!(ceremonies.sizes(), [5, 0]);
+        assert_eq!(ceremonies.take_login(&token(2), 0), None);
+        for number in [0, 3, 4, 5, 6] {
+            assert!(
+                ceremonies.take_login(&token(number), 0).is_some(),
+                "{number}"
+            );
+        }
+    }
+
+    /// The new one counts: an address that already has one gives that up before somebody else loses theirs.
+    #[test]
+    fn whoever_comes_again_makes_room_from_its_own() {
+        let ceremonies = Ceremonies::with_capacity(3);
+        for number in 0..3 {
+            let from = client(u8::try_from(number).unwrap());
+            ceremonies.open_login(token(number), from, login(1), 0);
+        }
+        ceremonies.open_login(token(3), client(2), login(1), 0);
+        assert_eq!(ceremonies.take_login(&token(2), 0), None);
+        for number in [0, 1, 3] {
+            assert!(
+                ceremonies.take_login(&token(number), 0).is_some(),
+                "{number}"
+            );
+        }
+    }
+
     #[test]
     fn those_nobody_finished_make_room_and_are_swept() {
         let ceremonies = Ceremonies::with_capacity(2);
@@ -606,6 +649,21 @@ mod tests {
     }
 
     proptest! {
+        /// However many logins a few addresses open: another one's only login stays, as long as the table
+        /// has more places than there are addresses.
+        #[test]
+        fn a_single_login_survives_any_flood_of_fewer_addresses(
+            flood in proptest::collection::vec(0..7_u8, 0..200),
+        ) {
+            let ceremonies = Ceremonies::with_capacity(8);
+            ceremonies.open_login(token(9999), client(200), login(7), 0);
+            for (number, from) in flood.into_iter().enumerate() {
+                ceremonies.open_login(token(number), client(from), login(1), 0);
+                prop_assert!(ceremonies.sizes()[0] <= 8);
+            }
+            prop_assert_eq!(ceremonies.take_login(&token(9999), 0), Some(login(7)));
+        }
+
         /// Whatever happens in whatever order: an answer is accepted at most once, within five
         /// minutes, for the purpose, session and account it was started for; and nobody has more
         /// places than their share. (An accepted one was opened: the challenge is its number.)

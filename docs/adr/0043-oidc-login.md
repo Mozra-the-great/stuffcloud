@@ -175,3 +175,19 @@ This replaces the last of the "Open points" above: a login can now be finished i
 
 The settings page is `/admin/single-sign-on`. The groups of each role are a field of their own, one group per line, so the order of `roles`
 is always admin, moderator, user after a change there; it has no meaning.
+
+## Addendum: who is locked at the provider stays here (2026-12-25, #43)
+
+- **The Consequences name running sessions, API tokens and the password; passkeys belong there too**, and they have no end. Whoever is
+  removed at the provider, or loses a group there, goes on with every way in that the account has here and with the role it had, an admin's
+  too, until an admin disables the account. Service accounts and what the person knows of their secrets stay even then.
+- The guide has a section of its own for it, [When somebody leaves](../OIDC.md#when-somebody-leaves), with the steps in their order. A test
+  fixes both halves: an admin by a group logs in with a passkey a year later, and nothing of it works after the account was disabled.
+- **Not decided**: whether a role above `user` that the provider gave should count only for some days without a new login through it. It would
+  close the gap without anybody's help, and could take the role from every admin while the provider is down for longer.
+  The owner decides; nothing built here is in the way.
+- **Decision 15, the reason.** "Linking needed the local one" does not hold for an account that the provider made and that turned on a second
+  factor here later. The decision stays for the other reason: it is the provider's to demand one. `acr` and `amr` are not read, and the
+  guide says so.
+- **The table of open logins is fair** when it is full: whoever has most of it open makes way (addendum of
+  [ADR 0031](0031-passkeys.md)).

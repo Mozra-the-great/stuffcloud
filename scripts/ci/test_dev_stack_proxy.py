@@ -26,6 +26,12 @@ def service(text: str, name: str) -> str:
     return found.group(1)
 
 
+def networks(text: str) -> list[str]:
+    """The networks of a service; `default` when it names none, as Docker does."""
+    found = re.search(r"^    networks:\n((?:      .*\n|\n)+)", text, re.MULTILINE)
+    return ["default"] if found is None else re.findall(r"^      (\w[\w-]*):", found.group(1), re.MULTILINE)
+
+
 def values(text: str, key: str) -> list[str]:
     return re.findall(rf"^\s+{key}: (\S+)\s*$", text, re.MULTILINE)
 
@@ -58,6 +64,29 @@ class TrustedProxyTests(unittest.TestCase):
         for address in map(ipaddress.ip_address, values(self.text, "ipv4_address")):
             self.assertIn(address, ipaddress.ip_network(subnet))
             self.assertNotIn(address, ipaddress.ip_network(handed_out))
+
+
+class EdgeNetworkTests(unittest.TestCase):
+    """`edge` is the one process that the internet can reach. Taken over, it reaches nothing but Caddy (HT-11, ADR 0060)."""
+
+    def setUp(self) -> None:
+        self.text = COMPOSE.read_text(encoding="utf-8")
+        services = re.search(r"^services:\n((?:  .*\n|\n|#.*\n)+)", self.text, re.MULTILINE)
+        assert services is not None
+        self.names = re.findall(r"^  ([\w-]+):$", services.group(1), re.MULTILINE)
+
+    def test_only_caddy_shares_a_network_with_edge(self) -> None:
+        self.assertEqual(self.names, ["caddy", "connector", "app", "edge", "mailpit"])
+        found = {name: networks(service(self.text, name)) for name in self.names}
+        self.assertEqual(found.pop("edge"), ["edge"])
+        self.assertEqual(found.pop("caddy"), ["default", "edge"])
+        self.assertEqual(found, {name: ["default"] for name in ("connector", "app", "mailpit")})
+
+    def test_that_network_has_no_way_out(self) -> None:
+        self.assertRegex(self.text, r"(?m)^networks:\n(?:  .*\n)*?  edge:\n    internal: true\n")
+
+    def test_edge_publishes_no_port(self) -> None:
+        self.assertNotIn("ports:", service(self.text, "edge"))
 
 
 if __name__ == "__main__":

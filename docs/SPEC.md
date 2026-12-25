@@ -629,7 +629,7 @@ Rules
   (section 5.3).
 - Optional password (server-checked by `edge`, hashed; a cookie for this site and this password, for 12 hours). Wrong
   passwords slow a visitor down and never lock anybody out ([ADR 0060](adr/0060-the-edge-process-and-its-file.md)). The owner sets, changes
-  and removes it; each new one ends old access. Until `edge` knows about a change the site is closed, never open ([ADR 0063](adr/0063-the-password-of-a-site.md)).
+  and removes it; each new one ends old access. When the answer says that a change is done, it holds for every visitor; until then, and after `503 still-served`, the site may be served as it was before (each step in between closes it, none opens it; [ADR 0063](adr/0063-the-password-of-a-site.md)).
 - Unlisted by default: unguessable name, `X-Robots-Tag: noindex`.
 - **Burn after reading** (view once), for text pastes only; enforced by `edge`.
 

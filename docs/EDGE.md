@@ -12,7 +12,7 @@ Without `edge` everything else works. Then leave `STUFFCLOUD_EDGE_DIR` away: nob
 | Image | `docker/edge/Dockerfile` |
 | User | one of its own, with **the group of `app`**. The image has `65531:65532`; `app` is `65532:65532` |
 | Volume | the directory that `app` writes to as `STUFFCLOUD_EDGE_DIR`, **read-only**, at `/edge`. Nothing else, least of all the data directory of `app` |
-| Network | reachable for Caddy only. It opens no connection itself |
+| Network | one that it shares with Caddy alone, without a way out (`internal: true` in Docker, as in `compose.dev.yml`). It opens no connection itself. The LAN listener of Caddy should not listen there (`bind` with the address of the other network): otherwise a taken-over `edge` reaches the app through it, like anybody in the LAN |
 | Memory | about 20 MB, and for each password check the memory of one hash: `STUFFCLOUD_ARGON2_MEMORY_KIB` of **`app`** (19 MiB by default) × `STUFFCLOUD_EDGE_PASSWORD_CHECKS` (2) × 2 listeners |
 | Hardening | read-only root file system, `cap_drop: ALL`, `no-new-privileges`, as in `compose.dev.yml` |
 
@@ -57,7 +57,8 @@ Whoever gave the right password gets a cookie for 12 hours, signed with a key th
 stuffcloud-app site replace-keys
 ```
 
-makes new ones at once, so everybody has to give their password again. Do this
+makes new ones at once, so everybody has to give their password again. **It is done only when the command says so.** After an error, or when it was cut off, the old keys may still count: run it again, or start `app`, which does the rest
+before it answers its first request. Do this
 
 - after you **restored the whole server** or the volume of this file (below),
 - when somebody may have read the file, for example because `edge` was taken over. Then have the passwords changed too: their hashes are in it.
@@ -70,4 +71,13 @@ Admins can do the same through the API: `POST /api/v1/admin/pass-keys/replace`.
 
 - You restore the **database alone**: `app` notices that the file is from another time and makes new keys. There is nothing to do.
 - You restore **everything**, database and file together: nothing can notice that. Run `stuffcloud-app site replace-keys`, or delete the file before `app` starts.
-- In both cases a password that was changed since the backup counts again, as everything in an older database does.
+
+**In both cases everything about the sites is as old as the database, and some of that opens them again:**
+
+- a site that got its **first password** after the backup has none,
+- a site that was taken offline, deleted or made internal since is online, or public, again,
+- a password that was changed since counts again.
+
+So look before anybody can get in. Keep Caddy stopped, put the database back, and run `stuffcloud-app site list` on the host. It shows for each site `has_password`, the visibility and the state. Compare that with what you know, or with
+the list of the database that you replace, if it can still be read. Give a site its password again with `site set-password <id>`, or take it offline with `site take-down <id>`. Then start `app` and Caddy, and tell the owners
+from when the backup is.

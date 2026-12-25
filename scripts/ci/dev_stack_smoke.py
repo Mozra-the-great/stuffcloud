@@ -408,6 +408,8 @@ def site_password(name: str, page: bytes, put: Callable[[str, dict[str, str]], R
         ).stdout
         for service in ("app", "edge")
     }
+    reached = in_connector("curl", "--silent", "--max-time", "5", "http://edge:8001/healthz")
+    check("edge is in a network of its own", reached.returncode == 6, f"curl {reached.returncode}")
     check("edge runs as a user of its own", "65531" in users["edge"] and "65531" not in users["app"], str(users))
 
 

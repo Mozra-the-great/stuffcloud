@@ -62,6 +62,8 @@ services:
       default:
         # Fixed, because STUFFCLOUD_TRUSTED_PROXIES of `app` names it.
         ipv4_address: 198.51.100.10
+      # The way to `edge`, for nobody else.
+      edge: {}
     ports:
       # LAN listener. The tunnel listener (8090) is deliberately not published.
       - target: 8080
@@ -217,6 +219,10 @@ services:
       context: .
       dockerfile: docker/edge/Dockerfile
     image: stuffcloud-dev-edge:local
+    # Only the network that it shares with Caddy: no way to `app`, to the mail or out. The listeners of Caddy are the
+    # one thing it can reach (docs/EDGE.md says how a server closes that too).
+    networks:
+      edge: {}
     environment:
       STUFFCLOUD_EDGE_TUNNEL_LISTEN: 0.0.0.0:8002
       # This stack only: its sites are plain HTTP. The tunnel listener is told `http` too, so the form works on the LAN listener alone.
@@ -274,6 +280,9 @@ networks:
         - subnet: 198.51.100.0/24
           gateway: 198.51.100.1
           ip_range: 198.51.100.128/25
+  # Caddy and `edge` alone. `internal`: no way out.
+  edge:
+    internal: true
 
 volumes:
   app-data:

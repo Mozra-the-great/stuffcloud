@@ -95,7 +95,6 @@ with the OpenAPI document.
 - `identity ...`: `cli_identities.rs`
 - `invitation list|create|revoke`: `cli_invitations.rs`
 - `limits get|put`: `cli_limits.rs`
-- `usage list|disk`: `cli_usage.rs`
 - `openapi`: `cli.rs`
 - `passkey ...`: `cli_passkeys.rs`
 - `permissions`: `cli.rs`
@@ -107,6 +106,7 @@ with the OpenAPI document.
 - `sign-in-changes`: `cli_sign_in_changes.rs`
 - `site ...`: `cli_sites.rs`
 - `token ...`: `cli.rs`, tests in `cli_token_tests.rs`
+- `usage list|disk`: `cli_usage.rs`
 - `user ...`: `cli_user.rs`, tests in `cli_user_tests.rs`
 - `version`: `cli.rs`
 - `zone ...`: `cli_zones.rs`

@@ -82,8 +82,8 @@ Domain types and validation, API building blocks. No I/O.
 Property tests (proptest), one file per topic, and the attack corpus:
 
 - `account_limits_properties.rs`
-- `account_usage_properties.rs`
 - `account_properties.rs`
+- `account_usage_properties.rs`
 - `admin_account_properties.rs`
 - `api_properties.rs`
 - `api_token_properties.rs`

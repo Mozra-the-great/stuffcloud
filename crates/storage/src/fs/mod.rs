@@ -46,26 +46,13 @@ use folder::{FOLDER_MODE, Folder, Kind, PRIVATE_MODE, Probe, Step};
 use upload::Upload;
 
 /// What the file system with the directory `root` has left, for whoever does not have the store: it belongs to the one
-/// process that opened it. Nothing is opened, made or changed here.
+/// process that opened it. Nothing is made or changed here.
 ///
 /// # Errors
 ///
 /// [`StorageError::Io`] when the directory is not there or the system does not say.
 pub fn free_space(root: &Path) -> Result<Free, StorageError> {
-    #[cfg(unix)]
-    {
-        let found = rustix::fs::statvfs(root).map_err(io::Error::from);
-        Ok(folder::free(&found.during("asking for the free space")?))
-    }
-    // As the store itself: `std` cannot ask, and Windows is for development only.
-    #[cfg(not(unix))]
-    {
-        let _there = root.metadata().during("asking for the free space")?;
-        Ok(Free {
-            bytes: None,
-            entries: None,
-        })
-    }
+    Folder::root(root, Probe::default())?.free()
 }
 
 /// The store's own directory. A site base cannot start with a dot.

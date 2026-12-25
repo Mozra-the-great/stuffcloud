@@ -259,7 +259,7 @@ fn a_challenge_that_cannot_be_stored_leaves_no_trace() {
         &T,
         150,
     );
-    assert!(matches!(failed, Err(DbError::Sqlite(_))), "{failed:?}");
+    assert!(matches!(failed, Err(DbError::Sqlite(_))));
     assert_eq!(actions(&db), before);
 }
 

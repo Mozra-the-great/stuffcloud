@@ -39,31 +39,20 @@ pub const CREATION_PACE: Pace = Pace {
     burst: 20,
 };
 
-/// How fast one account changes its sites, whatever the change: 300 changes at once, then two a minute (#503). A file that is
-/// sent or removed counts as a small part of one (`Write::File`).
+/// How fast one account changes its sites and their versions, whatever the change: 300 at once, then two a minute (#503). Taking
+/// a site offline, deleting it and dropping a version never count: whoever wants something gone must not wait because
+/// somebody else, with a stolen token, keeps the account busy.
 pub const WRITE_PACE: Pace = Pace {
     interval_ms: 30_000,
     burst: 300,
 };
 
-/// A change that counts for [`WRITE_PACE`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Write {
-    /// One of a site or of a version. Each writes to the database and the audit log for good.
-    Site,
-    /// A file that is sent or removed. Uploads one after the other must not wait: 90 000 at once, then 10 a second.
-    File,
-}
-
-impl Write {
-    /// What it takes of the budget, in milliseconds.
-    const fn cost_ms(self) -> i64 {
-        match self {
-            Self::Site => WRITE_PACE.interval_ms,
-            Self::File => 100,
-        }
-    }
-}
+/// How fast one account sends and removes files: 90 000 at once, then ten a second, so uploads one after the other do not wait.
+/// It is a pace of its own. Out of a shared one, files that come all the time would leave nothing for a change.
+pub const FILE_PACE: Pace = Pace {
+    interval_ms: 100,
+    burst: 90_000,
+};
 
 /// The free space that uploads leave alone when the operator says nothing: a thousand megabytes.
 pub const DEFAULT_RESERVE_BYTES: u64 = 1_000_000_000;
@@ -252,6 +241,7 @@ pub struct Hosting {
     publishing: Mutex<BTreeSet<i64>>,
     creations: TokenPaces,
     writes: TokenPaces,
+    file_writes: TokenPaces,
     /// The free space that uploads leave alone; 0: nobody looks.
     reserve_bytes: u64,
     /// What the uploads that run may still need.
@@ -290,6 +280,7 @@ impl Hosting {
             publishing: Mutex::default(),
             creations: TokenPaces::new(CREATION_PACE),
             writes: TokenPaces::new(WRITE_PACE),
+            file_writes: TokenPaces::new(FILE_PACE),
             reserve_bytes: DEFAULT_RESERVE_BYTES,
             needed: Arc::default(),
             files_to_remove: Notify::new(),
@@ -303,6 +294,13 @@ impl Hosting {
     #[must_use]
     pub const fn with_upload_limits(mut self, uploads: UploadLimits) -> Self {
         self.uploads = uploads;
+        self
+    }
+
+    /// The same with another pace than [`FILE_PACE`].
+    #[must_use]
+    pub fn with_file_pace(mut self, pace: Pace) -> Self {
+        self.file_writes = TokenPaces::new(pace);
         self
     }
 
@@ -330,6 +328,12 @@ impl Hosting {
     #[must_use]
     pub const fn copy_limits(&self) -> CopyLimits {
         self.copies
+    }
+
+    /// The free space that uploads leave alone; 0: nobody looks.
+    #[must_use]
+    pub const fn reserve_bytes(&self) -> u64 {
+        self.reserve_bytes
     }
 
     /// Whether the operator wants hosting.
@@ -386,21 +390,33 @@ impl Hosting {
             .map_err(Problem::site_rate)
     }
 
-    /// Counts a change that the account asks for, also one that is refused later or only tried.
+    /// Counts a change of a site or of a version that the account asks for, also one that is refused later or only tried.
     ///
     /// # Errors
     ///
     /// 429 when it asked for too many ([`WRITE_PACE`]).
-    pub(crate) fn admit_write(&self, user_id: i64, write: Write, now: i64) -> Result<(), Problem> {
+    pub(crate) fn admit_write(&self, user_id: i64, now: i64) -> Result<(), Problem> {
         self.writes
-            .admit_cost(user_id, now, write.cost_ms())
+            .admit(user_id, now)
             .map_err(Problem::site_write_rate)
+    }
+
+    /// The same for a file that the account sends or removes ([`FILE_PACE`]).
+    ///
+    /// # Errors
+    ///
+    /// 429 when there were too many.
+    pub(crate) fn admit_file(&self, user_id: i64, now: i64) -> Result<(), Problem> {
+        self.file_writes
+            .admit(user_id, now)
+            .map_err(Problem::file_write_rate)
     }
 
     /// Forgets the accounts that made or changed no site for a while.
     pub(crate) fn sweep_paces(&self, now: i64) {
         let _idle = self.creations.sweep(now);
         let _idle = self.writes.sweep(now);
+        let _idle = self.file_writes.sweep(now);
     }
 
     /// Whether the disk has room for `needs` and for what the uploads that run may still need, without the reserve. The room is
@@ -483,7 +499,7 @@ impl Hosting {
     pub(crate) fn copy_memory(&self, bytes: usize) -> Option<Memory> {
         let most = self.copies.memory_bytes;
         self.copy_memory
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
                 used.checked_add(bytes).filter(|used| *used <= most)
             })
             .ok()

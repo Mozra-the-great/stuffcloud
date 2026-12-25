@@ -2474,6 +2474,7 @@ async fn the_free_space_is_that_of_the_file_system() {
     assert!(bytes > found.f_bavail, "bytes, not blocks: {bytes}");
     assert_eq!(free.entries.is_some(), found.f_files > 0);
 
+    found.f_blocks = 1;
     found.f_bavail = 7;
     found.f_bfree = 9;
     found.f_frsize = 512;
@@ -2490,6 +2491,15 @@ async fn the_free_space_is_that_of_the_file_system() {
     assert_eq!(folder::free(&found).entries, Some(0));
     found.f_files = 0;
     assert_eq!(folder::free(&found).entries, None);
+    found.f_bavail = 0;
+    assert_eq!(folder::free(&found).bytes, Some(0));
+    // It says nothing at all.
+    found.f_blocks = 0;
+    let unknown = Free {
+        bytes: None,
+        entries: None,
+    };
+    assert_eq!(folder::free(&found), unknown);
 }
 
 /// Between the look at a name and its use somebody puts a link there.

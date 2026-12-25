@@ -1,14 +1,19 @@
 //! Hosted sites through the API with a real store (H-05, ADR 0057): what an owner, somebody else, an admin and a service
 //! account get, what then lies on the disk, and which sites the web server is told about.
 
+use std::sync::Arc;
+
 use axum::body::Body;
 use axum::http::Method;
 use serde_json::{Value, json};
 use stuffcloud_app::hosting::Hosting;
+use stuffcloud_app::server::router;
 use stuffcloud_app::site_work::keep_time;
 use stuffcloud_core::Subdomain;
 use stuffcloud_core::session::Role;
+use stuffcloud_core::throttle::Pace;
 use stuffcloud_core::zone::Zone;
+use tower::ServiceExt;
 
 use crate::common::{Policy, Reply, TestApp, bearer};
 use crate::hosted::{DAY, GARDEN, HOUR, Hosted, open_zone, put_zone};
@@ -672,6 +677,9 @@ async fn a_site_has_its_limits() {
     for said in ["4000000 bytes", "They take 3020480", "up to 979521 more"] {
         assert!(full.text().contains(said), "{}", full.text());
     }
+    // The way out, which works for a smaller version of the same site too.
+    let way_out = "drop a version that is not published, or delete a site";
+    assert!(full.text().contains(way_out), "{}", full.text());
     let last = hosted.upload(&other, "b.bin", &MEGABYTE[..left]).await;
     assert_eq!(last.status, 201);
     // #503: a file without content takes room as well.
@@ -762,49 +770,97 @@ async fn an_account_makes_sites_at_a_pace() {
     make().await.assert_problem(429, "too-many-requests");
 }
 
-/// #503: every change of a site counts, whatever it is, whether it works and whether it is only tried.
+/// #503: every change of a site counts, whatever it is, whether it works and whether it is only tried. What makes something go
+/// never waits.
 #[tokio::test]
 async fn an_account_changes_its_sites_at_a_pace() {
     let hosted = Hosted::new().await;
-    let unknown = format!("{MEADOW}?dry_run=true");
-    for _ in 0..300 {
-        let reply = hosted
-            .ask(&hosted.alice, Method::DELETE, &unknown, None)
-            .await;
+    hosted.publish(GARDEN, b"one").await;
+    let version = hosted.start(GARDEN).await;
+    let unknown = format!("{MEADOW}/put-up?dry_run=true");
+    // Creating, starting twice and publishing were four.
+    for _ in 0..296 {
+        let reply = hosted.post(&unknown, None).await;
         reply.assert_problem(404, "not-found");
     }
+    let gone = |method: &Method, path: &str| {
+        path.ends_with("/take-down") || (*method == Method::DELETE && !path.contains("/files/"))
+    };
     let mut writes = owner_routes(MEADOW);
     writes.retain(|(method, _, _)| *method != Method::GET);
     let visibility = json!({"visibility": "internal"});
     writes.push((Method::PUT, MEADOW.to_owned(), Some(visibility)));
     let new = json!({"zone": "example.org", "visibility": "internal"});
     writes.push((Method::POST, "/api/v1/sites".to_owned(), Some(new)));
-    assert_eq!(writes.len(), 10);
+    let mut free = 0;
     for (method, path, body) in &writes {
-        let ask = |who| hosted.ask(who, method.clone(), path, body.clone());
-        let refused = ask(&hosted.alice).await;
-        refused.assert_problem(429, "too-many-requests");
-        let wait = if path.contains("/files/") { "1" } else { "30" };
-        assert_eq!(refused.header("retry-after"), Some(wait), "{method} {path}");
+        let reply = hosted
+            .ask(&hosted.alice, method.clone(), path, body.clone())
+            .await;
+        if gone(method, path) || path.contains("/files/") {
+            reply.assert_problem(404, "not-found");
+            free += 1;
+        } else {
+            reply.assert_problem(429, "too-many-requests");
+            assert_eq!(reply.header("retry-after"), Some("30"), "{method} {path}");
+        }
     }
-    let version = format!("{MEADOW}/versions/{}", "0".repeat(32));
-    let upload = || hosted.upload(&version, "a.html", b"x");
-    upload().await.assert_problem(429, "too-many-requests");
-    // Reading does not count, and neither does what others do, or an admin with the sites of everybody.
-    hosted.get(MEADOW).await.assert_problem(404, "not-found");
-    let theirs = hosted.ask(&hosted.bob, Method::DELETE, MEADOW, None).await;
-    theirs.assert_problem(404, "not-found");
-    // A file costs little.
-    hosted.app.clock.advance(99);
-    upload().await.assert_problem(429, "too-many-requests");
-    hosted.app.clock.advance(1);
-    upload().await.assert_problem(404, "not-found");
-    hosted.app.clock.advance(29_999);
-    let delete = || hosted.ask(&hosted.alice, Method::DELETE, MEADOW, None);
-    delete().await.assert_problem(429, "too-many-requests");
-    hosted.app.clock.advance(101);
+    assert_eq!((writes.len(), free), (10, 4));
+    let take_down = format!("{GARDEN}/take-down");
+    let drop = || hosted.ask(&hosted.alice, Method::DELETE, &version, None);
+    let delete = || hosted.ask(&hosted.alice, Method::DELETE, GARDEN, None);
+    // Each works, and again it changes nothing and leaves no trace.
+    let rows = || hosted.app.db.audit_log().unwrap().len();
+    let before = rows();
+    for (repeated, taken, dropped) in [(false, "updated", 200), (true, "unchanged", 404)] {
+        let reply = hosted.post(&take_down, None).await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        assert_eq!(reply.json()["result"], taken, "{repeated}");
+        assert_eq!(drop().await.status, dropped);
+        assert_eq!(rows(), before + 2);
+    }
+    assert_eq!(delete().await.status, 200);
     delete().await.assert_problem(404, "not-found");
-    delete().await.assert_problem(429, "too-many-requests");
+    assert_eq!(rows(), before + 3);
+    // Reading does not count, and others have their own.
+    hosted.get(MEADOW).await.assert_problem(404, "not-found");
+    let change = |who| hosted.ask(who, Method::POST, &unknown, None);
+    change(&hosted.bob).await.assert_problem(404, "not-found");
+    hosted.app.clock.advance(29_999);
+    change(&hosted.alice)
+        .await
+        .assert_problem(429, "too-many-requests");
+    hosted.app.clock.advance(1);
+    change(&hosted.alice).await.assert_problem(404, "not-found");
+}
+
+/// #503: sending and removing a file count for one pace, and a change of a site does not wait for it.
+#[tokio::test]
+async fn an_account_changes_its_files_at_a_pace() {
+    let hosted = Hosted::new().await;
+    let Hosted { app, alice, .. } = &hosted;
+    let two = Pace {
+        interval_ms: 100,
+        burst: 2,
+    };
+    // There is no store, so what is let through ends with 503.
+    let hosting = Hosting::new(Some(app.sites_dir())).with_file_pace(two);
+    let state = app.state.clone().with_hosting(Arc::new(hosting));
+    let router = router(state);
+    let file = format!("{MEADOW}/versions/{}/files/a.html", "0".repeat(32));
+    let ask = async |method: Method| {
+        let mut request = Hosted::upload_request(alice, &file, Some("1"), Body::from("x"));
+        *request.method_mut() = method;
+        let answer = router.clone().oneshot(request).await.unwrap();
+        answer.status().as_u16()
+    };
+    assert_eq!(ask(Method::PUT).await, 503);
+    assert_eq!(ask(Method::DELETE).await, 503);
+    assert_eq!(ask(Method::PUT).await, 429);
+    assert_eq!(ask(Method::DELETE).await, 429);
+    app.clock.advance(100);
+    assert_eq!(ask(Method::PUT).await, 503);
+    assert_eq!(ask(Method::DELETE).await, 429);
 }
 
 /// #503: somebody who cleans up what a spammer left must not wait.

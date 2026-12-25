@@ -639,8 +639,8 @@ The limits of accounts are the settings group `quotas`; 1 MB is 1 000 000 bytes.
 storage every file and every directory counts 4 096 bytes on top of its content, so empty files are not free. The
 numbers for anonymous users come with anonymous hosting (#54); until then every write needs an account.
 
-Rate limits per IP (in memory, not persisted) and per account. An account makes 20 sites at once, then one a minute. All its changes
-of sites share a second pace: 300 at once, then 2 a minute, where a file counts as 1/300 of a change (10 files a second). 32 uploads run at once, 4 for
+Rate limits per IP (in memory, not persisted) and per account. An account makes 20 sites at once, then one a minute. Its other changes
+of sites have a pace too (300 at once, then 2 a minute), and so have its files (90 000 at once, then 10 a second). Taking a site offline, deleting it and dropping a version never wait. 32 uploads run at once, 4 for
 one account; one that sends nothing for 30 seconds, less than 8 KiB a second after the first minute, or for longer than an hour ends. 16 other requests that use the store (list files, remove one, start or publish a version)
 run at once, 4 for one account; lists of files come in pages (ADR 0057).
 
@@ -944,7 +944,8 @@ zones:
   how long: [ACCOUNT-DATA.md](ACCOUNT-DATA.md).
 - Hosting needs `STUFFCLOUD_SITES_DIR` (the files) and `STUFFCLOUD_ROUTES_DIR` (which sites are served), writable for `app` and read-only for Caddy. One
   process at a time uses the first. It must be neither `STUFFCLOUD_DATA_DIR` nor inside it nor around it (the start is refused): Caddy would get the database. The same holds for `STUFFCLOUD_ROUTES_DIR`, and between the two. `STUFFCLOUD_SITES_RESERVE_MB`
-  (default 1000) stays free on its disk: with less, uploads and new versions are answered with `503`, while publishing and deleting go on. A copy of it and of the database belong together: with an older database the app deletes no more than 10 unknown versions, and no
+  (default 1000) stays free on its disk: with less, uploads and new versions are answered with `503`, while publishing and deleting go on. With an open sign-up give the sites a disk
+  of their own that has enough inodes, and see what ADR 0057 (addendum) says about the limits. A copy of it and of the database belong together: with an older database the app deletes no more than 10 unknown versions, and no
   unknown site. When the directory has no site although the database knows sites with files, the app does not use it and says so: probably a disk is not mounted. Do not back
   it up with hard links inside the store: the store refuses files that have two names (ADR 0057).
 - Files of the sites ([ADR 0048](adr/0048-filesystem-storage.md)): only `app` writes below the root of the store, and nothing else

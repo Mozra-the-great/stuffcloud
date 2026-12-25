@@ -11872,15 +11872,6 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many changes to the sites of the account in a short time; see Retry-After */
-            readonly 429: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content: {
-                    readonly "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
         };
     };
     readonly listSiteFiles: {
@@ -12315,15 +12306,6 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many changes to the sites of the account in a short time; see Retry-After */
-            readonly 429: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content: {
-                    readonly "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
         };
     };
     readonly startSiteVersion: {
@@ -12539,15 +12521,6 @@ export interface operations {
             };
             /** @description If-Match / If-None-Match failed */
             readonly 412: {
-                headers: {
-                    readonly [name: string]: unknown;
-                };
-                content: {
-                    readonly "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Too many changes to the sites of the account in a short time; see Retry-After */
-            readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -12773,7 +12746,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many uploads at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After */
+            /** @description Too many uploads at once, of the account or in all, or too many files in a short time; see Retry-After */
             readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -12880,7 +12853,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many requests for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After */
+            /** @description Too many requests for files at once, of the account or in all, or too many files in a short time; see Retry-After */
             readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;

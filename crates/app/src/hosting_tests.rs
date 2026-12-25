@@ -313,43 +313,51 @@ fn who_made_no_site_for_a_while_is_forgotten() {
     assert_eq!(hosting.creations.len(), 1);
     hosting.sweep_paces(1000 + 20 * 60_000);
     assert_eq!(hosting.creations.len(), 0);
-    // The same for the other pace.
-    hosting.admit_write(1, Write::Site, 1000).unwrap();
+    // The same for the other paces.
+    hosting.admit_write(1, 1000).unwrap();
+    hosting.admit_file(1, 1000).unwrap();
+    hosting.sweep_paces(1000 + 100 - 1);
+    assert_eq!((hosting.writes.len(), hosting.file_writes.len()), (1, 1));
+    hosting.sweep_paces(1000 + 100);
+    assert_eq!((hosting.writes.len(), hosting.file_writes.len()), (1, 0));
     hosting.sweep_paces(1000 + 30_000 - 1);
     assert_eq!(hosting.writes.len(), 1);
     hosting.sweep_paces(1000 + 30_000);
     assert_eq!(hosting.writes.len(), 0);
 }
 
-/// #503: one budget for every change, in which files count little.
+/// #503: files have a pace of their own, so however many there are, a change of a site only waits for other changes.
 #[test]
-fn all_changes_of_an_account_share_a_pace() {
+fn files_take_nothing_from_the_changes_of_an_account() {
     let now = 1000;
     let hosting = Hosting::default();
-    let site = |now| hosting.admit_write(1, Write::Site, now);
-    let file = |now| hosting.admit_write(1, Write::File, now);
-    // The largest site that the default limits allow, one file after the other in no time at all.
-    for _ in 0..5000 {
+    let site = |now| hosting.admit_write(1, now);
+    let file = |now| hosting.admit_file(1, now);
+    for _ in 0..90_000 {
         file(now).unwrap();
     }
-    // They cost 500 of 9000 seconds, so 283 changes of a site and 100 more files are left.
-    for _ in 0..283 {
+    let refused = file(now).unwrap_err();
+    assert_eq!(refused.kind(), ProblemKind::TooManyRequests);
+    let said = refused.body().detail.unwrap();
+    assert!(said.contains("too many files"), "{said}");
+    for _ in 0..300 {
         site(now).unwrap();
     }
     let refused = site(now).unwrap_err();
     assert_eq!(refused.kind(), ProblemKind::TooManyRequests);
     let said = refused.body().detail.unwrap();
     assert!(said.contains("too many changes to its sites"), "{said}");
-    assert!(said.ends_with("20 seconds"), "{said}");
-    for _ in 0..100 {
-        file(now).unwrap();
+    assert!(said.contains("30 seconds"), "{said}");
+    assert!(file(now + 99).is_err());
+    // A file whenever there can be one again: the next change comes in time all the same.
+    for tenth in 1..=300 {
+        file(now + tenth * 100).unwrap();
+        assert!(tenth == 300 || site(now + tenth * 100).is_err());
     }
-    assert!(file(now).is_err() && file(now + 99).is_err());
-    file(now + 100).unwrap();
-    assert!(site(now + 30_099).is_err());
-    site(now + 30_100).unwrap();
+    site(now + 30_000).unwrap();
     // Somebody else has a budget of their own.
-    hosting.admit_write(2, Write::Site, now).unwrap();
+    hosting.admit_write(2, now).unwrap();
+    hosting.admit_file(2, now).unwrap();
 }
 
 const NOTHING: Needed = Needed {

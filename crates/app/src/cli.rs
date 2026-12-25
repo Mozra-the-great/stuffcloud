@@ -1061,6 +1061,15 @@ fn spawn_keepers(state: &AppState) -> [Option<JoinHandle<()>>; 4] {
     ]
 }
 
+/// Hosting as the configuration has it. The log says what the running app does, not what the variable says.
+fn configured_hosting(config: &Config) -> Hosting {
+    let hosting = Hosting::new(config.sites_dir.clone()).with_reserve(config.sites_reserve_bytes);
+    if hosting.is_configured() {
+        tracing::info!(target: "stuffcloud::server", reserve_bytes = hosting.reserve_bytes(), "hosting is on; uploads leave this much of the disk free (0: nobody looks)");
+    }
+    hosting
+}
+
 /// Opens and migrates the database, runs the bootstrap, then serves until SIGTERM or
 /// Ctrl+C.
 ///
@@ -1134,9 +1143,7 @@ pub fn start(config: &Config) -> Result<(), String> {
     .with_vault(vault)
     .with_audit_retention(config.audit_retention_days)
     .with_site_routes(site_routes)
-    .with_hosting(Arc::new(
-        Hosting::new(config.sites_dir.clone()).with_reserve(config.sites_reserve_bytes),
-    ));
+    .with_hosting(Arc::new(configured_hosting(config)));
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

@@ -162,18 +162,11 @@ impl Pace {
     /// The wait in milliseconds until the request would be admitted, at most one interval; the
     /// state is [`Pace::current`] then.
     pub fn admit(&self, tat: i64, now: i64) -> Result<i64, i64> {
-        self.admit_cost(tat, now, self.interval_ms)
-    }
-
-    /// As [`Pace::admit`], for a request that costs `cost_ms` instead of one interval: requests of several kinds share one
-    /// budget. One that costs more than the whole burst is never admitted.
-    ///
-    /// # Errors
-    ///
-    /// As [`Pace::admit`]; the wait is at most `cost_ms`.
-    pub fn admit_cost(&self, tat: i64, now: i64, cost_ms: i64) -> Result<i64, i64> {
         let limit = self.limit(now);
-        let next = self.current(tat, now).max(now).saturating_add(cost_ms);
+        let next = self
+            .current(tat, now)
+            .max(now)
+            .saturating_add(self.interval_ms);
         if next > limit {
             Err(next.saturating_sub(limit))
         } else {
@@ -345,24 +338,6 @@ mod tests {
         assert_eq!(single.admit(6000, 5000), Err(1000));
         assert_eq!(single.admit(6000, 5999), Err(1));
         assert_eq!(single.admit(6000, 6000), Ok(7000));
-    }
-
-    /// #503: small and large requests from one budget.
-    #[test]
-    fn requests_of_different_cost_share_a_budget() {
-        let now = 10_000;
-        // Two whole requests and four of a quarter.
-        let mut tat = PACE.admit(PACE.admit(0, now).unwrap(), now).unwrap();
-        for spent in [225, 250, 275, 300] {
-            tat = PACE.admit_cost(tat, now, 25).unwrap();
-            assert_eq!(tat, now + spent);
-        }
-        assert_eq!(PACE.admit_cost(tat, now, 25), Err(25));
-        assert_eq!(PACE.admit(tat, now), Err(100));
-        assert_eq!(PACE.admit_cost(tat, now + 24, 25), Err(1));
-        assert_eq!(PACE.admit_cost(tat, now + 25, 25), Ok(now + 325));
-        assert_eq!(PACE.admit_cost(0, now, 300), Ok(now + 300));
-        assert_eq!(PACE.admit_cost(0, now, 301), Err(1));
     }
 
     #[test]

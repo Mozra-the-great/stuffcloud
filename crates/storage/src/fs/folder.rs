@@ -442,11 +442,12 @@ impl Folder {
     }
 }
 
-/// A file system without a fixed number of inodes (Btrfs) says that it has none at all.
+/// A file system without a fixed number of inodes (Btrfs) says that it has none at all, and one that knows no numbers (some
+/// with FUSE) says the same of its blocks. That is unknown and not full.
 #[cfg(unix)]
 pub(crate) fn free(found: &rustix::fs::StatVfs) -> Free {
     Free {
-        bytes: Some(found.f_bavail.saturating_mul(found.f_frsize)),
+        bytes: (found.f_blocks != 0).then(|| found.f_bavail.saturating_mul(found.f_frsize)),
         entries: (found.f_files != 0).then_some(found.f_favail),
     }
 }

@@ -18,7 +18,7 @@ use crate::problem::{Problem, ProblemKind};
 use crate::sites::UsageDocument;
 
 /// How much is read, unpacked and handed on at a time.
-pub(crate) const PIECE_BYTES: usize = 64 * 1024;
+pub(crate) const PIECE_BYTES: usize = 65_536;
 
 /// What the records of an archive take at most, next to what is in it.
 const RECORD_BYTES: u64 = 16 * 1024 * 1024;
@@ -173,7 +173,7 @@ impl Trial {
     pub(crate) fn read(&mut self, input: &mut &[u8]) -> Result<Batch, Fault> {
         let mut pieces = Vec::new();
         let mut given: usize = 0;
-        while given < PIECE_BYTES {
+        loop {
             let step = self.reader.step(input, &mut self.out)?;
             *input = input.get(step.taken..).unwrap_or_default();
             match step.event {
@@ -198,6 +198,9 @@ impl Trial {
                         self.grow(path, before.saturating_add(more))?;
                     }
                     pieces.push(Piece::Data(data));
+                    if given >= PIECE_BYTES {
+                        return Ok(Batch { pieces, more: true });
+                    }
                 }
                 Event::FileEnd => {
                     if let Some((path, size)) = self.open.take() {
@@ -209,9 +212,9 @@ impl Trial {
                     }
                     pieces.push(Piece::FileEnd);
                 }
+                Event::Between => {}
             }
         }
-        Ok(Batch { pieces, more: true })
     }
 
     /// Notes that the open file has `size` bytes now, if a site can have it.

@@ -323,7 +323,7 @@ pub(crate) fn archive(entries: &[Entry]) -> Vec<u8> {
 
 /// The page that a site needs, and then these entries.
 pub(crate) fn site(entries: impl IntoIterator<Item = Entry>) -> Vec<u8> {
-    let mut all = vec![Entry::packed("index.html", b"<p>hi</p>")];
+    let mut all = vec![Entry::stored("index.html", b"<p>hi</p>")];
     all.extend(entries);
     archive(&all)
 }

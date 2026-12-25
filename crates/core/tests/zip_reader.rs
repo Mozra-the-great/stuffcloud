@@ -68,7 +68,7 @@ fn names(unpacked: &Unpacked) -> Vec<&str> {
 
 #[test]
 fn files_come_out_as_they_went_in() {
-    let long: Vec<u8> = (0..200_000_u32)
+    let long: Vec<u8> = (0..12_000_u32)
         .flat_map(|n| (n / 7).to_le_bytes())
         .collect();
     let unpacked = good(&archive(&[
@@ -702,6 +702,88 @@ fn a_wide_end_says_the_same() {
     assert_eq!(refused(&line), (None, Reason::Directory));
 }
 
+/// The end counts the bytes between the first line and itself as the directory, and here an entry is among them.
+#[test]
+fn an_entry_among_the_lines_is_refused() {
+    let page = Entry::stored("index.html", b"hi");
+    let hidden = Entry::stored("a", b"x");
+    let first = parts(std::slice::from_ref(&page));
+    let place = u32::try_from(first.entries.len() + first.directory.len()).unwrap();
+    let second = parts(&[hidden.with(|entry| entry.offset = Some(place))]);
+    let end = End {
+        counts: [2; 2],
+        size: u32::try_from(first.directory.len() + second.entries.len() + second.directory.len())
+            .unwrap(),
+        ..End::of(&first)
+    };
+    let all = [
+        first.entries,
+        first.directory,
+        second.entries,
+        second.directory,
+        end.bytes(),
+    ]
+    .concat();
+    assert_eq!(refused(&all), (None, Reason::Directory));
+}
+
+/// Each of the two would be right on its own.
+#[test]
+fn a_second_wide_end_is_refused() {
+    let whole = parts(&[Entry::stored("index.html", b"hi")]);
+    let end = End {
+        counts: [u16::MAX; 2],
+        size: u32::MAX,
+        offset: u32::MAX,
+        ..End::of(&whole)
+    }
+    .bytes();
+    let wide = WideEnd::of(&whole);
+    let first = wide.bytes();
+    let front = [&whole.entries[..], &whole.directory, &first].concat();
+    let _good = good(&[&front[..], &end].concat());
+    let length = u64::try_from(first.len()).unwrap();
+    let second = WideEnd {
+        size: wide.size + length,
+        place: wide.place + length,
+        ..wide
+    };
+    let all = [&front[..], &second.bytes(), &end].concat();
+    assert_eq!(refused(&all), (None, Reason::Directory));
+}
+
+/// Asking without input is no fault, before the end and after it.
+#[test]
+fn a_reader_can_be_asked_as_often_as_one_likes() {
+    let archive = site([]);
+    let (mut reader, mut out) = (ZipReader::new(WIDE), [0; 16]);
+    for _time in 0..100 {
+        let step = reader.step(&[], &mut out).unwrap();
+        assert_eq!((step.taken, step.event), (0, Event::Hungry));
+    }
+    let mut rest = &archive[..];
+    while !rest.is_empty() {
+        let step = reader.step(rest, &mut out).unwrap();
+        rest = &rest[step.taken..];
+    }
+    for _time in 0..100 {
+        let step = reader.step(&[], &mut out).unwrap();
+        assert_eq!((step.taken, step.event), (0, Event::End));
+    }
+}
+
+#[test]
+fn entries_without_a_directory_are_refused() {
+    let whole = parts(&[Entry::stored("index.html", b"hi")]);
+    let end = End {
+        counts: [0; 2],
+        size: 0,
+        ..End::of(&whole)
+    };
+    let all = [whole.entries, end.bytes()].concat();
+    assert_eq!(refused(&all), (None, Reason::Directory));
+}
+
 #[test]
 fn an_archive_that_is_cut_off_is_refused_everywhere() {
     let whole = site([
@@ -890,8 +972,8 @@ fn what_is_left_out_has_a_limit() {
     );
 }
 
-/// The limit of an upload is 800 times this, which takes long to reach: the interpreter of Miri reads these archives too.
-const FREE: u64 = 20_000;
+/// The limit of an upload is 4 000 times this, which takes long to reach: the interpreter of Miri reads these archives too.
+const FREE: u64 = 4_000;
 const TIGHT: ZipLimits = ZipLimits {
     free_bytes: FREE,
     ..WIDE
@@ -902,7 +984,11 @@ fn poured(archive: &[u8], limits: ZipLimits) -> (u64, Result<(), Reason>) {
     let mut reader = ZipReader::new(limits);
     let mut out = vec![0; 1_024];
     let (mut rest, mut poured) = (archive, 0);
+    // More steps than any of these archives needs.
+    let mut step = 0;
     loop {
+        step += 1;
+        assert!(step < 1_000_000, "it goes on for ever");
         match reader.step(rest, &mut out) {
             Err(refusal) => return (poured, Err(refusal.reason)),
             Ok(step) => {
@@ -933,10 +1019,10 @@ fn a_bomb_is_refused_while_it_unpacks() {
     assert_eq!(end, Err(Reason::Ratio(FREE)));
     assert!(out <= FREE + size * MAX_RATIO && out > FREE);
     // Spread over many entries, and over those that are left out.
-    let part = Entry::packed("x", &blank);
-    let many = (0..20).map(|n| part.clone().both(|said| said.name = format!("{n}").into()));
+    let part = Entry::packed("x", &[0; 10_000]);
+    let many = (0..6).map(|n| part.clone().both(|said| said.name = format!("{n}").into()));
     assert_eq!(poured(&site(many), TIGHT).1, Err(Reason::Ratio(FREE)));
-    let hidden = (0..20).map(|n| {
+    let hidden = (0..6).map(|n| {
         part.clone()
             .both(|said| said.name = format!("{n}/._x").into())
     });
@@ -946,14 +1032,14 @@ fn a_bomb_is_refused_while_it_unpacks() {
 
 #[test]
 fn the_ratio_counts_what_went_in() {
-    // What cannot be packed brings room for what can: 500 bytes for 50 000.
-    let noise: Vec<u8> = (0..500_u32)
+    // What cannot be packed brings room for what can: 200 bytes for 20 000.
+    let noise: Vec<u8> = (0..200_u32)
         .scan(1_u32, |state, _n| {
             *state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             Some(state.to_le_bytes()[3])
         })
         .collect();
-    let blank = vec![0; 50_000];
+    let blank = vec![0; 30_000];
     let entries = |noise: &[u8]| {
         site([
             Entry::stored("noise", noise),

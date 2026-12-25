@@ -91,6 +91,13 @@ fn source() -> (mpsc::Sender<Option<Vec<u8>>>, Unpacked) {
     (sender, source)
 }
 
+/// What never comes fails the test instead of holding it up.
+async fn soon<T>(work: impl Future<Output = T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(10), work)
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 async fn a_file_comes_out_as_it_went_in() {
     let (sender, mut source) = source();
@@ -105,7 +112,7 @@ async fn a_file_comes_out_as_it_went_in() {
     let mut two = [0; 2];
     let mut out: Vec<u8> = Vec::new();
     loop {
-        let read = source.read(&mut two).await.unwrap();
+        let read = soon(source.read(&mut two)).await.unwrap();
         if read == 0 {
             break;
         }
@@ -113,7 +120,7 @@ async fn a_file_comes_out_as_it_went_in() {
     }
     assert_eq!(out, b"onetwo");
     // It stays over, although the sender is still there.
-    assert_eq!(source.read(&mut two).await.unwrap(), 0);
+    assert_eq!(soon(source.read(&mut two)).await.unwrap(), 0);
 }
 
 /// A file whose end was not said is not whole: the store must not keep it as one that is.
@@ -123,7 +130,7 @@ async fn a_file_without_an_end_fails() {
     sender.send(Some(b"one".to_vec())).await.unwrap();
     drop(sender);
     let mut out = Vec::new();
-    let error = source.read_to_end(&mut out).await.unwrap_err();
+    let error = soon(source.read_to_end(&mut out)).await.unwrap_err();
     assert_eq!(
         error.to_string(),
         "the archive did not come to the end of the file"

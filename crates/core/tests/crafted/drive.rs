@@ -40,6 +40,7 @@ pub(crate) fn read_in(
             let step = reader.step(rest, &mut out)?;
             rest = &rest[step.taken..];
             match step.event {
+                Event::Between => {}
                 Event::Hungry => {
                     assert!(rest.is_empty(), "it is hungry and leaves something");
                     break;

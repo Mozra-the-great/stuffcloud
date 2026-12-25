@@ -241,6 +241,26 @@ async fn a_dry_run_reads_and_stores_nothing() {
     nothing_is_left(&hosted, "dry run").await;
 }
 
+/// The dry run counts to the byte as the real one does: what is there, and 4096 bytes on top of each file.
+#[tokio::test]
+async fn a_dry_run_knows_what_fits() {
+    let hosted = with_a_site().await;
+    put_quotas(&hosted, [3, 3, 1, 1]).await;
+    let path = format!("{GARDEN}/archive?dry_run=true");
+    // The published page has 3 bytes, the new one 9.
+    let left = 1_000_000 - (3 + 4096) - (9 + 4096) - 4096;
+    for (size, status) in [(left, 200), (left + 1, 409)] {
+        let archive = site([Entry::packed("a.bin", &ZEROS[..size])]);
+        let reply = hosted
+            .app
+            .send(request(&hosted.alice, &path, &archive))
+            .await;
+        assert_eq!(reply.status, status, "{}", reply.text());
+    }
+    let fits = site([Entry::packed("a.bin", &ZEROS[..left])]);
+    let _version = version_in(&unpack(&hosted, &fits).await);
+}
+
 /// Everything that is refused says which entry it was, and leaves nothing.
 #[tokio::test]
 async fn a_bad_archive_leaves_nothing() {
@@ -561,9 +581,9 @@ async fn a_version_that_is_being_filled_can_only_be_dropped() {
         .ask(&hosted.alice, Method::DELETE, &file, None)
         .await
         .assert_problem(409, "conflict");
-    publish(&hosted, &version)
-        .await
-        .assert_problem(409, "conflict");
+    let early = publish(&hosted, &version).await;
+    early.assert_problem(409, "conflict");
+    assert!(early.text().contains("archive"), "{}", early.text());
     hosted
         .post(&format!("{GARDEN}/versions"), None)
         .await

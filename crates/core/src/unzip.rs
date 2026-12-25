@@ -222,6 +222,8 @@ pub struct ZipLimits {
 pub enum Event {
     /// All of the input is taken, and it needs more.
     Hungry,
+    /// Something was read that is no part of a file: a record, a directory, or a piece of what is left out. There may be more.
+    Between,
     /// A file begins.
     File(SafeRelPath),
     /// The next bytes of that file are at the front of the output.
@@ -295,7 +297,6 @@ struct Seen {
 
 /// What came of a piece of the content.
 struct Piece {
-    taken: usize,
     given: usize,
     /// Whether that was the last of it.
     over: bool,
@@ -344,6 +345,31 @@ pub struct ZipReader {
     left_out: LeftOut,
     has_index: bool,
     top: Top,
+    patience: Patience,
+}
+
+/// The end of every loop around the reader, whatever is in the archive: so many steps in a row may move nothing. The end of a
+/// file is such a step, and two of them follow each other at most.
+#[derive(Debug, Default)]
+struct Patience {
+    idle: u8,
+}
+
+impl Patience {
+    const MOST: u8 = 8;
+
+    /// Notes a step that moved so many bytes, in or out.
+    const fn after(&mut self, moved: u64) -> Result<(), Reason> {
+        if moved > 0 {
+            self.idle = 0;
+            return Ok(());
+        }
+        self.idle = self.idle.saturating_add(1);
+        if self.idle > Self::MOST {
+            return Err(Reason::Malformed);
+        }
+        Ok(())
+    }
 }
 
 impl fmt::Debug for ZipReader {
@@ -417,6 +443,15 @@ fn record_bytes(record: &[u8]) -> Result<usize, Reason> {
     Ok(lengths
         .iter()
         .fold(fixed, |sum, &at| sum.saturating_add(length_at(record, at))))
+}
+
+/// The length of a descriptor: its sizes have eight bytes when the header has the ZIP64 field, and when the larger one does not fit into four.
+fn descriptor_length(wide: bool, larger: u64) -> usize {
+    if wide || larger >= u64::from(ELSEWHERE) {
+        24
+    } else {
+        16
+    }
 }
 
 /// Moves bytes from the front of `input` to `record` until it has `wanted`. `false`: there were too few.
@@ -564,12 +599,10 @@ impl Open {
 
     /// The length of what follows the content.
     fn descriptor_bytes(&self) -> usize {
-        let large = u64::from(ELSEWHERE);
-        let wide = self.wide || self.found.size >= large || self.found.packed >= large;
-        match (self.later, wide) {
-            (false, _) => 0,
-            (true, false) => 16,
-            (true, true) => 24,
+        if self.later {
+            descriptor_length(self.wide, self.found.size.max(self.found.packed))
+        } else {
+            0
         }
     }
 
@@ -618,20 +651,29 @@ impl ZipReader {
             left_out: LeftOut::default(),
             has_index: false,
             top: Top::default(),
+            patience: Patience::default(),
         }
     }
 
     /// Reads on in `input` and says what it came to. The content of files goes to the front of `out`, which must not be
-    /// empty. It takes no more time than for unpacking all of `input`, which [`MAX_RATIO`] bounds.
+    /// empty. One step unpacks no more than `out` has room for, and only a few in a row can take nothing and give nothing: who goes on
+    /// until [`Event::Hungry`] or [`Event::End`] comes to an end.
     ///
     /// # Errors
     ///
     /// [`Refused`]. The archive is refused for good then, and nothing that came out of it may be kept.
     pub fn step(&mut self, input: &[u8], out: &mut [u8]) -> Result<Step, Refused> {
         let mut rest = input;
-        let event = self.advance(&mut rest, out);
+        let before = self.unpacked;
+        let event = self.advance(&mut rest, out)?;
         let taken = input.len().saturating_sub(rest.len());
-        event.map(|event| Step { taken, event })
+        // Whoever asks stops at these two, and may ask again as often as he likes.
+        if !matches!(event, Event::Hungry | Event::End) {
+            // What is left out is unpacked too, and no event tells of it.
+            let given = self.unpacked.saturating_sub(before);
+            self.patience.after(count(taken).saturating_add(given))?;
+        }
+        Ok(Step { taken, event })
     }
 
     /// Says that there is no more input.
@@ -674,73 +716,72 @@ impl ZipReader {
     }
 
     fn advance(&mut self, input: &mut &[u8], out: &mut [u8]) -> Result<Event, Refused> {
-        loop {
-            match std::mem::replace(&mut self.state, State::Record) {
-                State::Record => {
-                    if !self.gather(input)? {
-                        return Ok(Event::Hungry);
-                    }
-                    let record = std::mem::take(&mut self.record);
-                    let event = self.read_record(&record);
-                    self.record = record;
-                    self.record.clear();
-                    if let Some(event) = event? {
-                        return Ok(event);
-                    }
+        match std::mem::replace(&mut self.state, State::Record) {
+            State::Record => {
+                if !self.gather(input)? {
+                    return Ok(Event::Hungry);
                 }
-                State::Content(mut open) => {
-                    let Piece { taken, given, over } = self
-                        .unpack(&mut open, input, out)
-                        .map_err(|reason| self.about_current(reason))?;
-                    let sort = open.sort;
-                    self.state = if over {
-                        State::ContentEnd(open)
-                    } else {
-                        State::Content(open)
-                    };
-                    if given > 0 && sort == Sort::File {
-                        return Ok(Event::Data(given));
-                    }
-                    // One that took something and gave nothing is no reason to stop.
-                    if taken == 0 && given == 0 && !over {
-                        return Ok(Event::Hungry);
-                    }
+                let record = std::mem::take(&mut self.record);
+                let event = self.read_record(&record);
+                self.record = record;
+                self.record.clear();
+                Ok(event?.unwrap_or(Event::Between))
+            }
+            State::Content(mut open) => {
+                let Piece { given, over } = self
+                    .unpack(&mut open, input, out)
+                    .map_err(|reason| self.about_current(reason))?;
+                let sort = open.sort;
+                self.state = if over {
+                    State::ContentEnd(open)
+                } else {
+                    State::Content(open)
+                };
+                if given > 0 && sort == Sort::File {
+                    return Ok(Event::Data(given));
                 }
-                State::ContentEnd(open) => {
-                    let wanted = open.descriptor_bytes();
-                    let before = input.len();
-                    let whole = fill(&mut self.record, input, wanted);
-                    self.took(before.saturating_sub(input.len()));
-                    if !whole {
-                        self.state = State::ContentEnd(open);
-                        return Ok(Event::Hungry);
-                    }
-                    let checked = open
-                        .check_said()
-                        .and_then(|()| match wanted {
-                            0 => Ok(()),
-                            _ => open.check_descriptor(&self.record),
-                        })
-                        .map_err(|reason| self.about_current(reason));
-                    self.record.clear();
-                    checked?;
-                    self.seen.push(Seen {
-                        offset: open.offset,
-                        method: open.method,
-                        numbers: open.found,
-                        name_end: self.names.len(),
-                    });
-                    if open.sort == Sort::File {
-                        return Ok(Event::FileEnd);
-                    }
+                // There is always room for something, so only the input can be what is missing.
+                if given == 0 && !over {
+                    return Ok(Event::Hungry);
                 }
-                State::Over => {
-                    self.state = State::Over;
-                    return if input.is_empty() {
-                        Ok(Event::End)
-                    } else {
-                        Err(Reason::AfterTheEnd.into())
-                    };
+                Ok(Event::Between)
+            }
+            State::ContentEnd(open) => {
+                let wanted = open.descriptor_bytes();
+                let before = input.len();
+                let whole = fill(&mut self.record, input, wanted);
+                self.took(before.saturating_sub(input.len()));
+                if !whole {
+                    self.state = State::ContentEnd(open);
+                    return Ok(Event::Hungry);
+                }
+                let checked = open
+                    .check_said()
+                    .and_then(|()| match wanted {
+                        0 => Ok(()),
+                        _ => open.check_descriptor(&self.record),
+                    })
+                    .map_err(|reason| self.about_current(reason));
+                self.record.clear();
+                checked?;
+                self.seen.push(Seen {
+                    offset: open.offset,
+                    method: open.method,
+                    numbers: open.found,
+                    name_end: self.names.len(),
+                });
+                Ok(if open.sort == Sort::File {
+                    Event::FileEnd
+                } else {
+                    Event::Between
+                })
+            }
+            State::Over => {
+                self.state = State::Over;
+                if input.is_empty() {
+                    Ok(Event::End)
+                } else {
+                    Err(Reason::AfterTheEnd.into())
                 }
             }
         }
@@ -765,7 +806,8 @@ impl ZipReader {
 
     /// Reads the next record as a whole. `false`: more has to come.
     fn gather(&mut self, input: &mut &[u8]) -> Result<bool, Refused> {
-        loop {
+        // Its mark says how long the fixed part is, and that says how long the whole is.
+        for _part in 0..=3 {
             let wanted = record_bytes(&self.record)?;
             if self.record.len() == wanted {
                 return Ok(true);
@@ -777,6 +819,7 @@ impl ZipReader {
                 return Ok(false);
             }
         }
+        Err(Reason::Malformed.into())
     }
 
     fn read_record(&mut self, record: &[u8]) -> Result<Option<Event>, Refused> {
@@ -784,7 +827,8 @@ impl ZipReader {
         let mut fields = Fields(record);
         match fields.four()? {
             LOCAL if self.directory.is_none() => return self.begin(start, &mut fields),
-            LINE if self.wide_end.is_none() => self.compare_line(start, &mut fields)?,
+            // Behind a ZIP64 end every entry has had its line already.
+            LINE => self.compare_line(start, &mut fields)?,
             WIDE_END if self.wide_end.is_none() => {
                 self.read_wide_end(start, &mut fields)?;
                 self.wide_end = Some(start);
@@ -910,7 +954,7 @@ impl ZipReader {
             let over = match result.status {
                 Ok(status) => status == MZStatus::StreamEnd,
                 // It wants more, and there is none.
-                Err(MZError::Buf) if input.len() == result.bytes_consumed => false,
+                Err(MZError::Buf) => false,
                 Err(_damaged) => return Err(Reason::Content),
             };
             (result.bytes_consumed, result.bytes_written, over)
@@ -943,7 +987,7 @@ impl ZipReader {
             }
             _ => {}
         }
-        Ok(Piece { taken, given, over })
+        Ok(Piece { given, over })
     }
 
     /// A line of the directory: it has to say what the entry of the same number is.
@@ -1063,5 +1107,40 @@ impl ZipReader {
             return Err(Reason::SecondEnd);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nobody unpacks four gigabytes in a test.
+    #[test]
+    fn a_descriptor_is_as_long_as_its_sizes_need() {
+        for (wide, larger, length) in [
+            (false, 0, 16),
+            (true, 0, 24),
+            (false, 0xFFFF_FFFE, 16),
+            (false, 0xFFFF_FFFF, 24),
+            (true, u64::MAX, 24),
+        ] {
+            assert_eq!(descriptor_length(wide, larger), length, "{wide} {larger}");
+        }
+    }
+
+    #[test]
+    fn patience_is_over_after_eight_steps_that_move_nothing() {
+        let mut patience = Patience::default();
+        for _round in 0..3 {
+            for _step in 0..8 {
+                assert_eq!(patience.after(0), Ok(()));
+            }
+            assert_eq!(patience.after(1), Ok(()));
+        }
+        for _step in 0..8 {
+            assert_eq!(patience.after(0), Ok(()));
+        }
+        assert_eq!(patience.after(0), Err(Reason::Malformed));
+        assert_eq!(patience.after(0), Err(Reason::Malformed));
     }
 }

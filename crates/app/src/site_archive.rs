@@ -121,7 +121,11 @@ impl AsyncRead for Unpacked {
         cx: &mut Context<'_>,
         buffer: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        while self.given >= self.piece.len() && !self.over {
+        // Each round takes a piece from the channel, or waits, or ends.
+        while self.given >= self.piece.len() {
+            if self.over {
+                return Poll::Ready(Ok(()));
+            }
             match ready!(self.pieces.poll_recv(cx)) {
                 Some(Some(piece)) => (self.piece, self.given) = (piece, 0),
                 Some(None) => self.over = true,

@@ -51,6 +51,17 @@ fn assert_no_files(hosted: &Hosted, step: &str) {
     assert_eq!(waiting, 0, "{step}");
 }
 
+/// #503: what the server cannot read of a site must not keep its owner from leaving.
+#[tokio::test]
+async fn an_account_goes_with_a_site_that_cannot_be_read() {
+    let hosted = with_sites().await;
+    hosted.tamper("UPDATE sites SET state = 'later' WHERE id = 1");
+    delete_own(&hosted.app, &hosted.alice).await;
+    assert_eq!(hosted.number("SELECT count(*) FROM sites"), 0);
+    hosted.keep_store().await;
+    assert_no_files(&hosted, "a site that cannot be read");
+}
+
 /// The deletion wakes the store keeper, which else comes once a minute; the sites are offline before that.
 #[tokio::test]
 async fn the_files_go_right_after_the_account() {

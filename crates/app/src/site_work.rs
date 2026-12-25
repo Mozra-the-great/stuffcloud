@@ -11,15 +11,17 @@
 //!
 //! Every step can be repeated, so a crash at any moment is made good by the next pass or the next start.
 
+use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
 use stuffcloud_core::api_token::DAY_MS;
 use stuffcloud_core::site_state::Version;
 use stuffcloud_db::{
-    Database, Settled, Site, SiteBatch, SiteRemoval, SiteStep, Whose, WriteContext, moves_on,
+    Database, ExpectedFiles, Settled, Site, SiteBatch, SiteRemoval, SiteStep, Whose, WriteContext,
+    moves_on,
 };
-use stuffcloud_storage::{DraftId, KeyError, SiteKey, StorageBackend, StorageError, Tree};
+use stuffcloud_storage::{DraftId, KeyError, SiteKey, StorageBackend, StorageError, StoreId, Tree};
 use tokio::task::JoinHandle;
 
 use crate::hosting::{Store, noted, site_limits, storage_problem};
@@ -72,13 +74,16 @@ pub async fn keep_time(state: &AppState) -> Result<(), Problem> {
             break;
         }
     }
-    let dropped_versions = state
+    let (dropped_versions, unreadable) = state
         .db(move |db| drop_idle(db, now.saturating_sub(IDLE_VERSION_MS), &by_itself(now)))
         .await?;
+    note_unreadable("dropping unused versions", &unreadable);
     let before = now.saturating_sub(EMPTY_SITE_MS);
-    let free_names = state
+    let empty = state
         .db(move |db| db.delete_empty_sites(before, BATCH, now))
         .await?;
+    note_unreadable("deleting unused names", &empty.unreadable);
+    let free_names = empty.deleted;
     if dropped_versions > 0 || free_names > 0 {
         state.hosting().wake();
         tracing::info!(target: "stuffcloud::hosting", versions = dropped_versions, names = free_names, "unused versions dropped and unused names freed");
@@ -99,31 +104,41 @@ fn report(settled: &Settled) {
     }
 }
 
-/// Goes through all sites that `read` gives in batches.
+/// Logs the internal ids of the sites that a pass had to leave alone, because their rows or those of their zones cannot be
+/// read.
+fn note_unreadable(doing: &'static str, ids: &[i64]) {
+    if !ids.is_empty() {
+        tracing::error!(target: "stuffcloud::hosting", doing, ?ids, "these sites cannot be read and are left alone; an admin can delete them");
+    }
+}
+
+/// Goes through all sites that `read` gives in batches. Returns the ids of those that cannot be read.
 fn each_batch(
     db: &Database,
     read: impl Fn(&Database, i64) -> Result<SiteBatch, stuffcloud_db::DbError>,
     mut take: impl FnMut(Site) -> Result<(), stuffcloud_db::DbError>,
-) -> Result<(), stuffcloud_db::DbError> {
-    let mut after = 0;
+) -> Result<Vec<i64>, stuffcloud_db::DbError> {
+    let (mut after, mut unreadable) = (0, Vec::new());
     loop {
         let batch = read(db, after)?;
         let Some(last) = batch.last().filter(|last| moves_on(after, *last)) else {
-            return Ok(());
+            return Ok(unreadable);
         };
         after = last;
+        unreadable.extend(batch.unreadable);
         batch.sites.into_iter().try_for_each(&mut take)?;
     }
 }
 
-/// Drops the versions that nobody has touched since `idle_since`. Returns how many.
+/// Drops the versions that nobody has touched since `idle_since`. Returns how many, and the ids of the sites that cannot be
+/// read.
 fn drop_idle(
     db: &Database,
     idle_since: i64,
     ctx: &WriteContext,
-) -> Result<usize, stuffcloud_db::DbError> {
+) -> Result<(usize, Vec<i64>), stuffcloud_db::DbError> {
     let mut dropped: usize = 0;
-    each_batch(
+    let unreadable = each_batch(
         db,
         |db, after| db.sites_with_drafts(after, BATCH),
         |site| {
@@ -136,7 +151,7 @@ fn drop_idle(
             Ok(())
         },
     )?;
-    Ok(dropped)
+    Ok((dropped, unreadable))
 }
 
 /// Where the files of a site and of its version are.
@@ -231,6 +246,7 @@ async fn finish_publishes(state: &AppState, files: &dyn StorageBackend) -> Resul
             return Ok(());
         };
         after = last;
+        note_unreadable("finishing publishes", &batch.unreadable);
         for site in batch.sites {
             let Some(_place) = state.hosting().begin_publish(site.id) else {
                 continue;
@@ -289,19 +305,197 @@ async fn remove_files(state: &AppState, files: &dyn StorageBackend) -> Result<()
     }
 }
 
+/// What the database expects in the store, and what of it is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Found {
+    /// The published sites with files and the versions that are not online yet, as the database knows them.
+    known: usize,
+    /// How many of them the store has.
+    there: usize,
+    /// Whether the store has no site and no version at all.
+    empty: bool,
+    /// Whether the database has files that wait to be deleted.
+    removals: bool,
+    /// Whether the store has a site or a version that does not wait to be deleted.
+    others: bool,
+}
+
+/// Whether the store belongs to the database (ADR 0057, addendum). Once the database has an id, only the same one will do: a
+/// directory without one is the place of a disk that is not mounted. Until then what lies in the store has to speak for it.
+fn belong_together(directory: Option<&str>, database: Option<&str>, found: Found) -> bool {
+    if database.is_some() {
+        return directory == database;
+    }
+    if found.known > 0 {
+        return found.there.saturating_mul(2) >= found.known;
+    }
+    if found.empty {
+        // Nothing to delete and nothing to delete it from. With deletions that wait the files are somewhere else.
+        return !found.removals;
+    }
+    // Only what waits to be deleted may lie there. Anything else is the store of a database that was lost, or no store at all,
+    // and a publish would replace it.
+    directory.is_none() && !found.others
+}
+
+/// Compares what the store has with what the database expects.
+fn look_for(expected: &ExpectedFiles, sites: &[SiteKey], drafts: &[DraftId]) -> Found {
+    let sites_there: BTreeSet<(&str, &str)> = sites
+        .iter()
+        .map(|site| (site.base(), site.name()))
+        .collect();
+    let drafts_there: BTreeSet<&str> = drafts.iter().map(DraftId::as_str).collect();
+    let is_there =
+        |(base, name): &(String, String)| sites_there.contains(&(base.as_str(), name.as_str()));
+    let published = expected.sites.iter().filter(|site| is_there(site)).count();
+    let versions = expected
+        .versions
+        .iter()
+        .filter(|(draft, place)| {
+            drafts_there.contains(draft.as_str()) || place.as_ref().is_some_and(is_there)
+        })
+        .count();
+    let leaving_sites: BTreeSet<(&str, &str)> = expected
+        .leaving_sites
+        .iter()
+        .map(|(base, name)| (base.as_str(), name.as_str()))
+        .collect();
+    let leaving_drafts: BTreeSet<&str> =
+        expected.leaving_drafts.iter().map(String::as_str).collect();
+    Found {
+        known: expected.sites.len().saturating_add(expected.versions.len()),
+        there: published.saturating_add(versions),
+        empty: sites.is_empty() && drafts.is_empty(),
+        removals: !(leaving_sites.is_empty() && leaving_drafts.is_empty()),
+        others: !(sites_there.is_subset(&leaving_sites) && drafts_there.is_subset(&leaving_drafts)),
+    }
+}
+
+/// Makes sure that the store is the one of this database, and gives both an id when they have none. Returns whether they had
+/// the same before.
+///
+/// # Errors
+///
+/// 503 when the store belongs to another database, or nobody can say; the log has the reason.
+async fn recognise(
+    state: &AppState,
+    files: &dyn StorageBackend,
+    sites: &[SiteKey],
+) -> Result<bool, Problem> {
+    let failed = |error: StorageError| {
+        state
+            .hosting()
+            .note_failure("reading or writing the id of the storage", &error);
+        storage_problem(&error, &stuffcloud_storage::Limits::NONE)
+    };
+    let write_database = async |id: &StoreId| {
+        let id = id.as_str().to_owned();
+        state.db(move |db| db.set_store_id(&id)).await
+    };
+    // The database knows the new id before the store has it, and takes it for its own only afterwards. Wherever this ends,
+    // either the old id still fits or the one on its way does.
+    let give_both = async |id: StoreId| {
+        let next = id.as_str().to_owned();
+        state.db(move |db| db.begin_store_id(&next)).await?;
+        files.set_id(&id).await.map_err(failed)?;
+        write_database(&id).await
+    };
+    let directory = files.id().await;
+    let database = state.db(Database::store_id).await?;
+    let next = state.db(Database::next_store_id).await?;
+    if let Ok(Some(id)) = &directory {
+        let has = |known: &Option<String>| known.as_deref() == Some(id.as_str());
+        let same = has(&database);
+        if same || has(&next) {
+            // It also forgets an id that never got to its store.
+            if next.is_some() {
+                write_database(id).await?;
+            }
+            forget_hand_over(state, files, id).await;
+            return Ok(same);
+        }
+    }
+    if is_handed_over(state, files).await {
+        tracing::warn!(target: "stuffcloud::hosting", "the operator handed the directory of STUFFCLOUD_SITES_DIR over to this database: it is used as it is and gets a new id");
+        // A new one: neither the database it had before nor another directory of this one fits any more.
+        give_both(new_store_id()?).await?;
+        return Ok(false);
+    }
+    let directory = directory.map_err(failed)?;
+    let known = directory.as_ref().map(StoreId::as_str);
+    let drafts = files.drafts().await.map_err(failed)?;
+    let expected = state.db(Database::expected_files).await?;
+    let found = look_for(&expected, sites, &drafts);
+    if !belong_together(known, database.as_deref(), found) {
+        tracing::error!(
+            target: "stuffcloud::hosting",
+            directory_has_id = known.is_some(),
+            database_has_id = database.is_some(),
+            expected = found.known,
+            found = found.there,
+            "the directory of STUFFCLOUD_SITES_DIR is not the one of this database: maybe a disk is not mounted. Nothing in it is used, and nothing is dropped. If it is to be used all the same, make the empty file .work/hand-over in it (docs/SPEC.md, section 11)"
+        );
+        return Err(Problem::new(ProblemKind::StorageUnavailable));
+    }
+    if let Some(id) = directory {
+        write_database(&id).await?;
+    } else {
+        give_both(new_store_id()?).await?;
+    }
+    Ok(false)
+}
+
+/// Whether the operator hands the directory over. What is no regular file does not count, and the log says so.
+async fn is_handed_over(state: &AppState, files: &dyn StorageBackend) -> bool {
+    match files.is_handed_over().await {
+        Ok(handed_over) => handed_over,
+        Err(error) => {
+            state.hosting().note_failure(
+                "looking for .work/hand-over, which must be an empty file",
+                &error,
+            );
+            false
+        }
+    }
+}
+
+/// Removes the word of the operator from a directory that has the id of this database. Left there, it would open the
+/// directory to any other database that finds it.
+async fn forget_hand_over(state: &AppState, files: &dyn StorageBackend, id: &StoreId) {
+    if !is_handed_over(state, files).await {
+        return;
+    }
+    tracing::warn!(target: "stuffcloud::hosting", "the directory of STUFFCLOUD_SITES_DIR is the one of this database, so .work/hand-over in it is not needed and goes");
+    if let Err(error) = files.set_id(id).await {
+        state
+            .hosting()
+            .note_failure("removing .work/hand-over", &error);
+    }
+}
+
+fn new_store_id() -> Result<StoreId, Problem> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|error| Problem::internal(&error))?;
+    Ok(StoreId::from_bytes(bytes))
+}
+
 /// Brings the database and the store together before anybody can send files: after a crash one of them may know of a version
 /// that the other does not.
 async fn compare(state: &AppState, files: &dyn StorageBackend) -> Result<(), Problem> {
     let limits = stuffcloud_storage::Limits::NONE;
     let failed = |error: StorageError| storage_problem(&error, &limits);
-    if files.sites().await.map_err(failed)?.is_empty() && state.db(Database::has_site_files).await?
-    {
+    let sites = files.sites().await.map_err(failed)?;
+    if sites.is_empty() && state.db(Database::has_site_files).await? {
         tracing::error!(
             target: "stuffcloud::hosting",
             "the directory of STUFFCLOUD_SITES_DIR has no site, but the database knows sites with files: maybe a disk is not mounted. Nothing in it is used until the files are back or these sites are deleted"
         );
+        if is_handed_over(state, files).await {
+            tracing::warn!(target: "stuffcloud::hosting", "the file .work/hand-over does not count while the database knows sites with files. It stays and counts as soon as they are deleted; remove it if this is the wrong directory");
+        }
         return Err(Problem::new(ProblemKind::StorageUnavailable));
     }
+    let recognised = recognise(state, files, &sites).await?;
     let mut after = 0;
     loop {
         let batch = state
@@ -311,6 +505,7 @@ async fn compare(state: &AppState, files: &dyn StorageBackend) -> Result<(), Pro
             break;
         };
         after = last;
+        note_unreadable("counting versions", &batch.unreadable);
         for site in batch.sites {
             let Some(version) = site
                 .version
@@ -362,10 +557,21 @@ async fn compare(state: &AppState, files: &dyn StorageBackend) -> Result<(), Pro
         );
         return Ok(());
     }
+    // Whoever has just met deletes nothing of the other.
+    if !recognised {
+        return Ok(());
+    }
     for draft in leftovers {
         files.discard(&draft).await.map_err(failed)?;
     }
     Ok(())
+}
+
+/// Logs the publishes that need the operator.
+fn note_unsettled(entries: &[String]) {
+    for entry in entries {
+        tracing::error!(target: "stuffcloud::hosting", entry, "an interrupted publish needs the operator (docs/SPEC.md, section 11)");
+    }
 }
 
 /// Opens the store if that is still to be done. Returns whether it is open.
@@ -389,6 +595,8 @@ pub async fn open_store(state: &AppState) -> bool {
 pub async fn take_into_use(state: &AppState, store: Store) -> bool {
     // Files can be sent as soon as the store is there, so this comes first.
     if compare(state, store.files()).await.is_err() {
+        // One of them can be the reason: a site whose place is blocked is not in the list of sites.
+        note_unsettled(&store.unsettled());
         tracing::error!(target: "stuffcloud::hosting", "the storage of the sites could not be compared with the database; the server tries again");
         return false;
     }
@@ -421,9 +629,7 @@ pub async fn keep_store(
         }
         let unsettled = store.unsettled();
         if unsettled != *said {
-            for entry in &unsettled {
-                tracing::error!(target: "stuffcloud::hosting", entry, "an interrupted publish needs the operator (docs/SPEC.md, section 11)");
-            }
+            note_unsettled(&unsettled);
             *said = unsettled;
         }
     }
@@ -463,4 +669,102 @@ pub fn spawn_store_keeper(state: AppState, interval: Duration) -> Option<JoinHan
             let _said = keep_store(&state, sweep, &mut said).await;
         }
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #503: a directory of another instance, or none at all, must not make the database drop its versions and deletions.
+    #[test]
+    fn a_store_belongs_to_the_database_with_its_id_or_its_files() {
+        let found = |known, there, empty| Found {
+            known,
+            there,
+            empty,
+            removals: false,
+            others: !empty,
+        };
+        let (all, none) = (found(4, 4, false), found(4, 0, true));
+        // Once the database has an id, nothing else counts.
+        assert!(belong_together(Some("a"), Some("a"), none));
+        for found in [all, none, found(0, 0, true), found(0, 0, false)] {
+            assert!(!belong_together(Some("a"), Some("b"), found));
+            assert!(!belong_together(None, Some("b"), found));
+        }
+        for directory in [None, Some("a")] {
+            let belong = |found| belong_together(directory, None, found);
+            assert!(belong(all) && belong(found(4, 2, false)));
+            assert!(belong(found(3, 2, false)) && belong(found(1, 1, false)));
+            assert!(!belong(found(4, 1, false)) && !belong(found(3, 1, false)));
+            assert!(!belong(none) && !belong(found(1, 0, false)));
+            // Nothing is expected and nothing is there, unless something waits to be deleted.
+            let empty = found(0, 0, true);
+            assert!(belong(empty));
+            assert!(!belong(Found {
+                removals: true,
+                ..empty
+            }));
+        }
+        // The database expects nothing: only what waits to be deleted may be there, and no id of somebody else.
+        for (removals, others) in [(true, true), (true, false), (false, true)] {
+            let left = Found {
+                removals,
+                others,
+                ..found(0, 0, false)
+            };
+            assert_eq!(belong_together(None, None, left), !others);
+            assert!(!belong_together(Some("a"), None, left));
+        }
+    }
+
+    #[test]
+    fn a_version_that_goes_online_is_in_one_of_two_places() {
+        let place = |name: &str| ("example.org".to_owned(), name.to_owned());
+        let site = |name: &str| SiteKey::new("example.org", name).unwrap();
+        let draft = |byte| DraftId::from_bytes([byte; 16]);
+        let text = |byte| draft(byte).as_str().to_owned();
+        let expected = ExpectedFiles {
+            sites: vec![place("one"), place("lost")],
+            versions: vec![
+                (text(1), None),
+                (text(2), Some(place("two"))),
+                (text(3), Some(place("three"))),
+                (text(4), Some(place("four"))),
+            ],
+            leaving_sites: vec![place("gone")],
+            leaving_drafts: vec![text(7)],
+        };
+        let there = look_for(
+            &expected,
+            &[site("one"), site("two")],
+            &[draft(1), draft(3)],
+        );
+        assert_eq!(
+            there,
+            Found {
+                known: 6,
+                there: 4,
+                empty: false,
+                removals: true,
+                others: true,
+            }
+        );
+        assert!(look_for(&expected, &[], &[]).empty);
+        assert!(!look_for(&expected, &[], &[draft(9)]).empty);
+        assert!(!look_for(&expected, &[site("x")], &[]).empty);
+        let others =
+            |sites: &[SiteKey], drafts: &[DraftId]| look_for(&expected, sites, drafts).others;
+        assert!(!others(&[site("gone")], &[draft(7)]) && !others(&[], &[]));
+        assert!(others(&[site("gone"), site("x")], &[draft(7)]));
+        assert!(others(&[site("gone")], &[draft(7), draft(9)]));
+        // One of the two is enough to know that something is to be deleted.
+        let mut expected = expected.clone();
+        expected.leaving_sites.clear();
+        assert!(look_for(&expected, &[], &[]).removals);
+        expected.leaving_drafts.clear();
+        assert!(!look_for(&expected, &[], &[]).removals);
+        expected.leaving_sites.push(place("gone"));
+        assert!(look_for(&expected, &[], &[]).removals);
+    }
 }

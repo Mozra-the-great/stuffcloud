@@ -142,6 +142,7 @@ One test binary, `tests/integration/`:
 - `sign_in_changes.rs`: the list and the mails about a changed login
 - `site_routes.rs`: the route files end to end
 - `site_store.rs`: crashes at each step, broken disks, slow and parallel uploads, the passes of the app
+- `site_store_id.rs`: which directory belongs to which database; a disk that is not mounted, the hand-over
 - `sites.rs`: hosted sites end to end, limits, whose site it is
 - `tokens.rs`: API tokens end to end
 - `tool_switches.rs`: the settings group `tools`

@@ -187,6 +187,24 @@ pub(crate) fn read_zones(conn: &Connection) -> Result<Vec<StoredZone>, DbError> 
     rows.into_iter().map(|zone| zone.into_zone(conn)).collect()
 }
 
+/// The same without the zones that this build cannot read, whose ids are the second part: one of them must not stop the others.
+pub(crate) fn read_readable_zones(
+    conn: &Connection,
+) -> Result<(Vec<StoredZone>, Vec<i64>), DbError> {
+    let mut statement = conn.prepare(&format!("{SELECT_ZONE} ORDER BY dns_name"))?;
+    let rows: Vec<RawZone> = statement.query_map([], raw)?.collect::<Result<_, _>>()?;
+    let (mut zones, mut unreadable) = (Vec::new(), Vec::new());
+    for row in rows {
+        let id = row.id;
+        match row.into_zone(conn) {
+            Ok(zone) => zones.push(zone),
+            Err(DbError::Corrupt(_what)) => unreadable.push(id),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok((zones, unreadable))
+}
+
 /// The site bases of all zones.
 pub(crate) fn site_bases(conn: &Connection) -> Result<Vec<String>, DbError> {
     let mut statement = conn.prepare("SELECT site_base FROM zones ORDER BY site_base")?;

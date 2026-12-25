@@ -17,7 +17,7 @@ page, with the export and with what is left after a deletion.
 
 The copy is a JSON document (`account.json` in the archive), and with it the files of the sites, in `sites/<address>/published` and
 `sites/<address>/draft` ([ADR 0058](adr/0058-the-copy-of-an-account-has-the-files-of-its-sites.md)). When files are missing, `site_files` in the document says so,
-and `left_out` at each site why. A copy is whole when its transfer ended well and `account.json` is in it. One that broke off can look like an archive all the
+and `left_out` at each site why. A site whose row the server cannot read is not in it at all: `unreadable_sites` has its number. A copy is whole when its transfer ended well and `account.json` is in it. One that broke off can look like an archive all the
 same: a program that searches for one can find a ZIP file among the files of a site. A copy ends with the session that asked for it, and it is no use of the session, so the idle timeout goes on. The document has everything about the account except what proves who somebody is (hashes of passwords, tokens
 and codes, the secret of the authenticator app), numbers only the app can use (such as the key of a passkey) and what is
 about somebody else (the address in an invitation).

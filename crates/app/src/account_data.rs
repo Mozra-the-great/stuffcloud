@@ -285,7 +285,7 @@ impl Files {
 
     /// Why files are missing, every reason once; none: nothing is missing.
     fn reasons(&self, data: &AccountData) -> BTreeSet<FilesLeftOut> {
-        match self {
+        let mut reasons: BTreeSet<_> = match self {
             Self::LeftOut(reason) => data
                 .sites
                 .iter()
@@ -295,27 +295,54 @@ impl Files {
                 .iter()
                 .flat_map(|(_site, files)| files.reasons())
                 .collect(),
+        };
+        if !data.unreadable_sites.is_empty() {
+            let _new = reasons.insert(FilesLeftOut::Unreadable);
         }
+        reasons
+    }
+
+    /// What is missing, as a sentence for a person; `None`: nothing.
+    fn note(&self, data: &AccountData) -> Option<String> {
+        const UNREADABLE: &str = "The server cannot read what it has stored about some sites, so they are NOT in this copy at all. unreadable_sites has their numbers; the operator of this instance can look at them.";
+        if data.unreadable_sites.is_empty() {
+            let reasons = self.reasons(data);
+            return reasons.first().map(|reason| reason.note().to_owned());
+        }
+        // That of the others, if anything is missing there.
+        let others = match self {
+            Self::LeftOut(reason) if !data.sites.is_empty() => Some(*reason),
+            Self::LeftOut(_) => None,
+            Self::Sent(sites) => sites
+                .iter()
+                .flat_map(|(_site, files)| files.reasons())
+                .min(),
+        };
+        Some(others.map_or_else(
+            || UNREADABLE.to_owned(),
+            |reason| format!("{UNREADABLE} {}", reason.note()),
+        ))
     }
 
     /// The comment of the archive, empty when nothing is missing: a line with the reasons for a program (the web page reads it), then
     /// a sentence for a person.
     pub(crate) fn comment(&self, data: &AccountData) -> String {
         let reasons = self.reasons(data);
-        let Some(first) = reasons.first() else {
+        let Some(note) = self.note(data) else {
             return String::new();
         };
         let names: Vec<&str> = reasons.iter().map(|reason| reason.as_str()).collect();
-        format!("left_out: {}\n{}", names.join(", "), first.note())
+        format!("left_out: {}\n{}", names.join(", "), note)
     }
 
     fn describe(&self, data: &AccountData) -> ExportedFiles {
-        let missing = self.reasons(data).first().map(|reason| reason.note());
+        let missing = self.note(data);
         ExportedFiles {
             complete: missing.is_none(),
-            note: missing
-                .unwrap_or("No files of sites are missing: they are all in this archive, or there are none.")
-                .to_owned(),
+            note: missing.unwrap_or_else(|| {
+                "No files of sites are missing: they are all in this archive, or there are none."
+                    .to_owned()
+            }),
         }
     }
 }
@@ -472,6 +499,9 @@ pub struct AccountExport {
     pub password_reset: Option<ExportedLink>,
     /// The sites.
     pub sites: Vec<ExportedSite>,
+    /// The numbers of the sites that are not in this copy, because the server cannot read what it has stored about them. Its
+    /// operator can look at them and delete them. Normally none.
+    pub unreadable_sites: Vec<i64>,
     /// Whether their files are with this copy.
     pub site_files: ExportedFiles,
     /// The names of deleted sites that are held for the account.
@@ -597,6 +627,7 @@ fn describe(data: AccountData, files: Files, now: i64) -> Result<AccountExport, 
             .into_iter()
             .map(site)
             .collect::<Result<_, Problem>>()?,
+        unreadable_sites: data.unreadable_sites,
         site_files,
         held_site_names: data
             .held_names

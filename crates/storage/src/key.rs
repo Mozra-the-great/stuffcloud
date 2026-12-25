@@ -19,7 +19,7 @@ pub struct SiteKey {
     name: String,
 }
 
-/// Why a [`SiteKey`] or a [`DraftId`] is not valid.
+/// Why a [`SiteKey`], a [`DraftId`] or a [`StoreId`] is not valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum KeyError {
@@ -32,6 +32,17 @@ pub enum KeyError {
     /// The id of a draft is not 32 lower-case hexadecimal digits.
     #[error("the draft id is not 32 lower-case hexadecimal digits")]
     Draft,
+    /// The id of a store is not 32 lower-case hexadecimal digits.
+    #[error("the id of the store is not 32 lower-case hexadecimal digits")]
+    Store,
+}
+
+/// Whether this is the text of 16 bytes.
+fn is_id(text: &str) -> bool {
+    let digits = text
+        .bytes()
+        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    text.len() == 32 && digits
 }
 
 fn is_label(label: &str) -> bool {
@@ -93,13 +104,41 @@ impl DraftId {
     ///
     /// [`KeyError::Draft`] when it is not 32 lower-case hexadecimal digits.
     pub fn parse(text: &str) -> Result<Self, KeyError> {
-        let digits = text
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
-        if text.len() == 32 && digits {
+        if is_id(text) {
             Ok(Self(text.to_owned()))
         } else {
             Err(KeyError::Draft)
+        }
+    }
+
+    /// The text of the id.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The id of a store: 16 random bytes that say which database it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreId(String);
+
+impl StoreId {
+    /// The id made of these random bytes.
+    #[must_use]
+    pub fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(format!("{:032x}", u128::from_be_bytes(bytes)))
+    }
+
+    /// Reads an id back from its text.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError::Store`] when it is not 32 lower-case hexadecimal digits.
+    pub fn parse(text: &str) -> Result<Self, KeyError> {
+        if is_id(text) {
+            Ok(Self(text.to_owned()))
+        } else {
+            Err(KeyError::Store)
         }
     }
 
@@ -202,6 +241,7 @@ mod tests {
             "../3456789abcdef0123456789abcdef",
         ] {
             assert_eq!(DraftId::parse(bad), Err(KeyError::Draft), "{bad:?}");
+            assert_eq!(StoreId::parse(bad), Err(KeyError::Store), "{bad:?}");
         }
     }
 
@@ -216,6 +256,10 @@ mod tests {
             (
                 KeyError::Draft,
                 "the draft id is not 32 lower-case hexadecimal digits",
+            ),
+            (
+                KeyError::Store,
+                "the id of the store is not 32 lower-case hexadecimal digits",
             ),
         ] {
             assert_eq!(error.to_string(), text);
@@ -269,6 +313,9 @@ mod tests {
             prop_assert_eq!(number.to_be_bytes(), bytes);
             prop_assert_eq!(DraftId::parse(id.as_str()), Ok(id.clone()));
             prop_assert_eq!(DraftId::from_bytes(other) == id, other == bytes);
+            let store = StoreId::from_bytes(bytes);
+            prop_assert_eq!(store.as_str(), id.as_str());
+            prop_assert_eq!(StoreId::parse(id.as_str()), Ok(store));
         }
 
         #[test]

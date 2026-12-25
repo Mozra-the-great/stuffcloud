@@ -117,7 +117,8 @@ pub use secrets::{
 };
 pub use sign_in_changes::{DueNotice, RecordedChange, Round};
 pub use site_files::{
-    HostingOptions, HostingZone, SitePage, UploadRequest, UploadRoom, UsageChange, WaitingRemovals,
+    EmptySites, ExpectedFiles, HostingOptions, HostingZone, SitePage, UploadRequest, UploadRoom,
+    UsageChange, WaitingRemovals,
 };
 pub use site_life::{HostingUsage, Settled, SiteBatch, SiteRemoval, SiteStep, moves_on};
 pub use sites::{

@@ -3,6 +3,8 @@
 //! ```text
 //! <root>/<site base>/<name>/...    the published sites, what the web server serves
 //! <root>/.work/lock                held while a process uses the store
+//! <root>/.work/store-id            which database the store belongs to
+//! <root>/.work/hand-over           made by the operator: the next database that opens the store takes it
 //! <root>/.work/drafts/<id>/...     drafts
 //! <root>/.work/parts/<n>           files that are being received
 //! <root>/.work/moved/<id>/<base>/<name>/   the old version during a publish in two steps
@@ -38,13 +40,22 @@ use crate::backend::{
 };
 use crate::error::{During as _, StorageError};
 use crate::index::Index;
-use crate::key::{DraftId, SiteKey};
+use crate::key::{DraftId, SiteKey, StoreId};
 use crate::usage::{Changed, Free, Limits, Usage};
 use folder::{FOLDER_MODE, Folder, Kind, PRIVATE_MODE, Probe, Step};
 use upload::Upload;
 
 /// The store's own directory. A site base cannot start with a dot.
 const WORK: &str = ".work";
+
+/// The file with the id of the store, in [`WORK`].
+const ID: &str = "store-id";
+
+/// The same while it is written.
+const NEW_ID: &str = "store-id.new";
+
+/// The file with which the operator says, on this very disk, that the store belongs to the database that opens it next.
+const HANDED_OVER: &str = "hand-over";
 
 /// How much of a file is in memory at a time.
 const CHUNK_BYTES: usize = 65_536;
@@ -133,6 +144,7 @@ struct Store {
     _lock: std::fs::File,
     probe: Probe,
     root: Folder,
+    work: Folder,
     drafts: Folder,
     parts: Folder,
     moved: Folder,
@@ -408,6 +420,25 @@ impl StorageBackend for FsStorage {
         self.blocking(|store| store.root.free())
     }
 
+    fn id(&self) -> BoxFuture<'_, Option<StoreId>> {
+        self.blocking(|store| store.id())
+    }
+
+    fn is_handed_over(&self) -> BoxFuture<'_, bool> {
+        self.blocking(|store| match store.work.kind(HANDED_OVER)? {
+            None => Ok(false),
+            Some(Kind::File) => Ok(true),
+            Some(_) => Err(StorageError::Foreign {
+                path: place(WORK, HANDED_OVER),
+            }),
+        })
+    }
+
+    fn set_id<'a>(&'a self, id: &'a StoreId) -> BoxFuture<'a, ()> {
+        let id = id.clone();
+        self.blocking(move |store| store.set_id(&id))
+    }
+
     fn sweep(&self) -> BoxFuture<'_, ()> {
         self.blocking(|store| store.sweep())
     }
@@ -430,10 +461,14 @@ impl Store {
             .iter()
             .filter_map(|(name, _)| name.to_str()?.parse::<u64>().ok())
             .max();
-        let next = highest.map_or(0, |number| number.saturating_add(1));
+        let next = AtomicU64::new(highest.map_or(0, |number| number.saturating_add(1)));
+        // First of all: on a full disk nothing can be made, and this is what gives room. What cannot be deleted is tried again
+        // below and by every sweep.
+        clear(&trash, &next);
         // Nobody receives a file now, so every part is a leftover.
-        if work.kind("parts")?.is_some() {
-            work.rename("parts", &trash, next.to_string())?;
+        if holds_something(&work, "parts")? {
+            work.rename("parts", &trash, take_number(&next))?;
+            clear(&trash, &next);
         }
         let mut store = Self {
             _lock: held,
@@ -442,10 +477,11 @@ impl Store {
             parts: work.ensure("parts", PRIVATE_MODE)?,
             moved: work.ensure("moved", PRIVATE_MODE)?,
             root,
+            work,
             trash,
             swaps: false,
             grace,
-            next: AtomicU64::new(next.saturating_add(1)),
+            next,
             known: Mutex::default(),
             active: Mutex::default(),
             resting: Mutex::default(),
@@ -463,13 +499,20 @@ impl Store {
     }
 
     fn number(&self) -> String {
-        self.next.fetch_add(1, Ordering::Relaxed).to_string()
+        take_number(&self.next)
     }
 
     /// Tries a swap on two empty directories: whether it works depends on the file system, not only on the
     /// system. A file system without modes cannot keep the mark, and without the mark a swap that was cut
-    /// off could not be told from one that never happened.
+    /// off could not be told from one that never happened. On a full disk nobody can try, and the way with two steps does.
     fn can_swap(&self) -> Result<bool, StorageError> {
+        match self.try_swap() {
+            Err(StorageError::Full) => Ok(false),
+            tried => tried,
+        }
+    }
+
+    fn try_swap(&self) -> Result<bool, StorageError> {
         let (a, b) = (self.number(), self.number());
         let marked = self.trash.make(&a, FOLDER_MODE)?;
         drop(self.trash.make(&b, FOLDER_MODE)?);
@@ -482,6 +525,53 @@ impl Store {
             Err(error) if cannot_exchange(&error) => Ok(false),
             Err(error) => Err(error).during("trying to swap two directories"),
         }
+    }
+
+    fn id(&self) -> Result<Option<StoreId>, StorageError> {
+        use std::io::Read as _;
+
+        let Some((file, _metadata)) = self.work.shared_file(ID)? else {
+            return Ok(None);
+        };
+        let mut text = Vec::new();
+        // A byte more than an id has shows that it is none, however long the file is.
+        let _read = file
+            .take(33)
+            .read_to_end(&mut text)
+            .during("reading the id of the store")?;
+        let id = str::from_utf8(&text)
+            .ok()
+            .and_then(|text| StoreId::parse(text).ok());
+        id.map(Some).ok_or_else(|| StorageError::Foreign {
+            path: place(WORK, ID),
+        })
+    }
+
+    /// Writes the id next to its place and moves it there, so that a crash leaves a whole one or none. Always in a new file: the
+    /// old one may have a second name in a backup.
+    fn set_id(&self, id: &StoreId) -> Result<(), StorageError> {
+        use std::io::Write as _;
+
+        let _switch = lock(&self.switch);
+        if self.work.kind(NEW_ID)?.is_some() {
+            self.work.delete_file(NEW_ID)?;
+        }
+        let mut file = self.work.create_file(NEW_ID, folder::FILE_MODE)?;
+        self.probe
+            .before(Step::Write, NEW_ID)
+            .and_then(|()| file.write_all(id.as_str().as_bytes()))
+            .and_then(|()| file.sync_all())
+            .during("writing the id of the store")?;
+        // Windows renames no open file.
+        drop(file);
+        self.work.rename(NEW_ID, &self.work, ID)?;
+        self.work.sync()?;
+        // Last: when it ends before this, the word of the operator still holds.
+        if self.work.kind(HANDED_OVER)? == Some(Kind::File) {
+            self.work.delete_file(HANDED_OVER)?;
+            self.work.sync()?;
+        }
+        Ok(())
     }
 
     // ---- drafts ----
@@ -1169,7 +1259,7 @@ impl Store {
             self.due_trash(&self.reading.write().unwrap_or_else(PoisonError::into_inner))?;
         let mut result = Ok(());
         while let Some(name) = names.pop() {
-            result = result.and(self.destroy(&name, &mut names));
+            result = result.and(destroy(&self.trash, &self.next, &name, &mut names));
         }
         result
     }
@@ -1190,30 +1280,63 @@ impl Store {
         }
         Ok(names)
     }
+}
 
-    /// Deletes one name of the trash. The directories in it become names of the trash themselves, so
-    /// neither the stack nor the number of open directories grows with the depth.
-    fn destroy(&self, name: &OsStr, more: &mut Vec<OsString>) -> Result<(), StorageError> {
-        match self.trash.kind(name)? {
-            None => return Ok(()),
-            Some(Kind::Folder) => {}
-            Some(_) => return self.trash.delete_file(name),
+/// A name for the trash that nothing has.
+fn take_number(next: &AtomicU64) -> String {
+    next.fetch_add(1, Ordering::Relaxed).to_string()
+}
+
+/// Whether there is anything at `name` but an empty directory.
+fn holds_something(folder: &Folder, name: &str) -> Result<bool, StorageError> {
+    match folder.kind(name)? {
+        None => Ok(false),
+        Some(Kind::Folder) => {
+            let inside = folder.folder(name)?;
+            inside.map_or(Ok(false), |inside| Ok(!inside.names()?.is_empty()))
         }
-        let Some(folder) = self.trash.folder(name)? else {
-            return Ok(());
-        };
-        for (child, kind) in folder.names()? {
-            if kind == Kind::Folder {
-                let number = self.number();
-                folder.rename(&child, &self.trash, &number)?;
-                more.push(number.into());
-            } else {
-                folder.delete_file(&child)?;
-            }
-        }
-        drop(folder);
-        self.trash.delete_folder(name)
+        Some(_) => Ok(true),
     }
+}
+
+/// Deletes what it can of the trash before anybody uses the store.
+fn clear(trash: &Folder, next: &AtomicU64) {
+    let Ok(found) = trash.names() else {
+        return;
+    };
+    let mut names: Vec<OsString> = found.into_iter().map(|(name, _)| name).collect();
+    while let Some(name) = names.pop() {
+        let _later = destroy(trash, next, &name, &mut names);
+    }
+}
+
+/// Deletes one name of the trash. The directories in it become names of the trash themselves, so
+/// neither the stack nor the number of open directories grows with the depth.
+fn destroy(
+    trash: &Folder,
+    next: &AtomicU64,
+    name: &OsStr,
+    more: &mut Vec<OsString>,
+) -> Result<(), StorageError> {
+    match trash.kind(name)? {
+        None => return Ok(()),
+        Some(Kind::Folder) => {}
+        Some(_) => return trash.delete_file(name),
+    }
+    let Some(folder) = trash.folder(name)? else {
+        return Ok(());
+    };
+    for (child, kind) in folder.names()? {
+        if kind == Kind::Folder {
+            let number = take_number(next);
+            folder.rename(&child, trash, &number)?;
+            more.push(number.into());
+        } else {
+            folder.delete_file(&child)?;
+        }
+    }
+    drop(folder);
+    trash.delete_folder(name)
 }
 
 #[cfg(test)]

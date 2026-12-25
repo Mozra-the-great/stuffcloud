@@ -487,6 +487,8 @@ pub struct AccountData {
     pub reset_link: Option<Validity>,
     /// Its sites.
     pub sites: Vec<Site>,
+    /// The ids of the sites that cannot be read, so they are not among them.
+    pub unreadable_sites: Vec<i64>,
     /// The names of deleted sites that only this account can take.
     pub held_names: Vec<HeldName>,
     /// The limits an admin set for this account.
@@ -559,6 +561,7 @@ fn valid(conn: &Connection, sql: &str, user_id: i64, now: i64) -> Result<Vec<Val
 fn read(conn: &Connection, user_id: i64, now: i64) -> Result<AccountData, DbError> {
     let password = credential_times(conn, user_id, "password")?;
     let (limits, limits_changed_at) = own_limits(conn, user_id)?;
+    let (sites, unreadable_sites) = sites::sites_of(conn, user_id)?;
     Ok(AccountData {
         account: read_details(conn, user_id)?,
         password_set_at: password.map(|(set_at, _used)| set_at),
@@ -584,7 +587,8 @@ fn read(conn: &Connection, user_id: i64, now: i64) -> Result<AccountData, DbErro
             now,
         )?
         .pop(),
-        sites: sites::sites_of(conn, user_id)?,
+        sites,
+        unreadable_sites,
         held_names: sites::names_held_for(conn, user_id, now)?,
         limits,
         limits_changed_at,

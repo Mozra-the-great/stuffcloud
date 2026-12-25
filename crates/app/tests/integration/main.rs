@@ -40,6 +40,7 @@ mod session_cookies;
 mod sign_in_changes;
 mod site_routes;
 mod site_store;
+mod site_store_id;
 mod sites;
 mod tokens;
 mod tool_switches;

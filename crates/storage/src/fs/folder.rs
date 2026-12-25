@@ -15,7 +15,7 @@ use cap_fs_ext::{
     OpenOptionsSyncExt as _,
 };
 use cap_std::ambient_authority;
-use cap_std::fs::{Dir, OpenOptions};
+use cap_std::fs::{Dir, Metadata, OpenOptions};
 
 use crate::error::{During as _, StorageError};
 use crate::usage::Free;
@@ -194,6 +194,19 @@ impl Folder {
         name: impl AsRef<OsStr>,
     ) -> Result<Option<(std::fs::File, u64)>, StorageError> {
         let name = name.as_ref();
+        match self.shared_file(name)? {
+            Some((_file, metadata)) if metadata.nlink() != 1 => Err(foreign(name)),
+            found => Ok(found.map(|(file, metadata)| (file, metadata.len()))),
+        }
+    }
+
+    /// The same for a file that may have a second name, as after a backup made of hard links: only for what the store itself
+    /// replaces as a whole and never changes in place.
+    pub(crate) fn shared_file(
+        &self,
+        name: impl AsRef<OsStr>,
+    ) -> Result<Option<(std::fs::File, Metadata)>, StorageError> {
+        let name = name.as_ref();
         match self.kind(name)? {
             None | Some(Kind::Folder) => return Ok(None),
             Some(Kind::Other) => return Err(foreign(name)),
@@ -213,10 +226,10 @@ impl Folder {
             Err(error) => return Err(error).during("opening a file"),
         };
         let metadata = file.metadata().during("looking at a file")?;
-        if !metadata.is_file() || metadata.nlink() != 1 {
+        if !metadata.is_file() {
             return Err(foreign(name));
         }
-        Ok(Some((file.into_std(), metadata.len())))
+        Ok(Some((file.into_std(), metadata)))
     }
 
     /// Creates the file `name`, which must not exist, and opens it for writing.

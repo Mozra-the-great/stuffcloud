@@ -2815,6 +2815,16 @@
                 }
               }
             }
+          },
+          "500": {
+            "description": "What the database has of the site cannot be read (unreadable-document); it can still be deleted",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -2882,7 +2892,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Deleted for good, with all its files (or a dry run)",
+            "description": "Deleted for good, with all its files (or a dry run). It works for a site too whose data cannot be read (`unreadable` in the list)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3070,6 +3080,16 @@
           },
           "412": {
             "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "What the database has of the site cannot be read (unreadable-document), so it is not served anyway; it can still be deleted",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13146,6 +13166,7 @@
           "sign_in_changes",
           "invitations",
           "sites",
+          "unreadable_sites",
           "site_files",
           "held_site_names",
           "limits",
@@ -13267,6 +13288,14 @@
               "$ref": "#/components/schemas/ExportedSite"
             },
             "description": "The sites."
+          },
+          "unreadable_sites": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The numbers of the sites that are not in this copy, because the server cannot read what it has stored about them. Its\noperator can look at them and delete them. Normally none."
           }
         }
       },

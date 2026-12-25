@@ -1744,7 +1744,7 @@ fn archives_that_were_cut_off_are_found_again() {
         let batch = db.sites_being_filled(after, limit(9)).unwrap();
         batch.sites.iter().map(|site| site.id).collect()
     };
-    assert!(found(0).is_empty());
+    assert_eq!(found(0), Vec::<i64>::new());
     let _site = done(db.start_filling(sites[0], &draft(1), &scene.alice, &ctx(NOW)));
     let _site = done(db.start_version(sites[1], &draft(2), &scene.alice, &ctx(NOW)));
     let _site = done(db.start_filling(sites[2], &draft(3), &scene.alice, &ctx(NOW)));

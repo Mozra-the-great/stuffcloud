@@ -208,7 +208,7 @@ impl Scene {
             .db
             .texts_to_rewrite(renderer, tried_since, 0, many)
             .unwrap();
-        assert!(batch.unreadable.is_empty());
+        assert_eq!(batch.unreadable, Vec::<i64>::new());
         batch.sites.iter().map(|site| site.id).collect()
     }
 

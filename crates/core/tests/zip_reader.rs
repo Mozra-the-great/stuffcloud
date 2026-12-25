@@ -772,7 +772,7 @@ fn a_reader_can_be_asked_as_often_as_one_likes() {
         let step = reader.step(rest, &mut out).unwrap();
         rest = &rest[step.taken..];
     }
-    assert!(rest.is_empty());
+    assert_eq!(rest, b"");
     for _time in 0..100 {
         let step = reader.step(&[], &mut out).unwrap();
         assert_eq!((step.taken, step.event), (0, Event::End));

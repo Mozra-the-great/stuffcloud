@@ -8,7 +8,8 @@ use serde::Serialize;
 use stuffcloud_core::hosting::SiteClass;
 use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::unzip::{
-    Event, FREE_BLOCKS, FREE_BYTES, MAX_NAME_BYTES, Reason, Refused, ZipLimits, ZipReader,
+    ArchiveFault, Event, FREE_BLOCKS, FREE_BYTES, MAX_NAME_BYTES, Reason, Refused, ZipLimits,
+    ZipReader,
 };
 use stuffcloud_storage::{Limits, Rehearsal, StorageError, Usage};
 use utoipa::ToSchema;
@@ -72,23 +73,23 @@ impl From<Refused> for Fault {
 impl Fault {
     /// The answer to a client. `limits` are those of the site.
     pub(crate) fn problem(self, limits: &Limits) -> Problem {
-        let refused = |entry: Option<String>, detail: String| {
-            Problem::with_detail(ProblemKind::ArchiveRefused, detail).with_entry(entry)
+        let refused = |reason: ArchiveFault, entry: Option<String>, detail: String| {
+            Problem::with_detail(ProblemKind::ArchiveRefused, detail).with_fault(reason, entry)
         };
         match self {
             Self::Archive(refusal) => {
                 let detail = refusal.to_string();
-                refused(refusal.entry, detail)
+                refused(refusal.reason.fault(), refusal.entry, detail)
             }
             Self::Twice(name) => {
                 let detail = format!("{name:?}: the archive has two files with this path");
-                refused(Some(name), detail)
+                refused(ArchiveFault::Duplicate, Some(name), detail)
             }
             Self::Store(Some(name), StorageError::Collision { existing }) => {
                 let detail = format!(
                     "{name:?}: the name collides with {existing:?}, which the archive has too: both are the same where upper and lower case are, or one is a file and the other a directory"
                 );
-                refused(Some(name), detail)
+                refused(ArchiveFault::Duplicate, Some(name), detail)
             }
             Self::Store(entry, error) => storage_problem(&error, limits).with_entry(entry),
         }

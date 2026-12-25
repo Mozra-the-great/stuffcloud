@@ -18,6 +18,8 @@
 
 use std::fmt;
 
+use serde::Serialize;
+
 use crate::content_type::{ContentRule, Delivery};
 use crate::hosting::SiteClass;
 use crate::path::{MAX_PATH_BYTES, PathError, SafeRelPath};
@@ -188,6 +190,67 @@ impl fmt::Display for Reason {
             Self::LeftOut => "the files that are left out are larger than a site can be",
             Self::NoIndex => "there is no index.html at the top of the archive, nor in a folder that everything else lies in",
         })
+    }
+}
+
+/// What is wrong with an archive, in as many kinds as there are things to do about it: a client has a text for each, in the
+/// language of the person who sent it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum ArchiveFault {
+    /// It is no ZIP archive, it is damaged, or it has something that this server does not read.
+    Unreadable,
+    /// Another program could find other files in it: an archive in it that is not compressed can be the reason.
+    Ambiguous,
+    /// It is encrypted.
+    Encrypted,
+    /// An entry is a link, a device, a pipe or a socket.
+    Link,
+    /// A name begins with a dot, and is none of those that are left out.
+    HiddenName,
+    /// No site can have a file with such a path.
+    Name,
+    /// Two paths are the same, also where upper and lower case are.
+    Duplicate,
+    /// No site can have a file of this type.
+    Type,
+    /// It has more entries, or more comes out of it, than there may be.
+    TooMuch,
+    /// There is no `index.html` at the top, nor in the one folder that everything lies in.
+    NoIndex,
+}
+
+impl Reason {
+    /// The kind it is of.
+    #[must_use]
+    pub const fn fault(self) -> ArchiveFault {
+        match self {
+            Self::NoRecord
+            | Self::Malformed
+            | Self::Truncated
+            | Self::AfterTheEnd
+            | Self::Directory
+            | Self::SecondName
+            | Self::FileOrDirectory
+            | Self::DirectoryWithContent
+            | Self::Method(_)
+            | Self::Patch
+            | Self::NoSize
+            | Self::Content
+            | Self::Size
+            | Self::Checksum => ArchiveFault::Unreadable,
+            Self::SecondEnd => ArchiveFault::Ambiguous,
+            Self::Encrypted => ArchiveFault::Encrypted,
+            Self::Link | Self::Special => ArchiveFault::Link,
+            Self::Path(PathError::HiddenComponent) => ArchiveFault::HiddenName,
+            Self::Path(_) | Self::NotUtf8 => ArchiveFault::Name,
+            Self::Type => ArchiveFault::Type,
+            Self::Entries | Self::Names | Self::Ratio(..) | Self::Blocks(_) | Self::LeftOut => {
+                ArchiveFault::TooMuch
+            }
+            Self::NoIndex => ArchiveFault::NoIndex,
+        }
     }
 }
 
@@ -1150,9 +1213,9 @@ impl ZipReader {
         let directory_end = self.wide_end.unwrap_or(start);
         let entries = count(self.seen.len());
         let right = disks == 0
-            && counts.into_iter().all(|number| {
-                is_said(number.into(), ELSEWHERE_SHORT.into(), entries, elsewhere)
-            })
+            && counts
+                .into_iter()
+                .all(|number| is_said(number.into(), ELSEWHERE_SHORT.into(), entries, elsewhere))
             && [
                 (size, directory_end.saturating_sub(directory)),
                 (offset, directory),

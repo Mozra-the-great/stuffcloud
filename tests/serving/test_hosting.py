@@ -80,7 +80,7 @@ class HostingTest(unittest.TestCase):
             document = json.loads(archive.read("account.json"))
         self.assertTrue(document["site_files"]["complete"])
         self.assertEqual(document["profile"]["login"], "carol")
-        # A copy that broke off is no archive.
+        # Without its last byte this one cannot be opened.
         with self.assertRaises(zipfile.BadZipFile):
             zipfile.ZipFile(io.BytesIO(answer.body[:-1]))
         person.delete_account()

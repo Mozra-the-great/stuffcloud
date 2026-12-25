@@ -1,12 +1,18 @@
 //! The copy of an account with the files of its sites (#49, ADR 0058): a ZIP archive that is made while it is sent.
 //!
 //! - **One file after the other** goes from the store to the client. Neither a second copy on the disk nor a whole file in memory;
-//!   what stays is the directory of the archive, a line for each file, and that has a limit ([`CopyLimits`]).
+//!   what stays is the directory of the archive, a line for each file, and the list of the files that are being sent. One archive has
+//!   a limit, and all of them share one ([`CopyLimits`]).
 //! - **The document comes last**, so it says what is really in the archive: for every site the folder of its files, or why
 //!   they are left out. The same document without files is [`crate::account_data`].
-//! - **A copy that breaks off never looks whole**: the connection ends as a broken transfer, and an archive without its end is
-//!   none. It breaks off when the store or the database fails, when a site changes while its files are sent, when the
-//!   session ends, and when the client is too slow.
+//! - **One site does not stop the others.** Before the first byte of a site is sent the copy can still go on without it: when its files
+//!   cannot be listed, or when it does not come to rest, it is left out and the document says so.
+//! - **A copy that breaks off never ends well**: the connection ends as a broken transfer, and the document is missing. It breaks off
+//!   when a file cannot be read or a site changes while its files are sent, when the database fails, when the session ends, and
+//!   when the client is too slow.
+//! - **It ends with the session** that asked for it ([`stuffcloud_db::Database::session_goes_on`]): a logout, "log out everywhere", a reset of the
+//!   password, the end of the account and the timeouts of the session, which a copy does not extend. That is looked at before each file, every few
+//!   seconds within one, and before each piece of the document. A step-up only gives the session another token.
 //! - **Only files of the account.** A name can belong to somebody else a moment later. So each file is opened first, then the
 //!   database is asked whether the site is still there and still the same, and only then the file is sent: it was opened while the site
 //!   was the account's.
@@ -19,7 +25,7 @@ use axum::body::Bytes;
 use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::site_state::{SiteState, Version};
 use stuffcloud_core::zip::{BLOCK_BYTES, DosTime, Entry, EntryName, ZipWriter};
-use stuffcloud_db::{AccountData, Site, Whose};
+use stuffcloud_db::{AccountData, Session, Site, Whose};
 use stuffcloud_storage::{DraftId, FileEntry, Object, SiteKey, StorageBackend, StorageError, Tree};
 use time::OffsetDateTime;
 use tokio::io::AsyncReadExt;
@@ -27,28 +33,30 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::account_data::{ExportedTree, Files, FilesLeftOut, Piece, Pieces, Sent, SiteFiles};
-use crate::auth::Authentication;
-use crate::hosting::{CopyLimits, Place};
+use crate::hosting::{CopyLimits, Memory, Place};
 use crate::state::AppState;
 
 /// The name of the document in the archive.
 pub(crate) const DOCUMENT_NAME: &str = "account.json";
 
-/// How often a site that changes at this moment is looked at again before the copy breaks off, and after what time.
+/// How often a site that changes at this moment is looked at before the copy goes on without it.
 const ATTEMPTS: u32 = 20;
-const PAUSE: Duration = Duration::from_millis(250);
+
+/// After how much of a file, and after what time, the session is looked at again.
+const CHECK_BYTES: u64 = 4 * 1024 * 1024;
+const CHECK_AFTER: Duration = Duration::from_secs(5);
 
 /// What the log says when the store fails here.
 const DOING: &str = "copying an account";
 
-/// The most that is handed to the client at once.
-const PIECE_BYTES: usize = 64 * 1024;
+/// The most that is handed to the client at once: a block of the archive with its head.
+const PIECE_BYTES: usize = 65_540;
 
 /// A copy that is about to be sent.
 pub(crate) struct Copy {
     pub(crate) state: AppState,
-    /// Who asked for it.
-    pub(crate) caller: Authentication,
+    /// The session that asked for it.
+    pub(crate) session: Session,
     pub(crate) data: AccountData,
     pub(crate) now: i64,
     pub(crate) place: Place,
@@ -61,29 +69,67 @@ struct Stopped;
 struct Outlet {
     client: mpsc::Sender<Sent>,
     limits: CopyLimits,
-    began: Instant,
+    /// How long the copy waited for the client. What the server needs itself is not the client's fault.
+    waited: Duration,
     sent: u64,
 }
 
 impl Outlet {
     /// Hands `bytes` over, each piece when the client took the one before.
     async fn give(&mut self, bytes: Vec<u8>) -> Result<(), Stopped> {
-        let mut rest = Bytes::from(bytes);
-        while !rest.is_empty() {
-            let piece = rest.split_to(rest.len().min(PIECE_BYTES));
-            let length = u64::try_from(piece.len()).unwrap_or(u64::MAX);
-            let taken =
-                tokio::time::timeout(self.limits.stalled, self.client.send(Sent::Data(piece)));
-            if !matches!(taken.await, Ok(Ok(()))) {
-                return Err(Stopped);
-            }
-            self.sent = self.sent.saturating_add(length);
-            if self.limits.too_slow(self.began.elapsed(), self.sent) {
-                return Err(Stopped);
-            }
+        if bytes.len() <= PIECE_BYTES {
+            return self.piece(Bytes::from(bytes)).await;
+        }
+        // Copied, because a part of a large text would keep all of it in memory until the client took that part.
+        for piece in bytes.chunks(PIECE_BYTES) {
+            self.piece(Bytes::copy_from_slice(piece)).await?;
         }
         Ok(())
     }
+
+    async fn piece(&mut self, piece: Bytes) -> Result<(), Stopped> {
+        if piece.is_empty() {
+            return Ok(());
+        }
+        let length = u64::try_from(piece.len()).unwrap_or(u64::MAX);
+        let began = Instant::now();
+        let taken = tokio::time::timeout(self.limits.stalled, self.client.send(Sent::Data(piece)));
+        if !matches!(taken.await, Ok(Ok(()))) {
+            return Err(Stopped);
+        }
+        self.waited = self.waited.saturating_add(began.elapsed());
+        self.sent = self.sent.saturating_add(length);
+        if self.limits.too_slow(self.waited, self.sent) {
+            return Err(Stopped);
+        }
+        Ok(())
+    }
+}
+
+/// Whether the session has to be looked at again after this much of a file or this time.
+fn check_due(bytes: u64, elapsed: Duration) -> bool {
+    bytes >= CHECK_BYTES || elapsed >= CHECK_AFTER
+}
+
+/// Whether the session that asked for the copy is still there.
+async fn check(state: &AppState, session: &Session) -> Result<(), Stopped> {
+    let (session, timeouts, now) = (session.clone(), state.auth().timeouts, state.now_millis());
+    match state
+        .db(move |db| db.session_goes_on(&session, &timeouts, now))
+        .await
+    {
+        Ok(true) => Ok(()),
+        Ok(false) | Err(_) => Err(Stopped),
+    }
+}
+
+/// The memory that the list of these files takes.
+fn list_bytes(files: &Vec<FileEntry>) -> usize {
+    let names = files.iter().map(|file| file.path.as_str().len());
+    names.fold(
+        files.capacity().saturating_mul(size_of::<FileEntry>()),
+        usize::saturating_add,
+    )
 }
 
 /// The time of the entries: that of the copy, in UTC.
@@ -110,16 +156,18 @@ pub(crate) fn is_published(site: &Site) -> bool {
 struct Part {
     tree: Tree,
     folder: SafeRelPath,
-    files: Result<Vec<FileEntry>, FilesLeftOut>,
+    /// The files, with the memory of the list.
+    files: Result<(Vec<FileEntry>, Memory), FilesLeftOut>,
 }
 
 struct Sender<'a> {
     state: &'a AppState,
-    caller: &'a Authentication,
-    user_id: i64,
+    session: &'a Session,
     files: &'a dyn StorageBackend,
     archive: &'a mut ZipWriter,
     outlet: &'a mut Outlet,
+    /// The memory of the directory.
+    memory: &'a mut Vec<Memory>,
 }
 
 impl Sender<'_> {
@@ -128,16 +176,22 @@ impl Sender<'_> {
         Stopped
     }
 
-    /// The site as it is now, if it is still the account's and whoever asked for the copy may still have it.
+    /// The site as it is now, if it is still the account's. The copy stops when the session has ended.
     async fn read(&self, id: i64) -> Result<Option<Site>, Stopped> {
-        let whose = Whose::Account(self.user_id);
+        let (session, now) = (self.session.clone(), self.state.now_millis());
+        let timeouts = self.state.auth().timeouts;
         self.state
-            .db_as(self.caller, move |db| {
-                db.check_caller()?;
-                db.site_by_id(id, whose)
+            .db(move |db| {
+                if db.session_goes_on(&session, &timeouts, now)? {
+                    db.site_by_id(id, Whose::Account(session.user.id)).map(Some)
+                } else {
+                    Ok(None)
+                }
             })
             .await
-            .map_err(|_said_already| Stopped)
+            .ok()
+            .flatten()
+            .ok_or(Stopped)
     }
 
     /// Whether the site and its versions are the same as before. New files in a draft do not count.
@@ -149,12 +203,19 @@ impl Sender<'_> {
     /// The files of a version.
     async fn part(&self, tree: Tree, folder: Option<SafeRelPath>) -> Result<Part, Stopped> {
         let files = match self.files.list(&tree).await {
-            Ok(files) => Ok(files),
+            Ok(files) => match self.state.hosting().copy_memory(list_bytes(&files)) {
+                Some(memory) => Ok((files, memory)),
+                None => Err(FilesLeftOut::Busy),
+            },
             // The database is asked next: maybe the version is gone. If not, its files are.
             Err(StorageError::SiteNotFound | StorageError::DraftNotFound) => {
                 Err(FilesLeftOut::Lost)
             }
-            Err(error) => return Err(self.failed(&error)),
+            // Nothing of this site was sent yet, so the others can still come.
+            Err(error) => {
+                let _stopped = self.failed(&error);
+                Err(FilesLeftOut::Unreadable)
+            }
         };
         let folder = folder.ok_or(Stopped)?;
         Ok(Part {
@@ -166,7 +227,8 @@ impl Sender<'_> {
 
     /// Sends the files of the site `id`, and says which site that was. `None`: it was deleted meanwhile.
     async fn site(&mut self, id: i64) -> Result<Option<(Site, SiteFiles)>, Stopped> {
-        for _attempt in 0..ATTEMPTS {
+        let mut attempt = 1;
+        loop {
             let Some(site) = self.read(id).await? else {
                 return Ok(None);
             };
@@ -193,9 +255,18 @@ impl Sender<'_> {
                     return Ok(Some((site, files)));
                 }
             }
-            tokio::time::sleep(PAUSE).await;
+            if attempt >= ATTEMPTS {
+                let publishing = site
+                    .version
+                    .as_ref()
+                    .is_some_and(|version| version.stage != Version::Draft);
+                self.state.hosting().note_left_out(publishing);
+                let files = SiteFiles::left_out(&site, FilesLeftOut::Unreadable);
+                return Ok(Some((site, files)));
+            }
+            attempt = attempt.saturating_add(1);
+            tokio::time::sleep(self.outlet.limits.pause).await;
         }
-        Err(Stopped)
     }
 
     /// Sends the files of one version.
@@ -207,7 +278,8 @@ impl Sender<'_> {
         let Some(part) = part else {
             return Ok(None);
         };
-        let files = match part.files {
+        // The memory of the list is given back when the files are sent.
+        let (files, _memory) = match part.files {
             Ok(files) => files,
             Err(reason) => return Ok(Some(ExportedTree::left_out(reason))),
         };
@@ -215,10 +287,17 @@ impl Sender<'_> {
         let lines = files
             .iter()
             .map(|file| ZipWriter::line_bytes(folder.saturating_add(file.path.as_str().len())))
-            .fold(self.archive.directory_bytes(), usize::saturating_add);
-        if lines > self.outlet.limits.directory_bytes {
+            .fold(0, usize::saturating_add);
+        let needed = self.archive.directory_bytes_with(lines);
+        if needed > self.outlet.limits.directory_bytes {
             return Ok(Some(ExportedTree::left_out(FilesLeftOut::TooMany)));
         }
+        let more = needed.saturating_sub(self.archive.directory_bytes());
+        let Some(memory) = self.state.hosting().copy_memory(more) else {
+            return Ok(Some(ExportedTree::left_out(FilesLeftOut::Busy)));
+        };
+        self.memory.push(memory);
+        self.archive.reserve(lines);
         for file in files {
             let object = self.files.get(&part.tree, &file.path).await;
             if !self.is_unchanged(site).await? {
@@ -238,6 +317,7 @@ impl Sender<'_> {
         self.outlet.give(header).await?;
         let mut buffer = vec![0; BLOCK_BYTES];
         let mut left = size;
+        let (mut unchecked, mut checked) = (0_u64, Instant::now());
         loop {
             let read = match reader.read(&mut buffer).await {
                 Ok(read) => read,
@@ -253,10 +333,13 @@ impl Sender<'_> {
             if read == 0 {
                 break;
             }
-            left = u64::try_from(read)
-                .ok()
-                .and_then(|read| left.checked_sub(read))
-                .ok_or(Stopped)?;
+            let length = u64::try_from(read).unwrap_or(u64::MAX);
+            left = left.checked_sub(length).ok_or(Stopped)?;
+            unchecked = unchecked.saturating_add(length);
+            if check_due(unchecked, checked.elapsed()) {
+                check(self.state, self.session).await?;
+                (unchecked, checked) = (0, Instant::now());
+            }
             let content = buffer.get(..read).unwrap_or_default();
             self.outlet.give(entry.content(content)).await?;
         }
@@ -275,22 +358,23 @@ async fn finish(entry: Entry<'_>, outlet: &mut Outlet) -> Result<(), Stopped> {
 /// Sends the whole archive.
 async fn write(
     state: &AppState,
-    caller: &Authentication,
+    session: &Session,
     (mut data, now): (AccountData, i64),
     outlet: &mut Outlet,
 ) -> Result<(), Stopped> {
     let mut archive = ZipWriter::new(time_of(now));
+    let mut memory = Vec::new();
     let files = match state.hosting().opened() {
         None if state.hosting().is_configured() => Files::LeftOut(FilesLeftOut::StorageUnavailable),
         None => Files::LeftOut(FilesLeftOut::HostingOff),
         Some(store) => {
             let mut sender = Sender {
                 state,
-                caller,
-                user_id: data.account.user.id,
+                session,
                 files: store.files(),
                 archive: &mut archive,
                 outlet: &mut *outlet,
+                memory: &mut memory,
             };
             let mut sent = Vec::new();
             for site in std::mem::take(&mut data.sites) {
@@ -299,13 +383,15 @@ async fn write(
             Files::Sent(sent)
         }
     };
-    let missing = files.missing(&data);
+    let comment = files.comment(&data);
     let mut pieces = Pieces::new(data, files, now).map_err(|_said_already| Stopped)?;
     let name = SafeRelPath::parse(DOCUMENT_NAME).map_err(|_| Stopped)?;
+    archive.reserve(ZipWriter::line_bytes(DOCUMENT_NAME.len()));
     let (mut entry, header) = archive.begin(EntryName::from(name), 0);
     outlet.give(header).await?;
     loop {
         let (rest, piece) = pieces.read(state).await.ok_or(Stopped)?;
+        check(state, session).await?;
         pieces = rest;
         match piece {
             Piece::Text(text) => outlet.give(entry.content(text.as_bytes())).await?,
@@ -313,16 +399,17 @@ async fn write(
         }
     }
     finish(entry, outlet).await?;
-    outlet
-        .give(archive.finish(missing.unwrap_or_default()))
-        .await
+    outlet.give(archive.finish(&comment)).await?;
+    // Until now the directory was in memory.
+    drop(memory);
+    Ok(())
 }
 
 /// Sends `copy` to `client`. Its last word is [`Sent::End`], and only when everything was sent.
 pub(crate) async fn send(copy: Copy, client: mpsc::Sender<Sent>) {
     let Copy {
         state,
-        caller,
+        session,
         data,
         now,
         place,
@@ -331,10 +418,10 @@ pub(crate) async fn send(copy: Copy, client: mpsc::Sender<Sent>) {
     let mut outlet = Outlet {
         client,
         limits,
-        began: Instant::now(),
+        waited: Duration::ZERO,
         sent: 0,
     };
-    if write(&state, &caller, (data, now), &mut outlet)
+    if write(&state, &session, (data, now), &mut outlet)
         .await
         .is_ok()
     {

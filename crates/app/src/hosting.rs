@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -82,32 +83,39 @@ pub struct CopyLimits {
     pub stalled: Duration,
     /// How long a client may be slower than [`CopyLimits::bytes_per_second`].
     pub grace: Duration,
-    /// How much a client has to take in a second, on average since the start.
+    /// How much a client has to take in a second, on average over the time that the copy waited for it.
     pub bytes_per_second: u64,
-    /// How large the directory of the archive may become. It is in memory until the end, so an account with many long names
-    /// could take all of it.
+    /// How large the directory of one archive may become. It is in memory until the end. This depends on the account alone, so
+    /// what does not fit today does not fit tomorrow.
     pub directory_bytes: usize,
+    /// The memory of all copies together: their directories, and the lists of the files they are sending.
+    pub memory_bytes: usize,
+    /// How long a copy waits before it looks again at a site that is changing.
+    pub pause: Duration,
 }
 
 impl Default for CopyLimits {
     fn default() -> Self {
         Self {
-            total: 4,
+            total: 16,
             per_account: 1,
             stalled: Duration::from_secs(30),
             grace: Duration::from_mins(5),
             bytes_per_second: 64 * 1024,
-            directory_bytes: 64 * 1024 * 1024,
+            directory_bytes: 32 * 1024 * 1024,
+            memory_bytes: 128 * 1024 * 1024,
+            pause: Duration::from_millis(250),
         }
     }
 }
 
 impl CopyLimits {
-    /// Whether a client that took `bytes` in this time holds its place for too long.
+    /// Whether a client that took `bytes`, and that the copy waited for this long, holds its place for too long. The time that the
+    /// server needed itself does not count.
     #[must_use]
-    pub fn too_slow(&self, elapsed: Duration, bytes: u64) -> bool {
+    pub fn too_slow(&self, waited: Duration, bytes: u64) -> bool {
         let fair = bytes.checked_div(self.bytes_per_second).unwrap_or(u64::MAX);
-        elapsed > self.grace.saturating_add(Duration::from_secs(fair))
+        waited > self.grace.saturating_add(Duration::from_secs(fair))
     }
 }
 
@@ -185,11 +193,14 @@ pub struct Hosting {
     copies: CopyLimits,
     /// The copies with files that are being sent.
     copying: Arc<Places>,
+    /// The memory they take ([`CopyLimits::memory_bytes`]).
+    copy_memory: Arc<AtomicUsize>,
     /// The sites a task is publishing at this moment.
     publishing: Mutex<BTreeSet<i64>>,
     creations: TokenPaces,
     files_to_remove: Notify,
     failures: LogSampler,
+    left_out: LogSampler,
 }
 
 impl Default for Hosting {
@@ -215,10 +226,12 @@ impl Hosting {
             calling: Arc::default(),
             copies: CopyLimits::default(),
             copying: Arc::default(),
+            copy_memory: Arc::default(),
             publishing: Mutex::default(),
             creations: TokenPaces::new(CREATION_PACE),
             files_to_remove: Notify::new(),
             failures: LogSampler::new(LOG_INTERVAL),
+            left_out: LogSampler::new(LOG_INTERVAL),
         }
     }
 
@@ -347,6 +360,20 @@ impl Hosting {
             .take(user_id, (total, per_account), "copies with files")
     }
 
+    /// `bytes` of the memory that all copies share, until the answer is dropped. `None`: the others have taken too much of it.
+    pub(crate) fn copy_memory(&self, bytes: usize) -> Option<Memory> {
+        let most = self.copies.memory_bytes;
+        self.copy_memory
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                used.checked_add(bytes).filter(|used| *used <= most)
+            })
+            .ok()
+            .map(|_before| Memory {
+                shared: Arc::clone(&self.copy_memory),
+                bytes,
+            })
+    }
+
     /// The right to publish the site, for one task at a time. `None`: another one is at it.
     pub(crate) fn begin_publish(self: &Arc<Self>, site: i64) -> Option<PublishPlace> {
         lock(&self.publishing).insert(site).then(|| PublishPlace {
@@ -365,6 +392,18 @@ impl Hosting {
         self.files_to_remove.notified().await;
     }
 
+    /// Logs that a copy went on without a site that did not come to rest, at most once a minute.
+    pub(crate) fn note_left_out(&self, publishing: bool) {
+        if let Some(suppressed) = self.left_out.admit() {
+            tracing::warn!(
+                target: "stuffcloud::hosting",
+                publishing,
+                suppressed,
+                "the copy of an account goes on without the files of a site: it kept changing, or a publish of it does not finish"
+            );
+        }
+    }
+
     /// Logs that the store failed, at most once a minute.
     pub(crate) fn note_failure(&self, doing: &'static str, error: &StorageError) {
         if let Some(suppressed) = self.failures.admit() {
@@ -377,6 +416,19 @@ impl Hosting {
                 "the storage of the sites failed"
             );
         }
+    }
+}
+
+/// Memory that belongs to a copy ([`Hosting::copy_memory`]).
+#[derive(Debug)]
+pub(crate) struct Memory {
+    shared: Arc<AtomicUsize>,
+    bytes: usize,
+}
+
+impl Drop for Memory {
+    fn drop(&mut self) {
+        let _before = self.shared.fetch_sub(self.bytes, Ordering::Relaxed);
     }
 }
 

@@ -3,7 +3,8 @@
 //!
 //! - the files of every site of the account, published and not, and no other file, whatever happens to the names meanwhile;
 //! - the document always comes, and says plainly when files are missing and why;
-//! - a copy that breaks off never looks whole;
+//! - one site that cannot be read or does not come to rest does not stop the others;
+//! - a copy that breaks off never ends well, and it ends with the session that asked for it;
 //! - an account cannot have more than one at once, and the place is free only when the store is done.
 
 use std::time::Duration;
@@ -17,7 +18,7 @@ use stuffcloud_app::hosting::{CopyLimits, Hosting};
 use stuffcloud_db::WriteContext;
 use stuffcloud_storage::StorageError;
 
-use crate::common::{Browser, EPOCH, TestApp};
+use crate::common::{Browser, EPOCH, TIMEOUTS, TestApp, csrf_headers};
 use crate::hosted::{Fault, GARDEN, HOUR, Hosted, MEADOW, When, send};
 use crate::unzip::{self, Archive};
 
@@ -248,7 +249,7 @@ async fn a_copy_without_the_files_says_so() {
         let (archive, document) = copy(&app, &alice).await;
         assert_eq!(names(&archive), Vec::<&str>::new());
         check(&document, reason, note);
-        assert_eq!(archive.comment, note);
+        assert_eq!(archive.comment, format!("left_out: {reason}\n{note}"));
     }
 }
 
@@ -295,7 +296,7 @@ async fn files_that_were_lost_are_named() {
         document["site_files"],
         json!({"complete": false, "note": SOME})
     );
-    assert_eq!(archive.comment, SOME);
+    assert_eq!(archive.comment, format!("left_out: lost\n{SOME}"));
 }
 
 /// The directory of the archive is in memory, so it has a limit. A version that does not fit is left out as a whole.
@@ -321,17 +322,117 @@ async fn a_version_with_too_many_files_is_left_out() {
         assert_eq!(archive.files.len(), if whole { 4 } else { 1 });
         assert_eq!(document["sites"][0]["draft"]["files"]["left_out"], left_out);
         assert_eq!(document["site_files"]["complete"], whole);
-        assert_eq!(archive.comment, if whole { "" } else { SOME });
+        let comment = format!("left_out: too_many\n{SOME}");
+        assert_eq!(archive.comment, if whole { "" } else { &comment });
     }
 }
 
-/// The store fails, or a file that was listed is not there any more: the transfer breaks, and what arrived is no archive. The
-/// log says that the store failed, without a name.
+/// A site whose files cannot be listed does not stop the others: nothing of it was sent yet (M1 of the review of #49).
+#[tokio::test]
+async fn a_site_that_cannot_be_listed_is_left_out() {
+    let foreign: fn() -> StorageError = || StorageError::Foreign {
+        path: "garden/index.html".to_owned(),
+    };
+    for fault in [Fault::Broken(When::Before), Fault::Instead(foreign)] {
+        let hosted = Hosted::new().await;
+        hosted.publish(GARDEN, b"one").await;
+        hosted.publish(MEADOW, b"two").await;
+        hosted.store.fail("list", fault);
+        let (archive, document) = copy(&hosted.app, &hosted.alice).await;
+        assert_eq!(
+            names(&archive),
+            ["sites/meadow.example.org/published/index.html"]
+        );
+        let left_out = json!({"folder": null, "left_out": "unreadable"});
+        assert_eq!(document["sites"][0]["files"], left_out);
+        assert_eq!(document["sites"][1]["files"]["left_out"], Value::Null);
+        assert_eq!(
+            document["site_files"],
+            json!({"complete": false, "note": SOME})
+        );
+        assert_eq!(archive.comment, format!("left_out: unreadable\n{SOME}"));
+        let log = hosted.log.text();
+        assert!(log.contains("copying an account"), "{log}");
+        for private in ["garden", "index.html", "secret/path"] {
+            assert!(!log.contains(private), "{private}");
+        }
+    }
+}
+
+/// So for one whose version never finishes going online: every repair fails as well.
+#[tokio::test]
+async fn a_site_that_stays_in_a_publish_is_left_out() {
+    let hosted = Hosted::with_copies(CopyLimits {
+        pause: Duration::from_millis(1),
+        ..CopyLimits::default()
+    })
+    .await;
+    hosted.publish(GARDEN, b"one").await;
+    hosted.publish(MEADOW, b"two").await;
+    let version = hosted.version(GARDEN, b"three").await;
+    hosted.store.fail("publish", Fault::Broken(When::Before));
+    let failed = hosted
+        .post(&format!("{version}/publish"), Some(json!({})))
+        .await;
+    failed.assert_problem(503, "storage-unavailable");
+    let line = "the copy of an account goes on without the files of a site";
+    assert_eq!(hosted.logged(line), 0);
+    let (archive, document) = copy(&hosted.app, &hosted.alice).await;
+    assert_eq!(
+        names(&archive),
+        ["sites/meadow.example.org/published/index.html"]
+    );
+    let garden = &document["sites"][0];
+    assert_eq!(garden["files"]["left_out"], "unreadable");
+    assert_eq!(garden["draft"]["files"]["left_out"], "unreadable");
+    assert_eq!(archive.comment, format!("left_out: unreadable\n{SOME}"));
+    assert_eq!(hosted.logged(line), 1);
+    assert!(hosted.log.text().contains("publishing=true"));
+    // Once the publish is repaired the files are there again.
+    hosted.keep_store().await;
+    let (archive, document) = copy(&hosted.app, &hosted.alice).await;
+    assert_eq!(archive.files.len(), 2);
+    assert_eq!(document["site_files"]["complete"], true);
+}
+
+/// The memory is one for all copies. Who comes while others have it gets the rest and the reason, and it is there again
+/// afterwards (M2 of the review of #49).
+#[tokio::test]
+async fn copies_share_one_memory() {
+    let mut hosted = Hosted::with_copies(CopyLimits {
+        memory_bytes: 1000,
+        ..CopyLimits::default()
+    })
+    .await;
+    let long = "a".repeat(150);
+    // Each of the two has a file with a long name.
+    for site in [GARDEN, MEADOW] {
+        hosted.create(site).await;
+        let version = hosted.version(site, b"one").await;
+        assert_eq!(hosted.upload(&version, &long, b"x").await.status, 201);
+        std::mem::swap(&mut hosted.alice, &mut hosted.bob);
+    }
+
+    let gate = hosted.store.hold("get", When::Before);
+    let running = send(&hosted, request(&hosted.alice, WITH_FILES));
+    gate.arrived().await;
+    let (archive, document) = copy(&hosted.app, &hosted.bob).await;
+    assert_eq!(names(&archive), Vec::<&str>::new());
+    assert_eq!(document["sites"][0]["draft"]["files"]["left_out"], "busy");
+    assert_eq!(archive.comment, format!("left_out: busy\n{SOME}"));
+    gate.open();
+    assert!(ends_whole(running).await);
+    let (archive, document) = copy(&hosted.app, &hosted.bob).await;
+    assert_eq!(archive.files.len(), 2);
+    assert_eq!(document["site_files"]["complete"], true);
+}
+
+/// A file cannot be read any more, or one that was listed is gone: the transfer breaks. The log says that the store failed,
+/// without a name.
 #[tokio::test]
 async fn a_copy_whose_files_cannot_be_read_breaks_off() {
     let gone: fn() -> StorageError = || StorageError::FileNotFound;
     for (operation, fault) in [
-        ("list", Fault::Broken(When::Before)),
         ("get", Fault::Broken(When::After)),
         ("get", Fault::Instead(gone)),
     ] {
@@ -358,7 +459,48 @@ enum Meanwhile {
     NameTaken,
     NewVersion,
     LoggedOut,
+    LoggedOutEverywhere,
+    PasswordReset,
+    Disabled,
     AccountDeleted,
+    /// The session was not used for too long. A copy is no use of it.
+    Idle,
+}
+
+/// Ends the session of alice.
+async fn end_session(hosted: &Hosted, meanwhile: Meanwhile) {
+    match meanwhile {
+        Meanwhile::LoggedOut | Meanwhile::LoggedOutEverywhere => {
+            let path = if meanwhile == Meanwhile::LoggedOut {
+                "/api/v1/auth/session"
+            } else {
+                "/api/v1/auth/sessions"
+            };
+            let out = hosted.ask(&hosted.alice, Method::DELETE, path, None);
+            assert!(out.await.status.is_success());
+        }
+        Meanwhile::PasswordReset => {
+            let path = "/api/v1/admin/users/alice/password-reset";
+            let link = hosted.ask(&hosted.root, Method::POST, path, None).await;
+            assert_eq!(link.status, 201, "{}", link.text());
+            let token = link.json()["token"].clone();
+            let body = json!({"token": token, "password": "a brand new passphrase"});
+            let headers = csrf_headers();
+            let reset = "/api/v1/auth/password-reset";
+            let done = hosted.app.call(Method::POST, reset, &headers, Some(&body));
+            assert!(done.await.status.is_success());
+        }
+        Meanwhile::Disabled => hosted.app.disable("alice"),
+        Meanwhile::AccountDeleted => {
+            let path = "/api/v1/admin/users/alice";
+            let deleted = hosted.ask(&hosted.root, Method::DELETE, path, None);
+            assert_eq!(deleted.await.status, 200);
+        }
+        Meanwhile::Idle => hosted.app.clock.advance(TIMEOUTS.idle_ms),
+        Meanwhile::SiteDeleted | Meanwhile::NameTaken | Meanwhile::NewVersion => {
+            panic!("the session goes on")
+        }
+    }
 }
 
 /// The files belong together and to the account, or the copy breaks off. Above all nobody gets a file of whoever has the
@@ -370,7 +512,11 @@ async fn a_site_that_changes_while_it_is_sent_breaks_the_copy() {
         Meanwhile::NameTaken,
         Meanwhile::NewVersion,
         Meanwhile::LoggedOut,
+        Meanwhile::LoggedOutEverywhere,
+        Meanwhile::PasswordReset,
+        Meanwhile::Disabled,
         Meanwhile::AccountDeleted,
+        Meanwhile::Idle,
     ] {
         let hosted = Hosted::new().await;
         hosted.publish(GARDEN, b"one").await;
@@ -387,16 +533,7 @@ async fn a_site_that_changes_while_it_is_sent_breaks_the_copy() {
                 let version = hosted.version(GARDEN, b"two").await;
                 publish(&hosted, &version).await;
             }
-            Meanwhile::LoggedOut => {
-                let path = "/api/v1/auth/session";
-                let out = hosted.ask(&hosted.alice, Method::DELETE, path, None);
-                assert!(out.await.status.is_success());
-            }
-            Meanwhile::AccountDeleted => {
-                let path = "/api/v1/admin/users/alice";
-                let deleted = hosted.ask(&hosted.root, Method::DELETE, path, None);
-                assert_eq!(deleted.await.status, 200);
-            }
+            ended => end_session(&hosted, ended).await,
         }
         if meanwhile == Meanwhile::NameTaken {
             hosted.keep_store().await;
@@ -430,6 +567,70 @@ async fn next(
         futures_core::Stream::poll_next(std::pin::Pin::new(&mut *stream), cx)
     });
     tokio::time::timeout(LONG, next).await.unwrap()
+}
+
+/// A step-up in another tab gives the session a new token, and it is the same session (L3 of the review of #49).
+#[tokio::test]
+async fn a_step_up_does_not_end_the_copy() {
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    let password = "alice's long passphrase";
+    let hash = hosted.app.state.accounts().passwords().hash(password);
+    let hash = hash.await.unwrap();
+    let keep = Some(hosted.alice.session.id);
+    let set = hosted
+        .app
+        .db
+        .set_password(hosted.alice.session.user.id, &hash, keep, EPOCH);
+    let _set = set.unwrap();
+    let gate = hosted.store.hold("get", When::Before);
+    let running = send(&hosted, request(&hosted.alice, WITH_FILES));
+    gate.arrived().await;
+    let body = Some(json!({"password": password}));
+    let stepped = hosted
+        .ask(&hosted.alice, Method::POST, "/api/v1/auth/step-up", body)
+        .await;
+    assert_eq!(stepped.status, 200, "{}", stepped.text());
+    // The old token is worth nothing any more.
+    let old = hosted.get("/api/v1/account/passkeys").await;
+    assert_eq!(old.status, 401);
+    gate.open();
+    assert!(ends_whole(running).await);
+}
+
+/// A session that ends stops the copy in the middle of a file and before the document, not only between two files (L2 of
+/// the review of #49).
+#[tokio::test]
+async fn a_copy_ends_with_the_session_also_within_a_file() {
+    let megabytes = |count: usize| count * 1024 * 1024;
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let version = hosted.version(GARDEN, b"one").await;
+    let large: &'static [u8] = Box::leak(vec![b'l'; megabytes(9)].into_boxed_slice());
+    assert_eq!(hosted.upload(&version, "a.bin", large).await.status, 201);
+    // Root has no sites, so all of its copy is the document.
+    for (who, most) in [(&hosted.alice, megabytes(5)), (&hosted.root, megabytes(1))] {
+        let response = send(&hosted, request(who, WITH_FILES)).await.unwrap();
+        let mut stream = response.into_body().into_data_stream();
+        let mut arrived = 0;
+        if most > megabytes(1) {
+            // The file is on its way.
+            while arrived < 70_000 {
+                arrived += next(&mut stream).await.unwrap().unwrap().len();
+            }
+        }
+        let path = "/api/v1/auth/session";
+        let out = hosted.ask(who, Method::DELETE, path, None);
+        assert!(out.await.status.is_success());
+        let broke = loop {
+            match next(&mut stream).await {
+                Some(Ok(piece)) => arrived += piece.len(),
+                Some(Err(_broken)) => break true,
+                None => break false,
+            }
+        };
+        assert!(broke && arrived < most, "{broke} {arrived}");
+    }
 }
 
 /// What changes before the first file of a site is sent does no harm: the copy looks again.

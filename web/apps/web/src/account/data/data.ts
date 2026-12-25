@@ -1,9 +1,10 @@
+import type { components } from '@stuffcloud/api-client';
 import { isProblem, isRecord } from '../answers.ts';
 import { every, stillServedOf, stopOf, type StillServed, type Stop } from '../desk/lists.ts';
 import type { Reply, SessionStore } from '../session.ts';
 import { tokenOf, type ApiToken } from '../tokens/tokens.ts';
 import { i18n } from '../../i18n/index.ts';
-import { t } from '../../i18n/pages/data.ts';
+import { t, type en } from '../../i18n/pages/data.ts';
 
 /**
  * A copy of the own account, and its deletion (#41, ADR 0045). What a deletion takes along is read here for the
@@ -15,26 +16,51 @@ export type CopyResult =
   | {
       readonly kind: 'copy';
       readonly file: Blob;
-      /** Whether the server could not put all files of the sites into it. The document in it says why. */
+      /** Whether files of the sites are missing in it. The document in it says which. */
       readonly incomplete: boolean;
+      /** Why, as far as this page knows the reasons. */
+      readonly reasons: readonly Reason[];
     }
   /** It ended before it was whole, or it is something else. */
   | { readonly kind: 'broken' }
   | Stop;
 
+/** Why files can be missing (`FilesLeftOut` in `crates/app/src/account_data.rs`), with what it means for the person. */
+const REASONS = {
+  hosting_off: 'data.copy.hostingOff',
+  storage_unavailable: 'data.copy.storage',
+  lost: 'data.copy.lost',
+  too_many: 'data.copy.tooMany',
+  unreadable: 'data.copy.unreadable',
+  busy: 'data.copy.busy',
+} as const satisfies Readonly<
+  // A new reason of the server needs a text here. The other two are of copies that this page does not ask for.
+  Record<
+    Exclude<components['schemas']['FilesLeftOut'], 'not_requested' | 'host_command'>,
+    keyof typeof en
+  >
+>;
+type Reason = (typeof REASONS)[keyof typeof REASONS];
+
+/** The reasons in the first line of the comment: `left_out: lost, busy`. */
+function reasonsOf(comment: string): readonly Reason[] {
+  const names = /^left_out: (.*)/.exec(comment)?.[1]?.split(', ') ?? [];
+  return Object.entries(REASONS).flatMap(([name, text]) => (names.includes(name) ? [text] : []));
+}
+
 /** How a ZIP archive ends: this mark, the numbers of its directory, and the length of the comment that follows. */
 const END_MARK = 0x06054b50;
 const END_BYTES = 22;
-/** The comments of the server are far shorter (`FilesLeftOut::note` in `crates/app/src/account_data.rs`). */
+/** The comments of the server are far shorter (`Files::comment` in the same file). */
 const LONGEST_COMMENT = 1024;
 
-/** Whether the archive has a comment, as one with missing files does; `undefined`: this is not a whole archive. */
-async function commentOf(file: Blob): Promise<boolean | undefined> {
+/** The comment of the archive, which only one with missing files has; `undefined`: this is not a whole archive. */
+async function commentOf(file: Blob): Promise<string | undefined> {
   const tail = new DataView(await file.slice(-(END_BYTES + LONGEST_COMMENT)).arrayBuffer());
   for (let at = tail.byteLength - END_BYTES; at >= 0; at -= 1) {
     const comment = tail.byteLength - at - END_BYTES;
     if (tail.getUint32(at, true) === END_MARK && tail.getUint16(at + 20, true) === comment) {
-      return comment > 0;
+      return new TextDecoder().decode(new Uint8Array(tail.buffer, at + END_BYTES));
     }
   }
   return undefined;
@@ -55,9 +81,9 @@ export async function fetchCopy(session: SessionStore): Promise<CopyResult> {
     // A blob, because the browser keeps a large one on the disk.
     const headers = { 'content-type': 'application/zip' };
     const file = await new Response(reply.data, { headers }).blob();
-    const incomplete = await commentOf(file);
-    if (incomplete !== undefined) {
-      return { kind: 'copy', file, incomplete };
+    const comment = await commentOf(file);
+    if (comment !== undefined) {
+      return { kind: 'copy', file, incomplete: comment !== '', reasons: reasonsOf(comment) };
     }
   } catch {
     // The connection ended.

@@ -193,18 +193,20 @@ fn copies_have_places_and_a_least_speed() {
     assert_eq!(
         limits,
         CopyLimits {
-            total: 4,
+            total: 16,
             per_account: 1,
             stalled: Duration::from_secs(30),
             grace: Duration::from_mins(5),
             bytes_per_second: 65_536,
-            directory_bytes: 67_108_864,
+            directory_bytes: 33_554_432,
+            memory_bytes: 134_217_728,
+            pause: Duration::from_millis(250),
         }
     );
     let first = hosting.begin_copy(1).unwrap();
     assert!(hosting.begin_copy(1).is_err());
-    let others: Vec<Place> = (2..=4).map(|id| hosting.begin_copy(id).unwrap()).collect();
-    let refused = hosting.begin_copy(5).unwrap_err().body().detail.unwrap();
+    let others: Vec<Place> = (2..=16).map(|id| hosting.begin_copy(id).unwrap()).collect();
+    let refused = hosting.begin_copy(17).unwrap_err().body().detail.unwrap();
     assert!(
         refused.starts_with("as many copies with files"),
         "{refused}"
@@ -212,7 +214,7 @@ fn copies_have_places_and_a_least_speed() {
     // Neither uploads nor other calls count.
     assert!(hosting.begin_upload(1).is_ok() && hosting.begin_call(1).is_ok());
     drop(first);
-    assert!(hosting.begin_copy(5).is_ok());
+    assert!(hosting.begin_copy(17).is_ok());
     drop(others);
 
     let grace = Duration::from_mins(5);
@@ -229,6 +231,18 @@ fn copies_have_places_and_a_least_speed() {
     ] {
         assert_eq!(limits.too_slow(elapsed, bytes), slow, "{elapsed:?} {bytes}");
     }
+    // One memory for all, given back with the copy.
+    let all = limits.memory_bytes;
+    let most = hosting.copy_memory(all - 1).unwrap();
+    assert!(hosting.copy_memory(2).is_none());
+    let last = hosting.copy_memory(1).unwrap();
+    assert!(hosting.copy_memory(0).is_some());
+    assert!(hosting.copy_memory(1).is_none() && hosting.copy_memory(usize::MAX).is_none());
+    drop(last);
+    assert!(hosting.copy_memory(2).is_none() && hosting.copy_memory(1).is_some());
+    drop(most);
+    assert!(hosting.copy_memory(all).is_some());
+
     let without = CopyLimits {
         bytes_per_second: 0,
         ..limits

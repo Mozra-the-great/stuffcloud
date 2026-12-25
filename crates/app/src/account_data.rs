@@ -14,6 +14,7 @@
 //!   document in it (`crate::account_archive`). Every document says whether the files are with it, and if not, why
 //!   ([`FilesLeftOut`]).
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -46,7 +47,7 @@ use crate::resource::rfc3339;
 use crate::second_factor::{SecondFactorState, describe_state};
 use crate::sign_in_changes::{SignInChangeEntry, document as describe_changes};
 use crate::state::AppState;
-use crate::token_api::{caller, write, write_context_with};
+use crate::token_api::{write, write_context_with};
 use crate::tokens::{TokenDocument, cascaded};
 
 /// Route of the copy below `/api/v1`.
@@ -138,7 +139,7 @@ pub struct ExportedLink {
 }
 
 /// Why the files of a version are not with the copy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FilesLeftOut {
     /// The copy was asked for without `files=true`.
@@ -151,11 +152,30 @@ pub enum FilesLeftOut {
     HostCommand,
     /// The storage does not have them any more.
     Lost,
-    /// The account has so many files that the directory of the archive would be too large.
+    /// The account has so many files that the directory of the archive would be too large. Another copy does not have them
+    /// either.
     TooMany,
+    /// The storage could not read which files there are, or a new version of the site did not finish going online.
+    Unreadable,
+    /// The other copies that were being sent had taken the memory for this. Another copy can have them.
+    Busy,
 }
 
 impl FilesLeftOut {
+    /// The name, as in the document.
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotRequested => "not_requested",
+            Self::HostingOff => "hosting_off",
+            Self::StorageUnavailable => "storage_unavailable",
+            Self::HostCommand => "host_command",
+            Self::Lost => "lost",
+            Self::TooMany => "too_many",
+            Self::Unreadable => "unreadable",
+            Self::Busy => "busy",
+        }
+    }
+
     /// What to tell the reader when all files are left out for this reason.
     const fn note(self) -> &'static str {
         match self {
@@ -171,7 +191,7 @@ impl FilesLeftOut {
             Self::HostCommand => {
                 "The files of the sites are NOT in this copy, because the command on the host does not read them. The operator finds them in the directory of the sites."
             }
-            Self::Lost | Self::TooMany => {
+            Self::Lost | Self::TooMany | Self::Unreadable | Self::Busy => {
                 "Some files of the sites are NOT in this copy. left_out says at each site which ones and why."
             }
         }
@@ -222,7 +242,7 @@ pub struct SiteFiles {
 }
 
 impl SiteFiles {
-    fn left_out(site: &Site, reason: FilesLeftOut) -> Self {
+    pub(crate) fn left_out(site: &Site, reason: FilesLeftOut) -> Self {
         Self {
             published: is_published(site).then(|| ExportedTree::left_out(reason)),
             draft: site
@@ -232,10 +252,10 @@ impl SiteFiles {
         }
     }
 
-    /// Why any of them are left out.
-    fn missing(&self) -> Option<FilesLeftOut> {
-        let trees = [&self.published, &self.draft];
-        trees.into_iter().flatten().find_map(|tree| tree.left_out)
+    /// Why some of them are left out.
+    fn reasons(&self) -> impl Iterator<Item = FilesLeftOut> + use<> {
+        let of = |tree: &Option<ExportedTree>| tree.as_ref().and_then(|tree| tree.left_out);
+        [of(&self.published), of(&self.draft)].into_iter().flatten()
     }
 }
 
@@ -263,20 +283,34 @@ impl Files {
         }
     }
 
-    /// What to tell the reader about files that are missing; `None`: none are.
-    pub(crate) fn missing(&self, data: &AccountData) -> Option<&'static str> {
+    /// Why files are missing, every reason once; none: nothing is missing.
+    fn reasons(&self, data: &AccountData) -> BTreeSet<FilesLeftOut> {
         match self {
             Self::LeftOut(reason) => data
                 .sites
                 .iter()
-                .find_map(|site| SiteFiles::left_out(site, *reason).missing()),
-            Self::Sent(sites) => sites.iter().find_map(|(_site, files)| files.missing()),
+                .flat_map(|site| SiteFiles::left_out(site, *reason).reasons())
+                .collect(),
+            Self::Sent(sites) => sites
+                .iter()
+                .flat_map(|(_site, files)| files.reasons())
+                .collect(),
         }
-        .map(FilesLeftOut::note)
+    }
+
+    /// The comment of the archive, empty when nothing is missing: a line with the reasons for a program (the web page reads it), then
+    /// a sentence for a person.
+    pub(crate) fn comment(&self, data: &AccountData) -> String {
+        let reasons = self.reasons(data);
+        let Some(first) = reasons.first() else {
+            return String::new();
+        };
+        let names: Vec<&str> = reasons.iter().map(|reason| reason.as_str()).collect();
+        format!("left_out: {}\n{}", names.join(", "), first.note())
     }
 
     fn describe(&self, data: &AccountData) -> ExportedFiles {
-        let missing = self.missing(data);
+        let missing = self.reasons(data).first().map(|reason| reason.note());
         ExportedFiles {
             complete: missing.is_none(),
             note: missing
@@ -805,7 +839,11 @@ fn body<F: Future<Output = ()> + Send + 'static>(
 
 async fn export_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
-    let user_id = caller(&parts)?.id;
+    let session = Authentication::of(&parts)
+        .session()
+        .cloned()
+        .ok_or_else(|| Problem::with_detail(ProblemKind::Unauthenticated, "this needs a login"))?;
+    let user_id = session.user.id;
     let query = ExportQuery::parse(parts.uri.query())
         .map_err(|error| Problem::with_detail(ProblemKind::BadRequest, error.to_string()))?;
     // `export_account` writes its audit row in a dry run too: a copy is never without a trace.
@@ -827,7 +865,7 @@ async fn export_inner(state: &AppState, request: Request<Body>) -> Result<Respon
     let (body, kind, attachment) = if let Some(place) = place {
         let copy = Copy {
             state: state.clone(),
-            caller: Authentication::of(&parts),
+            session,
             data,
             now,
             place,
@@ -863,7 +901,7 @@ async fn export_inner(state: &AppState, request: Request<Body>) -> Result<Respon
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
     ),
     responses(
-        (status = 200, description = "Everything that is stored about the account, as a file to save: no password, secret or hash, and nothing about others. It is sent while it is read, so a document that does not end is an incomplete copy: ask again. site_files says whether the files of the sites are with it. The audit log records the request. With files=true an archive (application/zip): the files of every site, published and not published yet, and last the document as account.json. When the instance hosts no sites or their storage is not available, the archive has the document alone, which says so, as does the comment of the archive. It breaks off, and has no end then, when a site changes while its files are sent",
+        (status = 200, description = "Everything that is stored about the account, as a file to save: no password, secret or hash, and nothing about others. It is sent while it is read, so a document that does not end is an incomplete copy: ask again. site_files says whether the files of the sites are with it. The audit log records the request. With files=true an archive (application/zip): the files of every site, published and not published yet, and last the document as account.json. When the instance hosts no sites or their storage is not available, the archive has the document alone, which says so, as does the comment of the archive. A site whose files cannot be listed is left out and named with the reason. The copy breaks off, and the transfer does not end well then, when a site changes or its files cannot be read while they are sent, when the client is too slow, and when the session ends: by a logout, or by its timeouts, because a copy is no use of the session. Only a transfer that ended well is a whole copy",
             content((AccountExport = "application/json"), (Vec<u8> = "application/zip")),
             headers(("Content-Disposition" = String, description = "attachment, with a file name"))),
         (status = 400, description = "Malformed query", body = ProblemBody, content_type = "application/problem+json"),

@@ -30,9 +30,18 @@ export const en = {
   'data.copy.done':
     'The copy is complete. Your browser saves it as {name}. This page keeps nothing of it.',
   'data.copy.broken':
-    'The copy broke off on the way, so nothing was saved. Check the connection and try again.',
+    'The copy broke off on the way, so nothing was saved. Check the connection and try again. It also breaks off when your session ends, for example because you did not use this server for a long time.',
   'data.copy.incomplete':
-    'Files of your sites are missing in the copy {name}. account.json in it says why. Try again later.',
+    'Files of your sites are missing in the copy {name}. account.json in it says at which sites.',
+  'data.copy.hostingOff': 'Hosting is switched off on this server. Ask its operator for the files.',
+  'data.copy.storage': 'The storage of the files cannot be used at the moment. Try again later.',
+  'data.copy.lost':
+    'Some files are not in the storage any more. Ask the operator of this server about them.',
+  'data.copy.tooMany':
+    'There are more files than fit into a copy. Ask the operator of this server for them.',
+  'data.copy.unreadable':
+    'Some files could not be read. Try again later, and if that does not help, tell the operator of this server.',
+  'data.copy.busy': 'Too many copies were made at the same time. Try again later.',
   'data.copy.notSaved':
     'Your browser did not save the copy. Allow downloads for this page and try again.',
   'data.copy.wait': 'You have asked for several copies lately, or one is still being made. {wait}',
@@ -151,9 +160,21 @@ export const de: Record<keyof typeof en, Message> = {
   'data.copy.done':
     'Die Kopie ist vollständig. Dein Browser speichert sie als {name}. Diese Seite behält nichts davon.',
   'data.copy.broken':
-    'Die Kopie ist unterwegs abgebrochen, deshalb wurde nichts gespeichert. Prüfe die Verbindung und versuche es noch einmal.',
+    'Die Kopie ist unterwegs abgebrochen, deshalb wurde nichts gespeichert. Prüfe die Verbindung und versuche es noch einmal. Sie bricht auch ab, wenn deine Sitzung endet, zum Beispiel weil du diesen Server lange nicht benutzt hast.',
   'data.copy.incomplete':
-    'In der Kopie {name} fehlen Dateien deiner Seiten. account.json darin sagt, warum. Versuche es später noch einmal.',
+    'In der Kopie {name} fehlen Dateien deiner Seiten. account.json darin sagt, bei welchen Seiten.',
+  'data.copy.hostingOff':
+    'Das Hosten ist auf diesem Server ausgeschaltet. Frag seinen Betreiber nach den Dateien.',
+  'data.copy.storage':
+    'Der Speicher der Dateien ist gerade nicht benutzbar. Versuche es später noch einmal.',
+  'data.copy.lost':
+    'Manche Dateien sind nicht mehr im Speicher. Frag den Betreiber dieses Servers danach.',
+  'data.copy.tooMany':
+    'Es sind mehr Dateien, als in eine Kopie passen. Frag den Betreiber dieses Servers danach.',
+  'data.copy.unreadable':
+    'Manche Dateien ließen sich nicht lesen. Versuche es später noch einmal, und wenn das nicht hilft, sag dem Betreiber dieses Servers Bescheid.',
+  'data.copy.busy':
+    'Es wurden zu viele Kopien gleichzeitig erstellt. Versuche es später noch einmal.',
   'data.copy.notSaved':
     'Dein Browser hat die Kopie nicht gespeichert. Erlaube Downloads für diese Seite und versuche es noch einmal.',
   'data.copy.wait':

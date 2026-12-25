@@ -2484,7 +2484,7 @@ export interface components {
          * @description Why the files of a version are not with the copy.
          * @enum {string}
          */
-        readonly FilesLeftOut: "not_requested" | "hosting_off" | "storage_unavailable" | "host_command" | "lost" | "too_many";
+        readonly FilesLeftOut: "not_requested" | "hosting_off" | "storage_unavailable" | "host_command" | "lost" | "too_many" | "unreadable" | "busy";
         /** @description The answer to an upload or the removal of a file. */
         readonly FileWritten: {
             /** @description The file. */
@@ -4548,7 +4548,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description Everything that is stored about the account, as a file to save: no password, secret or hash, and nothing about others. It is sent while it is read, so a document that does not end is an incomplete copy: ask again. site_files says whether the files of the sites are with it. The audit log records the request. With files=true an archive (application/zip): the files of every site, published and not published yet, and last the document as account.json. When the instance hosts no sites or their storage is not available, the archive has the document alone, which says so, as does the comment of the archive. It breaks off, and has no end then, when a site changes while its files are sent */
+            /** @description Everything that is stored about the account, as a file to save: no password, secret or hash, and nothing about others. It is sent while it is read, so a document that does not end is an incomplete copy: ask again. site_files says whether the files of the sites are with it. The audit log records the request. With files=true an archive (application/zip): the files of every site, published and not published yet, and last the document as account.json. When the instance hosts no sites or their storage is not available, the archive has the document alone, which says so, as does the comment of the archive. A site whose files cannot be listed is left out and named with the reason. The copy breaks off, and the transfer does not end well then, when a site changes or its files cannot be read while they are sent, when the client is too slow, and when the session ends: by a logout, or by its timeouts, because a copy is no use of the session. Only a transfer that ended well is a whole copy */
             readonly 200: {
                 headers: {
                     /** @description attachment, with a file name */

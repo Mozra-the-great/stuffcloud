@@ -86,13 +86,16 @@ test('the copy is a file, and nothing of it stays, with the keyboard alone', asy
 
 test('a copy without the files of the sites says so', async ({ page, api, a11y }) => {
   api.fresh = true;
-  api.plan('POST /account/export', { status: 200, body: accountCopy('The files are NOT in it.') });
+  // The longest texts the page has for it.
+  const comment = 'left_out: lost, too_many, unreadable, busy\nSome files are NOT in it.';
+  api.plan('POST /account/export', { status: 200, body: accountCopy(comment) });
   await page.setViewportSize({ width: 320, height: 800 });
   await page.goto('/account/data');
   const started = page.waitForEvent('download');
   await hit(page, 'Download the copy');
   expect((await started).suggestedFilename()).toMatch(/\.zip$/);
   await expect(alert(page)).toContainText('Files of your sites are missing in the copy');
+  await expect(alert(page)).toContainText('Ask the operator of this server');
   await expect(button(page, 'Download the copy')).toBeFocused();
   await expectNoHorizontalScroll(page);
   await a11y.check(page, 'own data, copied without files');

@@ -162,6 +162,22 @@ describe('the copy', () => {
     expect(result.kind === 'copy' ? result.incomplete : undefined).toBe(incomplete);
   });
 
+  it.each([
+    ['left_out: lost\nSome files are missing.', ['data.copy.lost']],
+    ['left_out: busy, unreadable', ['data.copy.unreadable', 'data.copy.busy']],
+    // What a newer server may say.
+    ['left_out: eaten, too_many\n', ['data.copy.tooMany']],
+    ['left_out: eaten', []],
+    ['The reason is lost', []],
+    ['Not first\nleft_out: lost', []],
+    ['', []],
+  ])('has the reasons of the server: %s', async (comment, reasons) => {
+    const [session] = store((server) => {
+      server.on(EXPORT, archive('the files', archiveEnd(comment)));
+    });
+    expect(await fetchCopy(session)).toMatchObject({ kind: 'copy', reasons });
+  });
+
   it('is not fooled by an archive among the files', async () => {
     const [session] = store((server) => {
       server.on(EXPORT, archive(archiveEnd(), 'more', archiveEnd('missing')));
@@ -484,6 +500,25 @@ describe('the page', () => {
     );
   });
 
+  it.each([
+    ['hosting_off', 'Hosting is switched off on this server. Ask its operator', false],
+    ['storage_unavailable', 'The storage of the files cannot be used at the moment.', true],
+    ['lost', 'not in the storage any more. Ask the operator', false],
+    ['too_many', 'more files than fit into a copy. Ask the operator', false],
+    ['unreadable', 'could not be read.', true],
+    ['busy', 'Too many copies were made at the same time.', true],
+  ])('says what to do when files are missing: %s', async (reason, text, waiting) => {
+    const { user } = await page((server) => {
+      server.on(EXPORT, archive(archiveEnd(`left_out: ${reason}\nwhy`)));
+    });
+    await press(user, 'Download the copy');
+    await waitFor(() => {
+      expect(alertText()).toContain(text);
+    });
+    // Only where waiting can help.
+    expect(alertText().includes('Try again later')).toBe(waiting);
+  });
+
   it('saves a copy without the files of the sites and says so', async () => {
     const { user } = await page((server) => {
       server.on(EXPORT, archive(archiveEnd('NOT in this copy')));
@@ -493,12 +528,16 @@ describe('the page', () => {
       expect(alertText()).toContain('Files of your sites are missing in the copy');
     });
     expect(alertText()).toContain(copyName(new Date()));
+    expect(alertText()).not.toContain('Try again later');
     expect(downloads.files).toHaveLength(1);
     expect(status()).toBe('');
   });
 
   it.each([
-    [brokenOff(), 'The copy broke off on the way, so nothing was saved.'],
+    [
+      brokenOff(),
+      'The copy broke off on the way, so nothing was saved. Check the connection and try again. It also breaks off when your session ends',
+    ],
     [
       problem(429, 'too-many-requests', { 'retry-after': '90' }),
       'You have asked for several copies lately, or one is still being made. Too many attempts.',

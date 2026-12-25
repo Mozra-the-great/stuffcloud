@@ -48,8 +48,17 @@
    | Renderings, from reading the body until the page is stored (`MAX_RENDERINGS`) | 2 | 2 | about 100 MB: the text twice, 70 MB for the work, the page |
    | Answers of `GET`, until the client has all of it (`AnswerLimits`) | 4 | 1 | 8.4 MB (6.25 MB of JSON and the reserve of the buffer), and the text once more while it is made |
 
-   An answer is never longer than the body that brought the text: a character that JSON has to escape was sent escaped. When everything was taken by the worst texts there can be, the whole process had a peak of
-   **387 MB**. That was measured with 8 answers at once; now there are 4. Usual texts are read with a few MB.
+   An answer is never longer than the body that brought the text: a character that JSON has to escape was sent escaped. Usual texts are read with a few MB.
+   - **The image of the app sets `MALLOC_ARENA_MAX=2`.** The allocator of glibc makes up to eight heaps for each core, and large buffers leave holes in all of them. Measured on 16 cores with a release build, with all places taken by the
+     worst texts for 15 to 20 seconds (process at its peak, and three seconds later; idle it has 70 MB):
+
+     | | Peak | Later | A login | `PUT` of 2 MB |
+     |---|---|---|---|---|
+     | as glibc does it | 774 MB | 720 MB | 15.1 ms | 184 ms |
+     | `MALLOC_ARENA_MAX=2` | 196 to 217 MB | 86 to 147 MB | 15.5 ms | the same |
+     | `MALLOC_MMAP_THRESHOLD_=131072` | 135 MB | 71 MB | 21.4 ms | 179 ms |
+
+     A fixed threshold saves a little more, but the memory for the hash of every login is then new to the process, which takes 6 ms. Whoever runs the app without the image should set the variable too.
    - **An account has a place for an answer only for a part of the time.** Otherwise a few accounts that read slowly keep everybody else from reading. The seconds in which it holds a place are counted: 30 are free, and five
      seconds give one back. After that its next `GET` is `429`. An answer takes 250 ms at least, so many quick ones count too. One that takes nothing for 10 seconds is cut off, and so is one that is slower than 128 KiB/s after
      30 seconds: this is stricter than for the copy of an account, which is much larger. Who finds no place waits for up to five seconds. **Four

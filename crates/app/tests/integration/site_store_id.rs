@@ -301,7 +301,8 @@ async fn a_directory_hands_nothing_over() {
     for _ in 0..2 {
         assert!(!open_store(&ended.app.state).await);
     }
-    assert_eq!(ended.refusals(), 2);
+    // The log has it once a minute.
+    assert_eq!(ended.refusals(), 1);
     assert_eq!(ended.ids().1, before.1);
     assert_eq!(ended.app.db.next_store_id().unwrap(), None);
 }
@@ -347,7 +348,8 @@ async fn the_operator_can_hand_a_directory_over() {
     for _ in 0..2 {
         assert!(!open_store(&ended.app.state).await);
     }
-    assert_eq!(ended.refusals(), 2);
+    // The log has it once a minute.
+    assert_eq!(ended.refusals(), 1);
     assert!(ended.has_version(GARDEN).await);
     let (_, old) = ended.ids();
 
@@ -416,6 +418,13 @@ async fn a_blocked_publish_is_named_when_the_store_looks_empty() {
     let log = ended.log.text();
     let reason = log.find("an interrupted publish needs the operator");
     assert!(reason.is_some() && log.contains(&draft), "{log}");
+    assert!(!open_store(&ended.app.state).await);
+    let named = ended
+        .log
+        .text()
+        .matches("an interrupted publish needs the operator")
+        .count();
+    assert_eq!(named, 1);
     std::fs::remove_file(&site).unwrap();
     assert!(open_store(&ended.app.state).await);
     assert!(site.join("index.html").exists());
@@ -456,4 +465,55 @@ async fn a_broken_id_is_replaced_by_a_hand_over() {
     assert!(open_store(&ended.app.state).await);
     let (directory, database) = ended.ids();
     assert!(directory.is_some() && directory == database);
+}
+
+/// #517: the database had another id before, the directory has the new one, and it ends before the database takes it for its own.
+/// The word of the operator is gone by then, and the directory is the right one all the same.
+#[tokio::test]
+async fn a_hand_over_that_ends_before_the_last_write_is_completed() {
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    let ended = Ended::of(hosted);
+    let foreign = "0123456789abcdef0123456789abcdef";
+    std::fs::write(ended.work("store-id"), foreign).unwrap();
+    std::fs::write(ended.work("hand-over"), "").unwrap();
+    let (_, before) = ended.ids();
+    assert!(before.is_some());
+    tamper(
+        &ended.app,
+        "CREATE TRIGGER broken BEFORE INSERT ON instance_state WHEN NEW.name = 'site_store_id'
+         BEGIN SELECT RAISE(ABORT, 'broken'); END",
+    );
+    assert!(!open_store(&ended.app.state).await);
+    let (written, database) = ended.ids();
+    assert!(written.is_some() && written.as_deref() != Some(foreign) && written != before);
+    assert_eq!(database, before);
+    assert!(!ended.work("hand-over").exists());
+    tamper(&ended.app, "DROP TRIGGER broken");
+    assert!(open_store(&ended.app.state).await);
+    assert_eq!(ended.ids(), (written.clone(), written));
+    assert_eq!(ended.app.db.next_store_id().unwrap(), None);
+    assert_eq!(ended.refusals(), 0);
+}
+
+/// #517: every deletion starts another try to open the directory, and the log has each line about it once a minute.
+#[tokio::test]
+async fn the_log_is_not_filled_with_a_directory_that_is_refused() {
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    let ended = Ended::of(hosted);
+    let _away = ended.unmount();
+    std::fs::create_dir(ended.app.sites_dir().join(".work")).unwrap();
+    std::fs::write(ended.work("hand-over"), "").unwrap();
+    for _ in 0..3 {
+        assert!(!open_store(&ended.app.state).await);
+    }
+    let log = ended.log.text();
+    for line in [
+        "has no site, but the database knows",
+        "the file .work/hand-over does not count while",
+        "could not be compared with the database",
+    ] {
+        assert_eq!(log.matches(line).count(), 1, "{line}");
+    }
 }

@@ -551,15 +551,24 @@ impl Hosting {
         }
     }
 
+    /// Whether this line about a directory that is not taken into use may be logged now, at most once a minute: every deletion
+    /// starts another try to open it. The number is that of the lines held back since the last one.
+    pub(crate) fn may_say(&self, line: &'static str) -> Option<u64> {
+        self.admit_line("opening the directory", line)
+    }
+
+    fn admit_line(&self, doing: &'static str, sort: &'static str) -> Option<u64> {
+        lock(&self.failures)
+            .entry((doing, sort))
+            .or_insert_with(|| LogSampler::new(LOG_INTERVAL))
+            .admit()
+    }
+
     /// Logs that the store failed, at most once a minute for each sort of error at each occasion: one that happens often
     /// hides no other. What a client causes is no failure and only there for debugging.
     pub(crate) fn note_failure(&self, doing: &'static str, error: &StorageError) {
         let (sort, by_client) = sort(error);
-        let admitted = lock(&self.failures)
-            .entry((doing, sort))
-            .or_insert_with(|| LogSampler::new(LOG_INTERVAL))
-            .admit();
-        let Some(suppressed) = admitted else {
+        let Some(suppressed) = self.admit_line(doing, sort) else {
             return;
         };
         if by_client {

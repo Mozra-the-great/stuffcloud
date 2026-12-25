@@ -23,6 +23,7 @@ use stuffcloud_core::lifetime::{End, Lifetime, LifetimeError};
 use stuffcloud_core::scope::{Area, Level, Permission, Scopes};
 use stuffcloud_core::site_state::{Event, GraceClock, Life, Moment, Refusal, Version};
 
+use crate::account_deletion::count_traces;
 use crate::sites::{
     SITE_KIND, Site, SiteHost, SiteOwner, SiteTarget, SiteUsage, SiteVersion, Whose,
     answers_unless_refused, audit_site, decide, delete_in, find, lifetimes, remove_files, select,
@@ -858,7 +859,8 @@ impl Database {
     }
 
     /// Forgets an entry of [`Database::site_removals`] whose files are gone. From now on somebody else can have the name,
-    /// unless it is held. `false`: there is no such entry any more.
+    /// unless it is held. `false`: there is no such entry any more. One without an owner was of an account that is deleted:
+    /// what the file still has of it goes with [`Database::remove_traces`].
     ///
     /// # Errors
     ///
@@ -866,9 +868,18 @@ impl Database {
     pub fn removal_done(&self, id: i64) -> Result<bool, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let rows = tx.execute("DELETE FROM site_removals WHERE id = ?1", [id])?;
+        let nobodys: Option<bool> = tx
+            .query_row(
+                "DELETE FROM site_removals WHERE id = ?1 RETURNING owner_id IS NULL",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if nobodys == Some(true) {
+            count_traces(&tx)?;
+        }
         tx.commit()?;
-        Ok(rows == 1)
+        Ok(nobodys.is_some())
     }
 
     /// What an account uses for hosting. Its limits are [`Database::account_limits`]; nothing is compared here.

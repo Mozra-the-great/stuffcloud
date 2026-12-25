@@ -62,8 +62,11 @@ async function refusedForToken(response: Response): Promise<boolean> {
   }
 }
 
-/** Wraps `send` so a write refused for its CSRF token is sent once more with a fresh one. */
-function retryingFetch(
+/**
+ * Wraps `send` so a write refused for its CSRF token is sent once more with a fresh one. The client does it with its
+ * own `fetch`; exported for a request that brings another one (the `fetch` of its options), such as an upload that shows its progress.
+ */
+export function retryingFetch(
   send: (request: Request) => Promise<Response>,
   refresh: (refused: string | undefined) => Promise<string | undefined>,
 ): (request: Request) => Promise<Response> {

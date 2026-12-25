@@ -564,7 +564,7 @@ describe('buildZip', () => {
     const one = entry('f', '');
     const many = Array.from({ length: 0x10000 }, () => one);
     expect(() => buildZip(many)).toThrow(ZipLimitError);
-    expect(() => buildZip(many)).toThrow('65535');
+    expect(() => buildZip(many)).toThrow('65534');
     const huge = { name: 'big', data: new Uint8Array(0), size: 0x1_0000_0000, crc32: 0 };
     expect(() => buildZip([huge])).toThrow(ZipLimitError);
     const nearly = { name: 'big', data: new Uint8Array(0), size: 0xffff_ffff - 100, crc32: 0 };

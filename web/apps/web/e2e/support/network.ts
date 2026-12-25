@@ -136,6 +136,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/account/tokens',
   '/account/data',
   '/account/usage',
+  '/account/upload',
   '/admin',
   '/admin/users',
   '/admin/sign-up',
@@ -213,6 +214,9 @@ const AUDIT_FILTERS: Readonly<Record<string, RegExp>> = {
 /** The own sites and the usage of all accounts (#50): their pages only turn the list. */
 const SITES = `${API_PREFIX}sites`;
 const OWN_USAGE_PAGE = '/account/usage';
+/** The upload to an own site (#52), and the one request that is no `fetch`, because that cannot say how much has gone. */
+const UPLOAD_PAGE = '/account/upload';
+const ARCHIVE = /^\/api\/v1\/sites\/[a-z0-9.-]+\/[a-z0-9-]+\/archive$/;
 const OWN_SITES_TURN: Readonly<Record<string, RegExp>> = { after: /^\d{1,19}$/ };
 const USAGE = `${API_PREFIX}admin/usage`;
 const USAGE_PAGE = '/admin/usage';
@@ -274,7 +278,7 @@ function isListSearch(request: RecordedRequest, url: URL, page: URL): boolean {
     request.method === 'GET' &&
     ((page.pathname === PEOPLE_PAGE && url.pathname === PEOPLE && hasOnly(url, PEOPLE_FILTERS)) ||
       (page.pathname === AUDIT_PAGE && url.pathname === AUDIT && hasOnly(url, AUDIT_FILTERS)) ||
-      (page.pathname === OWN_USAGE_PAGE &&
+      ([OWN_USAGE_PAGE, UPLOAD_PAGE].includes(page.pathname) &&
         url.pathname === SITES &&
         hasOnly(url, OWN_SITES_TURN)) ||
       (page.pathname === USAGE_PAGE && url.pathname === USAGE && hasOnly(url, USAGE_TURN)))
@@ -396,6 +400,16 @@ function exempt(request: RecordedRequest, url: URL, navigations: Navigations): b
   return url.pathname === SHELL_PAGE || navigations.take(request.url);
 }
 
+/** Whether it is the archive of a site, sent by the page for that. */
+function isArchive(request: RecordedRequest, { pathname }: URL, page: URL): boolean {
+  return (
+    request.resourceType === 'xhr' &&
+    request.method === 'POST' &&
+    page.pathname === UPLOAD_PAGE &&
+    ARCHIVE.test(pathname)
+  );
+}
+
 /**
  * The exemption for the account pages (#141, ADR 0028): a `fetch` of a page whose own address is one of
  * `ACCOUNT_PAGES`, to `/api/v1/…` of the same origin, without a query string (an admin page may add
@@ -403,16 +417,17 @@ function exempt(request: RecordedRequest, url: URL, navigations: Navigations): b
  * tokens or of a zone, the page of the own tokens the same to a write of those, `isDryRun`, the pages of the accounts
  * and of the audit log may filter their list, `isListSearch`, the page of the zones confirms the release of a former
  * address of the server, `isFormerAppRelease`, and the page of the own data asks for its copy with the files of the
- * sites, `isCopyWithFiles`). It may
+ * sites, `isCopyWithFiles`). The archive of a site is sent with an `XMLHttpRequest` (`isArchive`). It may
  * be a write with a body. A tool page, a frame inside one, the service worker, another origin, another path and a query
  * string stay violations, and a watched file must not be in such a request either.
  */
 function isAccountCall(request: RecordedRequest, url: URL, appOrigin: string): boolean {
-  if (request.serviceWorker || request.resourceType !== 'fetch' || request.page === undefined) {
+  if (request.serviceWorker || request.page === undefined) {
     return false;
   }
   const page = new URL(request.page);
   return (
+    (request.resourceType === 'fetch' || isArchive(request, url, page)) &&
     page.origin === appOrigin &&
     ACCOUNT_PAGES.includes(page.pathname) &&
     url.origin === appOrigin &&

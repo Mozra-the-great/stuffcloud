@@ -11,6 +11,7 @@
   import ProviderReturn from '../src/account/provider/Return.svelte';
   import Data from '../src/account/data/Data.svelte';
   import SecondFactor from '../src/account/second-factor/SecondFactor.svelte';
+  import Upload from '../src/account/upload/Upload.svelte';
   import Usage from '../src/account/usage/Usage.svelte';
   import Tokens from '../src/account/tokens/Tokens.svelte';
   import Admin from '../src/admin/Admin.svelte';
@@ -34,6 +35,7 @@
       | 'passkeys'
       | 'tokens'
       | 'data'
+      | 'upload'
       | 'usage'
       | 'admin';
     session: SessionStore;
@@ -78,6 +80,8 @@
     <Tokens {session} />
   {:else if page === 'data'}
     <Data {session} />
+  {:else if page === 'upload'}
+    <Upload {session} />
   {:else if page === 'usage'}
     <Usage {session} />
   {:else if page === 'admin'}

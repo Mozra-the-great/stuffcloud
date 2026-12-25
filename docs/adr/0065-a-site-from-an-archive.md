@@ -80,7 +80,19 @@
 ## Open points
 
 - The three limits of decision 8 as settings.
-- The upload of a folder in the browser is the second part of #52.
+
+## Addendum: the page (2026-12-25)
+
+`/account/upload` makes a folder, files or an archive the new version of an own site. The part for one site (`src/account/upload/SiteUpload.svelte`) knows nothing of its page, so the way to a new site ([#58](https://github.com/Mozra-the-great/stuffcloud/issues/58)) can take it in.
+
+1. **A folder is packed in the browser, in a worker, and always with DEFLATE.** Every file goes through as a stream and what comes out goes into blobs, so the memory of the page depends on neither its size nor that of the site: 600 MB in three files took 160 to 185 MB
+   in Chromium. Pictures are packed too, although that saves nothing: nothing in the archive is then stored as it is (see the refusals above), and a file that changes on the disk while the archive is sent does no harm.
+2. **The page never sends or publishes again by itself.** After a lost answer or a cancelled upload it reads the site. There is one new version at most, and while there is one no other is taken. The one it finds is shown with its size and number of files:
+   it can be the one that was sent, or one that a program made at the same moment, and only the person knows. They publish it or throw it away. Publishing names the version and the state of the site that the page shows (`If-Match`).
+3. **Publishing is a step of its own**, after the page has shown what the site gets and which files were left out. So the page has no dry run: it would send the whole archive twice to say what the first time says too, and the first time puts nothing online.
+4. **What is seen from names and sizes is said before anything is packed**: no `index.html`, names that begin with a dot, too many files, too much content. These are no second set of rules, the server checks everything again, and a test compares the names that are left out.
+5. **`archive-refused` has a `reason`**, one of ten words. `detail` is an English sentence for one of about thirty causes, and the page has a text in both languages for each thing that there is to do about it. A client shows a text of its own for a word that it does not know.
+6. **The archive is sent with an `XMLHttpRequest`** behind the generated client. `fetch` cannot say how much has gone, and a body as a stream has no length, which the server wants to know first.
 
 ## Alternatives considered
 

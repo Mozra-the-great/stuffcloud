@@ -31,6 +31,7 @@ export function open(
     | 'passkeys'
     | 'tokens'
     | 'data'
+    | 'upload'
     | 'usage'
     | 'admin',
   prepare: (server: FakeServer) => void,

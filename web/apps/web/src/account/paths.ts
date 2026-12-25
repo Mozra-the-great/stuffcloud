@@ -24,6 +24,8 @@ export const TOKENS_PATH = `${ACCOUNT_PATH}/tokens`;
 export const DATA_PATH = `${ACCOUNT_PATH}/data`;
 /** What the own sites use (#50). */
 export const USAGE_PATH = `${ACCOUNT_PATH}/usage`;
+/** A folder or an archive as the new version of an own site (#52). */
+export const UPLOAD_PATH = `${ACCOUNT_PATH}/upload`;
 /** The admin area (#39); its pages are one segment below (`src/admin/pages.ts`). */
 export const ADMIN_PATH = '/admin';
 

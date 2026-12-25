@@ -139,7 +139,7 @@ pages handle every outcome. What it does not: the mock checks no signature, no c
 Asking for `api` also switches on the one exemption of the privacy check (ADR 0028, `isAccountCall` in
 `support/network.ts`). It covers a request only if **all** of this is true:
 
-- it is a `fetch` of the page itself, not of the service worker;
+- it is a `fetch` of the page itself, not of the service worker; the archive of a site, which `/account/upload` sends, is an `XMLHttpRequest`;
 - the address of the page at that moment is in `ACCOUNT_PAGES`, a closed list (a new account page is added there, a
   tool never is);
 - it goes to the own origin, below `/api/v1/`, without a query string; an admin page may add exactly `?dry_run=true` to a write of a settings
@@ -148,7 +148,7 @@ Asking for `api` also switches on the one exemption of the privacy check (ADR 00
   `/account/data` may add exactly `?files=true` to `POST /api/v1/account/export`;
   `/admin/users` may filter the list of accounts (`search`, `role`, `state`, `after`) and `/admin/audit` the audit log (`actor`, `action`,
   `kind`, `key`, `category`, `from`, `until`, `after`), each once, with a value of the right form, and nothing else;
-  `/account/usage` may turn the list of the own sites and `/admin/usage` the one of the accounts (`after`);
+  `/account/usage` and `/account/upload` may turn the list of the own sites and `/admin/usage` the one of the accounts (`after`);
   `/admin/zones` may add exactly `?former_app=true` to the `DELETE` of one kept name.
 
 Everything else stays a violation, on account pages too: another origin, another path, data in a query string, and a

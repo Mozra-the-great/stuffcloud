@@ -1,5 +1,6 @@
 import {
   createStuffcloudClient,
+  retryingFetch,
   type components,
   type StuffcloudClient,
 } from '@stuffcloud/api-client';
@@ -370,6 +371,16 @@ export class SessionStore {
     }
     const reply = await this.ask((client) => send(client, token));
     return this.#replaced && isProblem(reply?.error, 'csrf-rejected') ? REPLACED : reply;
+  }
+
+  /**
+   * For a write whose body takes long: `carry` brings it to the server in place of `fetch`, which cannot say how much
+   * has arrived. For the `fetch` of the request within `write`: a token that is out of date is replaced here too.
+   */
+  carrying(
+    carry: (request: Request) => Promise<Response>,
+  ): (request: Request) => Promise<Response> {
+    return retryingFetch(carry, (refused) => this.#refresh(refused));
   }
 
   /** As `write`, for what is about no account that is signed in, such as a login: it goes with any session. */

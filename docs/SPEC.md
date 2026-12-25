@@ -599,8 +599,8 @@ Rules
    logged-in creator*. Anonymous pastes use a secret edit token shown once.
    The server writes the page when the text is saved: one page with everything, without scripts and without
    anything from elsewhere ([ADR 0064](adr/0064-the-page-of-a-text.md)). At most 50 files, 1 MB a file and 2 MB a text.
-2. **Code upload**: individual files or folders by drag and drop (the browser
-   bundles them); CLI/API deploy (`stuffcloud deploy ./dist`). `index.html`
+2. **Code upload**: individual files or folders by drag and drop or a dialog (the browser
+   bundles them, page `/account/upload`); CLI/API deploy (`stuffcloud deploy ./dist`). `index.html`
    required at the top of an archive; a version of single files needs none. A whole folder comes as one ZIP archive
    (`POST /api/v1/sites/{domain}/{name}/archive`, [ADR 0065](adr/0065-a-site-from-an-archive.md)): it is unpacked while it
    arrives, and becomes a whole new version or none. TAR is not read. Server-side hardening: path normalisation, no symlinks, size and

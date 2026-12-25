@@ -78,17 +78,29 @@ pub async fn keep_time(state: &AppState) -> Result<(), Problem> {
         .db(move |db| drop_idle(db, now.saturating_sub(IDLE_VERSION_MS), &by_itself(now)))
         .await?;
     note_unreadable("dropping unused versions", &unreadable);
-    let before = now.saturating_sub(EMPTY_SITE_MS);
-    let empty = state
-        .db(move |db| db.delete_empty_sites(before, BATCH, now))
-        .await?;
-    note_unreadable("deleting unused names", &empty.unreadable);
-    let free_names = empty.deleted;
+    let free_names = free_names(state, now).await?;
     if dropped_versions > 0 || free_names > 0 {
         state.hosting().wake();
         tracing::info!(target: "stuffcloud::hosting", versions = dropped_versions, names = free_names, "unused versions dropped and unused names freed");
     }
     Ok(())
+}
+
+/// Deletes the sites that were never more than a name for long. Returns how many.
+async fn free_names(state: &AppState, now: i64) -> Result<usize, Problem> {
+    let before = now.saturating_sub(EMPTY_SITE_MS);
+    let (mut after, mut freed) = (0, 0_usize);
+    loop {
+        let empty = state
+            .db(move |db| db.delete_empty_sites(before, after, BATCH, now))
+            .await?;
+        let Some(last) = empty.last.filter(|last| moves_on(after, *last)) else {
+            return Ok(freed);
+        };
+        after = last;
+        note_unreadable("deleting unused names", &empty.unreadable);
+        freed = freed.saturating_add(empty.deleted);
+    }
 }
 
 /// Says what a pass did: numbers and the internal ids of rows, never a name.
@@ -427,14 +439,17 @@ async fn recognise(
     let expected = state.db(Database::expected_files).await?;
     let found = look_for(&expected, sites, &drafts);
     if !belong_together(known, database.as_deref(), found) {
-        tracing::error!(
+        if let Some(suppressed) = state.hosting().may_say("not the one") {
+            tracing::error!(
             target: "stuffcloud::hosting",
+            suppressed,
             directory_has_id = known.is_some(),
             database_has_id = database.is_some(),
             expected = found.known,
             found = found.there,
             "the directory of STUFFCLOUD_SITES_DIR is not the one of this database: maybe a disk is not mounted. Nothing in it is used, and nothing is dropped. If it is to be used all the same, make the empty file .work/hand-over in it (docs/SPEC.md, section 11)"
-        );
+            );
+        }
         return Err(Problem::new(ProblemKind::StorageUnavailable));
     }
     if let Some(id) = directory {
@@ -486,23 +501,37 @@ async fn compare(state: &AppState, files: &dyn StorageBackend) -> Result<(), Pro
     let failed = |error: StorageError| storage_problem(&error, &limits);
     let sites = files.sites().await.map_err(failed)?;
     if sites.is_empty() && state.db(Database::has_site_files).await? {
-        tracing::error!(
+        if let Some(suppressed) = state.hosting().may_say("no site") {
+            tracing::error!(
             target: "stuffcloud::hosting",
+            suppressed,
             "the directory of STUFFCLOUD_SITES_DIR has no site, but the database knows sites with files: maybe a disk is not mounted. Nothing in it is used until the files are back or these sites are deleted"
-        );
-        if is_handed_over(state, files).await {
-            tracing::warn!(target: "stuffcloud::hosting", "the file .work/hand-over does not count while the database knows sites with files. It stays and counts as soon as they are deleted; remove it if this is the wrong directory");
+            );
+        }
+        if is_handed_over(state, files).await
+            && let Some(suppressed) = state.hosting().may_say("hand-over does not count")
+        {
+            tracing::warn!(target: "stuffcloud::hosting", suppressed, "the file .work/hand-over does not count while the database knows sites with files. It stays and counts as soon as they are deleted; remove it if this is the wrong directory");
         }
         return Err(Problem::new(ProblemKind::StorageUnavailable));
     }
     let recognised = recognise(state, files, &sites).await?;
+    count_versions(state, files).await?;
+    drop_leftovers(state, files, recognised).await
+}
+
+/// Counts the files of the versions that are not online yet, and drops the versions whose files are gone. It writes only what is
+/// not so in the database already, and a write that fails ends nothing: on a full disk the store has to open, because only
+/// deletions give room again. A count that stays as it was is too high rather than too low, as the room of an upload is noted
+/// before its file comes.
+async fn count_versions(state: &AppState, files: &dyn StorageBackend) -> Result<(), Problem> {
     let mut after = 0;
     loop {
         let batch = state
             .db(move |db| db.sites_with_drafts(after, BATCH))
             .await?;
         let Some(last) = batch.last().filter(|last| moves_on(after, *last)) else {
-            break;
+            return Ok(());
         };
         after = last;
         note_unreadable("counting versions", &batch.unreadable);
@@ -517,16 +546,17 @@ async fn compare(state: &AppState, files: &dyn StorageBackend) -> Result<(), Pro
                 DraftId::parse(&version.draft).map_err(|error| Problem::internal(&error))?;
             let now = state.now_millis();
             match files.usage(&Tree::Draft(draft)).await {
+                Ok(usage) if noted(usage) == version.usage => {}
                 Ok(usage) => {
-                    let _noted = state
+                    let _said = state
                         .db(move |db| {
                             let used_at = version.updated_at;
                             db.note_draft_usage(site.id, &version.draft, &noted(usage), used_at)
                         })
-                        .await?;
+                        .await;
                 }
                 Err(StorageError::DraftNotFound) => {
-                    let _dropped = state
+                    let _said = state
                         .db(move |db| {
                             db.drop_version(
                                 site.id,
@@ -535,13 +565,22 @@ async fn compare(state: &AppState, files: &dyn StorageBackend) -> Result<(), Pro
                                 &by_itself(now),
                             )
                         })
-                        .await?;
+                        .await;
                 }
                 // The rest of the versions are counted all the same.
                 Err(error) => state.hosting().note_failure("counting files", &error),
             }
         }
     }
+}
+
+/// Deletes the versions in the store that the database does not know, when they are few and the two have met before.
+async fn drop_leftovers(
+    state: &AppState,
+    files: &dyn StorageBackend,
+    recognised: bool,
+) -> Result<(), Problem> {
+    let failed = |error: StorageError| storage_problem(&error, &stuffcloud_storage::Limits::NONE);
     let mut leftovers = Vec::new();
     for draft in files.drafts().await.map_err(failed)? {
         let id = draft.as_str().to_owned();
@@ -562,7 +601,12 @@ async fn compare(state: &AppState, files: &dyn StorageBackend) -> Result<(), Pro
         return Ok(());
     }
     for draft in leftovers {
-        files.discard(&draft).await.map_err(failed)?;
+        // One that stays is in nobody's way, and the next start tries again.
+        if let Err(error) = files.discard(&draft).await {
+            state
+                .hosting()
+                .note_failure("deleting an unknown version", &error);
+        }
     }
     Ok(())
 }
@@ -595,9 +639,11 @@ pub async fn open_store(state: &AppState) -> bool {
 pub async fn take_into_use(state: &AppState, store: Store) -> bool {
     // Files can be sent as soon as the store is there, so this comes first.
     if compare(state, store.files()).await.is_err() {
-        // One of them can be the reason: a site whose place is blocked is not in the list of sites.
-        note_unsettled(&store.unsettled());
-        tracing::error!(target: "stuffcloud::hosting", "the storage of the sites could not be compared with the database; the server tries again");
+        if let Some(suppressed) = state.hosting().may_say("not compared") {
+            // One of them can be the reason: a site whose place is blocked is not in the list of sites.
+            note_unsettled(&store.unsettled());
+            tracing::error!(target: "stuffcloud::hosting", suppressed, "the storage of the sites could not be compared with the database; the server tries again");
+        }
         return false;
     }
     state.hosting().put_store(store)

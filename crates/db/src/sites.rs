@@ -275,8 +275,9 @@ impl StrandedSites {
         let mut statement = conn.prepare(&format!(
             "{SELECT_SITE} WHERE {condition} ORDER BY z.site_base, s.name"
         ))?;
+        let pictures_allowed = pictures_allowed(conn)?;
         for row in statement.query_map(values, raw)? {
-            let site = row?.into_site()?;
+            let site = row?.into_site(pictures_allowed)?;
             self.total = self.total.saturating_add(1);
             if self.sites.len() < MAX_LISTED_SITES {
                 self.sites.push(AffectedSite {
@@ -460,18 +461,15 @@ pub enum SiteCreation {
 }
 
 /// The columns every read of a site selects.
-const SELECT_SITE: &str = concat!(
-    "SELECT s.id, z.dns_name, z.site_base, s.name, s.chosen, s.owner_id, s.visibility,
+const SELECT_SITE: &str = "SELECT s.id, z.dns_name, z.site_base, s.name, s.chosen, s.owner_id, s.visibility,
             s.created_at, s.updated_at, s.first_published_at, s.name_held_until, s.state, s.expires_at,
             s.grace_from, s.bytes, s.files, s.folders, d.draft, d.state = 'publishing', d.goes_online,
             d.bytes, d.files, d.folders, d.created_at, d.updated_at,
             d.sets_end, d.ends_at, s.password_version,
             EXISTS (SELECT 1 FROM instance_state i WHERE i.name = 'site_archive:' || d.draft),
-            d.text, t.record, t.renderer, t.pictures, t.rewrite_failed_at, ",
-    pictures_allowed!(),
-    " FROM sites s JOIN zones z ON z.id = s.zone_id LEFT JOIN site_drafts d ON d.site_id = s.id
-          LEFT JOIN site_texts t ON t.site_id = s.id"
-);
+            d.text, t.record, t.renderer, t.pictures, t.rewrite_failed_at
+     FROM sites s JOIN zones z ON z.id = s.zone_id LEFT JOIN site_drafts d ON d.site_id = s.id
+          LEFT JOIN site_texts t ON t.site_id = s.id";
 
 struct RawSite {
     id: i64,
@@ -501,7 +499,6 @@ struct RawText {
     record: String,
     page: PageForm,
     rewrite_failed_at: Option<i64>,
-    pictures_allowed: bool,
 }
 
 /// The three numbers of a usage from the column `first` on. The table holds none below zero.
@@ -575,7 +572,6 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawSite> {
                     pictures: row.get(32)?,
                 },
                 rewrite_failed_at: row.get(33)?,
-                pictures_allowed: row.get(34)?,
             }),
             None => None,
         },
@@ -596,10 +592,11 @@ impl RawSite {
         }
         self.next_text = None;
         self.text = None;
-        self.into_site()
+        self.into_site(false)
     }
 
-    fn into_site(self) -> Result<Site, DbError> {
+    /// `pictures_allowed`: whether the admin allows pictures in texts.
+    fn into_site(self, pictures_allowed: bool) -> Result<Site, DbError> {
         let broken = || DbError::Corrupt("the text of a site cannot be read");
         let next = self
             .next_text
@@ -611,7 +608,7 @@ impl RawSite {
                 Ok::<_, DbError>(SavedText {
                     record: TextRecord::parse(&text.record).ok_or_else(broken)?,
                     page: text.page,
-                    shows_pictures: text.page.pictures && text.pictures_allowed,
+                    shows_pictures: text.page.pictures && pictures_allowed,
                     rewrite_failed_at: text.rewrite_failed_at,
                 })
             })
@@ -694,10 +691,11 @@ pub(crate) fn select_readable<P: Params>(
     let rows: Vec<RawSite> = statement
         .query_map(values, raw)?
         .collect::<Result<_, _>>()?;
+    let pictures_allowed = pictures_allowed(conn)?;
     let (mut sites, mut unreadable) = (Vec::new(), Vec::new());
     for row in rows {
         let id = row.id;
-        match row.into_site() {
+        match row.into_site(pictures_allowed) {
             Ok(site) => sites.push(site),
             Err(_corrupt) => unreadable.push(id),
         }
@@ -715,7 +713,10 @@ pub(crate) fn select<P: Params>(
     let rows: Vec<RawSite> = statement
         .query_map(values, raw)?
         .collect::<Result<_, _>>()?;
-    rows.into_iter().map(RawSite::into_site).collect()
+    let pictures_allowed = pictures_allowed(conn)?;
+    rows.into_iter()
+        .map(|row| row.into_site(pictures_allowed))
+        .collect()
 }
 
 /// A settings group as stored, the defaults when it was never written. What breaks only a rule still

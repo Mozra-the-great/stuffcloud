@@ -24,15 +24,15 @@ use crate::sites::{Site, SiteOwner, SiteUsage, Whose, lifetimes, select_readable
 use crate::store::{Change, Preconditions, WriteContext, finish};
 use crate::{Database, DbError};
 
-/// 1 when the admin allows pictures in texts (the settings group `texts`), as a part of a statement: what the web server does and what the
-/// documents say come from the same words. A group that was never written allows them, and one that cannot be read does not.
-macro_rules! pictures_allowed {
-    () => {
-        "coalesce((SELECT CASE WHEN json_valid(body) THEN json_extract(body, '$.pictures') IS 1 ELSE 0 END
-                   FROM resources WHERE kind = 'settings' AND key = 'texts'), 1)"
-    };
+/// Whether the admin allows pictures in texts (the settings group `texts`): what the web server does and what the documents say come from here.
+/// A group that was never written allows them. One that cannot be read does not, whatever is in it: this build does not know what it means.
+pub(crate) fn pictures_allowed(conn: &Connection) -> Result<bool, DbError> {
+    match text_settings(conn) {
+        Ok(settings) => Ok(settings.pictures),
+        Err(DbError::Corrupt(_)) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
-pub(crate) use pictures_allowed;
 
 /// A text that somebody wants to have as a site.
 #[derive(Debug, Clone, Copy)]
@@ -293,11 +293,7 @@ impl Database {
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn pictures_allowed(&self) -> Result<bool, DbError> {
-        Ok(self
-            .lock()?
-            .query_row(concat!("SELECT ", pictures_allowed!()), [], |row| {
-                row.get(0)
-            })?)
+        pictures_allowed(&*self.lock()?)
     }
 
     /// The texts whose page `renderer` would write in another way, because another one wrote it, or because it shows pictures and
@@ -315,19 +311,22 @@ impl Database {
         after: i64,
         limit: NonZeroU32,
     ) -> Result<SiteBatch, DbError> {
+        let conn = self.lock()?;
         let (sites, unreadable) = select_readable(
-            &*self.lock()?,
-            concat!(
-                "WHERE t.site_id IS NOT NULL
-                   AND (t.renderer <> ?1
-                        OR t.pictures <> (coalesce(json_extract(t.record, '$.pictures'), 0) AND ",
-                pictures_allowed!(),
-                "))
-                   AND s.state IN ('published', 'unpublished') AND s.grace_from IS NULL AND d.site_id IS NULL
-                   AND (t.rewrite_failed_at IS NULL OR t.rewrite_failed_at <= ?2) AND s.id > ?3
-             ORDER BY s.id LIMIT ?4"
-            ),
-            params![renderer, tried_since, after, limit.get()],
+            &conn,
+            "WHERE t.site_id IS NOT NULL
+               AND (t.renderer <> ?1
+                    OR t.pictures <> (coalesce(json_extract(t.record, '$.pictures'), 0) AND ?5))
+               AND s.state IN ('published', 'unpublished') AND s.grace_from IS NULL AND d.site_id IS NULL
+               AND (t.rewrite_failed_at IS NULL OR t.rewrite_failed_at <= ?2) AND s.id > ?3
+             ORDER BY s.id LIMIT ?4",
+            params![
+                renderer,
+                tried_since,
+                after,
+                limit.get(),
+                pictures_allowed(&conn)?
+            ],
         )?;
         Ok(SiteBatch { sites, unreadable })
     }

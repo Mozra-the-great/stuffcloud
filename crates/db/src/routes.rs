@@ -9,8 +9,8 @@
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
-use rusqlite::Connection;
 use rusqlite::hooks::Action;
+use rusqlite::{Connection, params};
 use stuffcloud_core::Subdomain;
 use stuffcloud_core::hosting::{SiteClass, Visibility};
 use stuffcloud_core::site_route::{NO_INTERSTITIAL, Routes, SiteKind, is_site_base};
@@ -147,7 +147,8 @@ fn route_of(site: &SiteRow, public_sites: bool) -> Option<(Subdomain, SiteKind)>
     Some((name, kind))
 }
 
-/// The one statement that says which sites are served: `?1` limits it to the sites of an account. A zone that is
+/// The one statement that says which sites are served: `?1` limits it to the sites of an account, and `?2` is
+/// whether the admin allows pictures. A zone that is
 /// switched off has none, and a disabled account neither ([ADR 0050], decision 11). Nothing is written to a site for
 /// that, so it is as before once the account is enabled. **Only a published site has a file** ([ADR 0056]): the files of
 /// one in any other state may lie in their place. What else keeps a site offline (a block, #55) is one more condition here.
@@ -157,17 +158,14 @@ fn route_of(site: &SiteRow, public_sites: bool) -> Option<(Subdomain, SiteKind)>
 /// [ADR 0068]: https://github.com/Mozra-the-great/stuffcloud/blob/main/docs/adr/0068-pictures-in-texts.md
 /// [ADR 0056]: https://github.com/Mozra-the-great/stuffcloud/blob/main/docs/adr/0056-the-life-of-a-site.md
 /// [ADR 0050]: https://github.com/Mozra-the-great/stuffcloud/blob/main/docs/adr/0050-routes-follow-the-database.md
-const SERVED: &str = concat!(
-    "SELECT zones.site_base, zones.interstitial, zones.public_sites,
+const SERVED: &str = "SELECT zones.site_base, zones.interstitial, zones.public_sites,
             sites.name, sites.visibility, sites.owner_id IS NOT NULL, sites.password_hash, sites.password_version,
-            CASE WHEN site_texts.site_id IS NOT NULL THEN site_texts.pictures AND ",
-    pictures_allowed!(),
-    " END FROM zones LEFT JOIN sites ON sites.zone_id = zones.id AND sites.state = 'published'
+            CASE WHEN site_texts.site_id IS NOT NULL THEN site_texts.pictures AND ?2 END
+     FROM zones LEFT JOIN sites ON sites.zone_id = zones.id AND sites.state = 'published'
           AND NOT EXISTS (
               SELECT 1 FROM users WHERE users.id = sites.owner_id AND users.disabled_at IS NOT NULL)
           LEFT JOIN site_texts ON site_texts.site_id = sites.id
-     WHERE zones.enabled = 1 AND (?1 IS NULL OR sites.owner_id = ?1)"
-);
+     WHERE zones.enabled = 1 AND (?1 IS NULL OR sites.owner_id = ?1)";
 
 fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     let name: Option<String> = row.get(3)?;
@@ -192,7 +190,7 @@ fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
 pub(crate) fn served_sites(conn: &Connection, owner_id: i64) -> Result<u64, DbError> {
     let mut statement = conn.prepare(SERVED)?;
     let mut count: u64 = 0;
-    for row in statement.query_map([owner_id], row_of)? {
+    for row in statement.query_map(params![owner_id, pictures_allowed(conn)?], row_of)? {
         let row = row?;
         let route = row.site.and_then(|site| route_of(&site, row.public_sites));
         count = count.saturating_add(u64::from(route.is_some()));
@@ -218,7 +216,7 @@ impl Database {
     pub fn serving(&self) -> Result<Serving, DbError> {
         let conn = self.lock()?;
         let mut statement = conn.prepare(SERVED)?;
-        let rows = statement.query_map([None::<i64>], row_of)?;
+        let rows = statement.query_map(params![None::<i64>, pictures_allowed(&conn)?], row_of)?;
         let mut serving = Serving::default();
         for row in rows {
             let row = row?;

@@ -98,6 +98,46 @@ fn hashes_and_actors() {
     assert_eq!(hash_from(&[7; 32]).unwrap(), [7; 32].into());
 }
 
+/// What a session began goes on with a new token of it, and with nothing else.
+#[test]
+fn a_session_goes_on_until_it_ends() {
+    let (_dir, db) = db();
+    let alice = person(&db, "alice", Role::User);
+    let session = login(&db, &alice, 1, 1_000);
+    let holds = |session: &Session, now| db.session_goes_on(session, &T, now).unwrap();
+    assert!(holds(&session, 1_000));
+    // A step-up gives it a new token.
+    assert!(
+        db.rotate_session(session.id, &hash(2), &hash(3), 1_500)
+            .unwrap()
+    );
+    assert!(holds(&session, 1_500));
+    // It is no use of the session.
+    assert!(holds(&session, 1_500 + T.idle_ms - 1));
+    assert!(!holds(&session, 1_500 + T.idle_ms));
+    let sql = |statement: &str| {
+        let changed = db.lock().unwrap().execute(statement, []).unwrap();
+        assert_eq!(changed, 1);
+    };
+    sql("UPDATE sessions SET last_seen_at = 9000000000000");
+    assert!(holds(&session, 1_000 + T.absolute_ms - 1));
+    assert!(!holds(&session, 1_000 + T.absolute_ms));
+    sql("UPDATE sessions SET last_seen_at = 1000");
+    // One of somebody else.
+    let mut other = session.clone();
+    other.user.id += 1;
+    assert!(!holds(&other, 1_500));
+    sql("UPDATE users SET disabled_at = 1200");
+    assert!(!holds(&session, 1_500));
+    sql("UPDATE users SET disabled_at = NULL");
+    assert!(holds(&session, 1_500));
+    // The next login has another number, also when this one was the last.
+    assert!(db.end_session(session.id, 1_500).unwrap());
+    let next = login(&db, &alice, 1, 1_000);
+    assert!(!holds(&session, 1_500));
+    assert!(holds(&next, 1_500));
+}
+
 #[test]
 fn users_are_created_read_and_audited() {
     let (_dir, db) = db();

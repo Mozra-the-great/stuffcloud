@@ -37,7 +37,7 @@ const SESSIONS_ENDED: &str = "session.ended_by_deletion";
 /// Audit action of a deleted account, the same as for a service account.
 const DELETED: &str = "user.deleted";
 /// The deletions so far that left traces ([`count_traces`]), in `instance_state`.
-const TRACES_WRITTEN: &str = "deletions_written";
+pub(crate) const TRACES_WRITTEN: &str = "deletions_written";
 /// Those the file was rebuilt after. Their traces are gone once the write-ahead log is emptied.
 const TRACES_REBUILT: &str = "deletions_rebuilt";
 /// Those whose traces are out of the file.

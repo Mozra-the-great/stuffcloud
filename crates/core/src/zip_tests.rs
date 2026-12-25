@@ -248,6 +248,37 @@ fn a_line_is_never_longer_than_was_said() {
     assert_eq!(ZipWriter::line_bytes(3), 77);
 }
 
+/// The directory is what an archive has in memory, and that is counted: with room made for it, it never takes more.
+#[test]
+fn a_directory_with_room_made_for_it_does_not_grow() {
+    let mut archive = ZipWriter::new(NOON);
+    assert_eq!(
+        (archive.directory_bytes(), archive.directory_bytes_with(0)),
+        (0, 0)
+    );
+    let lines = 100 * ZipWriter::line_bytes(3);
+    assert_eq!(archive.directory_bytes_with(lines), lines);
+    archive.reserve(lines);
+    assert_eq!(archive.directory_bytes(), lines);
+    for _ in 0..100 {
+        let (entry, _header) = archive.begin(name("a/b"), 0);
+        let _end = entry.end().unwrap();
+    }
+    assert_eq!(archive.directory_bytes(), lines);
+    // The lines were shorter than they could be, and the rest counts for the next ones.
+    let written = 100 * (46 + 3);
+    assert_eq!(archive.directory_bytes_with(0), lines);
+    assert_eq!(archive.directory_bytes_with(lines - written), lines);
+    assert_eq!(archive.directory_bytes_with(lines - written + 1), lines + 1);
+    let end = archive.finish("why");
+    assert_eq!(end.len(), written + 22 + 3);
+    assert!(
+        end.capacity() <= lines.max(written + 98 + 3),
+        "{}",
+        end.capacity()
+    );
+}
+
 #[test]
 fn a_name_is_made_of_checked_paths() {
     let path = |text: &str| SafeRelPath::parse(text).unwrap();

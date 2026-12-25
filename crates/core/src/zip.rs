@@ -2,8 +2,9 @@
 //!
 //! [`ZipWriter`] holds no content: it is told what comes and says which bytes to send for it. Nothing is compressed.
 //!
-//! - **An archive that breaks off is none.** The directory of a ZIP is at its end, so a file that was cut off has none, and no
-//!   program takes it for a whole one.
+//! - **An archive that breaks off lacks its end.** The directory of a ZIP is there. Most programs refuse such a file, but it is no proof:
+//!   nothing is compressed, so a program that searches for a directory can find the one of a ZIP file among the content.
+//!   Whoever receives an archive has to know whether the transfer ended well.
 //! - **Checksum and size follow the content** (the "data descriptor" of the format), because they are known only then. So that a
 //!   program which reads the archive from its start finds the end of a file all the same, the content is written as
 //!   DEFLATE (RFC 1951) in blocks that are only stored: five bytes for each [`BLOCK_BYTES`]. Entries of the method "stored" have no
@@ -205,10 +206,22 @@ impl ZipWriter {
         LINE_BYTES.saturating_add(name)
     }
 
-    /// How much memory the directory takes so far.
+    /// How much memory the directory takes so far, with the room that [`ZipWriter::reserve`] made.
     #[must_use]
     pub const fn directory_bytes(&self) -> usize {
-        self.directory.len()
+        self.directory.capacity()
+    }
+
+    /// How much memory it takes once there is room for `lines` more bytes ([`ZipWriter::line_bytes`] of each entry).
+    #[must_use]
+    pub fn directory_bytes_with(&self, lines: usize) -> usize {
+        let needed = self.directory.len().saturating_add(lines);
+        needed.max(self.directory.capacity())
+    }
+
+    /// Makes that room, and no more: a directory that grows line by line can take twice the memory it needs.
+    pub fn reserve(&mut self, lines: usize) {
+        self.directory.reserve_exact(lines);
     }
 
     /// Begins an entry of about `size` bytes: one that is announced with less than 4 GiB cannot have more. Send the bytes, then those of [`Entry::content`] and [`Entry::end`].
@@ -266,6 +279,8 @@ impl ZipWriter {
             directory: mut out,
             ..
         } = self;
+        // What follows is at most this long. Growing by itself, the directory could double.
+        out.reserve_exact(98_usize.saturating_add(comment.len()));
         let size = count(out.len());
         let few = u16::try_from(entries)
             .ok()

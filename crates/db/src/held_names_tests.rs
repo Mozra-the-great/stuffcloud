@@ -171,6 +171,41 @@ fn the_held_names_of_a_zone_come_in_pages() {
     assert_eq!(scene.db.held_names(&none, &query, APP, NOW).unwrap(), None);
 }
 
+/// The name of a deleted account stays until the end of its hold. When an admin ends that, it leaves the file as well (L4 of
+/// the review of #49).
+#[test]
+fn a_released_name_of_a_deleted_account_leaves_the_file() {
+    let scene = Scene::new();
+    for name in ["garden", "shed"] {
+        scene.hold(name);
+    }
+    // The hold of an account that is there leaves nothing behind.
+    assert!(scene.release("shed", NOW, false).is_some());
+    let written = || {
+        let conn = scene.db.lock().unwrap();
+        let read =
+            "SELECT COALESCE(MAX(CAST(value AS INTEGER)), 0) FROM instance_state WHERE name = ?1";
+        let count: i64 = conn
+            .query_row(read, [crate::account_deletion::TRACES_WRITTEN], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        count
+    };
+    assert_eq!(written(), 0);
+    let alice = stuffcloud_core::account::Login::parse("alice").unwrap();
+    let deleted = scene
+        .db
+        .delete_person(&alice, None, &Preconditions::default(), &ctx(NOW, false));
+    let _deleted = deleted.unwrap();
+    let before = written();
+    assert!(before > 0);
+    let hold = scene.release("garden", NOW, true).unwrap();
+    assert_eq!((hold.owner, written()), (None, before));
+    assert!(scene.release("garden", NOW, false).is_some());
+    assert_eq!(written(), before + 1);
+}
+
 #[test]
 fn a_released_name_is_free_for_everybody() {
     let scene = Scene::new();

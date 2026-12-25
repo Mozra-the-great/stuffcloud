@@ -329,7 +329,7 @@ impl Service {
     fn may_warn(&self, now: i64) -> bool {
         let due = |last: i64| (now.abs_diff(last) >= WARNING_MS).then_some(now);
         self.warned
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, due)
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, due)
             .is_ok()
     }
 

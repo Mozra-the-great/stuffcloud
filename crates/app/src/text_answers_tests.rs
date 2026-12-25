@@ -42,6 +42,7 @@ fn the_limits_of_every_instance() {
     );
     assert_eq!((limits.wait, limits.reserve), (5 * SECOND, 30 * SECOND));
     assert_eq!((limits.regain, limits.least), (5, SECOND / 4));
+    assert_eq!(limits.waiting, 4);
 }
 
 #[tokio::test]
@@ -73,6 +74,43 @@ async fn a_place_is_waited_for() {
     tokio::time::sleep(Duration::from_millis(20)).await;
     drop(first);
     assert!(waiting.await.unwrap());
+}
+
+/// The finding: thousands of requests of one account waited at once, and each took memory.
+#[tokio::test]
+async fn few_requests_of_an_account_wait() {
+    let answers = Arc::new(TextAnswers::new(AnswerLimits {
+        wait: Duration::from_secs(2),
+        ..AnswerLimits::default()
+    }));
+    let first = answers.begin(1).await.unwrap();
+    let wait = |user_id| {
+        let answers = Arc::clone(&answers);
+        tokio::spawn(async move { answers.begin(user_id).await })
+    };
+    let waiting: Vec<_> = (0..4).map(|_| wait(1)).collect();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // The fifth is told at once why there is no place.
+    let began = Instant::now();
+    let refused = no_place(&answers, 1).await;
+    assert!(began.elapsed() < SECOND);
+    let said = refused.body().detail.unwrap();
+    assert!(
+        said.starts_with("1 answers with a text of this account"),
+        "{said}"
+    );
+    // It is no matter of the others, and whoever waited gets a place.
+    drop(answers.begin(2).await.unwrap());
+    drop(first);
+    for request in waiting {
+        drop(request.await.unwrap().unwrap());
+    }
+    // Nobody waits any more, so others can.
+    let place = answers.begin(1).await.unwrap();
+    let again = wait(1);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(place);
+    assert!(again.await.unwrap().is_ok());
 }
 
 #[tokio::test]

@@ -26,6 +26,8 @@ pub struct AnswerLimits {
     pub patience: Patience,
     /// How long a request waits for a place.
     pub wait: Duration,
+    /// How many requests of one account wait at once. Each has a connection and what belongs to it.
+    pub waiting: usize,
     /// How long an account may hold a place after a quiet time. Whoever has held one for longer gets no other for a while.
     pub reserve: Duration,
     /// After how many seconds it has one of them back.
@@ -46,6 +48,7 @@ impl Default for AnswerLimits {
                 bytes_per_second: 128 * 1024,
             },
             wait: Duration::from_secs(5),
+            waiting: 4,
             reserve: Duration::from_secs(30),
             regain: 5,
             least: Duration::from_millis(250),
@@ -74,6 +77,7 @@ impl Held {
 pub(crate) struct TextAnswers {
     pub(crate) limits: AnswerLimits,
     places: Arc<Places>,
+    waiting: Arc<Places>,
     held: Arc<Mutex<BTreeMap<i64, Held>>>,
 }
 
@@ -99,9 +103,10 @@ impl TextAnswers {
     ///
     /// # Errors
     ///
-    /// 429 when no place got free, or the account has held one for too long.
+    /// 429 when no place got free, when enough requests of the account wait already, or when it has held one for too long.
     pub(crate) async fn begin(&self, user_id: i64) -> Result<AnswerPlace, Problem> {
         let began = Instant::now();
+        let mut waits = None;
         loop {
             // Each time: another answer of this account may have ended meanwhile.
             let pause = self.pause(user_id, Instant::now());
@@ -126,7 +131,14 @@ impl TextAnswers {
                     });
                 }
                 Err(problem) if began.elapsed() >= self.limits.wait => return Err(problem),
-                Err(_taken) => tokio::time::sleep(BETWEEN_LOOKS).await,
+                Err(problem) => {
+                    if waits.is_none() {
+                        let most = (usize::MAX, self.limits.waiting);
+                        let place = self.waiting.take(user_id, most, "waiting requests");
+                        waits = Some(place.map_err(|_enough| problem)?);
+                    }
+                    tokio::time::sleep(BETWEEN_LOOKS).await;
+                }
             }
         }
     }

@@ -52,7 +52,10 @@
    **387 MB**. That was measured with 8 answers at once; now there are 4. Usual texts are read with a few MB.
    - **An account has a place for an answer only for a part of the time.** Otherwise a few accounts that read slowly keep everybody else from reading. The seconds in which it holds a place are counted: 30 are free, and five
      seconds give one back. After that its next `GET` is `429`. An answer takes 250 ms at least, so many quick ones count too. One that takes nothing for 10 seconds is cut off, and so is one that is slower than 128 KiB/s after
-     30 seconds: this is stricter than for the copy of an account, which is much larger. Who finds no place waits for up to five seconds.
+     30 seconds: this is stricter than for the copy of an account, which is much larger. Who finds no place waits for up to five seconds. **Four
+     requests of an account wait at once**, and the next one is `429` immediately: 3000 of them took 64 MB.
+   - **About twenty accounts together can still keep the four places** for as long as they like, each for its fifth of the time. Only reading a text for editing waits for them then, not a visitor of a site: Caddy sends the pages. It takes that many
+     accounts that work together, and an admin can disable them.
    - A body has at most 6.25 MB: a client that escapes every character that is not ASCII sends three times the text. It is read **straight into the document** (`core::lean`). A tree of all its JSON, as the other
      routes make one of their small bodies, took up to ninety times its length (measured: 571 MB for `"meta":[{"":0},...`). A test of its own measures the peak.
    - A client that sends or takes too slowly is cut off, by the limits for uploads and by those for answers above. The request takes one of the 16 places for calls of the store only when its body is there, and an

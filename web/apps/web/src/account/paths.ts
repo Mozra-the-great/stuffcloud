@@ -22,6 +22,8 @@ export const LINKS_PATH = `${ACCOUNT_PATH}/provider`;
 export const TOKENS_PATH = `${ACCOUNT_PATH}/tokens`;
 /** A copy of the account, and its deletion (#41). */
 export const DATA_PATH = `${ACCOUNT_PATH}/data`;
+/** What the own sites use (#50). */
+export const USAGE_PATH = `${ACCOUNT_PATH}/usage`;
 /** The admin area (#39); its pages are one segment below (`src/admin/pages.ts`). */
 export const ADMIN_PATH = '/admin';
 

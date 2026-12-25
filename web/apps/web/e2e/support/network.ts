@@ -135,6 +135,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/account/provider',
   '/account/tokens',
   '/account/data',
+  '/account/usage',
   '/admin',
   '/admin/users',
   '/admin/sign-up',
@@ -146,6 +147,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/admin/reserved-names',
   '/admin/zones',
   '/admin/quotas',
+  '/admin/usage',
   '/admin/lifetimes',
   '/admin/service-accounts',
   '/admin/tokens',
@@ -208,6 +210,14 @@ const AUDIT_FILTERS: Readonly<Record<string, RegExp>> = {
   after: /^\d{1,19}$/,
 };
 
+/** The own sites and the usage of all accounts (#50): their pages only turn the list. */
+const SITES = `${API_PREFIX}sites`;
+const OWN_USAGE_PAGE = '/account/usage';
+const OWN_SITES_TURN: Readonly<Record<string, RegExp>> = { after: /^\d{1,19}$/ };
+const USAGE = `${API_PREFIX}admin/usage`;
+const USAGE_PAGE = '/admin/usage';
+const USAGE_TURN: Readonly<Record<string, RegExp>> = { after: /^\d{1,19}-[a-z0-9._-]+$/ };
+
 /** Whether every parameter of `url` is one of `known`, once, with a value it takes. */
 function hasOnly(url: URL, known: Readonly<Record<string, RegExp>>): boolean {
   const filters = [...url.searchParams];
@@ -258,12 +268,16 @@ function isFormerAppRelease(
   );
 }
 
-/** Whether `url` is the list of the accounts or the audit log with a filter, asked for by the page of that list. */
+/** Whether `url` is a list with a filter or a later page of one, asked for by the page of that list. */
 function isListSearch(request: RecordedRequest, url: URL, page: URL): boolean {
   return (
     request.method === 'GET' &&
     ((page.pathname === PEOPLE_PAGE && url.pathname === PEOPLE && hasOnly(url, PEOPLE_FILTERS)) ||
-      (page.pathname === AUDIT_PAGE && url.pathname === AUDIT && hasOnly(url, AUDIT_FILTERS)))
+      (page.pathname === AUDIT_PAGE && url.pathname === AUDIT && hasOnly(url, AUDIT_FILTERS)) ||
+      (page.pathname === OWN_USAGE_PAGE &&
+        url.pathname === SITES &&
+        hasOnly(url, OWN_SITES_TURN)) ||
+      (page.pathname === USAGE_PAGE && url.pathname === USAGE && hasOnly(url, USAGE_TURN)))
   );
 }
 

@@ -3236,6 +3236,120 @@
         }
       }
     },
+    "/api/v1/admin/usage": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "`GET /api/v1/admin/usage`.",
+        "operationId": "listAccountUsage",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Accounts on the page, 1 to 200 (default 50)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Continue after this account (`next` of the page before)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of all accounts, of persons and of programs, sorted by the storage of their sites, the most first. An account whose storage changes between two pages can be on both or on none",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountUsageList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query (an unknown or repeated parameter, a value that is not allowed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:users:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/usage/disk": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "`GET /api/v1/admin/usage/disk`.",
+        "operationId": "getDiskUsage",
+        "responses": {
+          "200": {
+            "description": "The room on the disk with the sites. It is asked for at each request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiskUsage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:users:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/users": {
       "get": {
         "tags": [
@@ -13945,6 +14059,30 @@
           "disabled"
         ]
       },
+      "AccountUsageList": {
+        "type": "object",
+        "description": "A page of what the accounts use.",
+        "required": [
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountLimitsDocument"
+            },
+            "description": "The accounts with their limits and what they use (`meta.used`), the most storage first, then by login name."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The value of `after` for the next page; absent on the last one.",
+            "example": "4096-alice"
+          }
+        }
+      },
       "AdminAccountDocument": {
         "allOf": [
           {
@@ -14612,6 +14750,60 @@
             "type": "string",
             "description": "The reserved name.",
             "example": "stuff"
+          }
+        }
+      },
+      "DiskUsage": {
+        "type": "object",
+        "description": "The room on the disk with the files of the sites.",
+        "required": [
+          "hosting",
+          "reserve_bytes",
+          "reserve_files",
+          "nearly_full"
+        ],
+        "properties": {
+          "free_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The bytes that are free there, whoever fills the disk; absent when nobody can say.",
+            "example": 80000000000,
+            "minimum": 0
+          },
+          "free_files": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The files and directories that there is room for; absent when nobody can say, and on file systems without such a limit.",
+            "example": 6000000,
+            "minimum": 0
+          },
+          "hosting": {
+            "type": "boolean",
+            "description": "Whether this instance hosts sites (`STUFFCLOUD_SITES_DIR`). Without it nothing else is known."
+          },
+          "nearly_full": {
+            "type": "boolean",
+            "description": "Less than that is free: uploads are refused until there is more room. Publishing and deleting still work."
+          },
+          "reserve_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The bytes that uploads leave free (`STUFFCLOUD_SITES_RESERVE_MB`); 0: they fill the disk.",
+            "example": 1000000000,
+            "minimum": 0
+          },
+          "reserve_files": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The files and directories that uploads leave free; it follows from `reserve_bytes`.",
+            "example": 61035,
+            "minimum": 0
           }
         }
       },

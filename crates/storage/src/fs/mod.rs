@@ -27,7 +27,7 @@ use std::fs::TryLockError;
 use std::io;
 use std::num::NonZeroUsize;
 use std::panic::resume_unwind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockWriteGuard};
 use std::time::{Duration, Instant};
@@ -44,6 +44,16 @@ use crate::key::{DraftId, SiteKey, StoreId};
 use crate::usage::{Changed, Free, Limits, Usage};
 use folder::{FOLDER_MODE, Folder, Kind, PRIVATE_MODE, Probe, Step};
 use upload::Upload;
+
+/// What the file system with the directory `root` has left, for whoever does not have the store: it belongs to the one
+/// process that opened it. Nothing is made or changed here.
+///
+/// # Errors
+///
+/// [`StorageError::Io`] when the directory is not there or the system does not say.
+pub fn free_space(root: &Path) -> Result<Free, StorageError> {
+    Folder::root(root, Probe::default())?.free()
+}
 
 /// The store's own directory. A site base cannot start with a dot.
 const WORK: &str = ".work";
@@ -445,7 +455,7 @@ impl StorageBackend for FsStorage {
 }
 
 impl Store {
-    fn open(root: &std::path::Path, grace: Duration, probe: Probe) -> Result<Self, StorageError> {
+    fn open(root: &Path, grace: Duration, probe: Probe) -> Result<Self, StorageError> {
         let root = Folder::root(root, probe.clone())?;
         let work = root.ensure(WORK, PRIVATE_MODE)?;
         let held = work.lock_file("lock")?;

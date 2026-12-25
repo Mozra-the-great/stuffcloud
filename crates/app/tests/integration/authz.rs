@@ -340,7 +340,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 133] = [
+const REQUIREMENTS: [(&str, &str, &str); 135] = [
     ("/api/v1/hosting", "GET", "sites:read"),
     ("/api/v1/sites", "GET", "sites:read"),
     // The matrix gives `sites:write` to everyone for the sites of #54; these belong to an account.
@@ -468,6 +468,8 @@ const REQUIREMENTS: [(&str, &str, &str); 133] = [
         "PUT",
         "admin:users:write",
     ),
+    ("/api/v1/admin/usage", "GET", "admin:users:read"),
+    ("/api/v1/admin/usage/disk", "GET", "admin:users:read"),
     ("/api/v1/account/export", "POST", "account:write (step-up)"),
     (
         "/api/v1/account/password",

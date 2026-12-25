@@ -28,6 +28,7 @@ LAN API (axum) and command line, the binary `stuffcloud-app`.
 - `account_data.rs`: the export, sent while it is read
 - `account_deletion.rs`: deleting an account; ADR 0045
 - `account_limits.rs`: the limits of one account, shared with `cli_limits.rs`
+- `account_usage.rs`: what all accounts use and the room on the disk, shared with `cli_usage.rs`; ADR 0062
 - `accounts.rs`: login, register, reset, password change, profile
 - `admin_accounts.rs`: the accounts of persons for an admin, shared by the routes and `cli_user.rs`
 - `audit_api.rs`: reading the audit log, shared with `cli_audit.rs`
@@ -107,6 +108,7 @@ with the OpenAPI document.
 - `sign-in-changes`: `cli_sign_in_changes.rs`
 - `site ...`: `cli_sites.rs`
 - `token ...`: `cli.rs`, tests in `cli_token_tests.rs`
+- `usage list|disk`: `cli_usage.rs`
 - `user ...`: `cli_user.rs`, tests in `cli_user_tests.rs`
 - `version`: `cli.rs`
 - `zone ...`: `cli_zones.rs`
@@ -150,5 +152,6 @@ One test binary, `tests/integration/`:
 - `tokens.rs`: API tokens end to end
 - `tool_switches.rs`: the settings group `tools`
 - `totp_secrets.rs`: encrypted TOTP secrets, #350
+- `usage.rs`: what the accounts use, the room on the disk
 - `users.rs`: account administration
 - `zones.rs`: zones and what would strand sites

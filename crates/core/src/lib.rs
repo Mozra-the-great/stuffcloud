@@ -66,6 +66,7 @@
 
 pub mod account;
 pub mod account_limits;
+pub mod account_usage;
 pub mod admin_account;
 pub mod api_token;
 pub mod audit;

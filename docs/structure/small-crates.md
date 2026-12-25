@@ -4,7 +4,8 @@
 
 The only process that the internet can reach: site passwords (H-19, ADR 0060). Never depends on `app` or `db`; a new
 dependency goes into `scripts/ci/check_edge_dependencies.py`. Reviews follow `docs/security/edge-review.md`. What a
-visitor sends is parsed in `crates/core`. Not in use before `app` writes its file (part 2 of #104).
+visitor sends is parsed in `crates/core`. `app` writes its file (ADR 0063). Operators:
+`docs/EDGE.md`.
 
 - `src/answer.rs`: the answers with their header sets; the only place that sets a cookie
 - `src/cli.rs`: `serve` and `healthcheck`

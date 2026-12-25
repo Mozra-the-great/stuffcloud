@@ -193,7 +193,8 @@ export async function sendArchive(
       },
       // The document says "bytes", which is a list of numbers for the generator.
       body: archive as unknown as readonly number[],
-      bodySerializer: () => archive,
+      // The request itself has none: `carrying` sends the archive.
+      bodySerializer: () => undefined,
       headers: { 'Content-Type': 'application/zip' },
       fetch: session.carrying(carrying(archive, sent, signal)),
     }),

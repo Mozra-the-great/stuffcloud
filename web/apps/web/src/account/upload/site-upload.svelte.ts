@@ -149,7 +149,9 @@ export class SiteUpload {
     const { session, target } = this.#options;
     for (let look = 1; ; look += 1) {
       const site = await readSite(session, target);
-      const busy = site.kind === 'site' && (site.version?.state ?? 'draft') !== 'draft';
+      const { version }: { readonly kind: string; readonly version?: NewVersion | undefined } =
+        site;
+      const busy = version !== undefined && version.state !== 'draft';
       if (!busy || look === LOOKS || this.#closed()) {
         return site;
       }

@@ -50,9 +50,10 @@ function hasIndex(paths: readonly string[]): boolean {
   if (paths.includes('index.html')) {
     return true;
   }
-  const page = paths.find((path) => /^[^/]+\/index\.html$/.test(path));
-  const folder = page?.slice(0, page.indexOf('/') + 1);
-  return folder !== undefined && paths.every((path) => path.startsWith(folder));
+  return paths.some((page) => {
+    const folder = page.slice(0, page.indexOf('/') + 1);
+    return /^[^/]+\/index\.html$/.test(page) && paths.every((path) => path.startsWith(folder));
+  });
 }
 
 /** The first thing that is wrong with `files`; `undefined`: it is worth sending them. */

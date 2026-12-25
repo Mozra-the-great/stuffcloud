@@ -236,6 +236,9 @@ describe('sending', () => {
     await upload.start({ kind: 'unreadable', path: 'a/b' });
     expect(upload.notice?.()).toContain('cannot read a/b.');
     expect([kind(upload), run.mock.calls.length, server.seen.length]).toEqual(['choosing', 0, 1]);
+    server.on(SEND, stored());
+    await upload.start(zip);
+    expect([kind(upload), upload.notice]).toEqual(['waiting', undefined]);
   });
 
   it.each([
@@ -340,6 +343,11 @@ describe('sending', () => {
     await upload.start(zip);
     expect([kind(upload), upload.archive]).toEqual(['choosing', undefined]);
     expect(upload.notice?.()).toMatch(/^There is no room for it\..*account\.$/);
+    const other = make((server) => {
+      server.on(SEND, json({ type: 'x#limit-reached', status: 409, entry: 'a/b' }, 409));
+    });
+    await other.upload.start(zip);
+    expect(other.upload.notice?.()).toMatch(/^There is no room for it\..* It is about: a\/b$/);
   });
 
   it.each([
@@ -426,6 +434,12 @@ describe('an upload without an answer', () => {
       await upload.start(zip);
       expect([kind(upload), upload.archive]).toEqual(['choosing', ARCHIVE]);
       expect(upload.notice?.()).toContain('changed meanwhile');
+      const other = make((server) => {
+        server.on(SITE, json(site()), json(site(version())));
+        server.on(SEND, problem(name === 'conflict' ? 409 : 412, name));
+      });
+      await other.upload.start(zip);
+      expect([kind(other.upload), other.upload.archive]).toEqual(['waiting', undefined]);
     },
   );
 
@@ -493,7 +507,7 @@ describe('an upload without an answer', () => {
     });
     const early = other.upload.start(zip);
     other.upload.close();
-    read.send(json(site()));
+    read.send(json(site(version())));
     await early;
     expect([kind(other.upload), other.writes()]).toEqual(['sending', []]);
   });
@@ -691,6 +705,9 @@ describe('what the API answers', () => {
       items: [TARGET, { domain: 'example.net', name: 'b', address: 'b.example.net' }],
     });
     expect(server.seen.map(({ url }) => new URL(url).search)).toEqual(['', '?after=1']);
+    const [another, asked] = store('GET /sites', json({ sites: [site()], next: '5' }));
+    await expect(readTargets(another)).resolves.toEqual({ kind: 'read', items: [TARGET] });
+    expect(asked.seen).toHaveLength(1);
   });
 
   it('leaves out the texts, which take no files', async () => {

@@ -18,16 +18,21 @@ export const MOST_READ = 0xffff;
  * server does the same with an archive, for one more folder (`dist` in it).
  */
 function withoutFolder(files: readonly SiteFile[]): readonly SiteFile[] {
-  const [folder] = files.map(({ path }) => path.slice(0, path.indexOf('/') + 1));
-  return folder !== undefined && folder !== '' && files.every(({ path }) => path.startsWith(folder))
+  const [first] = files;
+  if (first === undefined) {
+    return files;
+  }
+  // Empty when the first one lies in no folder: then every path keeps all of its names.
+  const folder = first.path.slice(0, first.path.indexOf('/') + 1);
+  return files.every(({ path }) => path.startsWith(folder))
     ? files.map(({ path, file }) => ({ path: path.slice(folder.length), file }))
     : files;
 }
 
 /** What a dialog gave: one archive, some files, or a folder. */
 export function selectionOf(picked: readonly File[]): Selection {
-  const [first] = picked;
-  if (first !== undefined && picked.length === 1 && /\.zip$/i.test(first.name)) {
+  const [first, ...others] = picked;
+  if (first !== undefined && others.length === 0 && /\.zip$/i.test(first.name)) {
     return { kind: 'archive', archive: first };
   }
   const files = picked.map((file) => ({
@@ -72,7 +77,8 @@ export async function readDrop(
     if (files.length === most) {
       break;
     }
-    const path = entry.fullPath.replace(/^\//, '');
+    // It begins with a slash, for the top of what was dropped.
+    const path = entry.fullPath.slice(1);
     try {
       if (isFile(entry)) {
         const file = await new Promise<File>((resolve, reject) => {

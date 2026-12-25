@@ -147,6 +147,7 @@ describe('what is wrong before anything is sent', () => {
     expect(left.filter((path) => !isLeftOut(path))).toEqual([]);
     const kept = [
       '__macosx/a',
+      'a/.gitkeep/b',
       '.ds_store',
       '.nojekyll/a',
       '.GITKEEP',
@@ -182,8 +183,11 @@ describe('what is wrong before anything is sent', () => {
     ['a page beside the folder', ['a.html', 'a/index.html'], { kind: 'no-index' }],
     ['a folder with a longer name', ['a/index.html', 'ab/x'], { kind: 'no-index' }],
     ['a page of another name', ['xindex.html', 'a/index.htmlx'], { kind: 'no-index' }],
+    ['a page one folder too deep', ['a/b/index.html', 'a/c'], { kind: 'no-index' }],
+    ['a folder with a page of another name', ['a/index.htmlx'], { kind: 'no-index' }],
     ['too many', ['index.html', 'a', 'b', 'c'], { kind: 'too-many', files: 4 }],
     ['a page', ['index.html', 'a', 'b', '.DS_Store'], undefined],
+    ['a page in the one folder with a longer name', ['site/index.html', 'site/a'], undefined],
     ['a page in the one folder', ['a/index.html', 'a/b/c', '__MACOSX/a'], undefined],
   ])('%s', (_name, names, mistake) => {
     expect(mistakeIn(of(...names), most)).toEqual(mistake);

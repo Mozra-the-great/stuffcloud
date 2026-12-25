@@ -114,6 +114,11 @@ export const en = {
     'This is how it works: make another person with a password an admin. After that you can delete your account here.',
   'data.last.people': 'To the people',
   'data.last.back': 'Back',
+  'data.files.title': 'Not possible yet: hosting is switched off',
+  'data.files.why':
+    'Nothing was deleted. Files of your sites are still on this server, and nobody would delete them while hosting is switched off.',
+  'data.files.way':
+    'Ask the operator of this server to switch hosting on again. After that you can delete your account here. Deleting your sites first does not help: their files stay too.',
   'data.end.deleted': 'Your account is deleted',
   'data.end.what':
     'The account {login} and everything that was stored about it is deleted. You are signed out everywhere.',
@@ -252,6 +257,11 @@ export const de: Record<keyof typeof en, Message> = {
     'So geht es weiter: Mache eine andere Person, die ein Passwort hat, zum Admin. Danach kannst du dein Konto hier löschen.',
   'data.last.people': 'Zu den Personen',
   'data.last.back': 'Zurück',
+  'data.files.title': 'Das geht noch nicht: Das Hosten ist ausgeschaltet',
+  'data.files.why':
+    'Es wurde nichts gelöscht. Dateien deiner Seiten liegen noch auf diesem Server, und niemand würde sie löschen, solange das Hosten ausgeschaltet ist.',
+  'data.files.way':
+    'Bitte den Betreiber dieses Servers, das Hosten wieder einzuschalten. Danach kannst du dein Konto hier löschen. Vorher die Seiten zu löschen hilft nicht: Auch ihre Dateien bleiben.',
   'data.end.deleted': 'Dein Konto ist gelöscht',
   'data.end.what':
     'Das Konto {login} und alles, was dazu gespeichert war, ist gelöscht. Du bist überall abgemeldet.',

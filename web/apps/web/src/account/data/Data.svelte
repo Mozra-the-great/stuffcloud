@@ -42,6 +42,7 @@
   type Phase =
     | 'start'
     | 'last-admin'
+    | 'site-files-remain'
     | { readonly kind: 'step-up'; readonly task: Task }
     | { readonly kind: 'confirm'; readonly goes: Goes }
     /** The account is deleted (perhaps not yet its sites), or it is not certain. There is nothing to go back to. */
@@ -152,8 +153,8 @@
   }
 
   async function refuse(answer: Exclude<DeletionResult, Goes>): Promise<void> {
-    if (answer.kind === 'last-admin') {
-      await show('last-admin');
+    if (answer.kind === 'last-admin' || answer.kind === 'site-files-remain') {
+      await show(answer.kind);
     } else if (answer.kind === 'step-up-needed') {
       phase = { kind: 'step-up', task: 'delete' };
     } else {
@@ -260,11 +261,14 @@
               </Button>
             </div>
           </div>
-        {:else if phase === 'last-admin'}
-          <Step {desk} title={t('data.last.title')}>
-            <p>{t('data.last.why')}</p>
-            <p>{t('data.last.way')}</p>
-            <p><a href="{ADMIN_PATH}/users">{t('data.last.people')}</a></p>
+        {:else if phase === 'last-admin' || phase === 'site-files-remain'}
+          {@const files = phase === 'site-files-remain'}
+          <Step {desk} title={t(files ? 'data.files.title' : 'data.last.title')}>
+            <p>{t(files ? 'data.files.why' : 'data.last.why')}</p>
+            <p>{t(files ? 'data.files.way' : 'data.last.way')}</p>
+            {#if !files}
+              <p><a href="{ADMIN_PATH}/users">{t('data.last.people')}</a></p>
+            {/if}
             <div>
               <Button variant="secondary" onclick={() => void back('delete')}>
                 {t('data.last.back')}

@@ -80,7 +80,7 @@ pub use account_data::{
     ACCOUNT_EXPORTED, AccountData, Column, LinkedIdentity, SessionTimes, StoredTable, TABLES,
     Validity,
 };
-pub use account_deletion::{DeletedPerson, PersonDeletion, REBUILD_PAUSE_MS, Traces};
+pub use account_deletion::{DeletedPerson, PersonDeletion, REBUILD_PAUSE_MS, SiteFiles, Traces};
 pub use account_limits::{
     AS_THE_INSTANCE, LimitsOfAccount, LimitsWrite, SITE_FILES_LIMIT_CHANGED,
     SITE_FOLDERS_LIMIT_CHANGED, SITE_LIMIT_CHANGED, SITE_SIZE_LIMIT_CHANGED, STORAGE_LIMIT_CHANGED,

@@ -264,6 +264,8 @@ export class AccountApi {
   signedIn = false;
   /** Whose session it is. All tabs of the browser share it. */
   who: typeof ALICE | typeof BOB = ALICE;
+  /** Hosting is switched off: accounts with files of sites stay (#527). They are named here. */
+  filesOf: readonly string[] = [];
   /** The accounts that were deleted by their owners. */
   readonly deleted: string[] = [];
   /** Whether the account has a second factor. */
@@ -570,6 +572,9 @@ export class AccountApi {
       return problem(409, 'last-admin');
     }
     const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
+    if (dry && this.filesOf.includes(owner)) {
+      return problem(409, 'site-files-remain');
+    }
     const etag = `"account-${owner}"`;
     if (dry) {
       return {
@@ -583,6 +588,9 @@ export class AccountApi {
       return based === undefined
         ? problem(428, 'precondition-required')
         : problem(412, 'precondition-failed');
+    }
+    if (this.filesOf.includes(owner)) {
+      return problem(409, 'site-files-remain');
     }
     this.deleted.push(owner);
     return this.#leave({ status: 200, body: this.#gone(owner, email, 1, dry) });
@@ -1088,6 +1096,9 @@ export class AccountApi {
     if (method === 'DELETE') {
       if (usable.length === 1 && usable[0] === stored) {
         return problem(409, 'last-admin');
+      }
+      if (this.filesOf.includes(login)) {
+        return problem(409, 'site-files-remain');
       }
       const only = query.get('dry_run') === 'true';
       if (!only) {

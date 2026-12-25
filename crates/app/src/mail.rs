@@ -1259,7 +1259,12 @@ mod tests {
         state.mailer().submit(job("alice", Language::En)).unwrap();
         until(|| recording.attempts() == 1).await;
         let _gone = db
-            .delete_own_account(user.id, &Preconditions::default(), &write_context(5))
+            .delete_own_account(
+                user.id,
+                &Preconditions::default(),
+                stuffcloud_db::SiteFiles::Go,
+                &write_context(5),
+            )
             .unwrap();
         recording.fail_next(SendError::new(FailureKind::Timeout));
         state
@@ -2145,7 +2150,12 @@ mod tests {
             () = std::future::ready(()) => {}
         }
         let _gone = db
-            .delete_own_account(alice, &Preconditions::default(), &write_context(5))
+            .delete_own_account(
+                alice,
+                &Preconditions::default(),
+                stuffcloud_db::SiteFiles::Go,
+                &write_context(5),
+            )
             .unwrap();
         drop(taken);
         // Its place is taken while the database is asked, and free again when it is done: no attempt has it.

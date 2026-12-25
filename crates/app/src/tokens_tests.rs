@@ -1510,7 +1510,14 @@ fn service_accounts_through_the_shared_operations() {
         ProblemKind::PreconditionFailed
     );
     assert_eq!(
-        problem_of(delete_service_account(&db, "robot", &stale, &ctx(false))).0,
+        problem_of(delete_service_account(
+            &db,
+            "robot",
+            &stale,
+            SiteFiles::Go,
+            &ctx(false)
+        ))
+        .0,
         ProblemKind::PreconditionFailed
     );
 }
@@ -1567,11 +1574,18 @@ fn service_accounts_refuse_persons_and_unknown_logins() {
             )
         );
         assert_eq!(
-            problem_of(delete_service_account(&db, login, &none, &ctx(false))).0,
+            problem_of(delete_service_account(
+                &db,
+                login,
+                &none,
+                SiteFiles::Go,
+                &ctx(false)
+            ))
+            .0,
             ProblemKind::NotFound
         );
     }
-    let deleted = delete_service_account(&db, "robot", &none, &ctx(false)).unwrap();
+    let deleted = delete_service_account(&db, "robot", &none, SiteFiles::Go, &ctx(false)).unwrap();
     assert_eq!(deleted.result, WriteChange::Deleted);
     assert_eq!(deleted.resource, None);
     assert_eq!(deleted.diff.len(), 1);

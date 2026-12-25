@@ -89,6 +89,8 @@ pub enum ProblemKind {
     FormerAppAddress,
     /// 409: this instance hosts no sites (no `STUFFCLOUD_SITES_DIR`, H-05).
     HostingNotConfigured,
+    /// 409: an account has files of sites, and hosting is off, so nobody would delete them (#527).
+    SiteFilesRemain,
     /// 409: this instance cannot ask for the password of a site (no `STUFFCLOUD_EDGE_DIR`, H-04).
     SitePasswordsNotConfigured,
     /// 409: another site has the name, or had it until a short time ago (H-05).
@@ -155,6 +157,7 @@ impl ProblemKind {
             | Self::StrandedSites
             | Self::FormerAppAddress
             | Self::HostingNotConfigured
+            | Self::SiteFilesRemain
             | Self::SitePasswordsNotConfigured
             | Self::NameTaken
             | Self::NameReserved => StatusCode::CONFLICT,
@@ -205,6 +208,7 @@ impl ProblemKind {
             Self::StrandedSites => Some("stranded-sites"),
             Self::FormerAppAddress => Some("former-app-address"),
             Self::HostingNotConfigured => Some("hosting-not-configured"),
+            Self::SiteFilesRemain => Some("site-files-remain"),
             Self::SitePasswordsNotConfigured => Some("site-passwords-not-configured"),
             Self::NameTaken => Some("name-taken"),
             Self::NameReserved => Some("name-reserved"),
@@ -266,6 +270,7 @@ impl ProblemKind {
             Self::StrandedSites => "Sites in the way",
             Self::FormerAppAddress => "Former address of the app",
             Self::HostingNotConfigured => "Hosting not configured",
+            Self::SiteFilesRemain => "Files of sites remain",
             Self::SitePasswordsNotConfigured => "Site passwords not configured",
             Self::NameTaken => "Name taken",
             Self::NameReserved => "Name reserved",
@@ -634,7 +639,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 45] = [
+    const ALL: [ProblemKind; 46] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -662,6 +667,7 @@ mod tests {
         ProblemKind::StrandedSites,
         ProblemKind::FormerAppAddress,
         ProblemKind::HostingNotConfigured,
+        ProblemKind::SiteFilesRemain,
         ProblemKind::SitePasswordsNotConfigured,
         ProblemKind::NameTaken,
         ProblemKind::NameReserved,
@@ -754,6 +760,7 @@ mod tests {
                 (409, "Sites in the way", t("stranded-sites")),
                 (409, "Former address of the app", t("former-app-address")),
                 (409, "Hosting not configured", t("hosting-not-configured")),
+                (409, "Files of sites remain", t("site-files-remain")),
                 (
                     409,
                     "Site passwords not configured",

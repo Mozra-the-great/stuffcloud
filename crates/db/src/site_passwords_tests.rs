@@ -9,7 +9,9 @@ use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_core::zone::{Domain, Zone};
 
 use super::*;
-use crate::{NewSite, PersonDeletion, Preconditions, SiteCreation, SiteName, ZoneWrite, served};
+use crate::{
+    NewSite, PersonDeletion, Preconditions, SiteCreation, SiteFiles, SiteName, ZoneWrite, served,
+};
 
 const NOW: i64 = 1_800_000_000_000;
 
@@ -329,6 +331,7 @@ fn only_a_served_site_is_told_to_edge() {
         .delete_own_account(
             scene.alice.user_id(),
             &Preconditions::default(),
+            SiteFiles::Go,
             &ctx(false),
         )
         .unwrap();

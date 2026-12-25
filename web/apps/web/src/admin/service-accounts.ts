@@ -1,4 +1,4 @@
-import { isRecord } from '../account/answers.ts';
+import { isProblem, isRecord } from '../account/answers.ts';
 import type { SessionStore } from '../account/session.ts';
 import {
   every,
@@ -83,12 +83,13 @@ export async function putServiceAccount(
     : { kind: 'done', tokens, woken };
 }
 
-/** Deletes the account and with it every token it has, unless it has sites (SF50). `dryRun` only asks. */
+/** Deletes the account and with it every token it has, unless it has sites (SF50) or files of them that nobody would
+ * delete (#527). `dryRun` only asks. */
 export async function deleteServiceAccount(
   session: SessionStore,
   { login, etag }: ServiceAccount,
   dryRun: boolean,
-): Promise<{ readonly kind: 'done' } | Stranded | Stop> {
+): Promise<{ readonly kind: 'done' } | { readonly kind: 'site-files-remain' } | Stranded | Stop> {
   const reply = await session.write((client) =>
     client.DELETE('/api/v1/admin/service-accounts/{login}', {
       params: {
@@ -98,5 +99,10 @@ export async function deleteServiceAccount(
       },
     }),
   );
-  return isRecord(reply?.data) ? { kind: 'done' } : (strandedOf(reply) ?? stopOf(reply));
+  if (isRecord(reply?.data)) {
+    return { kind: 'done' };
+  }
+  return isProblem(reply?.error, 'site-files-remain')
+    ? { kind: 'site-files-remain' }
+    : (strandedOf(reply) ?? stopOf(reply));
 }

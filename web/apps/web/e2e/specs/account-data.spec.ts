@@ -173,6 +173,47 @@ test('the last admin is shown the way out', async ({ page, api, a11y }) => {
   expect(api.signedIn).toBe(true);
 });
 
+test('files of sites keep the account while hosting is switched off', async ({
+  page,
+  api,
+  a11y,
+}, testInfo) => {
+  const title = 'Not possible yet: hosting is switched off';
+  api.fresh = true;
+  // Switched off between the question and the answer.
+  await ask(page);
+  api.filesOf = [ALICE.login];
+  await page.keyboard.press('Enter');
+  await expect(step(page, title)).toBeFocused();
+  await expect(page.getByText('Ask the operator of this server')).toBeVisible();
+  await a11y.check(page, 'files in the way');
+  await page.keyboard.press('Tab');
+  await expect(button(page, 'Back')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(step(page, START)).toBeFocused();
+
+  // And before the question, in German on a narrow screen.
+  await page.evaluate(() => {
+    localStorage.setItem('stuffcloud.locale', 'de');
+  });
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.reload();
+  await hit(page, 'Konto löschen');
+  await expect(step(page, 'Das geht noch nicht: Das Hosten ist ausgeschaltet')).toBeFocused();
+  await expectNoHorizontalScroll(page);
+  await a11y.check(page, 'files in the way, German');
+  await attachScreenshot(page, testInfo, 'account-files-de-320');
+  expect(api.deleted).toEqual([]);
+  expect(api.signedIn).toBe(true);
+  expect(api.unknown).toEqual([]);
+
+  // Hosting is on again.
+  api.filesOf = [];
+  await hit(page, 'Zurück');
+  await hit(page, 'Konto löschen');
+  await expect(step(page, 'Das Konto alice endgültig löschen?')).toBeFocused();
+});
+
 test('a lost answer does not leave the person guessing', async ({ page, api, a11y }) => {
   api.fresh = true;
   await ask(page);

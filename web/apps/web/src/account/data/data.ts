@@ -134,7 +134,12 @@ export interface Goes {
 }
 
 /** The rules that keep an account (docs/api/problems.md). */
-const RULES = [{ kind: 'last-admin' }, { kind: 'own-account' }] as const;
+const RULES = [
+  { kind: 'last-admin' },
+  { kind: 'own-account' },
+  // Files of its sites would stay for good, because hosting is switched off (#527).
+  { kind: 'site-files-remain' },
+] as const;
 
 export type DeletionResult = Goes | (typeof RULES)[number] | Stop;
 

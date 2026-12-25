@@ -789,8 +789,9 @@ async fn delete_service_inner(
     let (parts, _body) = request.into_parts();
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
+    let files = state.hosting().site_files();
     let written: ServiceAccountWritten = write(state, &parts, move |db| {
-        tokens::delete_service_account(db, &login, &preconditions, &ctx)
+        tokens::delete_service_account(db, &login, &preconditions, files, &ctx)
     })
     .await?;
     Ok(service_response(written))
@@ -814,7 +815,7 @@ async fn delete_service_inner(
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account or token lacks the permission admin:users:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "No service account has this login name", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The account still has sites (stranded-sites, with the list of them); delete them first", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The account still has sites (stranded-sites, with the list of them): delete them first. Or files of its deleted sites are still on the server while hosting is switched off (site-files-remain)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]

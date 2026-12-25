@@ -77,9 +77,9 @@ use crate::auth::{
 };
 use crate::sign_in_changes::record as record_change;
 use crate::site_life::restart_grace_of_account;
-use crate::sites::{StrandedSites, stranded_by_account};
+use crate::sites::{StrandedSites, files_wait_of, stranded_by_account};
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
-use crate::{Database, DbError, TokenHash, without_waiting};
+use crate::{Database, DbError, SiteFiles, TokenHash, without_waiting};
 
 /// Audit kind of token rows (and the kind of their entity tags).
 pub const TOKEN_KIND: &str = "token";
@@ -320,6 +320,8 @@ pub enum ServiceDelete {
     Deleted(User),
     /// The account still has sites; nothing changed.
     Stranded(StrandedSites),
+    /// Files of its deleted sites wait, and nobody would delete them ([`SiteFiles::Stay`]); nothing changed.
+    FilesRemain,
     /// No service account has this login name.
     NotFound,
     /// A precondition failed; nothing changed.
@@ -1628,7 +1630,7 @@ impl Database {
 
     /// Deletes a service account and with it every token it holds, unless it has sites. A site made at
     /// the same moment is either found here or refused, because its account is gone: both are write
-    /// transactions.
+    /// transactions. While nobody deletes files (`files`) it also stays until those of its deleted sites are gone.
     ///
     /// # Errors
     ///
@@ -1637,6 +1639,7 @@ impl Database {
         &self,
         login: &Login,
         preconditions: &Preconditions,
+        files: SiteFiles,
         ctx: &WriteContext,
     ) -> Result<ServiceDelete, DbError> {
         let mut conn = self.lock()?;
@@ -1650,6 +1653,9 @@ impl Database {
         }
         if let Some(found) = stranded_by_account(&tx, account.id)? {
             return Ok(ServiceDelete::Stranded(found));
+        }
+        if files == SiteFiles::Stay && files_wait_of(&tx, account.id)? {
+            return Ok(ServiceDelete::FilesRemain);
         }
         let actor = ctx.actor.as_deref();
         // Its tokens, and what they made for other accounts, are revoked and audited one by one

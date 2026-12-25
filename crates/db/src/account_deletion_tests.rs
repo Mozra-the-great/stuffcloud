@@ -29,7 +29,7 @@ fn login(name: &str) -> Login {
 }
 
 fn delete(db: &Database, name: &str, dry_run: bool) -> PersonDeletion {
-    db.delete_person(&login(name), None, &NOBODY, &ctx(dry_run))
+    db.delete_person(&login(name), None, &NOBODY, SiteFiles::Go, &ctx(dry_run))
         .unwrap()
 }
 
@@ -238,12 +238,12 @@ fn a_deletion_is_refused_for_nobody_a_service_account_and_an_old_tag() {
     assert_eq!(delete(&db, "nobody", false), PersonDeletion::NotFound);
     assert_eq!(delete(&db, "robot", false), PersonDeletion::ServiceAccount);
     assert_eq!(
-        db.delete_own_account(robot.id, &NOBODY, &ctx(false))
+        db.delete_own_account(robot.id, &NOBODY, SiteFiles::Go, &ctx(false))
             .unwrap(),
         PersonDeletion::ServiceAccount
     );
     assert!(matches!(
-        db.delete_own_account(99, &NOBODY, &ctx(false)),
+        db.delete_own_account(99, &NOBODY, SiteFiles::Go, &ctx(false)),
         Err(DbError::UnknownUser(99))
     ));
     let _wanda = fill(&db, WANDA, Role::User, 1);
@@ -253,21 +253,39 @@ fn a_deletion_is_refused_for_nobody_a_service_account_and_an_old_tag() {
     };
     let old = db.person(&login(WANDA)).unwrap().unwrap().etag();
     assert_eq!(
-        db.delete_person(&login(WANDA), None, &tagged("other"), &ctx(false))
-            .unwrap(),
+        db.delete_person(
+            &login(WANDA),
+            None,
+            &tagged("other"),
+            SiteFiles::Go,
+            &ctx(false)
+        )
+        .unwrap(),
         PersonDeletion::PreconditionFailed
     );
     let _gone = gone(
-        db.delete_person(&login(WANDA), None, &tagged(&old), &ctx(false))
-            .unwrap(),
+        db.delete_person(
+            &login(WANDA),
+            None,
+            &tagged(&old),
+            SiteFiles::Go,
+            &ctx(false),
+        )
+        .unwrap(),
     );
     // Somebody else takes the name: the tag of the old account allows nothing with the new one.
     let _newcomer = db
         .create_user(WANDA, UserKind::Person, Role::User, None, NOW)
         .unwrap();
     assert_eq!(
-        db.delete_person(&login(WANDA), None, &tagged(&old), &ctx(false))
-            .unwrap(),
+        db.delete_person(
+            &login(WANDA),
+            None,
+            &tagged(&old),
+            SiteFiles::Go,
+            &ctx(false)
+        )
+        .unwrap(),
         PersonDeletion::PreconditionFailed
     );
     let admin = AdminAccountSpec {
@@ -294,7 +312,8 @@ fn an_owner_deletes_only_the_account_of_the_tag() {
             if_match: Some(stuffcloud_core::etag::Condition::parse(&format!("\"{tag}\"")).unwrap()),
             if_none_match: None,
         };
-        db.delete_own_account(id, &tagged, &ctx(dry_run)).unwrap()
+        db.delete_own_account(id, &tagged, SiteFiles::Go, &ctx(dry_run))
+            .unwrap()
     };
     let (first, second) = (tag_of(WANDA), tag_of("other"));
     let rows = db.audit_log().unwrap().len();
@@ -361,21 +380,236 @@ fn the_names_that_stay_are_counted_without_a_site_too() {
     assert_eq!(held(false), 2);
 }
 
+/// What an account can have of sites, whether it means files, and the statements that make it; `{id}` is the account and `{n}`
+/// a number of its own.
+const HOSTED: [(&str, bool, &str); 11] = [
+    (
+        "nothing but a name",
+        false,
+        "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at)
+         VALUES (7, 's{n}', 1, {id}, 'internal', 1, 1)",
+    ),
+    (
+        "a new version, even an empty one",
+        true,
+        "INSERT INTO sites (id, zone_id, name, chosen, owner_id, visibility, created_at, updated_at)
+         VALUES ({n}, 7, 's{n}', 1, {id}, 'internal', 1, 1);
+         INSERT INTO site_drafts (site_id, draft, state, created_at, updated_at)
+         VALUES ({n}, printf('%032x', {n}), 'draft', 1, 1)",
+    ),
+    (
+        "a first version that is being published",
+        true,
+        "INSERT INTO sites (id, zone_id, name, chosen, owner_id, visibility, created_at, updated_at)
+         VALUES ({n}, 7, 's{n}', 1, {id}, 'internal', 1, 1);
+         INSERT INTO site_drafts (site_id, draft, state, files, created_at, updated_at)
+         VALUES ({n}, printf('%032x', {n}), 'publishing', 1, 1, 1)",
+    ),
+    (
+        "a published site",
+        true,
+        "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at, state, files)
+         VALUES (7, 's{n}', 1, {id}, 'internal', 1, 1, 'published', 1)",
+    ),
+    (
+        "a site that is offline",
+        true,
+        "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at, state, files)
+         VALUES (7, 's{n}', 1, {id}, 'internal', 1, 1, 'unpublished', 1)",
+    ),
+    (
+        "a site whose time is over",
+        true,
+        "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at, state, expires_at, grace_from)
+         VALUES (7, 's{n}', 1, {id}, 'internal', 1, 1, 'expired', 1, 1)",
+    ),
+    (
+        "a site that this version cannot read",
+        true,
+        "PRAGMA ignore_check_constraints = ON;
+         INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at, state)
+         VALUES (7, 's{n}', 1, {id}, 'internal', 1, 1, 'later');
+         PRAGMA ignore_check_constraints = OFF",
+    ),
+    (
+        "a deleted site whose files wait",
+        true,
+        "INSERT INTO site_removals (site_base, name, owner_id, requested_at)
+         VALUES ('sites.example.net', 's{n}', {id}, 1)",
+    ),
+    (
+        "a dropped version whose files wait",
+        true,
+        "INSERT INTO site_removals (draft, owner_id, requested_at) VALUES (printf('%032x', {n}), {id}, 1)",
+    ),
+    (
+        "files of nobody that wait",
+        false,
+        "INSERT INTO site_removals (site_base, name, requested_at) VALUES ('sites.example.net', 's{n}', 1)",
+    ),
+    (
+        "a name that is held",
+        false,
+        "INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
+         VALUES ('sites.example.net', 's{n}', {id}, 9000000000000)",
+    ),
+];
+
+/// An instance with an admin, the person `wanda`, a zone, and another person with a published site.
+fn hosting() -> (tempfile::TempDir, Database, User) {
+    let (dir, db) = db();
+    let _root = fill(&db, ROOT, Role::Admin, 100);
+    let person = |name: &str| {
+        db.create_user(name, UserKind::Person, Role::User, None, NOW)
+            .unwrap()
+    };
+    let (wanda, other) = (person(WANDA), person("other"));
+    db.lock()
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO zones (id, dns_name, enabled, hosting_roles, accounts_only, anonymous_hosting,
+                                public_sites, interstitial, managed, created_at, updated_at)
+             VALUES (7, 'sites.example.net', 1, 'user', 0, 0, 1, 1, 0, 1, 1);",
+        )
+        .unwrap();
+    host(&db, other.id, 90, 3);
+    host(&db, other.id, 91, 7);
+    (dir, db, wanda)
+}
+
+/// Gives the account the entry `which` of [`HOSTED`].
+fn host(db: &Database, id: i64, n: usize, which: usize) {
+    let statements = HOSTED[which]
+        .2
+        .replace("{id}", &id.to_string())
+        .replace("{n}", &n.to_string());
+    db.lock().unwrap().execute_batch(&statements).unwrap();
+}
+
+fn delete_with(db: &Database, id: Option<i64>, files: SiteFiles, dry_run: bool) -> PersonDeletion {
+    match id {
+        Some(id) => db.delete_own_account(id, &NOBODY, files, &ctx(dry_run)),
+        None => db.delete_person(&login(WANDA), None, &NOBODY, files, &ctx(dry_run)),
+    }
+    .unwrap()
+}
+
+/// #527: while nobody deletes files, an account that has any stays, and nothing of it changes. All others go.
+#[test]
+fn no_account_with_files_goes_while_nobody_deletes_them() {
+    for (which, (what, has_files, _statements)) in HOSTED.into_iter().enumerate() {
+        for by_owner in [true, false] {
+            let (_dir, db, wanda) = hosting();
+            host(&db, wanda.id, 50, which);
+            let who = by_owner.then_some(wanda.id);
+            let before = everything(&db);
+            for dry_run in [true, false, true] {
+                if has_files {
+                    assert_eq!(
+                        delete_with(&db, who, SiteFiles::Stay, dry_run),
+                        PersonDeletion::FilesRemain,
+                        "{what}"
+                    );
+                    assert!(everything(&db) == before, "{what}: something changed");
+                }
+            }
+            // Hosting is on again; or there was nothing in the way.
+            let files = if has_files {
+                SiteFiles::Go
+            } else {
+                SiteFiles::Stay
+            };
+            for dry_run in [true, false] {
+                let _gone = gone(delete_with(&db, who, files, dry_run));
+                assert_eq!(db.user(wanda.id).unwrap().is_some(), dry_run, "{what}");
+            }
+        }
+    }
+}
+
+/// The other way out: the files are gone, and nothing waits any more.
+#[test]
+fn an_account_goes_once_its_files_are_gone() {
+    let (_dir, db, wanda) = hosting();
+    host(&db, wanda.id, 50, 7);
+    host(&db, wanda.id, 51, 8);
+    let of_wanda = "SELECT id FROM site_removals WHERE owner_id = ?1 ORDER BY id";
+    let ids: Vec<i64> = {
+        let conn = db.lock().unwrap();
+        let mut statement = conn.prepare(of_wanda).unwrap();
+        let rows = statement.query_map([wanda.id], |row| row.get(0)).unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    };
+    assert_eq!(ids.len(), 2);
+    for id in ids {
+        assert_eq!(
+            delete_with(&db, None, SiteFiles::Stay, false),
+            PersonDeletion::FilesRemain
+        );
+        assert!(db.removal_done(id).unwrap());
+    }
+    let _gone = gone(delete_with(&db, None, SiteFiles::Stay, false));
+}
+
+/// Every other refusal comes first: what the caller can do something about, before what needs the operator.
+#[test]
+fn files_are_the_last_reason_to_refuse_a_deletion() {
+    let (_dir, db) = db();
+    // Each of `fill` has a site with files.
+    let root = fill(&db, ROOT, Role::Admin, 100);
+    let own = |id, preconditions: &Preconditions| {
+        db.delete_own_account(id, preconditions, SiteFiles::Stay, &ctx(false))
+            .unwrap()
+    };
+    let by_admin = |own_id, preconditions: &Preconditions| {
+        let name = login(ROOT);
+        db.delete_person(&name, own_id, preconditions, SiteFiles::Stay, &ctx(false))
+            .unwrap()
+    };
+    let stale = Preconditions {
+        if_match: Some(stuffcloud_core::etag::Condition::parse("\"other\"").unwrap()),
+        if_none_match: None,
+    };
+    assert_eq!(own(root.id, &stale), PersonDeletion::PreconditionFailed);
+    assert_eq!(by_admin(None, &stale), PersonDeletion::PreconditionFailed);
+    assert_eq!(by_admin(Some(root.id), &NOBODY), PersonDeletion::OwnAccount);
+    assert_eq!(own(root.id, &NOBODY), PersonDeletion::LastAdmin);
+    assert_eq!(by_admin(None, &NOBODY), PersonDeletion::LastAdmin);
+    let _wanda = fill(&db, WANDA, Role::Admin, 1);
+    assert_eq!(own(root.id, &NOBODY), PersonDeletion::FilesRemain);
+    assert_eq!(by_admin(None, &NOBODY), PersonDeletion::FilesRemain);
+    // Disabling ends what the account can do, not what it has.
+    let off = AdminAccountSpec {
+        role: Role::User,
+        state: AccountState::Disabled,
+    };
+    let _written = db
+        .put_person(&login(ROOT), off, None, &NOBODY, &ctx(false))
+        .unwrap();
+    assert_eq!(by_admin(None, &NOBODY), PersonDeletion::FilesRemain);
+}
+
 #[test]
 fn the_last_usable_admin_stays_and_no_admin_deletes_the_own_account_as_one() {
     let (_dir, db) = db();
     let root = fill(&db, ROOT, Role::Admin, 100);
     assert_eq!(delete(&db, ROOT, false), PersonDeletion::LastAdmin);
     assert_eq!(
-        db.delete_own_account(root.id, &NOBODY, &ctx(false))
+        db.delete_own_account(root.id, &NOBODY, SiteFiles::Go, &ctx(false))
             .unwrap(),
         PersonDeletion::LastAdmin
     );
     assert_eq!(delete(&db, ROOT, true), PersonDeletion::LastAdmin);
     let wanda = fill(&db, WANDA, Role::Admin, 1);
     assert_eq!(
-        db.delete_person(&login(WANDA), Some(wanda.id), &NOBODY, &ctx(false))
-            .unwrap(),
+        db.delete_person(
+            &login(WANDA),
+            Some(wanda.id),
+            &NOBODY,
+            SiteFiles::Go,
+            &ctx(false)
+        )
+        .unwrap(),
         PersonDeletion::OwnAccount
     );
     let service = db
@@ -383,7 +617,7 @@ fn the_last_usable_admin_stays_and_no_admin_deletes_the_own_account_as_one() {
         .unwrap();
     // As its owner it goes, now that there is another one; its service accounts are named, and stay.
     let deleted = gone(
-        db.delete_own_account(wanda.id, &NOBODY, &ctx(false))
+        db.delete_own_account(wanda.id, &NOBODY, SiteFiles::Go, &ctx(false))
             .unwrap(),
     );
     assert_eq!(deleted.service_accounts_to_check, ["robot"]);
@@ -429,7 +663,7 @@ fn a_disabled_admin_can_be_deleted_whoever_is_left() {
         .put_person(&login(WANDA), off, None, &NOBODY, &ctx(false))
         .unwrap();
     let _gone = gone(
-        db.delete_person(&login(WANDA), None, &NOBODY, &ctx(false))
+        db.delete_person(&login(WANDA), None, &NOBODY, SiteFiles::Go, &ctx(false))
             .unwrap(),
     );
 }
@@ -508,7 +742,7 @@ fn a_request_from_before_the_deletion_does_nothing_after_it() {
     let ended = |error: DbError| matches!(error, DbError::CredentialEnded(CredentialKind::Session));
     assert!(ended(
         acting
-            .delete_own_account(wanda.id, &NOBODY, &ctx(false))
+            .delete_own_account(wanda.id, &NOBODY, SiteFiles::Go, &ctx(false))
             .unwrap_err()
     ));
     assert!(ended(
@@ -751,6 +985,29 @@ fn a_rebuild_that_failed_waits_too() {
 crate::tests::database_proptest! {
     #![cases(24)]
 
+    /// Whatever an account has: it is refused exactly when its deletion would leave a note about files, and a deletion that
+    /// goes through leaves none that was not there.
+    #[test]
+    fn an_account_is_refused_exactly_when_it_would_leave_files(
+        has in proptest::collection::btree_set(0..HOSTED.len(), 0..5),
+    ) {
+        let (_dir, db, wanda) = hosting();
+        let notes = || db.waiting_removals().unwrap().count;
+        // Those of the other accounts, and the one of nobody.
+        let others = notes().saturating_add(u64::from(has.contains(&9)));
+        for which in &has {
+            host(&db, wanda.id, which.saturating_add(50), *which);
+        }
+        let outcome = delete_with(&db, None, SiteFiles::Stay, false);
+        let refused = outcome == PersonDeletion::FilesRemain;
+        if refused {
+            let _gone = gone(delete_with(&db, None, SiteFiles::Go, false));
+        }
+        prop_assert_eq!(notes() > others, refused);
+        prop_assert_eq!(has.iter().any(|which| HOSTED[*which].1), refused);
+        prop_assert_eq!(db.user(wanda.id).unwrap(), None);
+    }
+
     /// Whoever deletes whom, as the operator, an admin or oneself, in any order: a usable admin is left, and a
     /// refusal or a dry run deletes nobody.
     #[test]
@@ -771,9 +1028,9 @@ crate::tests::database_proptest! {
             let name = format!("person-{who}");
             let known = left.get(&who).cloned();
             let outcome = match (how, &known) {
-                (0, Some((user, _))) => db.delete_own_account(user.id, &NOBODY, &ctx(dry_run)).unwrap(),
+                (0, Some((user, _))) => db.delete_own_account(user.id, &NOBODY, SiteFiles::Go, &ctx(dry_run)).unwrap(),
                 (1, Some((user, _))) => db
-                    .delete_person(&login(&name), Some(user.id), &NOBODY, &ctx(dry_run))
+                    .delete_person(&login(&name), Some(user.id), &NOBODY, SiteFiles::Go, &ctx(dry_run))
                     .unwrap(),
                 _ => delete(&db, &name, dry_run),
             };

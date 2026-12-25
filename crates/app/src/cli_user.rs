@@ -89,6 +89,7 @@ pub(crate) fn work(open: &Opener<'_>, args: &[String]) -> Result<String, Command
                 login,
                 None,
                 &Preconditions::default(),
+                (open.site_files)()?,
                 &operator_context(dry_run),
                 |_deleted| (),
             )

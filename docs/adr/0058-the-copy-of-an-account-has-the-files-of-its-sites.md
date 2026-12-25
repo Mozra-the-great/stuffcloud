@@ -67,7 +67,7 @@
 - Negative: the web page collects the archive as a blob before it saves it, because only then it knows that it is whole. The browser puts large ones on its disk.
 - Negative: the archive is as large as the files. Pages and scripts would shrink, pictures would not.
 - Negative: while hosting is switched off, nobody deletes files. Those of deleted accounts stay until it is on again, or the operator deletes the directory
-  (`stuffcloud_site_removals_waiting` counts them).
+  (`stuffcloud_site_removals_waiting` counts them). *Since #527 such an account is not deleted: [ADR 0045](0045-export-and-deletion-of-an-account.md), last addendum.*
 - Negative: an ownerless site can be an anonymous one too (#54). Its removal then causes a clean-up that would not be needed, at most one an hour.
 
 ## Open points

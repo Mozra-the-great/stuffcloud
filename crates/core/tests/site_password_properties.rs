@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use proptest::prelude::*;
 use stuffcloud_core::account::{MAX_PASSWORD_BYTES, normalize_password};
 use stuffcloud_core::body::parse_action;
-use stuffcloud_core::client_ip::{canonical, line_of, named_client};
+use stuffcloud_core::client_ip::{canonical, line_of, named_client, network_of};
 use stuffcloud_core::csrf::{Origin, Scheme};
 use stuffcloud_core::password_form::password_of;
 use stuffcloud_core::site_address::SiteAddress;
@@ -98,6 +98,10 @@ proptest! {
         let line = line_of(address);
         prop_assert_eq!(line, line_of(line));
         prop_assert_eq!(line, line_of(canonical(address)));
+        // Each step holds the one before.
+        let network = network_of(address);
+        prop_assert_eq!(network, network_of(line));
+        prop_assert_eq!(network, network_of(network));
     }
 
     #[test]

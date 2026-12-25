@@ -8,6 +8,8 @@ test_site_passwords.py.
 """
 from __future__ import annotations
 
+import itertools
+import threading
 import unittest
 
 from edge import COOKIE, HASHED, WORD, Edge, host, unlock
@@ -66,6 +68,42 @@ class EdgeTest(unittest.TestCase):
         self.addCleanup(self.edge.write, {"open": True, "second": True, "home": False})
         self.edge.write({"open": True}, b"w" * 16)
         self.assertEqual(ask(self.stack.tunnel, host("open"), headers={"Cookie": cookie}).status, 401)
+
+    def test_one_network_does_not_keep_others_out(self) -> None:
+        # The attack of the review of #520: 256 lines of one /48, more often than the site takes. A process of its own, because
+        # what it remembers would slow the other tests down.
+        edge = Edge()
+        edge.write({"open": True})
+        edge.start()
+        self.addCleanup(edge.stop)
+        stack = Stack(edge_ports=(edge.lan, edge.tunnel))
+        self.addCleanup(stack.close)
+        stack.site("open", "public-account-protected")
+        done, count, guesses = threading.Event(), itertools.count(), []
+
+        def guess() -> None:
+            while not done.is_set():
+                client = f"2001:db8:1:{(next(count) % 256) << 8:x}::1"
+                guesses.append(self.unlock(stack.tunnel, "open", "wrong", client).status)
+
+        attackers = [threading.Thread(target=guess) for _ in range(8)]
+        for attacker in attackers:
+            attacker.start()
+        try:
+            # What the site has for everybody was used up in the first moment.
+            while guesses.count(429) < 30:
+                done.wait(0.1)
+            visitors = [f"{network}.{last}" for network in ("192.0.2", "198.51.100", "203.0.113") for last in (1, 2, 3, 4)]
+            entered = []
+            for visitor in [*visitors, "2001:db8:2::1", "2001:db8:3::1"]:
+                entered.append(self.unlock(stack.tunnel, "open", client=visitor).status)
+                done.wait(0.3)
+        finally:
+            done.set()
+            for attacker in attackers:
+                attacker.join()
+        self.assertEqual(entered, [303] * 14)
+        self.assertLessEqual(set(guesses), {403, 429})
 
     def test_what_is_not_in_the_file_is_unknown(self) -> None:
         # `ghost` still has its files and its route, and `home` is internal: from outside both look like nothing at all.

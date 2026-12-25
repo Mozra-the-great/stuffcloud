@@ -112,7 +112,13 @@
       const saved = saveBlob(copyName(new Date()), answer.file);
       if (saved.ok) {
         const { name } = saved;
-        desk.result = () => t('data.copy.done', { name });
+        const { incomplete, reasons } = answer;
+        if (incomplete) {
+          desk.notice = () =>
+            [t('data.copy.incomplete', { name }), ...reasons.map((reason) => t(reason))].join(' ');
+        } else {
+          desk.result = () => t('data.copy.done', { name });
+        }
       } else {
         desk.notice = () => t('data.copy.notSaved');
       }

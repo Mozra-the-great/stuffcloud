@@ -413,6 +413,8 @@ fn the_operator_exports_an_account() {
     assert_eq!(copy["profile"]["email"], "alice@example.com");
     assert_eq!(copy["audit_log"][0]["action"], "user.exported");
     assert_eq!(copy["audit_log"][0]["by"], "server");
+    // Nothing is missing of an account without sites; with some: `tests/integration/account_archive.rs`.
+    assert_eq!(copy["site_files"]["complete"], true);
     assert!(!copy.to_string().contains("stored-password"));
     let exported = |db: &Database| {
         let log = db.audit_log().unwrap();

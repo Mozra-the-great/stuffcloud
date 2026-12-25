@@ -193,8 +193,10 @@ pub fn delete_person(
     answer(outcome, login, Reader::Admin, ctx.dry_run, done)
 }
 
-/// Forgets what the process remembers of an account that is gone, and writes to its owner once more.
+/// Forgets what the process remembers of an account that is gone, has its files deleted, and writes to its owner once more.
 fn forget(state: &AppState, deleted: &DeletedPerson, now: i64) {
+    // The files of its sites wait to be deleted.
+    state.hosting().wake();
     let user = &deleted.account.user;
     let email = deleted.account.email.as_deref();
     let throttles = state.accounts().throttles();

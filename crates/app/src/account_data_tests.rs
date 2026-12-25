@@ -123,10 +123,10 @@ async fn read(body: Body) -> Result<Vec<u8>, axum::Error> {
 async fn a_transfer_ends_well_only_after_its_last_piece() {
     for (word, whole) in [(true, true), (false, false)] {
         let (client, pieces) = mpsc::channel(3);
-        client.send(Piece::Text("a".to_owned())).await.unwrap();
-        client.send(Piece::Text("b".to_owned())).await.unwrap();
+        client.send(Sent::Data("a".into())).await.unwrap();
+        client.send(Sent::Data("b".into())).await.unwrap();
         if word {
-            client.send(Piece::End).await.unwrap();
+            client.send(Sent::End).await.unwrap();
         }
         drop(client);
         let read = read(Body::from_stream(Transfer {
@@ -145,12 +145,12 @@ async fn a_transfer_ends_well_only_after_its_last_piece() {
 #[tokio::test]
 async fn a_client_that_takes_nothing_gets_a_broken_copy() {
     let (state, pieces) = started();
-    let whole = body(&state, pieces, STALLED);
+    let whole = body(|client| send(state, pieces, client, STALLED));
     let bytes = read(whole).await.unwrap();
     let _document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
 
     let (state, pieces) = started();
-    let stalled = body(&state, pieces, Duration::from_millis(20));
+    let stalled = body(|client| send(state, pieces, client, Duration::from_millis(20)));
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(read(stalled).await.is_err());
     assert_eq!(STALLED, Duration::from_secs(30));

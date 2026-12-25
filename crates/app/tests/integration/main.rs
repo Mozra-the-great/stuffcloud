@@ -10,7 +10,9 @@
     reason = "test code: a panic is a failed test, and the helpers outside #[test] functions are test code too"
 )]
 
+mod account_archive;
 mod account_data;
+mod account_files;
 mod accounts;
 mod appearance;
 mod audit;
@@ -42,5 +44,7 @@ mod sites;
 mod tokens;
 mod tool_switches;
 mod totp_secrets;
+#[path = "../../../core/tests/unzip/mod.rs"]
+mod unzip;
 mod users;
 mod zones;

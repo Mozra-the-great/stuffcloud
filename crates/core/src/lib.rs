@@ -60,7 +60,7 @@
 //! configuration made from all of them ([`caddy`]).
 //!
 //! A hosted site has its states ([`site_state`]), its lifetime ([`lifetime`]) and the documents a client sends about it
-//! ([`site_request`]).
+//! ([`site_request`]). The copy that an account gets of its sites is a ZIP archive ([`zip`]).
 
 pub mod account;
 pub mod account_limits;
@@ -108,6 +108,7 @@ pub mod throttle;
 pub mod token;
 pub mod tool_switches;
 pub mod totp;
+pub mod zip;
 pub mod zone;
 
 pub use path::{PathError, SafeRelPath};

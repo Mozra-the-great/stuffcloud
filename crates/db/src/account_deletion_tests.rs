@@ -617,6 +617,82 @@ fn the_file_is_rebuilt_once_for_all_deletions_and_at_most_once_an_hour() {
     assert_eq!(REBUILD_PAUSE_MS, 3_600_000);
 }
 
+/// #49: the names of the sites outlive the account until their files are gone, or the hold is over. The rebuild after the
+/// deletion comes too early for them, so there is another one after they went.
+#[test]
+fn the_names_that_stayed_leave_the_file_once_they_go() {
+    let (dir, db) = db();
+    let _root = fill(&db, ROOT, Role::Admin, 100);
+    let person = db
+        .create_user("bare", UserKind::Person, Role::User, None, NOW)
+        .unwrap();
+    db.lock()
+        .unwrap()
+        .execute_batch(&format!(
+            "INSERT INTO site_removals (site_base, name, owner_id, requested_at)
+             VALUES ('example.net', 'zebra-one', {id}, 1), ('example.net', 'zebra-two', {id}, 1),
+                    ('example.net', 'zebra-three', {id}, 1);
+             INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
+             VALUES ('example.net', 'zebra-four', {id}, {});",
+            NOW + 5,
+            id = person.id,
+        ))
+        .unwrap();
+    let names = |numbers: &[&str]| -> Vec<String> {
+        numbers.iter().map(|n| format!("zebra-{n}")).collect()
+    };
+    let removal = |name: &str| {
+        let entries = db.site_removals(0, 99).unwrap().into_iter();
+        let mut of_name = entries.filter(|entry| {
+            let site = entry.site.as_ref();
+            site.is_some_and(|(_base, found)| found == name)
+        });
+        of_name.next().unwrap().id
+    };
+
+    // While the account is there, nothing of a deleted one is left behind.
+    assert!(db.removal_done(removal("zebra-three")).unwrap());
+    assert_eq!(counts(&db)[0], 0);
+    assert_eq!(db.purge_ended_name_holds(NOW).unwrap(), 0);
+    assert_eq!(counts(&db)[0], 0);
+
+    let _gone = gone(delete(&db, "bare", false));
+    assert_eq!(db.remove_traces(NOW).unwrap(), Traces::Gone);
+    assert_eq!(counts(&db), [1, 1, 1, NOW]);
+
+    let first = removal("zebra-one");
+    assert!(db.removal_done(first).unwrap());
+    assert_eq!(counts(&db)[0], 2);
+    // There is nothing more to count: it was gone.
+    assert!(!db.removal_done(first).unwrap());
+    assert_eq!(counts(&db)[0], 2);
+    assert!(db.removal_done(removal("zebra-two")).unwrap());
+    assert_eq!(db.remove_traces(NOW + 1).unwrap(), Traces::Waiting);
+    assert_ne!(
+        found_in_files(dir.path(), &names(&["one", "two"]), &[]),
+        Vec::<String>::new()
+    );
+    let next = NOW + REBUILD_PAUSE_MS;
+    assert_eq!(db.remove_traces(next).unwrap(), Traces::Gone);
+    assert_eq!(
+        found_in_files(dir.path(), &names(&["one", "two", "three"]), &[]),
+        Vec::<String>::new()
+    );
+
+    // So for the name that nobody could have for a while.
+    let hold = NOW + 5;
+    assert_eq!(db.purge_ended_name_holds(hold - 1).unwrap(), 0);
+    assert_eq!(counts(&db), [3, 3, 3, next]);
+    assert_eq!(db.purge_ended_name_holds(hold).unwrap(), 1);
+    assert_eq!(counts(&db)[0], 4);
+    let last = next + REBUILD_PAUSE_MS;
+    assert_eq!(db.remove_traces(last).unwrap(), Traces::Gone);
+    assert_eq!(
+        found_in_files(dir.path(), &names(&["four"]), &[]),
+        Vec::<String>::new()
+    );
+}
+
 #[test]
 fn a_log_that_somebody_reads_is_emptied_later_without_another_rebuild() {
     let (dir, db) = db();

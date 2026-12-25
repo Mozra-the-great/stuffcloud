@@ -10,7 +10,8 @@
 //! - **The last usable admin stays** (ADR 0033), whoever asks, and an admin deletes the own account as its owner,
 //!   not as an admin.
 //! - **The file is cleaned afterwards** ([`Database::remove_traces`]): the write-ahead log still has the old
-//!   pages when the transaction is over. `instance_state` counts the deletions, so a crash loses none. Everybody
+//!   pages when the transaction is over. `instance_state` counts the deletions, so a crash loses none. The names of its
+//!   sites outlive the account until their files are gone, or their hold is over; they are counted when they go. Everybody
 //!   waits while the file is rebuilt, so that happens at most once in [`REBUILD_PAUSE_MS`].
 
 use rusqlite::{Connection, Transaction, params};
@@ -35,8 +36,8 @@ use crate::{AccountDetails, ApiToken, Database, DbError, Ended, LinkedIdentity};
 const SESSIONS_ENDED: &str = "session.ended_by_deletion";
 /// Audit action of a deleted account, the same as for a service account.
 const DELETED: &str = "user.deleted";
-/// The deletions so far, in `instance_state`.
-const TRACES_WRITTEN: &str = "deletions_written";
+/// The deletions so far that left traces ([`count_traces`]), in `instance_state`.
+pub(crate) const TRACES_WRITTEN: &str = "deletions_written";
 /// Those the file was rebuilt after. Their traces are gone once the write-ahead log is emptied.
 const TRACES_REBUILT: &str = "deletions_rebuilt";
 /// Those whose traces are out of the file.
@@ -150,6 +151,18 @@ fn revoke_invitations_for(
     Ok(())
 }
 
+/// Notes that this transaction leaves something of a deleted account in the free space of the file, for
+/// [`Database::remove_traces`]. The deletion of the account does, and later each row about it that had to outlive it: the
+/// name of a site whose files were still there, or a name that was held.
+pub(crate) fn count_traces(tx: &Transaction<'_>) -> Result<(), DbError> {
+    let _rows = tx.execute(
+        "INSERT INTO instance_state (name, value) VALUES (?1, '1')
+         ON CONFLICT (name) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
+        [TRACES_WRITTEN],
+    )?;
+    Ok(())
+}
+
 /// Deletes the account and all that belongs to it.
 fn erase(
     tx: &Transaction<'_>,
@@ -197,11 +210,7 @@ fn erase(
     // Whatever else refers to the account goes with this row.
     let _rows = tx.execute("DELETE FROM users WHERE id = ?1", [user_id])?;
     audit(tx, ctx.now, actor, DELETED, USER_KIND, &user_id.to_string())?;
-    let _rows = tx.execute(
-        "INSERT INTO instance_state (name, value) VALUES (?1, '1')
-         ON CONFLICT (name) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
-        [TRACES_WRITTEN],
-    )?;
+    count_traces(tx)?;
     let service_accounts_to_check = if account.user.role == Role::Admin {
         service_accounts_to_check(tx, ctx.now)?
     } else {

@@ -79,18 +79,36 @@ const TOKEN = {
 };
 const gone = (deleted: object = NOTHING, more: object = {}): Response =>
   json({ dry_run: false, login: 'alice', etag: '"alice-7"', deleted, ...more });
-const COPY = { format: 1, profile: { login: 'alice' }, audit_log: [] };
+
+/** The end of an archive without files: enough for the page, which reads nothing else. */
+function archiveEnd(comment = '', announced = comment.length): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(22 + comment.length);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, 0x06054b50, true);
+  view.setUint16(20, announced, true);
+  bytes.set(new TextEncoder().encode(comment), 22);
+  return bytes;
+}
+
+/** An answer with an archive. */
+function archive(...parts: readonly (string | Uint8Array<ArrayBuffer>)[]): Response {
+  const encoder = new TextEncoder();
+  const bytes = parts.flatMap((part) => [
+    ...(typeof part === 'string' ? encoder.encode(part) : part),
+  ]);
+  return new Response(new Uint8Array(bytes), { headers: { 'content-type': 'application/zip' } });
+}
 
 /** An answer that ends before it is whole. */
 function brokenOff(): Response {
   return new Response(
     new ReadableStream({
       start(controller): void {
-        controller.enqueue(new TextEncoder().encode('{"format":1,"audit_log":['));
+        controller.enqueue(new TextEncoder().encode('PK and the first file'));
         controller.error(new TypeError('connection lost'));
       },
     }),
-    { headers: { 'content-type': 'application/json' } },
+    { headers: { 'content-type': 'application/zip' } },
   );
 }
 
@@ -114,25 +132,70 @@ afterEach(() => {
 });
 
 describe('the copy', () => {
-  it('is the whole document, asked for with a write', async () => {
+  it('is the whole archive with the files, asked for with a write', async () => {
     const [session, server] = store((made) => {
-      made.on(EXPORT, json(COPY));
+      made.on(EXPORT, archive('the files', archiveEnd()));
     });
     const result = await fetchCopy(session);
     if (result.kind !== 'copy') {
       throw new Error(result.kind);
     }
-    expect(result.file.type).toBe('application/json');
-    expect(JSON.parse(await result.file.text())).toEqual(COPY);
+    expect(result.incomplete).toBe(false);
+    expect(result.file.type).toBe('application/zip');
+    expect(result.file.size).toBe(31);
+    expect((await result.file.text()).startsWith('the filesPK')).toBe(true);
     expect(server.seen.at(-1)).toMatchObject({ operation: EXPORT, token: TOKENS.second, body: '' });
+    expect(new URL(server.seen.at(-1)?.url ?? '').search).toBe('?files=true');
+  });
+
+  it.each([
+    ['x', true],
+    ['The files of the sites are NOT in this copy.', true],
+    ['y'.repeat(1024), true],
+    // Longer than any comment of the server.
+    ['y'.repeat(1025), undefined],
+  ])('says with a comment that files are missing', async (comment, incomplete) => {
+    const [session] = store((server) => {
+      server.on(EXPORT, archive('x'.repeat(2000), archiveEnd(comment)));
+    });
+    const result = await fetchCopy(session);
+    expect(result.kind === 'copy' ? result.incomplete : undefined).toBe(incomplete);
+  });
+
+  it.each([
+    ['left_out: lost\nSome files are missing.', ['data.copy.lost']],
+    ['left_out: busy, unreadable', ['data.copy.unreadable', 'data.copy.busy']],
+    // What a newer server may say.
+    ['left_out: eaten, too_many\n', ['data.copy.tooMany']],
+    ['left_out: eaten', []],
+    ['The reason is lost', []],
+    ['Not first\nleft_out: lost', []],
+    ['left_out: lost_and_found, not_busy', []],
+    ['', []],
+  ])('has the reasons of the server: %s', async (comment, reasons) => {
+    const [session] = store((server) => {
+      server.on(EXPORT, archive('the files', archiveEnd(comment)));
+    });
+    expect(await fetchCopy(session)).toMatchObject({ kind: 'copy', reasons });
+  });
+
+  it('is not fooled by an archive among the files', async () => {
+    const [session] = store((server) => {
+      server.on(EXPORT, archive(archiveEnd(), 'more', archiveEnd('missing')));
+    });
+    expect(await fetchCopy(session)).toMatchObject({ kind: 'copy', incomplete: true });
   });
 
   it.each([
     ['broke off', brokenOff()],
-    ['is cut short by a proxy', new Response('{"format":1,"audit_log":[')],
-    ['is a page', new Response('<!doctype html>')],
-    ['is another document', json({ format: 'x' })],
-    ['is no document', json(null)],
+    ['is cut short by a proxy', archive('the first file')],
+    ['is cut short after an archive among the files', archive(archiveEnd(), 'more')],
+    ['ends in the middle of its end', archive(archiveEnd().slice(0, 21))],
+    ['ends in the middle of its comment', archive(archiveEnd('abc', 4))],
+    // The length of a comment fits by chance, and what comes before it is no end.
+    ['ends with nothing but zeros', archive(new Uint8Array(22))],
+    ['is a page', new Response('<!doctype html><title>A page that is long enough</title>')],
+    ['is empty', archive()],
   ])('is not taken when the answer %s', async (_name, answer) => {
     const [session] = store((server) => {
       server.on(EXPORT, answer);
@@ -154,8 +217,8 @@ describe('the copy', () => {
   });
 
   it('has the day in its name', () => {
-    expect(copyName(new Date(2026, 0, 5, 23, 59))).toBe('stuffcloud-account-2026-01-05.json');
-    expect(copyName(new Date(2026, 11, 24))).toBe('stuffcloud-account-2026-12-24.json');
+    expect(copyName(new Date(2026, 0, 5, 23, 59))).toBe('stuffcloud-account-2026-01-05.zip');
+    expect(copyName(new Date(2026, 11, 24))).toBe('stuffcloud-account-2026-12-24.zip');
   });
 });
 
@@ -417,7 +480,7 @@ describe('the page', () => {
 
   it('downloads the copy after the password, and keeps nothing of it', async () => {
     const opened = await page((server) => {
-      server.on(EXPORT, STEP_UP, json({ ...COPY, canary: 'only-in-the-copy' }));
+      server.on(EXPORT, STEP_UP, archive('only-in-the-copy', archiveEnd()));
     });
     const revoked = vi.spyOn(URL, 'revokeObjectURL');
     await press(opened.user, 'Download the copy');
@@ -425,9 +488,11 @@ describe('the page', () => {
     await waitFor(() => {
       expect(status()).toMatch(/^The copy is complete\. Your browser saves it as stuffcloud-/);
     });
-    expect(await downloads.texts()).toEqual([
-      { name: copyName(new Date()), text: JSON.stringify({ ...COPY, canary: 'only-in-the-copy' }) },
-    ]);
+    const [saved, ...others] = await downloads.texts();
+    expect(others).toEqual([]);
+    expect(saved?.name).toBe(copyName(new Date()));
+    expect(saved?.text).toContain('only-in-the-copy');
+    expect(alertText()).toBe('');
     expect(document.documentElement.outerHTML).not.toContain('only-in-the-copy');
     expect(document.activeElement).toBe(await heading('A copy of your data'));
     await waitFor(
@@ -439,10 +504,46 @@ describe('the page', () => {
   });
 
   it.each([
-    [brokenOff(), 'The copy broke off on the way, so nothing was saved.'],
+    ['hosting_off', 'Hosting is switched off on this server. Ask its operator', false],
+    ['storage_unavailable', 'The storage of the files cannot be used at the moment.', true],
+    ['lost', 'not in the storage any more. Ask the operator', false],
+    ['too_many', 'more files than fit into a copy. Ask the operator', false],
+    ['unreadable', 'could not be read.', true],
+    ['busy', 'Too many copies were made at the same time.', true],
+  ])('says what to do when files are missing: %s', async (reason, text, waiting) => {
+    const { user } = await page((server) => {
+      server.on(EXPORT, archive(archiveEnd(`left_out: ${reason}\nwhy`)));
+    });
+    await press(user, 'Download the copy');
+    await waitFor(() => {
+      expect(alertText()).toContain(text);
+    });
+    // Only where waiting can help.
+    expect(alertText().includes('Try again later')).toBe(waiting);
+  });
+
+  it('saves a copy without the files of the sites and says so', async () => {
+    const { user } = await page((server) => {
+      server.on(EXPORT, archive(archiveEnd('NOT in this copy')));
+    });
+    await press(user, 'Download the copy');
+    await waitFor(() => {
+      expect(alertText()).toContain('Files of your sites are missing in the copy');
+    });
+    expect(alertText()).toContain(copyName(new Date()));
+    expect(alertText()).not.toContain('Try again later');
+    expect(downloads.files).toHaveLength(1);
+    expect(status()).toBe('');
+  });
+
+  it.each([
+    [
+      brokenOff(),
+      'The copy broke off on the way, so nothing was saved. Check the connection and try again. It also breaks off when your session ends',
+    ],
     [
       problem(429, 'too-many-requests', { 'retry-after': '90' }),
-      'You have asked for several copies lately. Too many attempts.',
+      'You have asked for several copies lately, or one is still being made. Too many attempts.',
     ],
     ['lost' as const, 'The server does not answer.'],
     [problem(400, 'bad-request'), 'The server refused the request.'],
@@ -463,7 +564,7 @@ describe('the page', () => {
       throw new Error('no');
     });
     const { user } = await page((server) => {
-      server.on(EXPORT, json(COPY));
+      server.on(EXPORT, archive(archiveEnd()));
     });
     await press(user, 'Download the copy');
     await waitFor(() => {
@@ -479,7 +580,7 @@ describe('the page', () => {
     });
     await press(user, 'Download the copy');
     unmount();
-    send(json(COPY));
+    send(archive(archiveEnd()));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(downloads.files).toEqual([]);
   });

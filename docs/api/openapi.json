@@ -182,6 +182,15 @@
         "operationId": "exportAccount",
         "parameters": [
           {
+            "name": "files",
+            "in": "query",
+            "description": "With the files of the sites: the answer is then a ZIP archive with the document and the files in it",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "X-CSRF-Token",
             "in": "header",
             "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
@@ -196,7 +205,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Everything that is stored about the account, as a file to save: no password, secret or hash, and nothing about others. It is sent while it is read, so a document that does not end is an incomplete copy: ask again. The audit log records the request",
+            "description": "Everything that is stored about the account, as a file to save: no password, secret or hash, and nothing about others. It is sent while it is read, so a document that does not end is an incomplete copy: ask again. site_files says whether the files of the sites are with it. The audit log records the request. With files=true an archive (application/zip): the files of every site, published and not published yet, and last the document as account.json. When the instance hosts no sites or their storage is not available, the archive has the document alone, which says so, as does the comment of the archive. A site whose files cannot be listed is left out and named with the reason. The copy breaks off, and the transfer does not end well then, when a site changes or its files cannot be read while they are sent, when the client is too slow, and when the session ends: by a logout, or by its timeouts, because a copy is no use of the session. Only a transfer that ended well is a whole copy",
             "headers": {
               "Content-Disposition": {
                 "schema": {
@@ -209,6 +218,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AccountExport"
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 0
+                  }
                 }
               }
             }
@@ -244,7 +263,7 @@
             }
           },
           "429": {
-            "description": "Too many copies of this account; see Retry-After",
+            "description": "Too many copies of this account, or as many with files as the server sends at once; see Retry-After",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -13107,6 +13126,7 @@
           "sign_in_changes",
           "invitations",
           "sites",
+          "site_files",
           "held_site_names",
           "limits",
           "hosting_zones",
@@ -13216,6 +13236,10 @@
               "$ref": "#/components/schemas/SignInChangeEntry"
             },
             "description": "The last changes to the ways to log in."
+          },
+          "site_files": {
+            "$ref": "#/components/schemas/ExportedFiles",
+            "description": "Whether their files are with this copy."
           },
           "sites": {
             "type": "array",
@@ -14608,6 +14632,17 @@
             "type": "string",
             "description": "When it was started."
           },
+          "files": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExportedTree",
+                "description": "Where its files are."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updated_at": {
             "type": "string",
             "description": "When it changed last."
@@ -14657,6 +14692,24 @@
           "kind": {
             "type": "string",
             "description": "The kind of thing it happened to, such as `session`."
+          }
+        }
+      },
+      "ExportedFiles": {
+        "type": "object",
+        "description": "Whether the files of the sites are with the copy.",
+        "required": [
+          "complete",
+          "note"
+        ],
+        "properties": {
+          "complete": {
+            "type": "boolean",
+            "description": "Whether nothing is missing."
+          },
+          "note": {
+            "type": "string",
+            "description": "The same as a sentence."
           }
         }
       },
@@ -14938,6 +14991,17 @@
             ],
             "description": "When it ends or ended; null: never, or not published yet."
           },
+          "files": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExportedTree",
+                "description": "Where its files are; null: there is no published version."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "first_published_at": {
             "type": [
               "string",
@@ -14973,6 +15037,31 @@
             "type": "string",
             "description": "The domain of its zone.",
             "example": "example.org"
+          }
+        }
+      },
+      "ExportedTree": {
+        "type": "object",
+        "description": "Where the files of a version are.",
+        "properties": {
+          "folder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Their folder in the archive; null: they are not in it.",
+            "example": "sites/garden.example.org/published"
+          },
+          "left_out": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FilesLeftOut",
+                "description": "Why they are not in it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -15164,6 +15253,20 @@
             "description": "What the version uses right after it."
           }
         }
+      },
+      "FilesLeftOut": {
+        "type": "string",
+        "description": "Why the files of a version are not with the copy.",
+        "enum": [
+          "not_requested",
+          "hosting_off",
+          "storage_unavailable",
+          "host_command",
+          "lost",
+          "too_many",
+          "unreadable",
+          "busy"
+        ]
       },
       "GroupRole": {
         "type": "object",

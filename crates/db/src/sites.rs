@@ -32,6 +32,7 @@ use stuffcloud_core::zone::{
     Domain, ReservedBy, derived_names, label_towards, name_hold, reserved_by, site_address,
 };
 
+use crate::account_deletion::count_traces;
 use crate::account_limits::own_limits;
 use crate::admin_accounts::is_disabled;
 use crate::app_addresses::former_hosts;
@@ -1189,7 +1190,7 @@ impl Database {
     }
 
     /// Forgets the holds of names and of former addresses of the app that have ended at `now`; returns
-    /// how many.
+    /// how many. What the file still has of a name without an owner goes with [`Database::remove_traces`].
     ///
     /// # Errors
     ///
@@ -1197,10 +1198,17 @@ impl Database {
     pub fn purge_ended_name_holds(&self, now: i64) -> Result<usize, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
+        let nobodys = tx.execute(
+            "DELETE FROM site_name_holds WHERE held_until <= ?1 AND owner_id IS NULL",
+            [now],
+        )?;
+        if nobodys > 0 {
+            count_traces(&tx)?;
+        }
         let ended = tx.execute("DELETE FROM site_name_holds WHERE held_until <= ?1", [now])?;
         let former = tx.execute("DELETE FROM app_addresses WHERE held_until <= ?1", [now])?;
         tx.commit()?;
-        Ok(ended.saturating_add(former))
+        Ok(nobodys.saturating_add(ended).saturating_add(former))
     }
 }
 

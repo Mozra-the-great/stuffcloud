@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use stuffcloud_core::held_name::HeldNameQuery;
 use stuffcloud_core::zone::{Domain, site_address};
 
+use crate::account_deletion::count_traces;
 use crate::app_addresses::AppHosts;
 use crate::store::{WriteContext, audit, finish};
 use crate::zones::read_zone;
@@ -100,10 +101,16 @@ fn end_site_hold(
     name: &str,
     ctx: &WriteContext,
 ) -> Result<(), DbError> {
-    let _rows = tx.execute(
-        "DELETE FROM site_name_holds WHERE site_base = ?1 AND name = ?2",
-        params![base, name],
-    )?;
+    let ownerless: Option<bool> = tx
+        .query_row(
+            "DELETE FROM site_name_holds WHERE site_base = ?1 AND name = ?2 RETURNING owner_id IS NULL",
+            params![base, name],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if ownerless == Some(true) {
+        count_traces(tx)?;
+    }
     audit(tx, ctx, RELEASED, HELD_NAME_KIND, &site_address(name, base))
 }
 

@@ -76,6 +76,7 @@
 ## Open points
 
 - Part 3 of #49: the files of a deleted account in the export, and the traces in the database file after the last one is gone.
+  *Done with [ADR 0058](0058-the-copy-of-an-account-has-the-files-of-its-sites.md).*
 - [#50](https://github.com/Mozra-the-great/stuffcloud/issues/50): limits for one account, the usage in the web app, limits of anonymous sites.
 - [#58](https://github.com/Mozra-the-great/stuffcloud/issues/58): the pages for owners. They ask `GET /api/v1/hosting` what is possible.
 - Sites that only the store knows, after a restored database, are left to the operator. Nothing lists them yet.

@@ -874,6 +874,36 @@ impl Database {
         }
     }
 
+    /// Whether `session`, as it was read before, is still there at `now` and belongs to the same account, which is not disabled. Another
+    /// token does not matter: a step-up gives a session a new one, and it is the same session afterwards. The number of a
+    /// session is never used again (`AUTOINCREMENT`), so no later login is taken for it.
+    ///
+    /// For something long that a request began and that is to end with the session, such as the copy of an account (ADR 0058).
+    /// It is no use of the session: the idle timeout goes on.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn session_goes_on(
+        &self,
+        session: &Session,
+        timeouts: &Timeouts,
+        now: i64,
+    ) -> Result<bool, DbError> {
+        let conn = self.lock()?;
+        let times: Option<(i64, i64)> = conn
+            .query_row(
+                "SELECT s.created_at, s.last_seen_at FROM sessions s JOIN users u ON u.id = s.user_id
+                 WHERE s.id = ?1 AND u.id = ?2 AND u.disabled_at IS NULL",
+                [session.id, session.user.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        Ok(times.is_some_and(|(created_at, last_seen_at)| {
+            timeouts.evaluate(created_at, last_seen_at, now).is_active()
+        }))
+    }
+
     /// Gives a session a new token and a new CSRF token, keeping its account and its age
     /// (the absolute timeout still counts from the login). Used when the privilege of the
     /// session changes (a second factor, A-05). `false` when the session does not exist.

@@ -9,13 +9,16 @@ page, with the export and with what is left after a deletion.
 
 | | Who | How |
 |---|---|---|
-| Copy of the data | the owner | `POST /api/v1/account/export`, after confirming the session |
-| | the operator, for somebody who asks by mail | `stuffcloud-app user export <login>` |
+| Copy of the data | the owner | `POST /api/v1/account/export?files=true`, after confirming the session: a ZIP archive with the files of the sites. Without `files=true`: the document alone |
+| | the operator, for somebody who asks by mail | `stuffcloud-app user export <login>`: the document alone. The files of the sites are in `STUFFCLOUD_SITES_DIR`: what is online below `<domain>/<name>`, a new version below `.work/drafts/<id>`, with the names and ids of the document |
 | Deletion | the owner | `DELETE /api/v1/account`, after confirming the session; `?dry_run=true` says what goes and gives the `etag` that the deletion needs as `If-Match`, so that it hits this account only |
 | | an admin | `DELETE /api/v1/admin/users/{login}`, the same way |
 | | the operator | `stuffcloud-app user delete <login> [--dry-run]` |
 
-The copy is one JSON document. It has everything about the account except what proves who somebody is (hashes of passwords, tokens
+The copy is a JSON document (`account.json` in the archive), and with it the files of the sites, in `sites/<address>/published` and
+`sites/<address>/draft` ([ADR 0058](adr/0058-the-copy-of-an-account-has-the-files-of-its-sites.md)). When files are missing, `site_files` in the document says so,
+and `left_out` at each site why. A copy is whole when its transfer ended well and `account.json` is in it. One that broke off can look like an archive all the
+same: a program that searches for one can find a ZIP file among the files of a site. A copy ends with the session that asked for it, and it is no use of the session, so the idle timeout goes on. The document has everything about the account except what proves who somebody is (hashes of passwords, tokens
 and codes, the secret of the authenticator app), numbers only the app can use (such as the key of a passkey) and what is
 about somebody else (the address in an invitation).
 
@@ -43,7 +46,7 @@ answer names those to look at.
 | `sign_in_changes` | the last five changes of each kind to the ways to log in | newer ones | gone |
 | `sites` | address and visibility of its sites, whether it chose the name, times (made, changed, first published, and the end of the hold when it took the name back), its state, its end, how much its files use | the site is deleted, by somebody or some days after its end (`lifetimes`) | gone |
 | `site_drafts` | for a new version of a site: when it was started and changed, how much its files use, and while it is being published the end chosen for the site and who began it (the numbers of the account and its token, as in `audit_log`) | published or dropped | gone |
-| `site_removals` | the name of a deleted site whose files are not gone yet, the number of a draft | the files are gone | the name stays until then, without the account: nobody gets the address with the old files |
+| `site_removals` | the name of a deleted site whose files are not gone yet, the number of a draft | the files are gone | the name stays until then, without the account: nobody gets the address with the old files. After that it leaves the file of the database too, as after a deletion (below) |
 | `site_name_holds` | the chosen names of its deleted sites that were published for a day or longer, kept for it alone | 90 days after the site | the name stays to its end, without the account: nobody can take the address over; an admin can release it earlier; the answer counts these names (`held_names`) |
 | `zone_hosters` | the zones that name it among those who may host | taken from the list | gone |
 | `audit_log` | what was done and when, with the number of the account; the address of a held name that an admin released | 365 days (`STUFFCLOUD_AUDIT_RETENTION_DAYS`, 90 to 3650) | stays until then; the number leads to nobody any more |
@@ -70,11 +73,11 @@ What is over is removed every 10 minutes.
 | Memory of the app | when a failed login or a refused request of the account was last written to the audit log; the pace of each API token. Numbers only | they mean nothing after a minute, and go when the table needs the place, or with a restart |
 | Memory of the app | hash of the address of a deleted account, so that nobody can have mails sent to it again and again | 24 hours |
 | The last mail | says that the account was deleted and, when there are some to look at, that service accounts stay; its address is only in memory after the deletion | delivered, or 22 minutes |
-| Free space of the database file, write-ahead log | old pages | rewritten about 10 minutes after a deletion while the app runs, or 10 minutes after its next start. The file is rebuilt at most once an hour, so it is up to about 70 minutes when another account was deleted shortly before. Later while another program reads the database (the app warns in its log) or when the rebuild fails, for example on a full disk |
+| Free space of the database file, write-ahead log | old pages | rewritten about 10 minutes after a deletion while the app runs, and again after the files of its sites are gone or a held name of it is free, or 10 minutes after its next start. The file is rebuilt at most once an hour, so it is up to about 70 minutes when another account was deleted shortly before. Later while another program reads the database (the app warns in its log) or when the rebuild fails, for example on a full disk |
 | A temporary file next to the database | a copy of the database while it is rebuilt | seconds; on Linux it has no name, so a crash leaves none |
 | The disk below | the file system and an SSD can keep old blocks | nothing the app can do: encrypt the disk |
-| **Files of its sites** (`STUFFCLOUD_SITES_DIR`) | what it uploaded, published or not. The copy does not have them yet (part 3 of #49) | the version is replaced or dropped, or the site is deleted; the app then deletes them, normally within two minutes. A new version that nobody touches is dropped after 7 days. The same after the deletion of the account |
-| Memory of the app | how fast the account makes sites, and how many uploads it has running. Numbers only | they mean nothing after 20 minutes; the uploads, until they end |
+| **Files of its sites** (`STUFFCLOUD_SITES_DIR`) | what it uploaded, published or not. They are in the copy with `files=true` | the version is replaced or dropped, or the site is deleted; the app then deletes them, normally within two minutes. A new version that nobody touches is dropped after 7 days. The same after the deletion of the account. While the storage cannot be used they stay, and go when it can be used again. While hosting is switched off they stay, also those of deleted accounts: `stuffcloud_site_removals_waiting` counts what waits, and without hosting the operator deletes the directory |
+| Memory of the app | how fast the account makes sites, and how many uploads and copies with files it has running. Numbers only | they mean nothing after 20 minutes; the uploads and copies, until they end |
 | Server log | no login name, no address of an account, no name of a site or file. One exception: a publish that the operator has to repair is written with the directory of the site | the operator's rules |
 | **Backups** | the whole account as it was | **the operator's rules: a deletion does not reach them** |
 

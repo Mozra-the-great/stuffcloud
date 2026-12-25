@@ -34,7 +34,8 @@ stuffcloud-oidc.workspace = true
 stuffcloud-passkey.workspace = true
 stuffcloud-storage.workspace = true
 time.workspace = true
-tokio.workspace = true
+# `io-util`: the copy of an account reads the files of its sites.
+tokio = { workspace = true, features = ["io-util"] }
 tokio-rustls.workspace = true
 tower.workspace = true
 tower-http.workspace = true
@@ -59,8 +60,6 @@ rcgen.workspace = true
 rsa.workspace = true
 tempfile.workspace = true
 url.workspace = true
-# Integration tests hold back the body of a request on a socket of their own.
-tokio = { workspace = true, features = ["io-util"] }
 
 [lints]
 workspace = true

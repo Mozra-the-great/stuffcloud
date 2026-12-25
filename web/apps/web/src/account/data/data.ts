@@ -1,9 +1,10 @@
+import type { components } from '@stuffcloud/api-client';
 import { isProblem, isRecord } from '../answers.ts';
 import { every, stillServedOf, stopOf, type StillServed, type Stop } from '../desk/lists.ts';
 import type { Reply, SessionStore } from '../session.ts';
 import { tokenOf, type ApiToken } from '../tokens/tokens.ts';
 import { i18n } from '../../i18n/index.ts';
-import { t } from '../../i18n/pages/data.ts';
+import { t, type en } from '../../i18n/pages/data.ts';
 
 /**
  * A copy of the own account, and its deletion (#41, ADR 0045). What a deletion takes along is read here for the
@@ -11,32 +12,84 @@ import { t } from '../../i18n/pages/data.ts';
  */
 
 export type CopyResult =
-  /** The whole document, for the browser to save. Nobody else keeps it. */
-  | { readonly kind: 'copy'; readonly file: Blob }
+  /** The whole archive, for the browser to save. Nobody else keeps it. */
+  | {
+      readonly kind: 'copy';
+      readonly file: Blob;
+      /** Whether files of the sites are missing in it. The document in it says which. */
+      readonly incomplete: boolean;
+      /** Why, as far as this page knows the reasons. */
+      readonly reasons: readonly Reason[];
+    }
   /** It ended before it was whole, or it is something else. */
   | { readonly kind: 'broken' }
   | Stop;
 
-/** Asks for the copy and waits for all of it: the server sends it while it reads. */
+/** Why files can be missing (`FilesLeftOut` in `crates/app/src/account_data.rs`), with what it means for the person. */
+const REASONS = {
+  hosting_off: 'data.copy.hostingOff',
+  storage_unavailable: 'data.copy.storage',
+  lost: 'data.copy.lost',
+  too_many: 'data.copy.tooMany',
+  unreadable: 'data.copy.unreadable',
+  busy: 'data.copy.busy',
+} as const satisfies Readonly<
+  // A new reason of the server needs a text here. The other two are of copies that this page does not ask for.
+  Record<
+    Exclude<components['schemas']['FilesLeftOut'], 'not_requested' | 'host_command'>,
+    keyof typeof en
+  >
+>;
+type Reason = (typeof REASONS)[keyof typeof REASONS];
+
+/** The reasons in the first line of the comment: `left_out: lost, busy`. */
+function reasonsOf(comment: string): readonly Reason[] {
+  return Object.entries(REASONS).flatMap(([name, text]) =>
+    new RegExp(`^left_out: (.*, )?${name}(,|\\n|$)`).test(comment) ? [text] : [],
+  );
+}
+
+/** How a ZIP archive ends: this mark, the numbers of its directory, and the length of the comment that follows. */
+const END_MARK = 0x06054b50;
+const END_BYTES = 22;
+/** The comments of the server are far shorter (`Files::comment` in the same file). */
+const LONGEST_COMMENT = 1024;
+
+/** The comment of the archive, which only one with missing files has; `undefined`: this is not a whole archive. */
+async function commentOf(file: Blob): Promise<string | undefined> {
+  const tail = new DataView(await file.slice(-(END_BYTES + LONGEST_COMMENT)).arrayBuffer());
+  for (let at = tail.byteLength - END_BYTES; at >= 0; at -= 1) {
+    const comment = tail.byteLength - at - END_BYTES;
+    if (tail.getUint32(at, true) === END_MARK && tail.getUint16(at + 20, true) === comment) {
+      return new TextDecoder().decode(new Uint8Array(tail.buffer, at + END_BYTES));
+    }
+  }
+  return undefined;
+}
+
+/** Asks for the copy, with the files of the sites, and waits for all of it: the server sends it while it reads. */
 export async function fetchCopy(session: SessionStore): Promise<CopyResult> {
   const reply = await session.write((client) =>
-    client.POST('/api/v1/account/export', { parseAs: 'stream' }),
+    client.POST('/api/v1/account/export', {
+      params: { query: { files: true } },
+      parseAs: 'stream',
+    }),
   );
   if (!(reply?.data instanceof ReadableStream)) {
     return stopOf(reply);
   }
-  let read: { readonly text: string; readonly document: unknown } | undefined;
   try {
-    const text = await new Response(reply.data).text();
-    read = { text, document: JSON.parse(text) };
+    // A blob, because the browser keeps a large one on the disk.
+    const headers = { 'content-type': 'application/zip' };
+    const file = await new Response(reply.data, { headers }).blob();
+    const comment = await commentOf(file);
+    if (comment !== undefined) {
+      return { kind: 'copy', file, incomplete: comment !== '', reasons: reasonsOf(comment) };
+    }
   } catch {
-    // It broke off: the connection ended, or the text did, which is no JSON then.
+    // The connection ended.
   }
-  return read !== undefined &&
-    isRecord(read.document) &&
-    typeof read.document['format'] === 'number'
-    ? { kind: 'copy', file: new Blob([read.text], { type: 'application/json' }) }
-    : { kind: 'broken' };
+  return { kind: 'broken' };
 }
 
 /** The name of the file, with the day of the person who saves it. */
@@ -44,7 +97,7 @@ export function copyName(now: Date): string {
   const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) =>
     String(part).padStart(2, '0'),
   );
-  return `stuffcloud-account-${day.join('-')}.json`;
+  return `stuffcloud-account-${day.join('-')}.zip`;
 }
 
 /** What is stored in numbers: the names of the API, with the texts for them. */

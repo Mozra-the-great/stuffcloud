@@ -83,7 +83,8 @@ instance (`docker/caddy/serving.caddy`). It serves the files of `<name>` only wh
 ([ADR 0049](docs/adr/0049-how-caddy-learns-which-sites-exist.md)). Rename
 `docker/caddy/sites/routes/public.public-account` to `public.internal-account` and the tunnel listener stops serving the site at
 once. `tests/serving` checks all of this against a real Caddy without Docker:
-`STUFFCLOUD_CADDY=/path/to/caddy python3 -m unittest discover -s tests/serving` (Linux, about 20 seconds).
+`STUFFCLOUD_CADDY=/path/to/caddy python3 -m unittest discover -s tests/serving` (Linux, about four minutes; it needs
+the app too: `cargo build -p stuffcloud-app`, or its path in `STUFFCLOUD_APP`).
 What browsers make of it: `STUFFCLOUD_CADDY=/path/to/caddy pnpm --filter @stuffcloud/web e2e:serving` from `web/`.
 
 On a real server `app` writes these files: set `STUFFCLOUD_ROUTES_DIR` to a directory that exists, writable for `app` and read-only
@@ -212,7 +213,7 @@ container is still checked while the host is throttled.
 first start; remove both from the deployment afterwards (later starts ignore them and say so). A
 reset link for an admin account comes only from the host: `stuffcloud-app reset-link <login>`.
 Accounts are managed in the admin area (`/admin/users`), through the API (`/api/v1/admin/users`) or on the host: `stuffcloud-app user
-list|get|put ...` shows them, changes a role and disables or enables one (ADR 0033). A person gets a copy of their data and deletes
+list|get|put ...` shows them, changes a role and disables or enables one (ADR 0033). A person gets a copy of their data, with the files of their sites, and deletes
 their account over the API; for somebody who asks you, `stuffcloud-app user export <login>` and `user delete <login>` do it
 ([docs/ACCOUNT-DATA.md](docs/ACCOUNT-DATA.md): what is stored, for how long, and why a deletion does not reach your backups).
 A new password removes no passkey and no link with a sign-in provider: when an account was in other hands, look at `stuffcloud-app

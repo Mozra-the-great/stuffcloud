@@ -456,7 +456,7 @@ Authentication
   offers only the rights the role can give; the server decides. Before something is taken away a dry run says which tokens go
   with it, also those of other accounts. A secret is shown once, in the step that made it, and leaves with it. The admin area
   uses the same parts for the tokens of others, on the routes below `/api/v1/admin`.
-- Web page of the own data (#41, ADR 0045): `/account/data`, linked from the account page. It downloads the copy of the account and checks that it
+- Web page of the own data (#41, ADR 0045): `/account/data`, linked from the account page. It downloads the copy of the account with the files of its sites (a ZIP archive, ADR 0058) and checks that it
   is whole before the browser saves it; the page keeps nothing of it. Before the deletion a dry run shows what goes, the page adds what
   stays (log, backups, remains in the file), and the login name is typed. The deletion names the account of that answer (`If-Match`), so it
   never hits the one that somebody signed in to in another tab meanwhile (#453). The last usable admin gets the reason and the way to the
@@ -927,7 +927,8 @@ zones:
   dropped, `no-new-privileges`; only the data directory and the directories of the sites are writable, and `edge`
   gets the database read-only apart from the tables it writes.
 - Backups: a documented data directory (SQLite + site files) picked up by the
-  homelab Restic job; temporary sites may be excluded. Without a secrets key the database holds
+  homelab Restic job; temporary sites may be excluded. The database and the site files belong together: restore both from the same
+  moment, or a site can show, and a copy of an account can have, files of another account (ADR 0058). Without a secrets key the database holds
   the TOTP secrets (ADR 0020) in clear, and so do backups from before the key: protect a backup like the database itself. On Unix the app creates the
   database file and its `-wal` and `-shm` with mode 0600 and tightens an older one (a umask of 022
   or a bind mount would otherwise leave them readable by every user of the host); at the start it
@@ -936,8 +937,8 @@ zones:
   directory: grant it to the service account only. Keep a restored backup at 0600 too. A second
   process that opens the database (the planned `edge`, ADR 0006) runs as the same user, or the
   operator widens the mode knowingly and accepts the warning. Built-in **per-user export**
-  (the account data as one JSON document; a ZIP with the sites when they exist) and account deletion
-  ([ADR 0045](adr/0045-export-and-deletion-of-an-account.md)); a deletion does not reach backups. What is stored about an account and for
+  (the account data as one JSON document, or a ZIP archive with it and the files of the sites) and account deletion
+  ([ADR 0045](adr/0045-export-and-deletion-of-an-account.md), [ADR 0058](adr/0058-the-copy-of-an-account-has-the-files-of-its-sites.md)); a deletion does not reach backups. What is stored about an account and for
   how long: [ACCOUNT-DATA.md](ACCOUNT-DATA.md).
 - Hosting needs `STUFFCLOUD_SITES_DIR` (the files) and `STUFFCLOUD_ROUTES_DIR` (which sites are served), writable for `app` and read-only for Caddy. One
   process at a time uses the first. It must be neither `STUFFCLOUD_DATA_DIR` nor inside it nor around it (the start is refused): Caddy would get the database. A copy of it and of the database belong together: with an older database the app deletes no more than 10 unknown versions, and no
@@ -1032,7 +1033,7 @@ zones:
 - No third-party trackers or analytics; no IP address in the database or the log (the throttles keep
   addresses in memory for a while); only technically necessary cookies (no consent banner, reasoning in
   [PRIVACY-AND-LEGAL.md](PRIVACY-AND-LEGAL.md)); data export and
-  deletion by the person (`POST /api/v1/account/export`, `DELETE /api/v1/account`, ADR 0045).
+  deletion by the person (`POST /api/v1/account/export`, with `?files=true` as a ZIP archive with the files of the sites, `DELETE /api/v1/account`, ADR 0045, ADR 0058).
 - Pages about the server (A-12, [ADR 0044](adr/0044-privacy-and-legal-pages.md)): `/privacy` describes what the software
   stores, with the periods of this server; `/imprint` shows who runs it and where to report misuse. The operator writes their
   texts in the settings group `legal` (plain text, empty by default; `/admin/legal`). Both are in the footer of every page, in German

@@ -11,7 +11,8 @@ export const en = {
   'data.about':
     'Here you get a copy of everything that is stored about your account, and here you can delete the account.',
   'data.copy.title': 'A copy of your data',
-  'data.copy.what': 'The copy is one JSON file. In it:',
+  'data.copy.what':
+    'The copy is a ZIP file. In it are the files of your sites, and in account.json:',
   'data.copy.profile':
     'Your account: login name, e-mail address, role, and when the password was set and last used',
   'data.copy.factors':
@@ -29,10 +30,21 @@ export const en = {
   'data.copy.done':
     'The copy is complete. Your browser saves it as {name}. This page keeps nothing of it.',
   'data.copy.broken':
-    'The copy broke off on the way, so nothing was saved. Check the connection and try again.',
+    'The copy broke off on the way, so nothing was saved. Check the connection and try again. It also breaks off when your session ends, for example because you did not use this server for a long time.',
+  'data.copy.incomplete':
+    'Files of your sites are missing in the copy {name}. account.json in it says at which sites.',
+  'data.copy.hostingOff': 'Hosting is switched off on this server. Ask its operator for the files.',
+  'data.copy.storage': 'The storage of the files cannot be used at the moment. Try again later.',
+  'data.copy.lost':
+    'Some files are not in the storage any more. Ask the operator of this server about them.',
+  'data.copy.tooMany':
+    'There are more files than fit into a copy. Ask the operator of this server for them.',
+  'data.copy.unreadable':
+    'Some files could not be read. Try again later, and if that does not help, tell the operator of this server.',
+  'data.copy.busy': 'Too many copies were made at the same time. Try again later.',
   'data.copy.notSaved':
     'Your browser did not save the copy. Allow downloads for this page and try again.',
-  'data.copy.wait': 'You have asked for several copies lately. {wait}',
+  'data.copy.wait': 'You have asked for several copies lately, or one is still being made. {wait}',
   'data.delete.title': 'Delete the account',
   'data.delete.what':
     'The account and everything stored about it is deleted at once. Before that you see exactly what goes and what stays.',
@@ -129,7 +141,8 @@ export const de: Record<keyof typeof en, Message> = {
   'data.about':
     'Hier bekommst du eine Kopie von allem, was zu deinem Konto gespeichert ist, und hier kannst du das Konto löschen.',
   'data.copy.title': 'Eine Kopie deiner Daten',
-  'data.copy.what': 'Die Kopie ist eine JSON-Datei. Darin steht:',
+  'data.copy.what':
+    'Die Kopie ist eine ZIP-Datei. Darin sind die Dateien deiner Seiten, und in account.json:',
   'data.copy.profile':
     'Dein Konto: Anmeldename, E-Mail-Adresse, Rolle, und wann das Passwort gesetzt und zuletzt benutzt wurde',
   'data.copy.factors':
@@ -147,10 +160,25 @@ export const de: Record<keyof typeof en, Message> = {
   'data.copy.done':
     'Die Kopie ist vollständig. Dein Browser speichert sie als {name}. Diese Seite behält nichts davon.',
   'data.copy.broken':
-    'Die Kopie ist unterwegs abgebrochen, deshalb wurde nichts gespeichert. Prüfe die Verbindung und versuche es noch einmal.',
+    'Die Kopie ist unterwegs abgebrochen, deshalb wurde nichts gespeichert. Prüfe die Verbindung und versuche es noch einmal. Sie bricht auch ab, wenn deine Sitzung endet, zum Beispiel weil du diesen Server lange nicht benutzt hast.',
+  'data.copy.incomplete':
+    'In der Kopie {name} fehlen Dateien deiner Seiten. account.json darin sagt, bei welchen Seiten.',
+  'data.copy.hostingOff':
+    'Das Hosten ist auf diesem Server ausgeschaltet. Frag seinen Betreiber nach den Dateien.',
+  'data.copy.storage':
+    'Der Speicher der Dateien ist gerade nicht benutzbar. Versuche es später noch einmal.',
+  'data.copy.lost':
+    'Manche Dateien sind nicht mehr im Speicher. Frag den Betreiber dieses Servers danach.',
+  'data.copy.tooMany':
+    'Es sind mehr Dateien, als in eine Kopie passen. Frag den Betreiber dieses Servers danach.',
+  'data.copy.unreadable':
+    'Manche Dateien ließen sich nicht lesen. Versuche es später noch einmal, und wenn das nicht hilft, sag dem Betreiber dieses Servers Bescheid.',
+  'data.copy.busy':
+    'Es wurden zu viele Kopien gleichzeitig erstellt. Versuche es später noch einmal.',
   'data.copy.notSaved':
     'Dein Browser hat die Kopie nicht gespeichert. Erlaube Downloads für diese Seite und versuche es noch einmal.',
-  'data.copy.wait': 'Du hast in letzter Zeit mehrere Kopien angefordert. {wait}',
+  'data.copy.wait':
+    'Du hast in letzter Zeit mehrere Kopien angefordert, oder eine wird noch erstellt. {wait}',
   'data.delete.title': 'Konto löschen',
   'data.delete.what':
     'Das Konto und alles, was dazu gespeichert ist, wird sofort gelöscht. Vorher siehst du genau, was gelöscht wird und was bleibt.',

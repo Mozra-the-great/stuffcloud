@@ -143,3 +143,16 @@ theirs as well. Another role or state does change it: an admin who goes leaves s
 The page then asks anew, with the list of now.
 
 **The host command** names the account by its login name and needs no tag. So does an admin over the API, where `If-Match` stays optional.
+
+## Addendum: the files of the sites (2026-12-25, #49)
+
+An account can have sites now, and their files are as personal as the rest.
+
+- **The copy has them**: `POST /api/v1/account/export?files=true` gives a ZIP archive with the files of every site, published or not, and with the
+  document of decision 1 in it. The web page asks for that one. Without `files=true` the answer is the document alone, as before, and says
+  that the files are not in it. How it is made, its limits and what happens when something fails: [ADR 0058](0058-the-copy-of-an-account-has-the-files-of-its-sites.md).
+- **The deletion takes them**: it writes down each site and each new version in the transaction that deletes the account, takes the sites off the web, and wakes
+  the task that deletes files. A crash, a disk that is away or an upload that is still running only make it later. Nobody gets the name of a site before its files
+  are gone from there.
+- **The traces**: the note about a deleted site has its name, without the account, until its files are gone. That is after the clean-up of decision 11 as a rule, so the
+  last such note asks for another one, and so does the end of a held name. The limit of one rebuild an hour stays.

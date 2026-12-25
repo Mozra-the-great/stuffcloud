@@ -66,6 +66,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0055](0055-only-names-that-were-in-use-are-held.md) | The name of a deleted site is held only when the site was published for a day; what counts as published; a wrong clock neither ends the hold of a former address of the app nor makes it last for years | Accepted | 2026-12-24 |
 | [0056](0056-the-life-of-a-site.md) | The life of a site: four states and only a published one is served; the intention is written before the store does it; the end, the grace after it, and a wrong clock deletes nothing for good | Accepted | 2026-12-24 |
 | [0057](0057-hosting-in-the-running-app.md) | Hosting in the running app: one task deletes files, a begun publish does not depend on its request, an upload finds its room before its first byte, limits, and what is compared at the start | Accepted | 2026-12-24 |
+| [0058](0058-the-copy-of-an-account-has-the-files-of-its-sites.md) | The copy of an account has the files of its sites: a ZIP archive with `?files=true`, sent while it is read, the document last, and no archive at all when it breaks off; the names of deleted sites leave the database file after their files | Accepted | 2026-12-25 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

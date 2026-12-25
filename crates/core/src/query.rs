@@ -1,5 +1,6 @@
 //! The query string of a write request (ADR 0010 decision 3: every write accepts
-//! `?dry_run=true`), of the `PUT` of a resource that can be managed as code (`?managed=`) and of "log out everywhere" (`?revoke_tokens=true`).
+//! `?dry_run=true`), of the `PUT` of a resource that can be managed as code (`?managed=`) of "log out everywhere" (`?revoke_tokens=true`)
+//! and of the copy of an account (`?files=true`).
 //!
 //! The parser is strict on purpose: a misspelt parameter (`?dryrun=true`) must not turn a
 //! dry run into a real write, so every parameter other than `dry_run` is refused, as are
@@ -96,7 +97,7 @@ pub(crate) fn clip_name(name: &str) -> String {
 
 /// Parses a query string of boolean parameters: each of `names` at most once, `true` or
 /// `false`, nothing else. Returns the value of each name in the order given (`None` for one that
-/// is absent). [`WriteQuery`], [`ResourceQuery`], [`ReleaseQuery`] and [`SessionsQuery`] are this with their own names.
+/// is absent). [`WriteQuery`], [`ResourceQuery`], [`ExportQuery`], [`ReleaseQuery`] and [`SessionsQuery`] are this with their own names.
 fn parse_flags<const N: usize>(
     query: Option<&str>,
     names: [&str; N],
@@ -171,6 +172,30 @@ impl ResourceQuery {
         Ok(Self {
             dry_run: dry_run.unwrap_or(false),
             managed,
+        })
+    }
+}
+
+/// The parameters of the copy of an account (`POST /api/v1/account/export`, ADR 0058).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ExportQuery {
+    /// `dry_run=true`: as for every write. The copy is given out all the same, and the audit log has it.
+    pub dry_run: bool,
+    /// `files=true`: a ZIP archive with the files of the sites and the document, not the document alone.
+    pub files: bool,
+}
+
+impl ExportQuery {
+    /// Parses the query string (`None`: the URL had no `?`), as strict as [`WriteQuery`].
+    ///
+    /// # Errors
+    ///
+    /// See [`QueryError`].
+    pub fn parse(query: Option<&str>) -> Result<Self, QueryError> {
+        let [dry_run, files] = parse_flags(query, ["dry_run", "files"])?;
+        Ok(Self {
+            dry_run: dry_run.unwrap_or(false),
+            files: files.unwrap_or(false),
         })
     }
 }
@@ -438,6 +463,33 @@ mod tests {
             Err(QueryError::InvalidValue {
                 name: "former_app".to_owned(),
                 value: Some("yes".to_owned()),
+            })
+        );
+    }
+
+    #[test]
+    fn the_export_query_takes_two_flags() {
+        for (query, dry_run, files) in [
+            (None, false, false),
+            (Some("files=true"), false, true),
+            (Some("files=false&dry_run=true"), true, false),
+            (Some("dry_run=true&files=true"), true, true),
+        ] {
+            assert_eq!(
+                ExportQuery::parse(query),
+                Ok(ExportQuery { dry_run, files }),
+                "{query:?}"
+            );
+        }
+        assert_eq!(
+            ExportQuery::parse(Some("file=true")),
+            Err(QueryError::Unknown("file".to_owned()))
+        );
+        assert_eq!(
+            ExportQuery::parse(Some("files=zip")),
+            Err(QueryError::InvalidValue {
+                name: "files".to_owned(),
+                value: Some("zip".to_owned()),
             })
         );
     }

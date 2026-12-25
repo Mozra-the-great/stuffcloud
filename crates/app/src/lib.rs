@@ -50,6 +50,7 @@
 //! async worker.
 
 pub mod access;
+mod account_archive;
 pub mod account_data;
 pub mod account_deletion;
 pub mod account_limits;

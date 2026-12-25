@@ -44,8 +44,9 @@ type Reason = (typeof REASONS)[keyof typeof REASONS];
 
 /** The reasons in the first line of the comment: `left_out: lost, busy`. */
 function reasonsOf(comment: string): readonly Reason[] {
-  const names = /^left_out: (.*)/.exec(comment)?.[1]?.split(', ') ?? [];
-  return Object.entries(REASONS).flatMap(([name, text]) => (names.includes(name) ? [text] : []));
+  return Object.entries(REASONS).flatMap(([name, text]) =>
+    new RegExp(`^left_out: (.*, )?${name}(,|\\n|$)`).test(comment) ? [text] : [],
+  );
 }
 
 /** How a ZIP archive ends: this mark, the numbers of its directory, and the length of the comment that follows. */

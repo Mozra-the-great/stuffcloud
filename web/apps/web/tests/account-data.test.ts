@@ -170,6 +170,7 @@ describe('the copy', () => {
     ['left_out: eaten', []],
     ['The reason is lost', []],
     ['Not first\nleft_out: lost', []],
+    ['left_out: lost_and_found, not_busy', []],
     ['', []],
   ])('has the reasons of the server: %s', async (comment, reasons) => {
     const [session] = store((server) => {
@@ -191,6 +192,8 @@ describe('the copy', () => {
     ['is cut short after an archive among the files', archive(archiveEnd(), 'more')],
     ['ends in the middle of its end', archive(archiveEnd().slice(0, 21))],
     ['ends in the middle of its comment', archive(archiveEnd('abc', 4))],
+    // The length of a comment fits by chance, and what comes before it is no end.
+    ['ends with nothing but zeros', archive(new Uint8Array(22))],
     ['is a page', new Response('<!doctype html><title>A page that is long enough</title>')],
     ['is empty', archive()],
   ])('is not taken when the answer %s', async (_name, answer) => {

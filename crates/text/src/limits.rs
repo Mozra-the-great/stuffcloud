@@ -21,6 +21,10 @@ pub const MAX_TITLE_CHARS: usize = 200;
 /// without colours, and a Markdown file that would need more is shown as it was written.
 pub const MAX_ELEMENTS: usize = 100_000;
 
+/// Pictures on one page. There is a link to each one after them. `loading="lazy"` is no limit: a picture has no height until it is there, so
+/// a browser finds thousands of them near the reader and asks for all of them at once.
+pub const MAX_PICTURES: usize = 500;
+
 /// Elements of Markdown inside each other. What is nested deeper is there as text.
 pub const MAX_DEPTH: usize = 32;
 

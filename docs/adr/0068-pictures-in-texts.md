@@ -20,7 +20,10 @@
    of the text, off at first). With one of them off there is a link to each picture, as before.
    - The wish of the owner is kept while the admin forbids pictures. A `PUT` with it is accepted, so that one document can be sent to every instance, and `meta.pictures_shown` says what is the case.
 2. **What a page with pictures may do**: load pictures over `https:`, and nothing else. `<img>` has the address, the words and `loading="lazy"`, and no other attribute. The browser sends no referrer, so the server
-   of the picture does not learn the address of the page. It still sees the address of the reader and which picture was asked for. An owner who gives every text a picture of its own can count its readers that way; the documents say what a picture tells.
+   of the picture does not learn the address of the page. It still sees the address of the reader and which picture was asked for.
+   - **A page shows 500 pictures at most**, and has a link to each one after them. `loading="lazy"` is no limit: a picture has no height before it is there, so all of them are near the reader. Of a page of 960 KB with 33 487
+     pictures Chromium asked for 21 200 at once.
+   - An owner who gives every text a picture of its own can count its readers that way; the documents say what a picture tells.
 3. **Texts have header sets of their own**, stricter than those of any other site: no scripts, nothing loaded, and with pictures `img-src https:` in addition ([hosting.md](../security/hosting.md), section 6.2). So the policy
    inside the page is no longer alone. Files with scripts would not run there either.
 4. **The web server learns it from the name of the route file**, as everything else: the classes `text` and `text-pictures` stand next to `account` and `anonymous`. Which one a text gets is decided from the page

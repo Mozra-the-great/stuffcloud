@@ -1,4 +1,4 @@
-//! Repeats pieces of the input until they are a long Markdown file: `a a a … m b b b …`. Fails when its page takes too long. A parser
+//! Repeats pieces of the input until they are a long Markdown file: `a a a … m b b b …`. Fails when its page takes too long or shows too many pictures. A parser
 //! that reads a part of the text again for each of its marks is quick with the few kilobytes that a fuzzer makes, and takes minutes
 //! for a megabyte.
 #![no_main]
@@ -6,6 +6,7 @@
 use std::time::{Duration, Instant};
 
 use libfuzzer_sys::fuzz_target;
+use stuffcloud_text::limits::MAX_PICTURES;
 use stuffcloud_text::{NewFile, Pictures, Text};
 
 /// Bytes of each half.
@@ -42,4 +43,6 @@ fuzz_target!(|data: &[u8]| {
     let took = start.elapsed();
     assert!(took < LONGEST, "{took:?}: {a:?} {m:?} {b:?} {d:?}");
     assert!(page.len() <= (2 * HALF + ADDRESS + 8 + m.len()) * 8 + 2_500_000);
+    // A `<` of the text is escaped, so this is an element.
+    assert!(page.matches("<img ").count() <= MAX_PICTURES);
 });

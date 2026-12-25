@@ -113,7 +113,8 @@ pub struct TextSpec {
     /// (`texts` in `GET /api/v1/hosting`), which does not count for files that are stored already.
     #[serde(deserialize_with = "few_files")]
     pub files: Vec<TextFileSpec>,
-    /// Whether the page shows the pictures that Markdown names with an `https:` address. `false`: there is a link to each. **A picture is
+    /// Whether the page shows the pictures that Markdown names with an `https:` address, 500 at most and a link to each one
+    /// after them. `false`: there is a link to each. **A picture is
     /// loaded from the server that it is on, and that server learns the network address of everybody who reads the page**, but neither
     /// the address of the page nor anything in it. When the admin allows no pictures, the choice is kept and the page has links
     /// (`meta.pictures_shown`).

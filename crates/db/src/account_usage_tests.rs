@@ -153,6 +153,8 @@ fn the_pages_have_every_account_once() {
         }
         assert_eq!(found, order, "{limit}");
     }
+    // A full page is not followed by an empty one.
+    assert_eq!(scene.page(None, 6).next, None);
     let first = scene.page(None, 2);
     assert_eq!(first.next.unwrap().to_string(), "7-anna");
     // The account a page ended with can be gone.

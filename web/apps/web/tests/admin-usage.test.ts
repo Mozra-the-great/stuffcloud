@@ -98,7 +98,7 @@ const ALICE: AccountUsage = {
 describe('reading', () => {
   it('takes a page of the accounts, and goes on after one', async () => {
     const [session, server] = store((fake) => {
-      fake.on(USAGE, list([account('alice')], '1250000-alice'), list([]));
+      fake.on(USAGE, list([account('alice')], '1250000-alice'), json({ accounts: [], next: null }));
     });
     await expect(readUsage(session)).resolves.toEqual({
       kind: 'read',
@@ -124,6 +124,7 @@ describe('reading', () => {
     ['an entry without facts', list([NONE]), 'unreachable'],
     ['an entry without a name', list([account(null as unknown as string)]), 'unreachable'],
     ['a refusal', problem(403, 'forbidden'), 'forbidden'],
+    ['no answer', 'lost' as const, 'unreachable'],
   ])('takes no half list: %s', async (_name, answer, kind) => {
     const [session] = store((server) => {
       server.on(USAGE, answer);

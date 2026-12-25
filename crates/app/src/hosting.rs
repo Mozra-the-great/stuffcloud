@@ -410,9 +410,9 @@ impl Hosting {
             .unwrap_or(UNKNOWN)
     }
 
-    /// Whether uploads are refused because of this much free space.
+    /// Whether uploads are refused because of this much free space. Without a reserve they never are.
     pub(crate) fn is_nearly_full(&self, free: &Free) -> bool {
-        self.reserve_bytes > 0 && !leaves_reserve(free, self.reserve_bytes, Needed::default())
+        !leaves_reserve(free, self.reserve_bytes, Needed::default())
     }
 
     /// Counts a site that the account is about to make.

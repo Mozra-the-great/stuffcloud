@@ -33,7 +33,7 @@ fn time(content: &str, tries: usize) -> Duration {
     (0..tries)
         .map(|_| {
             let start = Instant::now();
-            assert!(!text.page().is_empty());
+            assert_ne!(text.page(), "");
             start.elapsed()
         })
         .min()

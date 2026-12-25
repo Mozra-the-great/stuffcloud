@@ -83,6 +83,11 @@ jobs:
       - name: No crypto misuse in product code
         run: python3 scripts/ci/check_crypto.py
 
+      # `edge`, the only process that the internet can reach, has no code for accounts, uploads or the admin area in it
+      # and no way to the main database (H-19, ADR 0060): which crates it may reach is a list in the script.
+      - name: Nothing in edge that does not belong there
+        run: python3 scripts/ci/check_edge_dependencies.py
+
       # Operator-domain gate (SC-D, SF11, CLAUDE.md "Instance-neutral"): no tracked file may
       # name a domain from the operator's list. The list is never in the repository: it is the
       # Actions secret or variable STUFFCLOUD_FORBIDDEN_DOMAINS (a secret wins; the value is
@@ -329,7 +334,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [safe_rel_path, subdomain, entity_tags, write_query, writable_body, cookie_header, origin, csrf_check, authorization, scope, account, forwarded_for, smtp_settings, second_factor, api_token, passkey, secrets_key_file, user_query, audit_query, oidc, zone, legal_settings]
+        target: [safe_rel_path, subdomain, entity_tags, write_query, writable_body, cookie_header, origin, csrf_check, authorization, scope, account, forwarded_for, smtp_settings, second_factor, api_token, passkey, secrets_key_file, user_query, audit_query, oidc, zone, legal_settings, site_address, password_form, site_pass]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -744,6 +749,10 @@ jobs:
         run: python3 scripts/ci/check_container_hardening.py static
       - name: Build the images
         run: docker compose build
+      # Not in the stack yet, because the app does not fill the file of `edge` (H-19, ADR 0060). The tests of the serving
+      # layer run the image with a file of their own.
+      - name: Build the image of edge
+        run: docker build --file docker/edge/Dockerfile --tag stuffcloud-edge:ci .
       - name: Caddyfile and generated snippets are valid and formatted
         run: |
           docker compose run --rm --no-deps --entrypoint caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
@@ -757,6 +766,7 @@ jobs:
         env:
           STUFFCLOUD_CADDY_IMAGE: stuffcloud-dev-caddy:local
           STUFFCLOUD_APP_IMAGE: stuffcloud-dev-app:local
+          STUFFCLOUD_EDGE_IMAGE: stuffcloud-edge:ci
         run: python3 -m unittest discover -s tests/serving
       # What Chromium and Firefox make of it, against the same image: a site reaches neither the app nor another
       # site, installs no service worker, and the warning comes once for each visit (about two minutes, nearly all

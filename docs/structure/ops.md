@@ -8,7 +8,7 @@
 - `compose.authentik.yml`: the login against a real authentik (app, authentik, its database, a proxy; no way out,
   secrets made for the run); driven by `scripts/ci/authentik_login.py` (`docs/OIDC.md`)
 - `compose.dev.yml`: local dev stack (Caddy, app, Mailpit, `connector` in the place of the tunnel connector, ADR 0051;
-  `edge` joins with H-19)
+  `edge` joins with part 2 of H-19)
 - `deny.toml`: cargo-deny: advisories, GPL-compatible licenses, sources
 - `pyproject.toml`: mutmut and coverage of the CI helpers
 - `rust-toolchain.toml`: pinned stable (same as rust-version in `Cargo.toml`)
@@ -23,6 +23,7 @@
 - `caddy/Dockerfile`: web build baked in
 - `caddy/serving.caddy`: generated: what Caddy serves and with which headers, ADR 0049
 - `caddy/sites/`: three made-up sites
+- `edge/Dockerfile`: distroless, non-root, writes nothing; ADR 0060
 
 ## `.github/` and `.claude/`
 
@@ -45,6 +46,7 @@
 - `check_cookies.py`: cookie scope gate: Rust, `Cargo.toml`, Caddyfiles, `web/`
 - `check_crypto.py`: crypto misuse gate: reviewed call sites of salts, literal keys, SHA-2; SHA-1 only for the HMAC of
   TOTP; no MD5
+- `check_edge_dependencies.py`: which crates may be in `edge`; ADR 0060
 - `check_operator_domains.py`: operator-domain gate: domains and e-mail addresses from the Actions secret/variable
   `STUFFCLOUD_FORBIDDEN_DOMAINS`, reduced check without it
 - `dev_stack_smoke.py`: dev stack smoke test
@@ -63,6 +65,8 @@ Headers, content types and isolation of the serving layer against a real Caddy (
 - `browser_stack.py`: the same Caddy over TLS for `web/apps/web/e2e/serving/`
 - `harness.py`: the Caddy, made-up sites, stubs for `edge` and `app`
 - `hosting.py`: the real app on the directories of that Caddy, and people who use it
+- `password-hash.txt`: the password of `test_edge.py`, hashed; a test in `crates/edge` compares it
+- `test_edge.py`: sites with a password behind the real Caddy and the real `edge`
 - `test_hosting.py`: the life of a site with the real app and the real Caddy, up to the deletion of the account
 - `test_serving.py`: the tests
 

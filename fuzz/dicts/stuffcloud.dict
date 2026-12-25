@@ -154,3 +154,7 @@
 "\"dns_provider\""
 ".example.org"
 "xn--"
+"application/x-www-form-urlencoded"
+"password="
+"https://holiday.example.org"
+":8443"

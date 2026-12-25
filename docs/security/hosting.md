@@ -49,8 +49,9 @@ flowchart LR
   T -->|"B4: /.stuffcloud/ routes, forward_auth"| E[edge]
   N -->|B4| E
   N -->|"B5: app address only"| A[app]
-  E -->|"B6: reads; writes 3 tables"| D[(SQLite)]
-  A --> D
+  E -->|"B6: reads"| D[(File for edge)]
+  A -->|writes| D
+  A --> S[(SQLite)]
   A -->|"B7: unpack, publish"| F
 ```
 
@@ -60,7 +61,7 @@ flowchart LR
 | B3 | Hostile too: the LAN holds phones, guests and browsers that run foreign pages. |
 | B4 | `edge` treats every header and body as hostile. It learns the listener from **the port Caddy connects to** (one port per listener), never from a header. |
 | B5 | Only the LAN listener has this route. |
-| B6 | `edge` writes burn state, password-attempt counters and reports, nothing else. |
+| B6 | `edge` reads one small file that `app` replaces as a whole: sites with a password, hashes, the keys of the cookie ([ADR 0060](../adr/0060-the-edge-process-and-its-file.md)). Attempts are counted in memory. What `edge` will have to say to `app` (reports, that a text was read) goes through a directory of its own, and `app` reads it as hostile. |
 | B7 | Uploaded names pass `SafeRelPath`; Caddy mounts the files read-only. |
 | Browser: site to app | Not a domain boundary (ADR 0009). `__Host-` cookies, the `Origin` check and the CSRF token carry it. |
 
@@ -93,7 +94,7 @@ flowchart LR
 | HT-08 Archive bombs, half-published sites | Extraction fills the disk, or a crash leaves half a site online. | Limits apply while extracting; nested archives are not unpacked. Extract to a temporary directory, then rename. Only the state `published` has a route, so a draft is not served whatever lies in the store. | #48, #49, #52 | Bomb fixtures; crash at every step of a publish and a deletion, then a restart |
 | HT-09 Password bypass or guessing | A visitor reads files without the password, replays a cookie on another site, or guesses. | `forward_auth` covers **every** path of the site, assets included, and fails closed when `edge` is down. The cookie is `__Host-`, signed, short-lived and bound to site id **and password version**, so a new password ends old access. Attempts are slowed, never locked for good (a lock would let anybody shut the owner's visitors out). | #53, #104 | Every path without a cookie; cookie of site A on site B; old cookie after a password change; `edge` stopped |
 | HT-10 Burn race and accidental burn | Two people open the link at once; a link preview consumes the text. | Only a `POST` from the confirm page consumes, in one database transaction. `GET` and `HEAD` never do. `no-store`. The row is burnt before the text is sent: a broken connection loses the text, it never shows it twice. | #53, #104 | Two parallel `POST`s give one success; bot-like `GET`s change nothing |
-| HT-11 `edge` is taken over | A parser bug gives an attacker the only process that faces the internet. | Small binary without upload, account or admin code; own fuzz targets; distroless, non-root, read-only file system; no outgoing network. **But SQLite has no rights per table**: an open file that is writable is writable as a whole, and readable including password hashes. #104 must separate this, preferably by a small database of its own for what `edge` needs, filled by `app`. | #104 | CI check on the dependency tree; container gate; test that the file `edge` opens holds no `users`, `sessions` or `credentials` table |
+| HT-11 `edge` is taken over | A parser bug gives an attacker the only process that faces the internet. | Small binary without upload, account or admin code; own fuzz targets; distroless, non-root, read-only file system; no outgoing network. **SQLite has no rights per table**, so `edge` does not get the database: `app` writes a small file for it, mounted read-only (ADR 0060). What an attacker still gets are the hashes of site passwords and the keys of the cookie, until they are replaced. Reviews follow [edge-review.md](edge-review.md). | #104 | `scripts/ci/check_edge_dependencies.py`; container gate; `the_file_holds_these_columns_and_no_others` |
 | HT-12 No trace of abuse | Nobody can say who published or removed a site. | Audit log for publish, visibility change, takedown and zone change: internal ids only, no addresses. A publish that the app finishes after a restart has the account and session or token that asked for it. Anonymous sites leave no identity; that is wanted. | #49, #55 | One audit row per action, without address or token |
 | HT-13 Malware and illegal content | A site is used to hand out files. | Program files are refused from anonymous users and only downloadable from accounts (D4). Blocklist by content hash, at publish and republish. | #52, #55 | Table test; blocked hash stays blocked under a new name |
 | HT-14 Encrypted one-time texts (#111) | Content the server cannot read cannot be moderated or matched by the blocklist. | Text only, a few KB, short expiry, one view, rate limits, no attachments. Anonymous links work on the LAN only. | #111 | Limit tests; anonymous client cannot get a public link |
@@ -462,7 +463,7 @@ The SPEC lines and ADR 0018 (#378) are corrected too.
 | SPEC 8.3 | Burn is "mainly for text"; a site with many files cannot be burnt in one view. | D9 |
 | SPEC 8.3, #53 | "Unlisted by default" suggests a switch that no issue has. | Always `noindex` in v1 |
 | #46 | "No duplicate site base" misses nested bases: site `web` in `example.org` against the base `web.example.org`. | Derived label (section 5.1) |
-| SPEC 11, ADR 0006 against #104 | "Read-only apart from the tables it writes" is not something SQLite can enforce between processes. | HT-11; #104 decides how |
+| SPEC 11, ADR 0006 against #104 | "Read-only apart from the tables it writes" is not something SQLite can enforce between processes. | `edge` never opens the database (ADR 0060) |
 | ADR 0017 against ADR 0018 | `worker-src 'self'` is enough against "needs `worker-src blob:`". | ADR 0017 is right: the password tool works with `worker-src 'self'`. It needs `connect-src blob:` instead (section 6.5) |
 | #47 | No issue covers the header set of the app itself. | Part of #47 |
 | #55 | A moderator must preview a site that is already unpublished, but such a site answers like an unknown name. | #55 designs it; never on the app origin, never on the tunnel listener |

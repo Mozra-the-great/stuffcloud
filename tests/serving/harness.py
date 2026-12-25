@@ -268,6 +268,8 @@ class Stack:
     tls: bool = False
     # The port of the real app (hosting.py). Without one the app is a stub.
     app_port: int | None = None
+    # The ports of the real `edge`, LAN and tunnel (test_edge.py). Without them both are stubs.
+    edge_ports: tuple[int, int] | None = None
     root: pathlib.Path = field(default_factory=lambda: pathlib.Path(tempfile.mkdtemp(prefix="stuffcloud-serving-")))
 
     def __post_init__(self) -> None:
@@ -275,6 +277,7 @@ class Stack:
         for directory in (self.files, self.routes / self.base, self.web / "assets", self.root / "data"):
             directory.mkdir(parents=True)
         self.edge_lan, self.edge_tunnel, self.app = Stub("edge"), Stub("edge"), Stub("app")
+        self.to_edge = self.edge_ports or (self.edge_lan.port, self.edge_tunnel.port)
         # Nobody listens at `dead`: `edge` that is not running.
         ports = free_ports(6)
         self.dead = ports.pop()
@@ -301,7 +304,7 @@ class Stack:
         scheme, sites = ("https", f"*.{self.base}") if self.tls else ("http", "")
         origin = f"https://{self.app_host}:{self.lan.port}" if self.tls else f"https://{self.app_host}"
         certificates = "tls internal" if self.tls else ""
-        tunnel = f"import stuffcloud_sites_tunnel {self.files} {self.routes} 127.0.0.1:{self.edge_tunnel.port}"
+        tunnel = f"import stuffcloud_sites_tunnel {self.files} {self.routes} 127.0.0.1:{self.to_edge[1]}"
         connectors = "".join(
             f"""
 {scheme}://{sites}:{listener.port} {{
@@ -343,7 +346,7 @@ import {SERVING}
 }}
 {scheme}://{sites}:{self.lan.port} {{
 	{certificates}
-	import stuffcloud_sites_lan {self.files} {self.routes} 127.0.0.1:{self.edge_lan.port} {origin}
+	import stuffcloud_sites_lan {self.files} {self.routes} 127.0.0.1:{self.to_edge[0]} {origin}
 }}
 {scheme}://{sites}:{self.lan_without_edge.port} {{
 	{certificates}

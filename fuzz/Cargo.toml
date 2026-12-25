@@ -180,3 +180,24 @@ path = "fuzz_targets/zone.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "site_address"
+path = "fuzz_targets/site_address.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "password_form"
+path = "fuzz_targets/password_form.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "site_pass"
+path = "fuzz_targets/site_pass.rs"
+test = false
+doc = false
+bench = false

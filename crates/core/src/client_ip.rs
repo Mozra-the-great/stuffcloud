@@ -198,6 +198,16 @@ pub fn client_address(peer: IpAddr, forwarded_for: &[&[u8]], trusted: &ProxyList
     walk(peer, forwarded_for, trusted).client
 }
 
+/// The client that the web server names to `edge`: the one address in the one `X-Forwarded-For` field, which it writes itself
+/// (ADR 0049). `None` for anything else.
+#[must_use]
+pub fn named_client(forwarded_for: &[&[u8]]) -> Option<IpAddr> {
+    let [one] = forwarded_for else {
+        return None;
+    };
+    std::str::from_utf8(one).ok()?.parse().ok().map(canonical)
+}
+
 /// Whether an address belongs to a local network rather than to the internet: loopback,
 /// private (RFC 1918), shared (RFC 6598, `100.64.0.0/10`), link-local, and for IPv6 unique local
 /// (`fc00::/7`) and link-local (`fe80::/10`) addresses. An IPv4-mapped address counts as its
@@ -568,5 +578,28 @@ mod tests {
             ))),
             Bucket::V6([0x20, 0x01, 0x0d, 0xb8, 0x12, 0x34, 0x56, 0x78])
         );
+    }
+
+    #[test]
+    fn the_web_server_names_one_client() {
+        let named = |fields: &[&str]| {
+            let fields: Vec<&[u8]> = fields.iter().map(|field| field.as_bytes()).collect();
+            named_client(&fields).map(|address| address.to_string())
+        };
+        assert_eq!(named(&["192.0.2.1"]).unwrap(), "192.0.2.1");
+        assert_eq!(named(&["2001:db8::1"]).unwrap(), "2001:db8::1");
+        assert_eq!(named(&["::ffff:192.0.2.1"]).unwrap(), "192.0.2.1");
+        for fields in [
+            &[][..],
+            &["192.0.2.1", "192.0.2.1"],
+            &["192.0.2.1, 192.0.2.2"],
+            &["192.0.2.1 "],
+            &["192.0.2.1:80"],
+            &["unknown"],
+            &[""],
+        ] {
+            assert_eq!(named(fields), None, "{fields:?}");
+        }
+        assert_eq!(named_client(&[b"\xff"]), None);
     }
 }

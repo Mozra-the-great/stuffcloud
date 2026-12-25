@@ -60,7 +60,9 @@
 //! configuration made from all of them ([`caddy`]).
 //!
 //! A hosted site has its states ([`site_state`]), its lifetime ([`lifetime`]) and the documents a client sends about it
-//! ([`site_request`]). The copy that an account gets of its sites is a ZIP archive ([`zip`]).
+//! ([`site_request`]). What `edge` reads of a visitor (H-19, ADR 0060): the address of the site ([`site_address`]), the
+//! password ([`password_form`]) and the cookie that remembers it ([`site_pass`]); the pages of stuffcloud on a site
+//! address are [`platform_page`]. The copy that an account gets of its sites is a ZIP archive ([`zip`]).
 
 pub mod account;
 pub mod account_limits;
@@ -89,7 +91,9 @@ pub mod mail;
 pub mod oidc;
 pub mod oidc_login;
 pub mod passkey;
+pub mod password_form;
 pub mod path;
+pub mod platform_page;
 pub mod policy;
 pub mod query;
 pub mod recovery;
@@ -99,6 +103,8 @@ pub mod secret;
 pub mod session;
 pub mod settings;
 pub mod sign_in_change;
+pub mod site_address;
+pub mod site_pass;
 pub mod site_request;
 pub mod site_route;
 pub mod site_state;

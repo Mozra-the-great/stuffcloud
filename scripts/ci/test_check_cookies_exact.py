@@ -24,7 +24,7 @@ APP = "crates/app/src/auth.rs"
 OTHER = "crates/app/src/sessions.rs"
 CORE = "crates/core/src/cookie.rs"
 TESTS = "crates/app/tests/integration/common.rs"
-MODULES = "crates/app/src/auth.rs"
+MODULES = "crates/app/src/auth.rs, crates/edge/src/answer.rs"
 BUILDERS = "crates/core/src/cookie.rs"
 
 

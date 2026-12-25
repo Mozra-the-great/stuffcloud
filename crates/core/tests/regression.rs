@@ -1654,3 +1654,38 @@ fn texts_that_look_empty_stay_refused() {
         assert_eq!(legal(text).validate(), [], "{text:?}");
     }
 }
+
+/// What somebody may try to reach another site through `edge` with (H-19, ADR 0060): hosts that another reader could take for
+/// a known name, and forms in which another reader could find a second password.
+#[test]
+fn attacks_on_edge_are_rejected() {
+    use stuffcloud_core::password_form::password_of;
+    use stuffcloud_core::site_address::SiteAddress;
+    for host in [
+        "holiday.example.org.",
+        "HOLIDAY.example.org",
+        "holiday.example.org:443:80",
+        "holiday.example.org:0443",
+        "holiday.example.org@evil.example.net",
+        "holiday.example.org/..",
+        "holiday.example.org\\.evil.example.net",
+        "holiday.example.org%2eevil",
+        "holiday\u{3002}example.org",
+        "holiday.example.org\0",
+        "holiday.example.org, evil.example.net",
+        "*.example.org",
+        "192.0.2.1:",
+    ] {
+        assert_eq!(SiteAddress::parse(&[host.as_bytes()]), None, "{host:?}");
+    }
+    for body in [
+        "password=a&password=b",
+        "password[]=a",
+        "PASSWORD=a",
+        "password%3Da",
+        "password=a\r\npassword=b&c",
+    ] {
+        let form: &[u8] = b"application/x-www-form-urlencoded";
+        assert_eq!(password_of(&[form], body.as_bytes()), None, "{body:?}");
+    }
+}

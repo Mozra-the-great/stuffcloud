@@ -11,8 +11,8 @@ Greenfield project (public, GPL-3.0).
 Rust backend (Cargo workspace: `axum`, `tokio`, SQLite) + Svelte/Vite frontend
 (TypeScript strict), Caddy, Docker Compose. See `docs/SPEC.md` sections 4 and 14.
 Exists so far: `crates/core` (validation, no I/O), `crates/db` (SQLite, migrations),
-`crates/mail` (SMTP transport and message builder), `crates/passkey` (check of WebAuthn answers), `crates/oidc` (check of what an OpenID provider answers), `crates/storage` (files of hosted sites), `crates/app` (LAN API), `fuzz/` and the `web/` scaffold. `edge` and `cli` are added in the
-phase that needs them; each new crate inherits `[workspace.lints]` (`[lints] workspace = true`).
+`crates/mail` (SMTP transport and message builder), `crates/passkey` (check of WebAuthn answers), `crates/oidc` (check of what an OpenID provider answers), `crates/storage` (files of hosted sites), `crates/app` (LAN API), `crates/edge` (public endpoints, not in use yet), `crates/edge-db` (the file `app` writes for it), `fuzz/` and the `web/` scaffold. `cli` is added in the
+phase that needs it; each new crate inherits `[workspace.lints]` (`[lints] workspace = true`).
 
 ## Structure
 

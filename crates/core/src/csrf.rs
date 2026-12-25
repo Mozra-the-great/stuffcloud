@@ -309,6 +309,31 @@ pub enum CsrfPass {
     Verified(Token),
 }
 
+/// The first two rules of this module, for the values of `Origin` and `Sec-Fetch-Site`: exactly one valid origin, for
+/// which `is_own` holds, and no word of the browser that the request comes from elsewhere. `edge` has only these.
+///
+/// # Errors
+///
+/// The first rule the request breaks.
+pub fn check_origin(
+    origins: &[&[u8]],
+    fetch_sites: &[&[u8]],
+    is_own: impl FnOnce(&Origin) -> bool,
+) -> Result<(), CsrfRefusal> {
+    let origin = match origins {
+        [] => return Err(CsrfRefusal::MissingOrigin),
+        [one] => Origin::parse(one).map_err(|_invalid| CsrfRefusal::InvalidOrigin)?,
+        _ => return Err(CsrfRefusal::InvalidOrigin),
+    };
+    if !is_own(&origin) {
+        return Err(CsrfRefusal::ForeignOrigin);
+    }
+    match fetch_sites {
+        [] | [b"same-origin"] => Ok(()),
+        _ => Err(CsrfRefusal::CrossSiteRequest),
+    }
+}
+
 /// Checks a request against the CSRF rules of this module.
 ///
 /// # Errors
@@ -318,18 +343,7 @@ pub fn check(request: &CsrfRequest<'_>, app: &Origin) -> Result<CsrfPass, CsrfRe
     if is_safe_method(request.method) {
         return Ok(CsrfPass::SafeMethod);
     }
-    let origin = match request.origins {
-        [] => return Err(CsrfRefusal::MissingOrigin),
-        [one] => Origin::parse(one).map_err(|_invalid| CsrfRefusal::InvalidOrigin)?,
-        _ => return Err(CsrfRefusal::InvalidOrigin),
-    };
-    if origin != *app {
-        return Err(CsrfRefusal::ForeignOrigin);
-    }
-    match request.fetch_sites {
-        [] | [b"same-origin"] => {}
-        _ => return Err(CsrfRefusal::CrossSiteRequest),
-    }
+    check_origin(request.origins, request.fetch_sites, |origin| origin == app)?;
     let header = match request.tokens {
         [] => return Err(CsrfRefusal::MissingToken),
         [one] => *one,

@@ -622,6 +622,24 @@ async fn an_archive_that_does_not_come_ends() {
     assert_eq!(hosted.app.send(slow).await.status, 201);
 }
 
+/// Before its first file is there too: the answer says why, and not that the version is empty.
+#[tokio::test]
+async fn a_version_that_has_no_file_yet_is_being_filled() {
+    let hosted = with_a_site().await;
+    let gate = hosted.store.hold("put", When::Before);
+    let path = format!("{GARDEN}/archive");
+    let running = send(&hosted, request(&hosted.alice, &path, &around()));
+    gate.arrived().await;
+    let id = meta(&hosted, GARDEN).await["version"]["id"].clone();
+    let version = format!("{GARDEN}/versions/{}", id.as_str().unwrap());
+    let early = publish(&hosted, &version).await;
+    early.assert_problem(409, "conflict");
+    assert!(early.text().contains("archive"), "{}", early.text());
+    gate.open();
+    assert_eq!(running.await.unwrap().status(), 201);
+    assert_eq!(publish(&hosted, &version).await.status, 200);
+}
+
 /// Nobody else touches a version that is being filled, but its owner can end it. So this is how a client cancels.
 #[tokio::test]
 async fn a_version_that_is_being_filled_can_only_be_dropped() {

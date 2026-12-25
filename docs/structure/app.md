@@ -135,7 +135,8 @@ One test binary, `tests/integration/`:
 - `conventions.rs`: the resource conventions of ADR 0010, through the router
 - `ended.rs`: requests whose session or token ends while they run, #327
 - `fake_provider.rs`: a provider that can misbehave, for `oidc.rs`
-- `hosted.rs`: the scene of `sites.rs`, `site_store.rs`, `site_archive.rs`, `account_archive.rs` and `account_files.rs`: a real store that can fail or stop at each step
+- `hosted.rs`: the scene of `sites.rs`, `site_store.rs`, `site_archive.rs`, `account_archive.rs` and
+  `account_files.rs`: a real store that can fail or stop at each step
 - `legal.rs`: the settings group `legal`, the facts of the privacy page
 - `limits.rs`: the limits of one account
 - `mail.rs`: the reset mail end to end + the `smtp` group

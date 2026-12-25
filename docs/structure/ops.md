@@ -8,7 +8,7 @@
 - `compose.authentik.yml`: the login against a real authentik (app, authentik, its database, a proxy; no way out,
   secrets made for the run); driven by `scripts/ci/authentik_login.py` (`docs/OIDC.md`)
 - `compose.dev.yml`: local dev stack (Caddy, app, Mailpit, `connector` in the place of the tunnel connector, ADR 0051;
-  `edge` joins with part 2 of H-19)
+  `edge` as a user of its own)
 - `deny.toml`: cargo-deny: advisories, GPL-compatible licenses, sources
 - `pyproject.toml`: mutmut and coverage of the CI helpers
 - `rust-toolchain.toml`: pinned stable (same as rust-version in `Cargo.toml`)
@@ -64,12 +64,14 @@ Headers, content types and isolation of the serving layer against a real Caddy (
 
 - `attack_site/`: the site of a text that is full of attacks, written by `crates/text/tests/attack_suite.rs`
 - `browser_stack.py`: the same Caddy over TLS for `web/apps/web/e2e/serving/`
+- `edge.py`: the real `edge`, with a file of its own or the one of the real app
 - `harness.py`: the Caddy, made-up sites, stubs for `edge` and `app`
 - `hosting.py`: the real app on the directories of that Caddy, and people who use it
 - `password-hash.txt`: the password of `test_edge.py`, hashed; a test in `crates/edge` compares it
 - `test_edge.py`: sites with a password behind the real Caddy and the real `edge`
 - `test_hosting.py`: the life of a site with the real app and the real Caddy, up to the deletion of the account
 - `test_serving.py`: the tests
+- `test_site_passwords.py`: the password of a site with the real app, `edge` and Caddy; ADR 0063
 
 ## `fuzz/`
 

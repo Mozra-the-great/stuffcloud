@@ -1,0 +1,83 @@
+# Sites with a password: `edge` for operators
+
+A site with a password is served by Caddy, but only after `edge` said yes. `edge` is a small process of its own, because it is the only one that the internet can reach. Why it is built like this:
+[ADR 0060](adr/0060-the-edge-process-and-its-file.md) and [ADR 0063](adr/0063-the-password-of-a-site.md).
+
+Without `edge` everything else works. Then leave `STUFFCLOUD_EDGE_DIR` away: nobody can set a password, and the API says so.
+
+## What it needs
+
+| | |
+|---|---|
+| Image | `docker/edge/Dockerfile` |
+| User | one of its own, with **the group of `app`**. The image has `65531:65532`; `app` is `65532:65532` |
+| Volume | the directory that `app` writes to as `STUFFCLOUD_EDGE_DIR`, **read-only**, at `/edge`. Nothing else, least of all the data directory of `app` |
+| Network | one that it shares with Caddy alone, without a way out (`internal: true` in Docker, as in `compose.dev.yml`). It opens no connection itself. The LAN listener of Caddy should not listen there (`bind` with the address of the other network): otherwise a taken-over `edge` reaches the app through it, like anybody in the LAN |
+| Memory | about 20 MB, and for each password check the memory of one hash: `STUFFCLOUD_ARGON2_MEMORY_KIB` of **`app`** (19 MiB by default) × `STUFFCLOUD_EDGE_PASSWORD_CHECKS` (2) × 2 listeners |
+| Hardening | read-only root file system, `cap_drop: ALL`, `no-new-privileges`, as in `compose.dev.yml` |
+
+Its variables:
+
+| Variable | Default | |
+|---|---|---|
+| `STUFFCLOUD_EDGE_DIR` | `/edge` in the image | the directory of the file |
+| `STUFFCLOUD_EDGE_LAN_LISTEN` | `0.0.0.0:8001` in the image | for the LAN listener of Caddy |
+| `STUFFCLOUD_EDGE_TUNNEL_LISTEN` | unset | for the tunnel listener, another port. Whoever comes in there is from the internet, so never mix the two up |
+| `STUFFCLOUD_EDGE_SITE_SCHEME` | `https` | `http` is for the dev stack only |
+| `STUFFCLOUD_EDGE_PASSWORD_CHECKS` | `2` | password checks at once, for each listener |
+
+## Setting it up
+
+1. Make a directory (or volume) for the file. It belongs to the user of `app`, mode `0750`. It must not be the data directory or that of the sites or routes, nor inside or around one of them.
+2. Give it to `app`, writable, and name it in `STUFFCLOUD_EDGE_DIR`. **Host commands need the same variable and the same directory**, as with `STUFFCLOUD_ROUTES_DIR`; without it they warn.
+3. Start `app`, then `edge`. `app` writes the file at its start, also when no site has a password. `edge` is healthy when it can read it.
+4. Hand the addresses of both listeners of `edge` to the imports of `serving.caddy`, and set the options that the head of that file names. **Without `trusted_proxies` and `client_ip_headers` everybody on the internet looks like one
+   client**: then nobody is slowed down for guessing, only the pace of each site stays, and `edge` says so in its log once an hour. `docker/caddy/Caddyfile.dev` is an example.
+5. Check it: set a password, open the site in a private window, and look at `/readyz` of `app`.
+
+**Without containers** nothing separates the processes by itself. Give `edge` a user of its own. Run as the user of `app`, a taken-over `edge` could read the main database.
+
+## When something is wrong
+
+| What | Then |
+|---|---|
+| `edge` is down | sites with a password answer 502. All others are served |
+| `app` is down | nothing changes for visitors |
+| the file is missing or broken | sites with a password answer 503 until `app` writes it again: at the next change, within a minute, or at its start. All visitors have to give their password again |
+| the disk is full | sites with a password stay as they are, new ones are closed. If a password was changed or a site was taken offline, `app` deletes the old file, which closes all of them until there is space |
+| `/readyz` says 503, and the log names `edge.sqlite3` | the old file can be neither replaced nor deleted: an old password may still count. Delete it by hand; `app` makes a new one |
+
+Watch `stuffcloud_site_routes_left_open` and `stuffcloud_site_routes_missing` in `/metrics`: both count this file too, and should be 0.
+
+## The keys
+
+Whoever gave the right password gets a cookie for 12 hours, signed with a key that is in this file only. `app` makes a new key every 7 days.
+
+```sh
+stuffcloud-app site replace-keys
+```
+
+makes new ones at once, so everybody has to give their password again. **It is done only when the command says so.** After an error, or when it was cut off, the old keys may still count: run it again, or start `app`, which does the rest
+before it answers its first request. Do this
+
+- after you **restored the whole server** or the volume of this file (below),
+- when somebody may have read the file, for example because `edge` was taken over. Then have the passwords changed too: their hashes are in it.
+
+Admins can do the same through the API: `POST /api/v1/admin/pass-keys/replace`.
+
+## Backup and restore
+
+**The file does not belong into a backup.** `app` makes it from the database at its start.
+
+- You restore the **database alone**: `app` notices that the file is from another time and makes new keys. There is nothing to do.
+- You restore **everything**, database and file together: nothing can notice that. Run `stuffcloud-app site replace-keys`, or delete the file before `app` starts.
+
+**In both cases everything about the sites is as old as the database, and some of that opens them again:**
+
+- a site that got its **first password** after the backup has none,
+- a site that was taken offline, deleted or made internal since is online, or public, again,
+- a password that was changed since counts again.
+
+So look before anybody can get in. Keep Caddy stopped, put the database back, and run `stuffcloud-app site list` on the host. It shows for each site `has_password`, the visibility and the state. Compare that with what you know, or with
+the list of the database that you replace, if it can still be read. Give a site its password again with `site set-password <id>`, or take it offline with `site take-down <id>`. Then start `app` and Caddy, and tell the owners
+from when the backup is.

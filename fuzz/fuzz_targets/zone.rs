@@ -4,12 +4,14 @@
 
 use libfuzzer_sys::fuzz_target;
 use stuffcloud_core::Subdomain;
+use stuffcloud_core::account::{MAX_PASSWORD_BYTES, normalize_password};
 use stuffcloud_core::body::{Writable, canonical, parse_action, parse_writable};
 use stuffcloud_core::held_name::{HeldNameQuery, MAX_AFTER_LEN};
 use stuffcloud_core::list_query::MAX_PAGE;
 use stuffcloud_core::path::MAX_PATH_BYTES;
 use stuffcloud_core::site_request::{
-    FileQuery, LifetimeRequest, NewSiteRequest, PublishRequest, SiteQuery,
+    FileQuery, LifetimeRequest, MIN_SITE_PASSWORD_CHARS, NewSiteRequest, PublishRequest,
+    SitePasswordRequest, SiteQuery,
 };
 use stuffcloud_core::zone::{
     Domain, MAX_DOMAIN_LEN, MAX_SITE_BASE_LEN, Zone, derived_names, label_towards, site_address,
@@ -73,6 +75,12 @@ fuzz_target!(|data: &[u8]| {
     }
     if let Ok(request) = parse_action::<PublishRequest>(data) {
         assert_eq!(request.chosen().is_some(), request.lifetime.is_some());
+    }
+    if let Ok(request) = parse_action::<SitePasswordRequest>(data) {
+        assert!(request.password.len() <= MAX_PASSWORD_BYTES);
+        assert!(normalize_password(&request.password).chars().count() >= MIN_SITE_PASSWORD_CHARS);
+        assert!(!request.password.contains(char::is_control));
+        assert_eq!(format!("{request:?}"), "SitePasswordRequest { .. }");
     }
     let Ok(zone) = parse_writable::<Zone>(data) else {
         return;

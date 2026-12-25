@@ -16,6 +16,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from edge import Edge
 from harness import APP_HOST, APP_ORIGIN, BASE, REPO, Answer, Stack, ask, free_ports
 
 ZONE: dict[str, object] = {
@@ -40,9 +41,9 @@ def until(what: str, reached: Callable[[], bool], seconds: float) -> None:
 class App:
     """The app behind the LAN listener of a `Stack`. Caddy is the only way to it, as in a deployment."""
 
-    def __init__(self) -> None:
+    def __init__(self, edge: Edge | None = None) -> None:
         port = free_ports(1)[0]
-        self.stack = Stack(app_port=port)
+        self.stack = Stack(app_port=port, edge_ports=(edge.lan, edge.tunnel) if edge else None)
         self.data = self.stack.root / "app"
         self.data.mkdir()
         self.environment = {
@@ -53,6 +54,10 @@ class App:
             "STUFFCLOUD_ROUTES_DIR": str(self.stack.routes),
             "STUFFCLOUD_TRUSTED_PROXIES": "127.0.0.1",
         }
+        self.directories = [self.data, self.stack.files, self.stack.routes]
+        if edge:
+            self.environment["STUFFCLOUD_EDGE_DIR"] = str(edge.directory)
+            self.directories.append(edge.directory)
         self.log = (self.stack.root / "app.log").open("wb")
         try:
             # The first start makes the database.
@@ -63,13 +68,14 @@ class App:
             self.close()
             raise
 
-    def _command(self, *arguments: str) -> list[str]:
+    def _command(self, *arguments: str, name: str = "") -> list[str]:
         image = os.environ.get("STUFFCLOUD_APP_IMAGE")
         if image is None:
             return [os.environ.get("STUFFCLOUD_APP", str(REPO / "target/debug/stuffcloud-app")), *arguments]
-        directories = (self.data, self.stack.files, self.stack.routes)
-        options = [part for path in directories for part in ("--volume", f"{path}:{path}")]
-        options += [part for name, value in self.environment.items() for part in ("--env", f"{name}={value}")]
+        options = [part for path in self.directories for part in ("--volume", f"{path}:{path}")]
+        options += [part for key, value in self.environment.items() for part in ("--env", f"{key}={value}")]
+        if name:
+            options += ["--name", name]
         return [
             "docker", "run", "--rm", "--interactive", "--network", "host", "--user", f"{os.getuid()}:{os.getgid()}", "--read-only",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", *options, image, *arguments,
@@ -86,8 +92,10 @@ class App:
         return json.loads(done.stdout)
 
     def start(self) -> None:
+        # A name of its own for each start, because the one before may still be on its way out.
+        self.container = f"stuffcloud-serving-{secrets.token_hex(6)}"
         self.process = subprocess.Popen(
-            self._command("serve"), env={**os.environ, **self.environment}, stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT,
+            self._command("serve", name=self.container), env={**os.environ, **self.environment}, stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT,
         )
 
         def ready() -> bool:
@@ -101,6 +109,17 @@ class App:
     def stop(self) -> None:
         self.process.terminate()
         self.process.wait(timeout=60)
+
+    def kill(self) -> None:
+        """Ends the process as a crash does."""
+        if "STUFFCLOUD_APP_IMAGE" in os.environ:
+            # `self.process` is only the client of Docker: without it the container goes on.
+            subprocess.run(["docker", "kill", self.container], check=True, capture_output=True, timeout=60)
+        else:
+            self.process.kill()
+        self.process.wait(timeout=60)
+        # Otherwise the next start would find the old process and take it for the new one.
+        until("the app is gone", lambda: ask(self.stack.lan, APP_HOST, "/api/v1/features").status == 502, 30)
 
     def close(self) -> None:
         if self.process.poll() is None:

@@ -160,6 +160,13 @@ fn site_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value
             Some("/api/v1/sites/example.net/garden/lifetime"),
             Some(json!({"lifetime": "1d"})),
         ),
+        ("/api/v1/sites/{domain}/{name}/password", "PUT") => (
+            Some("/api/v1/sites/example.net/garden/password"),
+            Some(json!({"password": "tomatoes in may"})),
+        ),
+        ("/api/v1/sites/{domain}/{name}/password", "DELETE") => {
+            (Some("/api/v1/sites/example.net/garden/password"), None)
+        }
         ("/api/v1/sites/{domain}/{name}/take-down", "POST") => {
             (Some("/api/v1/sites/example.net/garden/take-down"), None)
         }
@@ -378,6 +385,7 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ("/api/v1/tokens/{name}", "DELETE") => (Some("/api/v1/tokens/own"), None),
         ("/api/v1/tokens/{name}/rotate", "POST") => (Some("/api/v1/tokens/own/rotate"), None),
         (path, method) if path.contains("/sites") => site_request(path, method),
+        ("/api/v1/admin/pass-keys/replace", "POST") => (None, None),
         (path, "PUT") if path.starts_with("/api/v1/settings/") => {
             (None, Some(settings_document(path)))
         }

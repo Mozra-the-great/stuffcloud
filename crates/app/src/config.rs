@@ -13,6 +13,7 @@
 //! | `STUFFCLOUD_DATA_DIR` | required | directory of the database (must exist) |
 //! | `STUFFCLOUD_ROUTES_DIR` | unset | directory of the files that tell the web server which sites there are (must exist, writable for the app and read-only for the web server, neither the data directory nor a directory inside or around it; [`crate::site_routes`], ADR 0050). Unset, no site is served, and a host command that changes a zone or a site warns; unsetting it later leaves the files as they are, so empty the directory then |
 //! | `STUFFCLOUD_SITES_DIR` | unset | directory of the files of hosted sites (must exist, writable for the app alone and readable for the web server, nothing else belongs there, neither the data directory nor that of the routes nor a directory inside or around one of them; [`crate::hosting`], ADR 0057). One app process at a time uses it. Unset, nobody can host; existing sites can still be taken offline and deleted |
+//! | `STUFFCLOUD_EDGE_DIR` | unset | directory of the file that tells `edge` which sites have a password (must exist, writable for the app and read-only for `edge`, nothing else belongs there, no directory inside or around one of the others; needs `STUFFCLOUD_ROUTES_DIR`; [`crate::edge_file`], ADR 0063). Unset, no site can get a password; a site that has one asks for it all the same, so nobody gets in |
 //! | `STUFFCLOUD_SITES_RESERVE_MB` | `1000` | megabytes (a million bytes each) that stay free on the disk of `STUFFCLOUD_SITES_DIR` (0 to 1000000): with less, uploads are answered with 503, while publishing and deleting go on. The database is often on the same disk and cannot write when it is full. `0`: nobody looks |
 //! | `STUFFCLOUD_LISTEN` | `127.0.0.1:8000` | address the API listens on; with port 0 the system chooses a free port, and the log line `listening` names it |
 //! | `STUFFCLOUD_LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
@@ -58,6 +59,7 @@ use stuffcloud_core::scope::{Level, Permission, Scopes};
 use stuffcloud_core::session::{HOUR_MS, MINUTE_MS, Timeouts};
 use stuffcloud_core::settings::{DEFAULT_ADMIN_TOKEN_DAYS, MAX_ADMIN_TOKEN_DAYS};
 
+use crate::edge_file::EdgeFile;
 use crate::password::{
     Argon2Settings, DEFAULT_ITERATIONS, DEFAULT_MEMORY_KIB, DEFAULT_PARALLELISM, MAX_ITERATIONS,
     MAX_MEMORY_KIB, MAX_PARALLELISM, MIN_MEMORY_KIB, owasp_min_memory_kib,
@@ -313,6 +315,8 @@ pub struct Config {
     pub data_dir: PathBuf,
     /// Directory of the route files of the sites; `None`: this instance serves none.
     pub routes_dir: Option<PathBuf>,
+    /// Directory of the file for `edge`; `None`: no site gets a password.
+    pub edge_dir: Option<PathBuf>,
     /// Directory of the files of the sites; `None`: nobody hosts here.
     pub sites_dir: Option<PathBuf>,
     /// The free space on the disk of the sites that uploads leave alone, in bytes; 0: none.
@@ -357,6 +361,7 @@ impl Config {
             self.routes_dir.clone(),
             self.data_dir.join("stuffcloud-routes.lock"),
         )
+        .with_edge(self.edge_dir.clone().map(EdgeFile::new))
     }
 }
 
@@ -824,6 +829,7 @@ fn account_settings<E: Environment + ?Sized>(reader: &mut Reader<'_, E>) -> Acco
 /// Where the sites are, see [`Config`].
 struct SiteDirectories {
     routes: Option<PathBuf>,
+    edge: Option<PathBuf>,
     sites: Option<PathBuf>,
     reserve_bytes: u64,
 }
@@ -862,6 +868,26 @@ fn site_directories<E: Environment + ?Sized>(
             "must be neither STUFFCLOUD_ROUTES_DIR nor inside it nor around it: a file that somebody uploads could decide what is served",
         );
     }
+    let edge_dir = reader.var("STUFFCLOUD_EDGE_DIR").map(PathBuf::from);
+    if let Some(edge) = &edge_dir {
+        let others = [data_dir, routes_dir.as_deref(), sites_dir.as_deref()];
+        if others
+            .into_iter()
+            .flatten()
+            .any(|other| share_files(edge, other))
+        {
+            reader.fail(
+                "STUFFCLOUD_EDGE_DIR",
+                "must be none of STUFFCLOUD_DATA_DIR, STUFFCLOUD_ROUTES_DIR and STUFFCLOUD_SITES_DIR, nor inside one of them nor around it: edge can be reached from the internet and gets this directory only",
+            );
+        }
+        if routes_dir.is_none() {
+            reader.fail(
+                "STUFFCLOUD_EDGE_DIR",
+                "needs STUFFCLOUD_ROUTES_DIR: without the routes no site is served, with or without a password",
+            );
+        }
+    }
     let sites_reserve_megabytes = reader.number(
         "STUFFCLOUD_SITES_RESERVE_MB",
         DEFAULT_RESERVE_MEGABYTES,
@@ -870,6 +896,7 @@ fn site_directories<E: Environment + ?Sized>(
     );
     SiteDirectories {
         routes: routes_dir,
+        edge: edge_dir,
         sites: sites_dir,
         reserve_bytes: sites_reserve_megabytes.saturating_mul(1_000_000),
     }
@@ -906,6 +933,7 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
 
     let SiteDirectories {
         routes: routes_dir,
+        edge: edge_dir,
         sites: sites_dir,
         reserve_bytes: sites_reserve_bytes,
     } = site_directories(&mut reader, data_dir.as_deref());
@@ -969,6 +997,7 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
             listen,
             data_dir,
             routes_dir,
+            edge_dir,
             sites_dir,
             sites_reserve_bytes,
             app_url,
@@ -1194,6 +1223,47 @@ mod tests {
             let said = "STUFFCLOUD_SITES_DIR: must be neither STUFFCLOUD_ROUTES_DIR";
             assert!(refused.contains(said), "{routes:?} {sites:?}: {refused}");
         }
+    }
+
+    /// `edge` can be reached from the internet, and gets its directory only.
+    #[test]
+    fn the_file_of_edge_has_a_directory_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let (routes, sites) = (dir.path().join("routes"), dir.path().join("sites"));
+        let with = |edge: &Path| {
+            base(&data)
+                .with("STUFFCLOUD_ROUTES_DIR", routes.to_str().unwrap())
+                .with("STUFFCLOUD_SITES_DIR", sites.to_str().unwrap())
+                .with("STUFFCLOUD_EDGE_DIR", edge.to_str().unwrap())
+        };
+        let edge = dir.path().join("edge");
+        let config = from_env(&with(&edge)).unwrap();
+        assert_eq!(config.edge_dir.as_ref(), Some(&edge));
+        assert!(config.site_routes().can_protect());
+        for wrong in [
+            &data,
+            &data.join("edge"),
+            &routes,
+            &routes.join("edge"),
+            &sites,
+            &sites.join("edge"),
+            dir.path(),
+        ] {
+            let refused = from_env(&with(wrong)).unwrap_err().to_string();
+            assert!(
+                refused.contains("STUFFCLOUD_EDGE_DIR: must be none of STUFFCLOUD_DATA_DIR"),
+                "{wrong:?}: {refused}"
+            );
+        }
+        let alone = base(&data).with("STUFFCLOUD_EDGE_DIR", edge.to_str().unwrap());
+        let refused = from_env(&alone).unwrap_err().to_string();
+        assert!(refused.contains("STUFFCLOUD_EDGE_DIR: needs STUFFCLOUD_ROUTES_DIR"));
+        let without = base(&data).with("STUFFCLOUD_ROUTES_DIR", routes.to_str().unwrap());
+        let config = from_env(&without).unwrap();
+        assert_eq!(config.edge_dir, None);
+        assert!(config.site_routes().enabled() && !config.site_routes().can_protect());
     }
 
     #[test]

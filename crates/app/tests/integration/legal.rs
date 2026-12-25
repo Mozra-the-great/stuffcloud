@@ -144,6 +144,8 @@ fn the_facts_of_the_privacy_page_are_those_of_the_code() {
         said,
         json!({
             "cookies": {"session": SESSION_COOKIE.name(), "csrf": CSRF_COOKIE.name(), "provider": PROVIDER_COOKIE.name()},
+            "siteCookie": stuffcloud_core::site_pass::PASS_COOKIE.name(),
+            "siteCookieHours": stuffcloud_core::site_pass::PASS_SECONDS / 3600,
             "retention": {
                 "audit_log_days": stuffcloud_core::audit::DEFAULT_RETENTION_DAYS,
                 "session_idle_minutes": timeouts.idle_ms / MINUTE_MS,
@@ -194,6 +196,8 @@ fn the_privacy_page_was_written_for_these_tables() {
         "app_addresses",
         "audit_log",
         "credentials",
+        // Which file of `edge` belongs to this database.
+        "edge_file",
         // About the instance, not about a person.
         "instance_state",
         "invitations",

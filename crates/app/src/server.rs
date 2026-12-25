@@ -67,6 +67,10 @@ use crate::site_files::{
     VERSIONS_PATH, delete_site_file, drop_site_version, list_site_files, list_version_files,
     publish_site_version, put_site_file, start_site_version,
 };
+use crate::site_passwords::{
+    PASS_KEYS_REPLACE_PATH, SITE_PASSWORD_PATH, remove_site_password, replace_pass_keys,
+    set_site_password,
+};
 use crate::sites::{
     ADMIN_SITE_PATH, ADMIN_SITE_TAKE_DOWN_PATH, ADMIN_SITES_PATH, HOSTING_PATH, SITE_LIFETIME_PATH,
     SITE_PATH, SITE_PUT_UP_PATH, SITE_TAKE_DOWN_PATH, SITES_PATH, create_site, delete_any_site,
@@ -259,6 +263,8 @@ fn site_table(endpoints: Endpoints) -> Endpoints {
         .put(&v1(SITE_PATH), own, put_site)
         .delete(&v1(SITE_PATH), own, delete_site)
         .put(&v1(SITE_LIFETIME_PATH), own, set_site_lifetime)
+        .put(&v1(SITE_PASSWORD_PATH), own, set_site_password)
+        .delete(&v1(SITE_PASSWORD_PATH), own, remove_site_password)
         .post(&v1(SITE_TAKE_DOWN_PATH), own, take_site_down)
         .post(&v1(SITE_PUT_UP_PATH), own, put_site_up)
         .get(&v1(SITE_FILES_PATH), read, list_site_files)
@@ -276,6 +282,7 @@ fn site_table(endpoints: Endpoints) -> Endpoints {
             write_all,
             take_any_site_down,
         )
+        .post(&v1(PASS_KEYS_REPLACE_PATH), write_all, replace_pass_keys)
 }
 
 /// The routes of the limits of one account and of what all of them use (SF53, ADR 0053, ADR 0062). A limit is a number and gives no right, so a

@@ -313,6 +313,23 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/admin/pass-keys/replace": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/admin/pass-keys/replace`. */
+        readonly post: operations["replacePassKeys"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/admin/secrets": {
         readonly parameters: {
             readonly query?: never;
@@ -1208,6 +1225,24 @@ export interface paths {
         readonly put: operations["setSiteLifetime"];
         readonly post?: never;
         readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/sites/{domain}/{name}/password": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /** `PUT /api/v1/sites/{domain}/{name}/password`. */
+        readonly put: operations["setSitePassword"];
+        readonly post?: never;
+        /** `DELETE /api/v1/sites/{domain}/{name}/password`. */
+        readonly delete: operations["removeSitePassword"];
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -2481,6 +2516,8 @@ export interface components {
             readonly files?: components["schemas"]["ExportedTree"] | null;
             /** @description When it was published for the first time. */
             readonly first_published_at?: string | null;
+            /** @description Whether visitors have to give a password. Which one, nobody knows but the hash of it. */
+            readonly has_password: boolean;
             /** @description Until when the name was held for the account when it took it back for this site. */
             readonly name_held_until?: string | null;
             /**
@@ -2702,6 +2739,10 @@ export interface components {
             readonly max_days: number;
             /** @description What one version of a site can have at most. */
             readonly site_limits: components["schemas"]["UsageDocument"];
+            /** @description The shortest one, in characters. */
+            readonly site_password_min_length: number;
+            /** @description Whether a site can have a password (`PUT /api/v1/sites/{domain}/{name}/password`). */
+            readonly site_passwords: boolean;
             /**
              * Format: int64
              * @description The bytes that all sites of the account can take together, with the versions that are not published yet. Each file and each
@@ -3194,6 +3235,11 @@ export interface components {
              * @example Phone
              */
             readonly name: string;
+        };
+        /** @description The answer to `POST /api/v1/admin/pass-keys/replace`. */
+        readonly PassKeysReplaced: {
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
         };
         /** @description The account in the options of a registration. */
         readonly PasskeyUser: {
@@ -3835,6 +3881,8 @@ export interface components {
             readonly address: string;
             /** @description When its time is over (RFC 3339, UTC); absent for one that is permanent, and for one that was never published. */
             readonly expires_at?: string | null;
+            /** @description Whether visitors have to give a password. Nobody is shown which. */
+            readonly has_password: boolean;
             /**
              * @description Its name.
              * @example garden
@@ -3861,6 +3909,14 @@ export interface components {
              */
             readonly zone: string;
         };
+        /** @description `PUT /api/v1/sites/{domain}/{name}/password`. */
+        readonly SitePasswordRequest: {
+            /**
+             * @description The password: 8 to 256 characters.
+             * @example tomatoes in may
+             */
+            readonly password: string;
+        };
         /**
          * @description `PUT /api/v1/sites/{domain}/{name}`: everything about a site that its owner sets as a state. The rest are actions:
          *     they depend on what the site is at the moment, or on the time.
@@ -3876,7 +3932,7 @@ export interface components {
         readonly SiteState: "draft" | "published" | "expired" | "unpublished";
         /** @description The answer to a write of a site. */
         readonly SiteWritten: {
-            /** @description What changed (or would change) of the visibility, the state, the end and the new version. */
+            /** @description What changed (or would change) of the visibility, the state, the end, the new version, and whether there is a password. */
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
@@ -6196,6 +6252,77 @@ export interface operations {
             };
             /** @description No pending invitation has this id */
             readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly replacePassKeys: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Check only, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The keys that let visitors of sites with a password in are new, so everybody has to give the password again (or a dry run). For after a restore of the whole server, or when somebody may have read the old ones */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PassKeysReplaced"];
+                };
+            };
+            /** @description Malformed query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:zones:write, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description This instance cannot ask for passwords (site-passwords-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The old keys may still count (still-served) */
+            readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -12365,6 +12492,246 @@ export interface operations {
             };
             /** @description No such lifetime, or one the site cannot have */
             readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many changes to the sites of the account in a short time; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly setSitePassword: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Check only, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag of the site matches */
+                readonly "If-Match"?: string | null;
+                /** @description Write only if the current ETag of the site does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /**
+                 * @description The domain of the zone in lower case.
+                 * @example example.org
+                 */
+                readonly domain: string;
+                /**
+                 * @description The name of the site in lower case.
+                 * @example garden
+                 */
+                readonly name: string;
+            };
+            readonly cookie?: never;
+        };
+        /** @description The password, the first one or another. It is never returned */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["SitePasswordRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description From now on every visitor has to give this password (or a dry run). Whoever was in with the last one has to give the new one, also when it is the same */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteWritten"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The token lacks the permission sites:write, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller has no such site */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description This instance cannot ask for passwords (site-passwords-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The password is too short, too long, or easy to guess, such as the name of the site */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many changes to the sites of the account in a short time, or too many passwords at this moment; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The password is saved, but the site may still be served as it was (still-served) */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly removeSitePassword: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Check only, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag of the site matches */
+                readonly "If-Match"?: string | null;
+                /** @description Write only if the current ETag of the site does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /**
+                 * @description The domain of the zone in lower case.
+                 * @example example.org
+                 */
+                readonly domain: string;
+                /**
+                 * @description The name of the site in lower case.
+                 * @example garden
+                 */
+                readonly name: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The site has no password: whoever can reach it gets it (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteWritten"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The token lacks the permission sites:write, the caller may not host there any more, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller has no such site */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

@@ -27,7 +27,7 @@
 //! by its /64, which one subscriber usually holds entirely); it is never stored or logged.
 
 use std::fmt;
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// An address block: an address and a prefix length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,6 +217,22 @@ pub fn line_of(address: IpAddr) -> IpAddr {
         IpAddr::V6(v6) => {
             let [a, b, c, d, ..] = v6.segments();
             IpAddr::V6(Ipv6Addr::new(a, b, c, d & 0xff00, 0, 0, 0, 0))
+        }
+    }
+}
+
+/// The network that an address belongs to: the first 24 bits of an IPv4 address, and the first 48 of an IPv6 address. One customer of
+/// a hoster or of a tunnel broker easily gets that much, with 256 lines ([`line_of`]) in it.
+#[must_use]
+pub fn network_of(address: IpAddr) -> IpAddr {
+    match canonical(address) {
+        IpAddr::V4(v4) => {
+            let [a, b, c, _] = v4.octets();
+            IpAddr::V4(Ipv4Addr::new(a, b, c, 0))
+        }
+        IpAddr::V6(v6) => {
+            let [a, b, c, ..] = v6.segments();
+            IpAddr::V6(Ipv6Addr::new(a, b, c, 0, 0, 0, 0, 0))
         }
     }
 }
@@ -603,6 +619,19 @@ mod tests {
             ("2001:db8:1:300::1", "2001:db8:1:300::"),
         ] {
             assert_eq!(line_of(ip(address)), ip(line), "{address}");
+        }
+    }
+
+    #[test]
+    fn a_network_is_24_bits_of_ipv4_or_48_of_ipv6() {
+        for (address, network) in [
+            ("192.0.2.255", "192.0.2.0"),
+            ("::ffff:192.0.2.1", "192.0.2.0"),
+            ("198.51.100.0", "198.51.100.0"),
+            ("2001:db8:1:ffff:3:4:5:6", "2001:db8:1::"),
+            ("2001:db8:2::1", "2001:db8:2::"),
+        ] {
+            assert_eq!(network_of(ip(address)), ip(network), "{address}");
         }
     }
 

@@ -53,6 +53,7 @@ use crate::sessions::{self, EndedSessions, SessionState, SessionTimes, SessionUs
 use crate::settings;
 use crate::sign_in_changes::{self, SignInChangeEntry, SignInChanges};
 use crate::site_files::{self, FileDocument, FileList, FileWritten};
+use crate::site_passwords::{self, PassKeysReplaced};
 use crate::sites::{
     self, HostingDocument, HostingZoneDocument, SiteDocument, SiteList, SiteMeta, SiteWritten,
     UsageDocument, VersionDocument, VersionState,
@@ -80,7 +81,9 @@ use stuffcloud_core::passkey::{
 use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest};
 use stuffcloud_core::secret::SecretField;
 use stuffcloud_core::sign_in_change::SignInChange;
-use stuffcloud_core::site_request::{LifetimeRequest, NewSiteRequest, PublishRequest, SiteSpec};
+use stuffcloud_core::site_request::{
+    LifetimeRequest, NewSiteRequest, PublishRequest, SitePasswordRequest, SiteSpec,
+};
 use stuffcloud_core::site_state::SiteState;
 use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
 
@@ -214,6 +217,9 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         sites::set_site_lifetime,
         sites::take_site_down,
         sites::put_site_up,
+        site_passwords::set_site_password,
+        site_passwords::remove_site_password,
+        site_passwords::replace_pass_keys,
         site_files::list_site_files,
         site_files::start_site_version,
         site_files::drop_site_version,
@@ -372,6 +378,8 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         VersionState,
         NewSiteRequest,
         LifetimeRequest,
+        SitePasswordRequest,
+        PassKeysReplaced,
         PublishRequest,
         FileDocument,
         FileList,

@@ -197,8 +197,9 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
     // Not a chosen name: the hold that a deletion leaves of one is looked at in `sites_tests.rs`.
     run(
         "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at,
-                            first_published_at, name_held_until, state, expires_at, grace_from, bytes, files, folders)
-         VALUES (1, ?1, 0, ?2, 'public', ?3, ?4, ?5, ?6, 'expired', ?7, 1, 4712, 4713, 4714)",
+                            first_published_at, name_held_until, state, expires_at, grace_from, bytes, files, folders,
+                            password_hash, password_version)
+         VALUES (1, ?1, 0, ?2, 'public', ?3, ?4, ?5, ?6, 'expired', ?7, 1, 4712, 4713, 4714, ?8, zeroblob(16))",
         &[
             &format!("{name}-site"),
             &id,
@@ -208,6 +209,7 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
             // Over, so that a deletion leaves no name behind.
             &(NOW - 32),
             &(NOW + 33),
+            &format!("{name}-site-hash"),
         ],
     );
     run(
@@ -431,6 +433,11 @@ fn an_account_is_read_with_all_that_is_stored_about_it() {
         (site.first_published_at, site.name_held_until),
         (Some(NOW + 31), Some(NOW - 32))
     );
+    assert_eq!(
+        site.password,
+        Some(stuffcloud_core::site_pass::PasswordVersion([0; 16]))
+    );
+    assert!(!format!("{data:?}").contains("site-hash"));
     let usage = |bytes, files, folders| crate::SiteUsage {
         bytes,
         files,

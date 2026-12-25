@@ -748,10 +748,6 @@ jobs:
         run: python3 scripts/ci/check_container_hardening.py static
       - name: Build the images
         run: docker compose build
-      # Not in the stack yet, because the app does not fill the file of `edge` (H-19, ADR 0060). The tests of the serving
-      # layer run the image with a file of their own.
-      - name: Build the image of edge
-        run: docker build --file docker/edge/Dockerfile --tag stuffcloud-edge:ci .
       - name: Caddyfile and generated snippets are valid and formatted
         run: |
           docker compose run --rm --no-deps --entrypoint caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
@@ -765,7 +761,7 @@ jobs:
         env:
           STUFFCLOUD_CADDY_IMAGE: stuffcloud-dev-caddy:local
           STUFFCLOUD_APP_IMAGE: stuffcloud-dev-app:local
-          STUFFCLOUD_EDGE_IMAGE: stuffcloud-edge:ci
+          STUFFCLOUD_EDGE_IMAGE: stuffcloud-dev-edge:local
         run: python3 -m unittest discover -s tests/serving
       # What Chromium and Firefox make of it, against the same image: a site reaches neither the app nor another
       # site, installs no service worker, and the warning comes once for each visit (about two minutes, nearly all

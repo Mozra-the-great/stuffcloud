@@ -92,11 +92,38 @@
     the main database, which stays owner-only. Until then the writer makes the file `0600`.
     - **Without containers** nobody has set this up: a user of its own for `edge`, a read-only file system and no way out are then up to the operator. Run as the user of `app`, a taken-over `edge` reads the main database, and nothing of decision 1 holds.
 
+## Addendum 2026-12-25: part 2
+
+[ADR 0063](0063-the-password-of-a-site.md) says how `app` writes the file. It replaces the two orders of decision 4 by one (always the file first), says when a file that cannot be replaced stays,
+leaves out the note of decision 5 that `app` deleted the file itself, and gives `edge` the group of `app` instead of one that only the two share.
+
+## Addendum 2026-12-25: a network is a step too
+
+The review of #520 kept everybody else out of a site from one /48: its 256 lines have four attempts a second together, and the site takes two. So decision 8 gets these steps, in place of the line "Attempts of
+everybody for a site":
+
+| What | Number |
+|---|---|
+| Attempts of a network (a /24 of IPv4, a /48 of IPv6) for a site, right ones too | 15 at once, then 1 in 2 seconds: a quarter of what the site takes |
+| Attempts of a network for all sites together | 60 at once, then 5 a second |
+| Attempts of everybody for a site | 15 at once, then 1 a second |
+| **Reserve** of the site, for networks with fewer than 3 wrong passwords there in the last 6 hours | as much again |
+
+- A cap for a network alone would fall to five networks. The reserve is what holds against several: a network that guesses gets three attempts out of it and then nothing for six hours.
+- The memory stays bounded: 10,000 entries for each of these too, and the one that was quiet longest is forgotten.
+- **What is left:**
+  - Somebody with many networks. Each one takes three attempts out of the reserve in six hours, and the reserve gives one a second. So 10 networks can make others try again for about half a minute in six hours, 1,000 for about
+    50 minutes, and 7,200 can keep new visitors out all the time. A provider with a /32 has 65,536 networks of this size, and a large botnet has enough of IPv4.
+  - Whoever is in the network of an attacker shares its part. The reserve is closed to them, and one address there can take a good part of it.
+  - Somebody who knows the password counts as no wrong one, so four networks of such a person can use up both halves.
+  - An attacker who floods many sites at once can fill the places for the checks with some ten networks.
+  - In all these cases whoever is in stays in, the owner gets no password shown or changed, and the LAN has limits of its own.
+
 ## The parts of H-19
 
-1. This decision, `crates/edge`, `crates/edge-db`, the image and its tests. **Nothing uses them yet:** `app` writes no file, no site can get a password, and `edge` is in no compose file.
-2. `app` writes the file (directory, lock, order, marks, keys, command), `edge` joins the dev stack with a user of its own, and `docker/caddy/Caddyfile.dev` gets the global options that the head of `serving.caddy` names; with the password fields of #53 in API, CLI
-   and web app, and the cookie on the privacy page.
+1. This decision, `crates/edge`, `crates/edge-db`, the image and its tests. Done (#509). They are in use since part 2.
+2. Done with [ADR 0063](0063-the-password-of-a-site.md): `app` writes the file (directory, lock, order, marks, keys, command), `edge` joins the dev stack with a user of its own, and `docker/caddy/Caddyfile.dev` gets the global options that the head of `serving.caddy` names; with the password of #53 in API and CLI
+   (its page comes with #58), and the cookie on the privacy page.
 3. Reports: the form, the directory for them, the way into the queue of [#55](https://github.com/Mozra-the-great/stuffcloud/issues/55).
 4. Burn after reading (#53): the directory of the marks and decision 15.
 

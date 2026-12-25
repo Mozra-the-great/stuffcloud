@@ -146,6 +146,11 @@ pub const TABLES: &[StoredTable] = &[
         rows: Some("user_id = ?1"),
     },
     StoredTable {
+        name: "edge_file",
+        columns: &[("id", Instance), ("last", Instance), ("next", Instance)],
+        rows: None,
+    },
+    StoredTable {
         name: "instance_state",
         columns: &[("name", Instance), ("value", Instance)],
         rows: None,
@@ -378,6 +383,9 @@ pub const TABLES: &[StoredTable] = &[
             ("bytes", Shown),
             ("files", Shown),
             ("folders", Shown),
+            // The export says whether there is one.
+            ("password_hash", Secret),
+            ("password_version", Internal),
         ],
         rows: Some("owner_id = ?1"),
     },

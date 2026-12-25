@@ -94,7 +94,7 @@ Components
   sites that have a password, their hashes and the keys of its cookie, and nothing about accounts. It has
   no upload, account or admin code linked in (a CI gate), so a bug there is not
   reachable from outside. It has its own [review checklist](security/edge-review.md) and fuzz targets
-  ([ADR 0060](adr/0060-the-edge-process-and-its-file.md)). So far it can check passwords; `app` does not write the file yet, so it is not in use.
+  ([ADR 0060](adr/0060-the-edge-process-and-its-file.md)). How to run it: [EDGE.md](EDGE.md).
 - **core**: a Rust library shared by `app`, `edge` and `cli` with the domain types
   and every validation rule (paths, subdomains, quotas, roles, permissions). No I/O
   at all, so it can be tested exhaustively (section 14). Validated values are
@@ -633,7 +633,8 @@ Rules
   (`internal` or `public`); public needs an account and a zone with public sites enabled
   (section 5.3).
 - Optional password (server-checked by `edge`, hashed; a cookie for this site and this password, for 12 hours). Wrong
-  passwords slow a visitor down and never lock anybody out ([ADR 0060](adr/0060-the-edge-process-and-its-file.md)). Owners cannot set one yet (#53).
+  passwords slow a visitor down and never lock anybody out ([ADR 0060](adr/0060-the-edge-process-and-its-file.md)). The owner sets, changes
+  and removes it; each new one ends old access. When the answer says that a change is done, it holds for every visitor; until then, and after `503 still-served`, the site may be served as it was before (each step in between closes it, none opens it; [ADR 0063](adr/0063-the-password-of-a-site.md)).
 - Unlisted by default: unguessable name, `X-Robots-Tag: noindex`.
 - **Burn after reading** (view once), for text pastes only; enforced by `edge`.
 
@@ -747,7 +748,7 @@ configuration can be managed as code.
   timestamps, derived values); `PUT` ignores `meta` and refuses any other unknown field.
 - Actions that are not state (invite, reset, extend, rotate, take down, handle a report) are
   `POST` actions on the resource. `DELETE` of a missing resource is `404`.
-- A site (`/api/v1/sites/{domain}/{name}`) has one writable field, the visibility. Its end (`lifetime`), `take-down`, `put-up`, a new version, its
+- A site (`/api/v1/sites/{domain}/{name}`) has one writable field, the visibility. Its end (`lifetime`), its `password` (write-only), `take-down`, `put-up`, a new version, its
   files and `publish` are actions below it; `POST /api/v1/sites` draws the name. A file is the body of a `PUT` with its `Content-Length`.
   `/api/v1/hosting` says what the caller can do where. Admins act on the sites of everybody by id (`/api/v1/admin/sites`, `admin:zones`).
 - Every resource has a strong `ETag`; `PUT` and `DELETE` accept `If-Match` (`412` on a
@@ -867,7 +868,7 @@ configuration can be managed as code.
   document; so do `user list|get|put` and `reset-link` for the accounts of persons and
   `settings get|put|delete <group>` for every settings group (A-09, ADR 0038; `put --managed <true|false>` for the mark of section
   10.2), `zone list|get|put|delete` for the zones (H-02; a command that changes what is served warns when it does not know `STUFFCLOUD_ROUTES_DIR`), and `invitation list|create|revoke` for the invitations.
-  `site list|get|take-down|delete` is for the sites of everybody (H-05). It has no upload: the storage belongs to the running app, which also deletes
+  `site list|get|take-down|delete` is for the sites of everybody (H-05), and so are `site set-password|remove-password`; `site replace-keys` ends all access that was given for a password (ADR 0063). It has no upload: the storage belongs to the running app, which also deletes
   the files after a command, and the API takes them from the host as from anywhere.
 
 ### 10.6 Declarative configuration
@@ -950,13 +951,13 @@ zones:
   or a bind mount would otherwise leave them readable by every user of the host); at the start it
   logs a warning for each file that still is readable by group or others (a file of another
   owner, a mount without Unix modes). On Windows the rights come from the ACL of the data
-  directory: grant it to the service account only. Keep a restored backup at 0600 too. The file for `edge` has mode 0600 too, so
-  `edge` runs as the same user; it is no part of a backup. Built-in **per-user export**
+  directory: grant it to the service account only. Keep a restored backup at 0600 too. The file for `edge` has mode 0640:
+  `edge` runs as a user of its own with the group of `app`. It is no part of a backup, and after a restore of the whole server its keys are replaced ([EDGE.md](EDGE.md)). Built-in **per-user export**
   (the account data as one JSON document, or a ZIP archive with it and the files of the sites) and account deletion
   ([ADR 0045](adr/0045-export-and-deletion-of-an-account.md), [ADR 0058](adr/0058-the-copy-of-an-account-has-the-files-of-its-sites.md)); a deletion does not reach backups. What is stored about an account and for
   how long: [ACCOUNT-DATA.md](ACCOUNT-DATA.md).
 - Hosting needs `STUFFCLOUD_SITES_DIR` (the files) and `STUFFCLOUD_ROUTES_DIR` (which sites are served), writable for `app` and read-only for Caddy. One
-  process at a time uses the first. It must be neither `STUFFCLOUD_DATA_DIR` nor inside it nor around it (the start is refused): Caddy would get the database. The same holds for `STUFFCLOUD_ROUTES_DIR`, and between the two. `STUFFCLOUD_SITES_RESERVE_MB`
+  process at a time uses the first. It must be neither `STUFFCLOUD_DATA_DIR` nor inside it nor around it (the start is refused): Caddy would get the database. The same holds for `STUFFCLOUD_ROUTES_DIR`, and between the two. Passwords for sites need `edge` and `STUFFCLOUD_EDGE_DIR`, a directory of its own apart from all of these ([EDGE.md](EDGE.md)). `STUFFCLOUD_SITES_RESERVE_MB`
   (default 1000) stays free on its disk: with less, uploads and new versions are answered with `503`, while publishing and deleting go on. With an open sign-up give the sites a disk
   of their own that has enough inodes, and see what ADR 0057 (addendum) says about the limits. A copy of it and of the database belong together: with an older database the app deletes no more than 10 unknown versions, and no
   unknown site. When the directory has no site although the database knows sites with files, the app does not use it and says so: probably a disk is not mounted. Do not back
@@ -1200,7 +1201,7 @@ Test layers and what each must cover:
   ends the connection.
 - **Edge tests**: the public routes in isolation, with hostile `Host`, cookie and
   header combinations; the response headers (CSP, `nosniff`, COOP, `noindex`)
-  asserted for every kind of hosted content. `tests/serving/test_edge.py` runs the real `edge` behind the real Caddy; fuzz
+  asserted for every kind of hosted content. `tests/serving/test_edge.py` runs the real `edge` behind the real Caddy, `test_site_passwords.py` the real `app` too; fuzz
   targets `site_address`, `password_form` and `site_pass`, and `forwarded_for` for the address of the client.
 - **Text tests** (hosted texts, ADR 0064): one corpus of attacks goes into every place where a text of a stranger gets into a page (code in
   every language, Markdown, raw files, names, titles). A strict reader, which knows the few elements that a page may have, reads every page of

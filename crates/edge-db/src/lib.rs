@@ -8,8 +8,9 @@
 //! - **[`find`] opens the file for each question,** so a change counts from the next request on. A file that is missing, damaged or
 //!   of another format is an error, and `edge` lets nobody in.
 //!
-//! The functions block; `edge` calls them on the thread pool for that. Nothing in `app` writes the file yet: that is
-//! the second part of H-19.
+//! - **`app` alone reads all of it** ([`read`]), to find out whether something has to change (ADR 0063).
+//!
+//! The functions block; `edge` calls them on the thread pool for that.
 
 use std::fs;
 use std::io;
@@ -25,7 +26,7 @@ pub const FILE_NAME: &str = "edge.sqlite3";
 const NEW_FILE_NAME: &str = "edge.sqlite3.new";
 
 /// The version of the schema. `edge` reads this one only.
-pub const FORMAT: i32 = 1;
+pub const FORMAT: i32 = 2;
 
 const SCHEMA: &str = include_str!("schema.sql");
 
@@ -69,13 +70,32 @@ pub struct ProtectedSite {
     pub version: PasswordVersion,
 }
 
+/// Bytes in a [`Mark`].
+pub const MARK_BYTES: usize = 16;
+
+/// Which file it is: random bytes, new with every write. The main database knows them too, so `app` notices when it is not the
+/// one that the file was made from (ADR 0060, decision 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mark(pub [u8; MARK_BYTES]);
+
+/// A key with its age.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatedKey {
+    /// The key.
+    pub key: PassKey,
+    /// When `app` made it (Unix milliseconds).
+    pub made_at: i64,
+}
+
 /// Everything in the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Contents {
-    /// The sites with a password.
+    /// Which file it is.
+    pub mark: Mark,
+    /// The sites with a password. [`read`] gives them by host.
     pub sites: Vec<ProtectedSite>,
     /// The keys, the one that signs last.
-    pub keys: Vec<PassKey>,
+    pub keys: Vec<DatedKey>,
 }
 
 /// What `edge` needs to decide about a visitor of a site.
@@ -91,7 +111,7 @@ pub struct Protection {
     pub keys: Vec<PassKey>,
 }
 
-/// Creates the file for the owner alone: it holds hashes and keys.
+/// Creates the file for the owner alone. The group gets it when it is complete ([`share`]).
 fn create_private(path: &Path) -> io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     let options = options.write(true).create_new(true);
@@ -103,9 +123,56 @@ fn create_private(path: &Path) -> io::Result<fs::File> {
     options.open(path)
 }
 
+/// Lets the group read the file, whatever the umask: that is how `edge` gets it (ADR 0060, decision 16). The group is that of the
+/// directory when it has the setgid bit, otherwise that of `app`.
+fn share(file: &fs::File) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(fs::Permissions::from_mode(0o640))
+    }
+    #[cfg(not(unix))]
+    {
+        let _nobody_runs_a_server_here = file;
+        Ok(())
+    }
+}
+
+/// Makes what happened in the directory outlast a power failure.
+///
+/// # Errors
+///
+/// What the file system says.
+pub fn settle(directory: &Path) -> io::Result<()> {
+    // Windows cannot open a directory like this, and is no platform to run a server on.
+    if cfg!(unix) {
+        fs::File::open(directory)?.sync_all()
+    } else {
+        Ok(())
+    }
+}
+
+/// Removes a file; one that is not there is fine.
+fn remove_file(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Takes the file away, which closes every site with a password. For the same one caller as [`write()`].
+///
+/// # Errors
+///
+/// What the file system says. Then the file may be there.
+pub fn remove(directory: &Path) -> io::Result<()> {
+    remove_file(&directory.join(FILE_NAME))?;
+    settle(directory)
+}
+
 /// Replaces the file in `directory`. One caller at a time: whoever calls this holds the lock of ADR 0060, decision 4, from before
 /// it read what it writes. After an error the old file is still there, with one exception: when only the last step fails, the new one is
-/// there already, and a power failure could bring the old one back. So after any error the caller writes again.
+/// there already, and a power failure could bring the old one back. [`settle`] is what is missing then.
 ///
 /// # Errors
 ///
@@ -116,14 +183,22 @@ pub fn write(directory: &Path, contents: &Contents) -> Result<(), EdgeDbError> {
     }
     let new = directory.join(NEW_FILE_NAME);
     // Left behind by a writer that was cut off.
-    if let Err(error) = fs::remove_file(&new)
-        && error.kind() != io::ErrorKind::NotFound
-    {
-        return Err(error.into());
+    remove_file(&new)?;
+    let written =
+        fill(&new, contents).and_then(|()| Ok(fs::rename(&new, directory.join(FILE_NAME))?));
+    if written.is_err() {
+        // It may be what fills the disk. The next writer removes it too.
+        let _gone = fs::remove_file(&new);
     }
-    let file = create_private(&new)?;
+    written?;
+    Ok(settle(directory)?)
+}
+
+/// Makes the complete file at `new` and brings it to the disk.
+fn fill(new: &Path, contents: &Contents) -> Result<(), EdgeDbError> {
+    let file = create_private(new)?;
     let mut conn = Connection::open_with_flags(
-        &new,
+        new,
         OpenFlags::SQLITE_OPEN_READ_WRITE.union(OpenFlags::SQLITE_OPEN_NO_MUTEX),
     )?;
     // Nobody reads this file before it is complete and on the disk, so SQLite needs no journal.
@@ -139,18 +214,18 @@ pub fn write(directory: &Path, contents: &Contents) -> Result<(), EdgeDbError> {
     }
     for key in &contents.keys {
         let _one = tx.execute(
-            "INSERT INTO pass_keys (key) VALUES (?1)",
-            params![key.as_bytes()],
+            "INSERT INTO pass_keys (key, made_at) VALUES (?1, ?2)",
+            params![key.key.as_bytes(), key.made_at],
         )?;
     }
+    let _one = tx.execute(
+        "INSERT INTO file_mark (mark) VALUES (?1)",
+        [contents.mark.0],
+    )?;
     tx.commit()?;
     conn.close().map_err(|(_conn, error)| error)?;
-    file.sync_all()?;
-    fs::rename(&new, directory.join(FILE_NAME))?;
-    // The rename itself has to outlast a power failure: it may have taken a site away.
-    #[cfg(unix)]
-    fs::File::open(directory)?.sync_all()?;
-    Ok(())
+    share(&file)?;
+    Ok(file.sync_all()?)
 }
 
 /// Opens the file for one question and checks its format.
@@ -207,6 +282,46 @@ pub fn find(directory: &Path, side: Side, host: &str) -> Result<Option<Protectio
         signs,
         keys,
     }))
+}
+
+/// The whole file, for `app`: `edge` has no use for the names of all sites.
+///
+/// # Errors
+///
+/// The same as those of [`find`].
+pub fn read(directory: &Path) -> Result<Contents, EdgeDbError> {
+    let conn = open(directory)?;
+    let mark = conn.query_row("SELECT mark FROM file_mark", [], |row| row.get(0))?;
+    let mut statement = conn.prepare(
+        "SELECT host, is_public, password_hash, password_version FROM protected_sites ORDER BY host",
+    )?;
+    let sites = statement
+        .query_map([], |row| {
+            Ok(ProtectedSite {
+                host: row.get(0)?,
+                public: row.get(1)?,
+                password_hash: row.get(2)?,
+                version: PasswordVersion(row.get(3)?),
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut statement = conn.prepare("SELECT key, made_at FROM pass_keys ORDER BY id")?;
+    let keys: Vec<DatedKey> = statement
+        .query_map([], |row| {
+            Ok(DatedKey {
+                key: PassKey::new(row.get(0)?),
+                made_at: row.get(1)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    if keys.is_empty() {
+        return Err(EdgeDbError::NoKey);
+    }
+    Ok(Contents {
+        mark: Mark(mark),
+        sites,
+        keys,
+    })
 }
 
 /// Whether the file can be used at all.

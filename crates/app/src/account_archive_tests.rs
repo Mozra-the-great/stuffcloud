@@ -23,6 +23,7 @@ fn site(address: &str) -> Site {
         grace_from: None,
         usage: SiteUsage::default(),
         version: None,
+        password: None,
     }
 }
 

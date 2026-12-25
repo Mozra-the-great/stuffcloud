@@ -104,7 +104,7 @@ mod lifecycle {
     use std::time::Duration;
 
     use stuffcloud_core::site_pass::{PassKey, PasswordVersion};
-    use stuffcloud_edge_db::{Contents, FILE_NAME, ProtectedSite, write};
+    use stuffcloud_edge_db::{Contents, DatedKey, FILE_NAME, Mark, ProtectedSite, write};
 
     use super::*;
 
@@ -133,13 +133,17 @@ mod lifecycle {
     fn both_sides_serve_until_the_signal() {
         let directory = tempfile::tempdir().unwrap();
         let contents = Contents {
+            mark: Mark([1; 16]),
             sites: vec![ProtectedSite {
                 host: "home.example.org".to_owned(),
                 public: false,
                 password_hash: String::new(),
                 version: PasswordVersion([1; 16]),
             }],
-            keys: vec![PassKey::new([1; 32])],
+            keys: vec![DatedKey {
+                key: PassKey::new([1; 32]),
+                made_at: 1,
+            }],
         };
         write(directory.path(), &contents).unwrap();
         let mut running = Running(

@@ -157,13 +157,13 @@ impl Metrics {
         let routes_left_open = Gauge::default();
         registry.register(
             "site_routes_left_open",
-            "Route files that have to go and could not be removed: these sites are still served",
+            "Route files that have to go and could not be removed (these sites are still served), and the file of edge when an old password may still count",
             routes_left_open.clone(),
         );
         let routes_missing = Gauge::default();
         registry.register(
             "site_routes_missing",
-            "Route files that could not be made: these sites are not served",
+            "Route files that could not be made, and sites with a password that edge does not know: nobody gets these sites",
             routes_missing.clone(),
         );
         let routes_unchecked = Gauge::default();

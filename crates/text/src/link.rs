@@ -289,8 +289,7 @@ fn definition(line: &str) -> Option<(String, &str)> {
     let title = skip_space(after);
     let is_title = title.is_empty()
         || (title.len() < after.len()
-            && self::title(title)
-                .is_some_and(|rest| rest.len() < title.len() && skip_space(rest).is_empty()));
+            && self::title(title).is_some_and(|rest| skip_space(rest).is_empty()));
     is_title.then_some((key(name)?, raw))
 }
 

@@ -397,10 +397,9 @@ impl<'a> Scan<'a> {
 fn fit(open: &Run, close: &Run) -> bool {
     let both = open.closes || close.opens;
     let three = |length: usize| length.checked_rem(3) == Some(0);
-    open.c == close.c
-        && !(both
-            && three(open.length.saturating_add(close.length))
-            && !(three(open.length) && three(close.length)))
+    // When both together can be divided by three and one of them can, the other one can too.
+    let odd = three(open.length.saturating_add(close.length)) && !three(open.length);
+    open.c == close.c && !(both && odd)
 }
 
 #[cfg(test)]

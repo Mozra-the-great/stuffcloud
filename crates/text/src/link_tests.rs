@@ -112,6 +112,8 @@ fn the_end_of_a_link() {
         ("(a \"b)", None),
         ("(a b)", None),
         ("(a\"b\")", Some(("a\"b\"", 6))),
+        ("(<a>\"b\")", None),
+        ("(<a> \"b\")", Some(("a", 9))),
         ("(a", None),
         ("a", None),
         ("", None),
@@ -142,6 +144,12 @@ fn definitions_of_links() {
     assert_eq!((all.get("z"), all.get("a[b")), (None, None));
     assert!(all.has("[a B]: https://a \"title\""));
     // The first one counts, and the other one is text.
+    // White space belongs before a title.
+    let titles = Definitions::of("[a]: <b>\"c\"\n[d]: <e> \"f\" ", |_| None);
+    assert_eq!(
+        (titles.get("a"), titles.get("d")),
+        (None, Some(To::Nowhere))
+    );
     assert!(!all.has("[a b]: g") && !all.has("[z]: a") && !all.has("a"));
     assert_eq!(all.tail("c", "[h]j"), Some((To::Nowhere, 3)));
     assert_eq!(all.tail("c", "[]j"), Some((To::Defined("D E"), 2)));

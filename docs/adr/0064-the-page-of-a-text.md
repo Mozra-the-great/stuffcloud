@@ -2,8 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-12-25
-- Decided in: issue [#51](https://github.com/Mozra-the-great/stuffcloud/issues/51), part 1: the renderer. The owner has not confirmed the numbers of
-  decision 6 yet
+- Decided in: issue [#51](https://github.com/Mozra-the-great/stuffcloud/issues/51), part 1: the renderer. The size limits and pictures
+  become settings in part 2 (Open points)
 - Follows the rules for #51 in [hosting.md](../security/hosting.md) (section 7, and HT-01 of the threat model)
 
 ## Context
@@ -32,7 +32,7 @@
      most 2 000 bytes and 32 brackets inside each other. Where a definition leads is worked out once and not for each link to it. A table is not filled up: a row has the cells that were written. What is nested deeper than 32 elements is flat text.
 5. **The raw file of `<name>` is `raw/<name>.txt`.** The table of content types makes it `text/plain; charset=utf-8` with `nosniff` whatever the file is called. No rule for Caddy is needed, and two files never
    get the same one.
-6. **Limits**, as constants: 50 files, 1 000 000 bytes a file, 2 000 000 bytes a text, 100 000 coloured pieces and Markdown elements a page. After those a file has no colours, and a Markdown file that would need
+6. **Limits**, constants until part 2: 50 files, 1 000 000 bytes a file, 2 000 000 bytes a text, 100 000 coloured pieces and Markdown elements a page. After those a file has no colours, and a Markdown file that would need
    more is shown as it was written. The same happens when its HTML would become larger than 8 times the source, 4 096 bytes and 24 bytes for each element: a short reference can repeat a long address many times. The
    limits of the account and its sites (ADR 0061) count on top.
 7. **The language is chosen by the sender.** Without a choice the name of the file decides, or its first line when that starts with `#!`. The content is never guessed at.
@@ -56,8 +56,8 @@
 
 - **A page that is saved is not written again when the renderer changes**, so a repaired mistake would live on in old pages. This has to be solved in part 2 of #51, before the first page is saved for somebody: the version of the renderer is kept with
   each text, and the regular pass writes the pages with an older one again from their raw files, a few at a time.
-- Whether the numbers of decision 6 become settings of the instance: the owner.
-- Whether a picture may be shown on the page: the owner. The safe answer is built.
+- **The size limits become settings of the admin** in part 2 of #51 (decided by the owner on 2026-12-25). The numbers of decision 6 are the defaults, and a fixed upper bound stays in the program, because rendering costs time and memory.
+- **Pictures become a setting too**, in part 2 (decided by the owner on 2026-12-25): the admin allows or forbids them for the instance, and each site has a switch of its own that is off at first. Off means a link, as here.
 - Who may change a text, and links for that: the next parts of #51. Anonymous creation stays closed until #54.
 
 ## Alternatives considered

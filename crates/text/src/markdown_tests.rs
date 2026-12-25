@@ -281,6 +281,12 @@ fn blocks_go_on_and_end() {
             "-     a",
             "<ul>\n<li><pre><code>a</code></pre>\n</li>\n</ul>\n",
         ),
+        ("    - a", "<pre><code>- a</code></pre>\n"),
+        (
+            "-   a\n\n  b",
+            "<ul>\n<li><p>a</p>\n</li>\n</ul>\n<p>b</p>\n",
+        ),
+        ("-   \n  a", "<ul>\n<li><p>a</p>\n</li>\n</ul>\n"),
         ("-\n  a", "<ul>\n<li><p>a</p>\n</li>\n</ul>\n"),
         ("-    a\n     b", "<ul>\n<li><p>a\nb</p>\n</li>\n</ul>\n"),
         (

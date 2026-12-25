@@ -270,7 +270,7 @@ impl Renderer<'_> {
     /// Opens the quote or the entry of a list that `line` begins with, inside the first `inside` blocks.
     fn open(&mut self, line: &mut Line<'_>, inside: usize) -> Option<bool> {
         let indent = line.indent(TAB);
-        if line.is_blank() || indent == TAB {
+        if indent == TAB {
             return Some(false);
         }
         let mut next = *line;

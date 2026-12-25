@@ -54,6 +54,7 @@ macro_rules! contract {
             drafts_and_sites_are_listed
             long_and_deep_paths_work
             many_files_work
+            a_folder_becomes_the_draft
             a_page_is_a_piece_of_the_list
             a_store_keeps_its_id
             a_sweep_takes_nothing_that_is_used
@@ -917,4 +918,47 @@ pub(crate) async fn a_lookup_is_exact(backend: Backend) {
         let error = backend.stat(&tree, &path(name)).await.unwrap_err();
         assert!(matches!(error, StorageError::FileNotFound), "{name}");
     }
+}
+
+pub(crate) async fn a_folder_becomes_the_draft(backend: Backend) {
+    let top = path("top");
+    let missing = backend.lift(&draft(), &top).await;
+    assert!(matches!(missing, Err(StorageError::DraftNotFound)));
+
+    let files: &[(&str, &[u8])] = &[("top/top/x", b"deep"), ("top/index.html", b"page")];
+    let id = filled(&backend, files).await;
+    for other in ["none", "Top", "top/top"] {
+        let result = backend.lift(&id, &path(other)).await;
+        assert!(matches!(result, Err(StorageError::FileNotFound)), "{other}");
+    }
+    let _size = put(&backend, &id, "top.txt", b"").await.unwrap();
+    let _size = put(&backend, &id, "z/a", b"").await.unwrap();
+    let others = backend.lift(&id, &top).await.unwrap_err();
+    assert!(matches!(others, StorageError::Collision { existing } if existing == "top.txt"));
+    for name in ["top.txt", "z/a"] {
+        let _changed = backend.delete(&id, &path(name)).await.unwrap();
+    }
+    // Nothing of that has touched it.
+    let tree = Tree::Draft(id.clone());
+    assert_eq!(all(&backend, &tree).await.len(), 2);
+
+    let changed = backend.lift(&id, &top).await.unwrap();
+    let usage = |folders| Usage {
+        bytes: 8,
+        files: 2,
+        folders,
+    };
+    assert_eq!((changed.before, changed.after), (usage(2), usage(1)));
+    let lifted = owned(&[("index.html", b"page"), ("top/x", b"deep")]);
+    assert_eq!(all(&backend, &tree).await, lifted);
+    assert_eq!(backend.usage(&tree).await.unwrap(), usage(1));
+
+    // It is a draft like any other: files come and go, and it is published.
+    let _size = put(&backend, &id, "index.html", b"more").await.unwrap();
+    let _changed = backend.delete(&id, &path("top/x")).await.unwrap();
+    let site = site("lifted");
+    let _done = backend.publish(&id, &site, Limits::NONE).await.unwrap();
+    let live = all(&backend, &Tree::Site(site)).await;
+    assert_eq!(live, owned(&[("index.html", b"more")]));
+    backend.sweep().await.unwrap();
 }

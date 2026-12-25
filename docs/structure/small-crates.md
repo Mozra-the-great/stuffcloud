@@ -79,6 +79,7 @@ Files of hosted sites (ADR 0048).
 - `src/fs_tests.rs`: crashes and fails every single step
 - `src/index.rs`: name collisions, usage
 - `src/key.rs`: the names of trees: sites and drafts
+- `src/rehearsal.rs`: what a draft would say to files, without a store
 - `src/usage.rs`: what a tree uses and may use
 - `tests/contract/`: the suite for every backend
 - `tests/filesystem.rs`: runs both suites on the file system

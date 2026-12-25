@@ -52,6 +52,8 @@ base64.workspace = true
 ed25519-dalek.workspace = true
 getrandom = { workspace = true, features = ["sys_rng"] }
 hmac.workspace = true
+# Crafted archives (crates/core/tests/crafted).
+miniz_oxide.workspace = true
 p256.workspace = true
 proptest.workspace = true
 # Integration tests make a write of the app fail from a second connection.

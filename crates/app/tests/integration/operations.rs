@@ -204,6 +204,14 @@ async fn slow_requests_hit_the_time_limit() {
             "/api/v1/sites/{domain}/{name}/versions/{version}/files/{*path}",
             axum::routing::put(a_while).delete(a_while),
         )
+        .route(
+            "/api/v1/sites/{domain}/{name}/archive",
+            axum::routing::post(a_while).put(a_while),
+        )
+        .route(
+            "/api/v1/sites/{domain}/{name}/versions",
+            axum::routing::post(a_while),
+        )
         .route("/api/v1/sites/{domain}/{name}", axum::routing::put(a_while))
         .layer(axum::middleware::from_fn_with_state(
             state,
@@ -222,12 +230,16 @@ async fn slow_requests_hit_the_time_limit() {
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert!(json["type"].as_str().unwrap().ends_with("#timeout"));
     assert_eq!(json["detail"], "the request took longer than 50 ms");
-    // Of the slow ones only an upload goes on: it has a time of its own (ADR 0057).
+    // Of the slow ones only an upload goes on, of a file or an archive: it has a time of its own (ADR 0057).
+    let site = "/api/v1/sites/example.org/garden";
     let file = "/api/v1/sites/example.org/garden/versions/1/files/a.html";
     for (request, status) in [
         (Request::get("/fast"), 200),
         (Request::put(file), 200),
         (Request::delete(file), 503),
+        (Request::post(format!("{site}/archive")), 200),
+        (Request::put(format!("{site}/archive")), 503),
+        (Request::post(format!("{site}/versions")), 503),
         (Request::put("/api/v1/sites/example.org/garden"), 503),
     ] {
         let request = request.body(Body::empty()).unwrap();

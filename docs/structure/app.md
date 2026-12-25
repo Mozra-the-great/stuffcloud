@@ -72,10 +72,12 @@ Operator guide: `docs/OIDC.md`.
 
 ## Hosting (`src/`)
 
+- `archive_trial.rs`: what is in an archive for a site, and whether a site can have it; ADR 0065
 - `edge_file.rs`: the file that tells `edge` which sites have a password, and its keys; ADR 0063
 - `held_names.rs`: the names held after a deletion, shared with `cli_zones.rs`
 - `hosting.rs`: the open store, places for uploads and for other calls, paces, free room, what a store error means; ADR 0057
 - `incoming.rs`: the body of an upload: exactly as long as announced, never endless or crawling
+- `site_archive.rs`: a new version from one archive; ADR 0065
 - `site_files.rs`: the routes of versions and files, the publish that outlives its request
 - `site_passwords.rs`: the password of a site and new keys, shared by the routes and `cli_sites.rs`; ADR 0063
 - `site_routes.rs`: keeps the route files as the database says; ADR 0050
@@ -116,6 +118,7 @@ with the OpenAPI document.
 
 ## Tests (`tests/`)
 
+- `archive_memory.rs`: the memory of a large archive, a process of its own
 - `callsite_interest.rs`: why a test that reads the log has a subscriber on every thread
 - `logging.rs`: log redaction, a test binary of its own
 - `text_memory.rs`: what the body of a text costs in memory, a test binary of its own (Linux)
@@ -134,7 +137,8 @@ One test binary, `tests/integration/`:
 - `conventions.rs`: the resource conventions of ADR 0010, through the router
 - `ended.rs`: requests whose session or token ends while they run, #327
 - `fake_provider.rs`: a provider that can misbehave, for `oidc.rs`
-- `hosted.rs`: the scene of `sites.rs`, `site_store.rs`, `account_archive.rs` and `account_files.rs`: a real store that can fail or stop at each step
+- `hosted.rs`: the scene of `sites.rs`, `site_store.rs`, `site_archive.rs`, `account_archive.rs` and
+  `account_files.rs`: a real store that can fail or stop at each step
 - `legal.rs`: the settings group `legal`, the facts of the privacy page
 - `limits.rs`: the limits of one account
 - `mail.rs`: the reset mail end to end + the `smtp` group
@@ -146,6 +150,7 @@ One test binary, `tests/integration/`:
 - `secrets.rs`: canary, rotation, missing key, races
 - `session_cookies.rs`: which answers clear the session cookie, #308
 - `sign_in_changes.rs`: the list and the mails about a changed login
+- `site_archive.rs`: a site from an archive: the corpus, crashes and faults at every step
 - `site_passwords.rs`: the password of a site end to end
 - `site_routes.rs`: the route files end to end
 - `site_store.rs`: crashes at each step, broken disks, slow and parallel uploads, the passes of the app

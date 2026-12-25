@@ -413,6 +413,7 @@ fn a_site_is_a_text_or_has_files() {
         draft: &draft(3),
         needs: USAGE,
         now: NOW,
+        filling: false,
     };
     assert_eq!(
         db.reserve_upload(&room, &scene.alice).unwrap(),
@@ -430,6 +431,25 @@ fn a_site_is_a_text_or_has_files() {
             .unwrap(),
         SiteStep::Refused(Refusal::Text)
     );
+    for dry_run in [true, false] {
+        let ctx = WriteContext {
+            dry_run,
+            ..ctx(NOW)
+        };
+        let archive = db.start_filling(text, &draft(4), &scene.alice, &ctx);
+        assert_eq!(archive.unwrap(), SiteStep::Refused(Refusal::Text));
+    }
+
+    // One of the two comes first, and the other one does not get in.
+    let filled = scene.new_site("filled");
+    let _site = done(db.start_filling(filled, &draft(7), &scene.alice, &ctx(NOW)));
+    let taken = stopped(Refusal::VersionExists);
+    assert_eq!(scene.start(filled, (8, "one"), None, &ctx(NOW)), taken);
+    let _site = done(db.fail_filling(filled, &draft(7), &ctx(NOW)));
+    let started = scene.start(filled, (8, "one"), None, &ctx(NOW));
+    assert!(matches!(started, TextStart::Started(..)));
+    let archive = db.start_filling(filled, &draft(9), &scene.alice, &ctx(NOW));
+    assert_eq!(archive.unwrap(), SiteStep::Refused(Refusal::VersionExists));
 
     // While nothing was published, the next version decides.
     let open = scene.new_site("open");

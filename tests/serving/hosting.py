@@ -161,7 +161,7 @@ class Person:
         self.token = ""
         self.token = self.expect(200, "GET", "/auth/session")["csrf_token"]
 
-    def call(self, method: str, path: str, document: object = None, content: bytes | None = None, etag: str = "") -> Answer:
+    def call(self, method: str, path: str, document: object = None, content: bytes | None = None, etag: str = "", kind: str = "application/octet-stream") -> Answer:
         headers = {"Origin": APP_ORIGIN, "X-CSRF-Token": self.token}
         headers["Cookie"] = "; ".join(f"{name}={value}" for name, value in self.cookies.items())
         if etag:
@@ -169,7 +169,7 @@ class Person:
         body = content or b""
         if document is not None:
             body = json.dumps(document).encode()
-        headers["Content-Type"] = "application/octet-stream" if document is None else "application/json"
+        headers["Content-Type"] = kind if document is None else "application/json"
         answer = ask(self.app.stack.lan, APP_HOST, f"/api/v1{path}", method, headers, body)
         for name, value in answer.headers:
             if name.lower() == "set-cookie":

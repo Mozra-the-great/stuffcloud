@@ -11,6 +11,7 @@ use stuffcloud_core::zone::Zone;
 use stuffcloud_storage::StorageError;
 
 use crate::common::{Browser, EPOCH, Policy, Reply, TestApp, bearer};
+use crate::crafted::{Entry, site};
 use crate::hosted::{
     DAY, Fault, GARDEN, HOUR, Hosted, MEADOW, Piece, Script, When, eventually, killed, open_zone,
     put_zone, runtime, send,
@@ -967,6 +968,89 @@ fn a_page_that_stopped_the_process_is_not_tried_at_the_next_start() {
         hosted.keep_store().await;
         assert_ne!(hosted.on_disk("garden/index.html"), "an old page");
     });
+}
+
+/// An archive with one page for the garden.
+fn archive(hosted: &Hosted, query: &str) -> Request<Body> {
+    let zip = site([Entry::stored("a.txt", b"a")]);
+    crate::site_archive::request(&hosted.alice, &format!("{GARDEN}/archive{query}"), &zip)
+}
+
+#[tokio::test]
+async fn a_text_takes_no_archive() {
+    let hosted = Hosted::new().await;
+    hosted.text(GARDEN, "one").await;
+    let files = hosted.served();
+    for query in ["?dry_run=true", ""] {
+        let reply = hosted.app.send(archive(&hosted, query)).await;
+        reply.assert_problem(409, "conflict");
+        assert!(reply.text().contains("is a text"), "{}", reply.text());
+    }
+    assert_eq!((hosted.served(), hosted.unserved()), (files, vec![]));
+    assert_eq!(hosted.put_text(GARDEN, &notes("two")).await.status, 200);
+}
+
+/// Whoever comes first gets the site, and the other one changes nothing.
+#[tokio::test]
+async fn a_text_and_an_archive_do_not_meet() {
+    let dry = format!("{}?dry_run=true", path(GARDEN));
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let gate = hosted.store.hold("put", When::Before);
+    let unpacking = send(&hosted, archive(&hosted, ""));
+    gate.arrived().await;
+    for target in [&dry, &path(GARDEN)] {
+        hosted
+            .ask(&hosted.alice, Method::PUT, target, Some(notes("one")))
+            .await
+            .assert_problem(409, "conflict");
+    }
+    // The pass for texts that were left behind does not take it for one.
+    hosted.keep_store().await;
+    gate.open();
+    assert_eq!(unpacking.await.unwrap().status(), 201);
+    let meta = hosted.meta(GARDEN).await;
+    assert_eq!(meta["version"]["state"], "draft");
+    assert_eq!(meta.get("text"), None);
+
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let gate = hosted.store.hold("put", When::Before);
+    let request = sent(&hosted.alice, &path(GARDEN), notes("one").to_string());
+    let storing = send(&hosted, request);
+    gate.arrived().await;
+    for query in ["?dry_run=true", ""] {
+        let reply = hosted.app.send(archive(&hosted, query)).await;
+        reply.assert_problem(409, "conflict");
+    }
+    gate.open();
+    assert_eq!(storing.await.unwrap().status(), 201);
+    assert_eq!(hosted.first_file(GARDEN).await, "one");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_text_and_an_archive_at_the_same_moment_are_one_of_them() {
+    for _round in 0..20 {
+        let hosted = Hosted::new().await;
+        hosted.create(GARDEN).await;
+        let request = sent(&hosted.alice, &path(GARDEN), notes("one").to_string());
+        let text = send(&hosted, request);
+        let unpacked = send(&hosted, archive(&hosted, ""));
+        let text = text.await.unwrap().status().as_u16();
+        let unpacked = unpacked.await.unwrap().status().as_u16();
+        let meta = hosted.meta(GARDEN).await;
+        match (text, unpacked) {
+            (201, 409) => {
+                assert_eq!(meta.get("version"), None);
+                assert_eq!(hosted.first_file(GARDEN).await, "one");
+            }
+            (409, 201) => {
+                assert_eq!(meta["version"]["state"], "draft");
+                assert_eq!(meta.get("text"), None);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
 }
 
 /// While others render, the pages wait for the next pass, and none of them failed.

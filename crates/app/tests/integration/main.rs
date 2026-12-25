@@ -22,6 +22,9 @@ mod authenticator;
 mod authz;
 mod common;
 mod conventions;
+#[path = "../../../core/tests/crafted/mod.rs"]
+#[expect(dead_code, reason = "the tests of the reader use the rest of it")]
+mod crafted;
 mod ended;
 mod fake_provider;
 mod hosted;
@@ -38,6 +41,7 @@ mod second_factor;
 mod secrets;
 mod session_cookies;
 mod sign_in_changes;
+mod site_archive;
 mod site_passwords;
 mod site_routes;
 mod site_store;

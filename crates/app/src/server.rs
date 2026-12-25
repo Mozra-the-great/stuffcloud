@@ -62,6 +62,7 @@ use crate::settings::{
     put_quotas, put_reserved_names, put_signup, put_smtp, put_token_settings, put_tool_switches,
 };
 use crate::sign_in_changes::{SIGN_IN_CHANGES_PATH, list_sign_in_changes};
+use crate::site_archive::{ARCHIVE_PATH, start_site_version_from_archive};
 use crate::site_files::{
     PUBLISH_PATH, SITE_FILES_PATH, VERSION_FILE_PATH, VERSION_FILES_PATH, VERSION_PATH,
     VERSIONS_PATH, delete_site_file, drop_site_version, list_site_files, list_version_files,
@@ -272,6 +273,7 @@ fn site_table(endpoints: Endpoints) -> Endpoints {
         .put(&v1(SITE_TEXT_PATH), own, put_site_text)
         .get(&v1(SITE_FILES_PATH), read, list_site_files)
         .post(&v1(VERSIONS_PATH), own, start_site_version)
+        .post(&v1(ARCHIVE_PATH), own, start_site_version_from_archive)
         .delete(&v1(VERSION_PATH), own, drop_site_version)
         .post(&v1(PUBLISH_PATH), own, publish_site_version)
         .get(&v1(VERSION_FILES_PATH), read, list_version_files)

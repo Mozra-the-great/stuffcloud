@@ -18,6 +18,9 @@ fn end() -> impl Strategy<Value = End> {
 fn event() -> impl Strategy<Value = Event> {
     prop_oneof![
         1 => Just(Event::StartVersion),
+        1 => Just(Event::StartFilling),
+        1 => Just(Event::FinishFilling),
+        1 => Just(Event::FailFilling),
         1 => Just(Event::DropVersion),
         1 => prop::option::of(end()).prop_map(|end| Event::BeginPublish { end }),
         1 => prop::option::of(end()).prop_map(|end| Event::BeginReplace { end }),
@@ -87,8 +90,12 @@ proptest! {
             if life.grace_from.is_some() {
                 prop_assert!(life.expires_at.is_some());
             }
+            // Only a whole archive is published.
+            if matches!(life.version, Some(Version::Publishing { .. })) {
+                prop_assert_ne!(before.version, Some(Version::Filling));
+            }
             // Until a version is published, nothing about it changes the site. A grace can start anew.
-            if let Event::StartVersion | Event::DropVersion | Event::BeginPublish { .. } | Event::BeginReplace { .. } | Event::FailPublish = event {
+            if let Event::StartVersion | Event::StartFilling | Event::FinishFilling | Event::FailFilling | Event::DropVersion | Event::BeginPublish { .. } | Event::BeginReplace { .. } | Event::FailPublish = event {
                 prop_assert_eq!((life.state, life.expires_at), (before.state, before.expires_at));
                 prop_assert_eq!(life.grace_from.is_some(), before.grace_from.is_some());
             }

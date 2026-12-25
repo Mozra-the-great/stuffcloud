@@ -114,6 +114,24 @@ impl Default for UploadLimits {
     }
 }
 
+/// What archives may take of the server, on top of what an upload may ([`UploadLimits`]). How much a site has room for is not here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArchiveLimits {
+    /// How many are unpacked at once. Each is one of the uploads ([`UploadLimits::total`]) too, and keeps the names of its files in memory.
+    pub total: usize,
+    /// How many of them for one account. One archive is a whole version, and unpacking keeps a thread busy.
+    pub per_account: usize,
+    /// How many times its own size may come out of one, after a first part that is free ([`stuffcloud_core::unzip::ZipLimits::ratio`]).
+    pub ratio: u64,
+}
+
+/// The limits of every instance.
+pub const ARCHIVE_LIMITS: ArchiveLimits = ArchiveLimits {
+    total: 8,
+    per_account: 1,
+    ratio: 100,
+};
+
 /// How many requests use the store at once for something else than an upload: to list files, to remove one, to start a
 /// version, to publish one. Each can go through a whole site and has a thread of the pool that the database needs too, so
 /// with those of the uploads they have to stay far below what the pool has (512).
@@ -252,6 +270,8 @@ pub struct Hosting {
     uploads: UploadLimits,
     /// The uploads that run.
     uploading: Arc<Places>,
+    /// The archives that are being unpacked.
+    unpacking: Arc<Places>,
     /// The other calls of the store that run.
     calling: Arc<Places>,
     copies: CopyLimits,
@@ -299,6 +319,7 @@ impl Hosting {
             store: OnceLock::new(),
             uploads: UploadLimits::default(),
             uploading: Arc::default(),
+            unpacking: Arc::default(),
             calling: Arc::default(),
             copies: CopyLimits::default(),
             copying: Arc::default(),
@@ -534,6 +555,19 @@ impl Hosting {
         } = self.uploads;
         self.uploading
             .take(user_id, (total, per_account), "uploads")
+    }
+
+    /// A place for an archive of the account that is unpacked, on top of the one for an upload.
+    ///
+    /// # Errors
+    ///
+    /// As [`Hosting::begin_upload`].
+    pub(crate) fn begin_archive(&self, user_id: i64) -> Result<Place, Problem> {
+        self.unpacking.take(
+            user_id,
+            (ARCHIVE_LIMITS.total, ARCHIVE_LIMITS.per_account),
+            "archives",
+        )
     }
 
     /// A place for a request of the account that uses the store and is no upload. It has to be dropped by whoever waits for the

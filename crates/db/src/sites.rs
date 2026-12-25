@@ -463,7 +463,9 @@ const SELECT_SITE: &str =
             s.created_at, s.updated_at, s.first_published_at, s.name_held_until, s.state, s.expires_at,
             s.grace_from, s.bytes, s.files, s.folders, d.draft, d.state = 'publishing', d.goes_online,
             d.bytes, d.files, d.folders, d.created_at, d.updated_at,
-            d.sets_end, d.ends_at, s.password_version, d.text, t.record, t.renderer, t.rewrite_failed_at
+            d.sets_end, d.ends_at, s.password_version,
+            EXISTS (SELECT 1 FROM instance_state i WHERE i.name = 'site_archive:' || d.draft),
+            d.text, t.record, t.renderer, t.rewrite_failed_at
      FROM sites s JOIN zones z ON z.id = s.zone_id LEFT JOIN site_drafts d ON d.site_id = s.id
           LEFT JOIN site_texts t ON t.site_id = s.id";
 
@@ -522,6 +524,8 @@ fn version(row: &Row<'_>) -> rusqlite::Result<Option<SiteVersion>> {
                     })
                     .transpose()?,
             }
+        } else if row.get(28)? {
+            Version::Filling
         } else {
             Version::Draft
         },
@@ -551,9 +555,9 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawSite> {
         usage: usage(row, 14)?,
         version: version(row)?,
         password: row.get::<_, Option<_>>(27)?.map(PasswordVersion),
-        next_text: row.get(28)?,
-        text: match row.get(29)? {
-            Some(record) => Some((record, row.get(30)?, row.get(31)?)),
+        next_text: row.get(29)?,
+        text: match row.get(30)? {
+            Some(record) => Some((record, row.get(31)?, row.get(32)?)),
             None => None,
         },
     })
@@ -920,7 +924,33 @@ pub(crate) fn remove_files(
             ],
         )?;
     }
+    if let Some(draft) = draft {
+        unmark_filling(tx, draft)?;
+    }
     let _rows = tx.execute("DELETE FROM site_drafts WHERE site_id = ?1", [site.id])?;
+    Ok(())
+}
+
+/// The names in `instance_state` that say of a draft that an archive is unpacked into it ([`Version::Filling`]) begin like this; its
+/// id follows. A mark is written in the transaction that makes the version, and goes with it or with the end of the archive. So one that is there
+/// when the app starts is of an archive that was cut off.
+pub(crate) const FILLING_MARK: &str = "site_archive:";
+
+/// Notes that an archive is unpacked into a draft.
+pub(crate) fn mark_filling(tx: &Transaction<'_>, draft: &str) -> Result<(), DbError> {
+    let _rows = tx.execute(
+        "INSERT INTO instance_state (name, value) VALUES (?1 || ?2, '1')",
+        [FILLING_MARK, draft],
+    )?;
+    Ok(())
+}
+
+/// Notes that no archive is unpacked into a draft any more.
+pub(crate) fn unmark_filling(tx: &Transaction<'_>, draft: &str) -> Result<(), DbError> {
+    let _rows = tx.execute(
+        "DELETE FROM instance_state WHERE name = ?1 || ?2",
+        [FILLING_MARK, draft],
+    )?;
     Ok(())
 }
 

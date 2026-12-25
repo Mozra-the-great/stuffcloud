@@ -343,6 +343,11 @@ impl StorageBackend for FsStorage {
         self.blocking(move |store| store.delete(&draft, &path))
     }
 
+    fn lift<'a>(&'a self, draft: &'a DraftId, folder: &'a SafeRelPath) -> BoxFuture<'a, Changed> {
+        let (draft, folder) = (draft.clone(), folder.clone());
+        self.blocking(move |store| store.lift(&draft, &folder))
+    }
+
     fn discard<'a>(&'a self, draft: &'a DraftId) -> BoxFuture<'a, ()> {
         let draft = draft.clone();
         self.blocking(move |store| store.discard(&draft))
@@ -691,6 +696,48 @@ impl Store {
                 after: index.usage(),
             })
         })
+    }
+
+    /// Two renames, because a directory cannot be swapped with one inside it: the draft goes to the parts, where nobody looks for
+    /// drafts, and the directory in it becomes the draft. In between there is none, never one that is empty or half full.
+    fn lift(&self, id: &DraftId, folder: &SafeRelPath) -> Result<Changed, StorageError> {
+        self.change(id, |index, _draft| {
+            let before = index.usage();
+            let _after = index.only_folder(folder)?;
+            // After the index: no draft of this id comes into being in between.
+            let _guard = lock(&self.switch);
+            let part = self.number();
+            // A sweep leaves it alone meanwhile.
+            let _new = lock(&self.active).insert(part.clone());
+            let result = self.lift_through(&part, id, folder);
+            let _active = lock(&self.active).remove(&part);
+            result?;
+            index.lift(folder);
+            Ok(Changed {
+                before,
+                after: index.usage(),
+            })
+        })
+    }
+
+    fn lift_through(
+        &self,
+        part: &str,
+        id: &DraftId,
+        folder: &SafeRelPath,
+    ) -> Result<(), StorageError> {
+        self.drafts.rename(id.as_str(), &self.parts, part)?;
+        let outer = self
+            .parts
+            .folder(part)?
+            .ok_or(StorageError::DraftNotFound)?;
+        outer.rename(folder.as_str(), &self.drafts, id.as_str())?;
+        // Closed before it is deleted: Windows deletes no open directory.
+        drop(outer);
+        self.drafts.sync()?;
+        // When this fails, the next sweep does it: a part whose name is not active is a leftover.
+        let _later = self.parts.delete_folder(part);
+        Ok(())
     }
 
     fn discard(&self, id: &DraftId) -> Result<(), StorageError> {

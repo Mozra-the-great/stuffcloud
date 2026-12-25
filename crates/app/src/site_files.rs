@@ -211,6 +211,23 @@ fn find_version(
     }
 }
 
+/// Whether its new version waits for files: 409 while it is being published or an archive is unpacked into it, and for a text.
+fn free_to_change(site: &Site) -> Result<(), Problem> {
+    let refusal = match &site.version {
+        Some(version) if version.text.is_some() => Refusal::Text,
+        Some(version) => match version.stage {
+            Version::Publishing { .. } => Refusal::Publishing,
+            Version::Filling => Refusal::Filling,
+            Version::Draft => return Ok(()),
+        },
+        None => return Ok(()),
+    };
+    Err(Problem::with_detail(
+        ProblemKind::Conflict,
+        refusal.to_string(),
+    ))
+}
+
 /// The id of a version that the database knows.
 fn draft_id(version: &str) -> Result<DraftId, Problem> {
     DraftId::parse(version).map_err(|_no_id| no_version())
@@ -238,7 +255,7 @@ fn plain(parts: &Parts) -> Result<(), Problem> {
 }
 
 /// The size an upload announces.
-fn announced(parts: &Parts) -> Result<u64, Problem> {
+pub(crate) fn announced(parts: &Parts) -> Result<u64, Problem> {
     let Some(value) = parts.headers.get(CONTENT_LENGTH) else {
         return Err(Problem::with_detail(
             ProblemKind::LengthRequired,
@@ -267,7 +284,7 @@ struct Upload {
 }
 
 /// The answer to an upload whose body did not arrive.
-fn broken(broken: Broken, limits: &UploadLimits) -> Problem {
+pub(crate) fn broken(broken: Broken, limits: &UploadLimits) -> Problem {
     let refused = |detail: &str| Problem::with_detail(ProblemKind::BadRequest, detail);
     let slow = |detail: &str| Problem::with_detail(ProblemKind::Timeout, detail);
     match broken {
@@ -317,6 +334,7 @@ async fn store(state: AppState, upload: Upload) -> Result<FileWritten, Problem> 
             let request = UploadRequest {
                 site,
                 draft: &version,
+                filling: false,
                 needs,
                 now,
             };
@@ -457,7 +475,7 @@ async fn put_file_inner(
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the permission sites:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site, or it has no such version", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The site or the account would have too much (limit-reached; a file that is replaced counts until the new one is there), the name collides with one that is there or the version is being published (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The site or the account would have too much (limit-reached; a file that is replaced counts until the new one is there), the name collides with one that is there, or the version is being published or an archive is being unpacked into it (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 411, description = "No Content-Length", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many uploads at once, of the account or in all, or too many files in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used or has no room to spare (storage-unavailable), or the file came too slowly (timeout)", body = ProblemBody, content_type = "application/problem+json"),
@@ -497,25 +515,7 @@ async fn delete_file_inner(
         find_version(db, &site, &wanted, &host)
     })
     .await?;
-    if site
-        .version
-        .as_ref()
-        .is_some_and(|version| version.text.is_some())
-    {
-        return Err(Problem::with_detail(
-            ProblemKind::Conflict,
-            Refusal::Text.to_string(),
-        ));
-    }
-    if site
-        .version
-        .is_some_and(|version| version.stage != Version::Draft)
-    {
-        return Err(Problem::with_detail(
-            ProblemKind::Conflict,
-            Refusal::Publishing.to_string(),
-        ));
-    }
+    free_to_change(&site)?;
     let place = state.hosting().begin_call(user_id)?;
     let state = state.clone();
     let written = to_the_end(async move {
@@ -566,7 +566,7 @@ async fn delete_file_inner(
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the permission sites:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site, it has no such version, or that has no such file", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The version is being published (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The version is being published or an archive is being unpacked into it (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many requests for files at once, of the account or in all, or too many files in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used", body = ProblemBody, content_type = "application/problem+json"),
     ),
@@ -947,6 +947,13 @@ async fn publish(state: AppState, wanted: Publish) -> Result<SiteWritten, Proble
         wanted.host.clone(),
     );
     let site = run(&state, move |db| find_version(db, &key, &version, &host)).await?;
+    if site
+        .version
+        .as_ref()
+        .is_some_and(|version| version.stage == Version::Filling)
+    {
+        free_to_change(&site)?;
+    }
     let Some(_place) = hosting.begin_publish(site.id) else {
         return Err(Problem::with_detail(
             ProblemKind::Conflict,
@@ -1035,7 +1042,7 @@ async fn publish_inner(
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the permission sites:write, the caller may not host such a site there any more, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site, or it has no such version", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The version has no files or is being published (conflict), it has more than a site can have now (limit-reached), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The version has no files, is being published or an archive is being unpacked into it (conflict), it has more than a site can have now (limit-reached), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),

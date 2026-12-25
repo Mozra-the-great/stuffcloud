@@ -18,7 +18,7 @@
 
 1. **A text is a site like any other**, made with the same requests, below the same rules. What its *published version* says is what it is: the table `site_texts` has a row
    for the sites that show a text, and only for them. The row changes in the transaction that finishes the publish. There is no second field that could say something else.
-   - While nothing was published, the next version decides. After that a site stays what it is: a text refuses versions with files, and a site with files refuses a text. A way from one to the
+   - While nothing was published, the next version decides. After that a site stays what it is: a text refuses versions with files and archives (ADR 0065), and a site with files refuses a text. While an archive is being unpacked no text is stored, and the other way round: a site has one new version at a time. A way from one to the
      other would lose files that somebody sent, or a text that somebody can still edit, without a question.
 2. **`PUT /api/v1/sites/{domain}/{name}/text` is the whole version.** It has the title and all files, and it checks, renders, stores and publishes them through the
    draft, the reservation and the atomic publish that every version has. A client sends one request, and there is never half a text. `GET` returns the same document with `meta`.

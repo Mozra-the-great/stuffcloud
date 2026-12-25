@@ -270,6 +270,10 @@ impl StorageBackend for Flaky {
         self.run("delete", self.store.delete(draft, path))
     }
 
+    fn lift<'a>(&'a self, draft: &'a DraftId, folder: &'a SafeRelPath) -> BoxFuture<'a, Changed> {
+        self.run("lift", self.store.lift(draft, folder))
+    }
+
     fn discard<'a>(&'a self, draft: &'a DraftId) -> BoxFuture<'a, ()> {
         self.run("discard", self.store.discard(draft))
     }

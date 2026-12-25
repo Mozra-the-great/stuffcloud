@@ -414,3 +414,44 @@ fn the_grace_clock_goes_forward_in_small_steps() {
     assert_eq!(behind.read(NOW), clock(60_000 + hour, NOW));
     assert_eq!(clock(5, i64::MIN).read(i64::MAX).shows, 5 + hour);
 }
+
+#[test]
+fn an_archive_fills_a_version_as_a_whole_or_not_at_all() {
+    let at = Moment { now: 0, grace: 0 };
+    let filling = Life::NEW.after(Event::StartFilling, at).unwrap();
+    assert_eq!(filling.version, Some(Version::Filling));
+    assert!(filling.leaves().draft);
+    let end = Some(End::Never);
+    assert_eq!(
+        filling.after(Event::BeginPublish { end }, at),
+        Err(Refusal::Filling)
+    );
+    for start in [Event::StartVersion, Event::StartFilling] {
+        assert_eq!(filling.after(start, at), Err(Refusal::VersionExists));
+    }
+    for (event, version) in [
+        (Event::FinishFilling, Some(Version::Draft)),
+        (Event::FailFilling, None),
+        (Event::DropVersion, None),
+    ] {
+        let after = Life { version, ..filling };
+        assert_eq!(filling.after(event, at), Ok(after));
+    }
+    // Neither says anything about a version that is not filled.
+    let draft = Life::NEW.after(Event::StartVersion, at).unwrap();
+    let publishing = draft.after(Event::BeginPublish { end }, at).unwrap();
+    for life in [Life::NEW, draft, publishing] {
+        for event in [Event::FinishFilling, Event::FailFilling] {
+            assert_eq!(life.after(event, at), Err(Refusal::NoVersion));
+        }
+    }
+    // The site goes its way meanwhile.
+    let online = Life {
+        state: SiteState::Published,
+        ..filling
+    };
+    for event in [Event::TakeDown, Event::PutUp, Event::SetEnd(End::At(9))] {
+        let version = online.after(event, at).unwrap().version;
+        assert_eq!(version, Some(Version::Filling), "{event:?}");
+    }
+}

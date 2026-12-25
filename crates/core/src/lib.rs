@@ -62,7 +62,8 @@
 //! A hosted site has its states ([`site_state`]), its lifetime ([`lifetime`]) and the documents a client sends about it
 //! ([`site_request`]). What `edge` reads of a visitor (H-19, ADR 0060): the address of the site ([`site_address`]), the
 //! password ([`password_form`]) and the cookie that remembers it ([`site_pass`]); the pages of stuffcloud on a site
-//! address are [`platform_page`]. The copy that an account gets of its sites is a ZIP archive ([`zip`]).
+//! address are [`platform_page`]. The copy that an account gets of its sites is a ZIP archive ([`zip`]), and a new version
+//! of a site can come as one ([`unzip`]).
 
 pub mod account;
 pub mod account_limits;
@@ -117,6 +118,7 @@ pub mod throttle;
 pub mod token;
 pub mod tool_switches;
 pub mod totp;
+pub mod unzip;
 pub mod zip;
 pub mod zone;
 

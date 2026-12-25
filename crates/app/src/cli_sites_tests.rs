@@ -15,6 +15,7 @@ use stuffcloud_db::{
 use super::*;
 use crate::cli::{EXIT_FAILURE, EXIT_OK, EXIT_USAGE, opened_command, run};
 use crate::config::MapEnvironment;
+use crate::crafted::{self, Entry};
 
 const DAY: i64 = 86_400_000;
 
@@ -354,6 +355,52 @@ fn what_is_not_possible_is_said() {
     assert!(err.contains("200"), "{err}");
 }
 
+/// #52: what the API would say about an archive, with the limits that every account has.
+#[test]
+fn the_operator_checks_an_archive() {
+    let (dir, env, db) = instance();
+    let file = dir.path().join("site.zip");
+    let path = file.to_str().unwrap();
+    let good = crafted::archive(&[
+        Entry::stored("garden/index.html", b"hi"),
+        Entry::stored("garden/a.txt", b"x"),
+        Entry::stored("garden/.DS_Store", b"x"),
+    ]);
+    std::fs::write(&file, good).unwrap();
+    assert_eq!(
+        ok(&["check-archive", path], &env),
+        json!({
+            "usage": {"bytes": 3, "files": 2, "folders": 0},
+            "folder": "garden",
+            "left_out": {"count": 1, "names": ["garden/.DS_Store"]},
+        })
+    );
+    let quotas = json!({
+        "sites_per_account": 5, "site_megabytes": 1, "site_files": 1, "site_folders": 1, "storage_megabytes": 1,
+    });
+    let ctx = operator_context(false);
+    let _written = db
+        .put(
+            "settings",
+            "quotas",
+            &quotas.to_string(),
+            &Preconditions::default(),
+            &ctx,
+        )
+        .unwrap();
+    let (code, out, err) = call(&["check-archive", path], &env);
+    assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""));
+    assert!(err.contains("1 files"), "{err}");
+    std::fs::write(&file, crafted::site([Entry::stored("../x", b"x")])).unwrap();
+    let (code, _out, err) = call(&["check-archive", path], &env);
+    assert_eq!(code, EXIT_FAILURE);
+    assert!(err.contains("\"../x\""), "{err}");
+    let missing = dir.path().join("missing.zip");
+    let (code, _out, err) = call(&["check-archive", missing.to_str().unwrap()], &env);
+    assert_eq!(code, EXIT_FAILURE);
+    assert!(err.contains("missing.zip"), "{err}");
+}
+
 #[test]
 fn wrong_arguments_print_the_usage() {
     let (_dir, env, db) = instance();
@@ -371,6 +418,10 @@ fn wrong_arguments_print_the_usage() {
         &["delete"],
         &["delete", "1", "--limit", "5"],
         &["put-up", "1"],
+        &["check-archive"],
+        &["check-archive", "a.zip", "b.zip"],
+        &["check-archive", "a.zip", "--dry-run"],
+        &["check-archive", "a.zip", "--limit", "5"],
         &["set-password"],
         &["set-password", "1", "tomatoes in may"],
         &["set-password", "1", "--limit", "5"],
@@ -426,6 +477,7 @@ fn every_operation_on_sites_has_a_command_or_a_reason() {
         "putSiteText",
         "listSiteFiles",
         "startSiteVersion",
+        "startSiteVersionFromArchive",
         "dropSiteVersion",
         "publishSiteVersion",
         "listVersionFiles",

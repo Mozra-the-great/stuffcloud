@@ -25,7 +25,7 @@ use axum::body::Bytes;
 use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::site_state::{SiteState, Version};
 use stuffcloud_core::zip::{BLOCK_BYTES, DosTime, Entry, EntryName, ZipWriter};
-use stuffcloud_db::{AccountData, Session, Site, Whose};
+use stuffcloud_db::{AccountData, Session, Site, SiteVersion, Whose};
 use stuffcloud_storage::{DraftId, FileEntry, Object, SiteKey, StorageBackend, StorageError, Tree};
 use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -72,6 +72,12 @@ struct Outlet {
     /// How long the copy waited for the client. What the server needs itself is not the client's fault.
     waited: Duration,
     sent: u64,
+}
+
+/// Whether the files of a version are on their way from one place to the other. Those of one that is filled, by single files or from an
+/// archive, are where they belong.
+const fn is_publishing(version: &SiteVersion) -> bool {
+    matches!(version.stage, Version::Publishing { .. })
 }
 
 impl Outlet {
@@ -234,7 +240,7 @@ impl Sender<'_> {
             };
             let version = site.version.as_ref();
             // While a version goes online its files are in one place or in the other.
-            if version.is_none_or(|version| version.stage == Version::Draft) {
+            if version.is_none_or(|version| !is_publishing(version)) {
                 let mut published = None;
                 if is_published(&site) {
                     let key = SiteKey::new(site.site_base(), &site.name).map_err(|_| Stopped)?;
@@ -256,10 +262,7 @@ impl Sender<'_> {
                 }
             }
             if attempt >= ATTEMPTS {
-                let publishing = site
-                    .version
-                    .as_ref()
-                    .is_some_and(|version| version.stage != Version::Draft);
+                let publishing = site.version.as_ref().is_some_and(is_publishing);
                 self.state.hosting().note_left_out(publishing);
                 let files = SiteFiles::left_out(&site, FilesLeftOut::Unreadable);
                 return Ok(Some((site, files)));

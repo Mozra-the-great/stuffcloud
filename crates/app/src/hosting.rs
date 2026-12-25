@@ -114,12 +114,23 @@ impl Default for UploadLimits {
     }
 }
 
-/// How many archives are unpacked at once. Each is one of the uploads ([`UploadLimits::total`]) too, and keeps the names of its files in
-/// memory.
-pub const MAX_ARCHIVES: usize = 8;
+/// What archives may take of the server, on top of what an upload may ([`UploadLimits`]). How much a site has room for is not here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArchiveLimits {
+    /// How many are unpacked at once. Each is one of the uploads ([`UploadLimits::total`]) too, and keeps the names of its files in memory.
+    pub total: usize,
+    /// How many of them for one account. One archive is a whole version, and unpacking keeps a thread busy.
+    pub per_account: usize,
+    /// How many times its own size may come out of one, after a first part that is free ([`stuffcloud_core::unzip::ZipLimits::ratio`]).
+    pub ratio: u64,
+}
 
-/// How many of them for one account. One archive is a whole version, and unpacking keeps a thread busy.
-pub const MAX_ARCHIVES_PER_ACCOUNT: usize = 1;
+/// The limits of every instance.
+pub const ARCHIVE_LIMITS: ArchiveLimits = ArchiveLimits {
+    total: 8,
+    per_account: 1,
+    ratio: 100,
+};
 
 /// How many requests use the store at once for something else than an upload: to list files, to remove one, to start a
 /// version, to publish one. Each can go through a whole site and has a thread of the pool that the database needs too, so
@@ -533,7 +544,7 @@ impl Hosting {
     pub(crate) fn begin_archive(&self, user_id: i64) -> Result<Place, Problem> {
         self.unpacking.take(
             user_id,
-            (MAX_ARCHIVES, MAX_ARCHIVES_PER_ACCOUNT),
+            (ARCHIVE_LIMITS.total, ARCHIVE_LIMITS.per_account),
             "archives",
         )
     }

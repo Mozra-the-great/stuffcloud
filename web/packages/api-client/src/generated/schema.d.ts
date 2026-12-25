@@ -1905,8 +1905,8 @@ export interface components {
              */
             readonly folder?: string | null;
             /**
-             * @description What systems put into archives and nobody wants on a site: everything in `__MACOSX`, `.DS_Store`, names that begin
-             *     with `._`, `Thumbs.db` and `desktop.ini`.
+             * @description What is in archives and nobody wants on a site: everything in `__MACOSX`, `.DS_Store`, names that begin with `._`,
+             *     `Thumbs.db` and `desktop.ini`, and the files `.nojekyll`, `.gitkeep` and `.gitignore`.
              */
             readonly left_out: components["schemas"]["LeftOutFiles"];
             /** @description What its files use on the site. */
@@ -13578,7 +13578,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The site or the account would have too much (limit-reached; a file that is replaced counts until the new one is there), the name collides with one that is there or the version is being published (conflict), or this instance hosts no sites (hosting-not-configured) */
+            /** @description The site or the account would have too much (limit-reached; a file that is replaced counts until the new one is there), the name collides with one that is there, or the version is being published or an archive is being unpacked into it (conflict), or this instance hosts no sites (hosting-not-configured) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -13694,7 +13694,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The version is being published (conflict), or this instance hosts no sites (hosting-not-configured) */
+            /** @description The version is being published or an archive is being unpacked into it (conflict), or this instance hosts no sites (hosting-not-configured) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -13808,7 +13808,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The version has no files or is being published (conflict), it has more than a site can have now (limit-reached), or this instance hosts no sites (hosting-not-configured) */
+            /** @description The version has no files, is being published or an archive is being unpacked into it (conflict), it has more than a site can have now (limit-reached), or this instance hosts no sites (hosting-not-configured) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;

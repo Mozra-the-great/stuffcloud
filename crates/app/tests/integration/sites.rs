@@ -184,11 +184,11 @@ async fn files_are_listed_in_pages() {
     let hosted = Hosted::new().await;
     hosted.create(GARDEN).await;
     let version = hosted.start(GARDEN).await;
-    for name in ["b/a.txt", "a.txt", "index.html", "Z.txt"] {
+    for name in ["b/a.txt", "a.txt", "b.txt", "Z.txt"] {
         assert_eq!(hosted.upload(&version, name, b"x").await.status, 201);
     }
     let file = |path: &str| json!({"path": path, "size": 1});
-    let all = ["Z.txt", "a.txt", "b/a.txt", "index.html"].map(file);
+    let all = ["Z.txt", "a.txt", "b.txt", "b/a.txt"].map(file);
     let trees = [format!("{version}/files"), format!("{GARDEN}/files")];
     for (index, files) in trees.iter().enumerate() {
         if index == 1 {
@@ -210,7 +210,7 @@ async fn files_are_listed_in_pages() {
             page("after=a.zip&limit=200").await,
             json!({"files": all[2..]})
         );
-        assert_eq!(page("after=index.html").await, json!({"files": []}));
+        assert_eq!(page("after=b%2Fa.txt").await, json!({"files": []}));
         assert_eq!(page("").await, json!({"files": all}));
         for refused in ["limit=0", "limit=201", "path=a", "after=%"] {
             hosted
@@ -261,23 +261,6 @@ async fn a_new_version_replaces_the_old_one_whole() {
         hosted.upload(&version, "new.html", b"two").await.status,
         201
     );
-    // #52: whoever opens the site has to find a page.
-    let publish = format!("{version}/publish");
-    let without = hosted.post(&publish, Some(json!({}))).await;
-    without.assert_problem(409, "conflict");
-    assert!(
-        without.text().contains("no index.html"),
-        "{}",
-        without.text()
-    );
-    let below = hosted.upload(&version, "new/index.html", b"x").await;
-    assert_eq!(below.status, 201);
-    let without = hosted.post(&publish, Some(json!({}))).await;
-    without.assert_problem(409, "conflict");
-    assert_eq!(
-        hosted.upload(&version, "index.html", b"two").await.status,
-        201
-    );
     assert_eq!(hosted.served(), ["example.org/garden/index.html"]);
     let second = hosted.post(&format!("{GARDEN}/versions"), None).await;
     second.assert_problem(409, "conflict");
@@ -285,11 +268,7 @@ async fn a_new_version_replaces_the_old_one_whole() {
         .post(&format!("{version}/publish"), Some(json!({})))
         .await;
     assert_eq!(done.status, 200, "{}", done.text());
-    assert_eq!(
-        hosted.served(),
-        ["index.html", "new.html", "new/index.html"]
-            .map(|file| format!("example.org/garden/{file}"))
-    );
+    assert_eq!(hosted.served(), ["example.org/garden/new.html"]);
     // It is over with the version.
     hosted
         .get(&format!("{version}/files"))
@@ -725,7 +704,7 @@ async fn a_site_has_its_limits() {
             .status,
         200
     );
-    assert_eq!(hosted.upload(&other, "index.html", b"").await.status, 201);
+    assert_eq!(hosted.upload(&other, "c.bin", b"").await.status, 201);
 
     // A limit that is lowered meanwhile holds at the publish.
     put_quotas(&hosted, quotas(1, 1, 2, 4)).await;
@@ -1423,7 +1402,7 @@ async fn a_service_account_hosts_with_its_token() {
         .app
         .call(
             Method::PUT,
-            &format!("{version}/files/index.html"),
+            &format!("{version}/files/a.json"),
             &headers,
             Some(&json!({})),
         )

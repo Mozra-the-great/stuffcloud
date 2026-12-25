@@ -601,7 +601,7 @@ Rules
    anything from elsewhere ([ADR 0064](adr/0064-the-page-of-a-text.md)). At most 50 files, 1 MB a file and 2 MB a text.
 2. **Code upload**: individual files or folders by drag and drop (the browser
    bundles them); CLI/API deploy (`stuffcloud deploy ./dist`). `index.html`
-   required at the top of every version that is published. A whole folder comes as one ZIP archive
+   required at the top of an archive; a version of single files needs none. A whole folder comes as one ZIP archive
    (`POST /api/v1/sites/{domain}/{name}/archive`, [ADR 0065](adr/0065-a-site-from-an-archive.md)): it is unpacked while it
    arrives, and becomes a whole new version or none. TAR is not read. Server-side hardening: path normalisation, no symlinks, size and
    file-count limits, MIME allow/deny list. Every file name passes `SafeRelPath`
@@ -612,7 +612,7 @@ Rules
    bidirectional characters, no Windows device names, at most 1024 bytes, 255 per
    component and 32 levels. An archive with an entry that breaks one of these rules, or is a
    link, a device, a duplicate or encrypted, is refused as a whole, and the answer names the entry. What systems add by
-   themselves (`__MACOSX/`, `.DS_Store`, `Thumbs.db`, ...) is left out, and the answer says so.
+   themselves (`__MACOSX/`, `.DS_Store`, `Thumbs.db`, ...) and `.nojekyll`, `.gitkeep` and `.gitignore` are left out, and the answer says so.
 3. **Drag-and-drop builder**: GrapesJS (BSD-3), **multi-page** sites; the project
    is saved per account and re-editable; publishing exports a static site.
 4. **Templates**: link-in-bio / business card, invitation / event page,

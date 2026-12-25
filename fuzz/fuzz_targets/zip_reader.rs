@@ -19,7 +19,7 @@ use drive::{Unpacked, WIDE, blame, read, read_in};
 use libfuzzer_sys::fuzz_target;
 use miniz_oxide::inflate::decompress_to_vec;
 use stuffcloud_core::path::SafeRelPath;
-use stuffcloud_core::unzip::{FREE_BYTES, MAX_RATIO};
+use stuffcloud_core::unzip::FREE_BYTES;
 
 /// Takes up to `length` bytes from the front.
 fn take<'a>(input: &mut &'a [u8], length: usize) -> &'a [u8] {
@@ -198,7 +198,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let size: usize = files.iter().map(|(_name, content)| content.len()).sum();
-    let most = FREE_BYTES + MAX_RATIO * u64::try_from(archive.len()).unwrap();
+    let most = FREE_BYTES + WIDE.ratio * u64::try_from(archive.len()).unwrap();
     assert!(u64::try_from(size).unwrap() <= most);
     let mut others = from_the_end(&archive).into_iter();
     let mut missing = 0;

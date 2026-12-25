@@ -19,7 +19,7 @@ use crafted::Entry;
 use drive::{Unpacked, WIDE, blame, read_in};
 use proptest::prelude::*;
 use stuffcloud_core::path::SafeRelPath;
-use stuffcloud_core::unzip::{FREE_BYTES, MAX_RATIO};
+use stuffcloud_core::unzip::FREE_BYTES;
 use stuffcloud_core::zip::{DosTime, EntryName, ZipWriter};
 
 type Files = Vec<(String, Vec<u8>)>;
@@ -130,7 +130,7 @@ proptest! {
         prop_assert_eq!(blame(result.clone()), blame(read_in(&input, (65_536, 65_536), WIDE)));
         if let Ok(Unpacked { files, .. }) = result {
             let size: usize = files.iter().map(|(_name, content)| content.len()).sum();
-            let most = FREE_BYTES + MAX_RATIO * u64::try_from(input.len()).unwrap();
+            let most = FREE_BYTES + WIDE.ratio * u64::try_from(input.len()).unwrap();
             prop_assert!(u64::try_from(size).unwrap() <= most);
             for (name, _content) in files {
                 let path = SafeRelPath::parse(&name).unwrap();

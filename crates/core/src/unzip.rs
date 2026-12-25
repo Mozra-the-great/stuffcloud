@@ -13,7 +13,7 @@
 //! - **Every name is a [`SafeRelPath`]**, those of directories and of what is left out too. An entry that is no plain file or
 //!   directory is refused. ZIP says that only in the directory at the end, so that comes last.
 //! - **Work is bounded while it is done**: the number of entries, the length of all names, and how much may come out of how
-//!   much ([`MAX_RATIO`]), and the blocks that content is packed in, which cost time even when they are empty ([`BYTES_PER_BLOCK`]). How much a site may have is for the store to say, with every piece.
+//!   much ([`ZipLimits::ratio`]), and the blocks that content is packed in, which cost time even when they are empty ([`BYTES_PER_BLOCK`]). How much a site may have is for the store to say, with every piece.
 //! - An archive in the archive is a file like any other. Nobody looks into it.
 
 use std::fmt;
@@ -34,10 +34,6 @@ pub const INDEX: &str = "index.html";
 
 /// This much may come out of any archive of an upload ([`ZipLimits::free_bytes`]).
 pub const FREE_BYTES: u64 = 16_000_000;
-
-/// Beyond [`ZipLimits::free_bytes`], how many bytes may come out for each byte of the archive. Text packs to a tenth or a twentieth. DEFLATE
-/// can say up to 1 032 bytes with one, which takes somebody no time to send and the server a disk to store.
-pub const MAX_RATIO: u64 = 100;
 
 /// So many blocks of DEFLATE behind which another follows are free in any archive of an upload ([`ZipLimits::free_blocks`]).
 pub const FREE_BLOCKS: u64 = 65_536;
@@ -149,8 +145,8 @@ pub enum Reason {
     Entries,
     /// The names of all entries are too long together.
     Names,
-    /// Far more comes out than went in: more than this, and than [`MAX_RATIO`] allows.
-    Ratio(u64),
+    /// Far more comes out than went in: more than the first number, and than so many times the archive as the second says.
+    Ratio(u64, u64),
     /// The content is packed in far more blocks than it needs, which only costs time: more than this, and than [`BYTES_PER_BLOCK`] allows.
     Blocks(u64),
     /// What is left out is larger than a site can be.
@@ -187,7 +183,7 @@ impl fmt::Display for Reason {
             Self::Type => "no site can have a file of this type (docs/security/hosting.md, section 7)",
             Self::Entries => "the archive has more entries than a site can have files and directories",
             Self::Names => "the names of all entries are too long together",
-            Self::Ratio(free) => return write!(f, "far more comes out of the archive than went in: after the first {free} bytes it can be {MAX_RATIO} times its size"),
+            Self::Ratio(free, ratio) => return write!(f, "far more comes out of the archive than went in: after the first {free} bytes it can be {ratio} times its size"),
             Self::Blocks(free) => return write!(f, "the content of the archive is packed in too many blocks: after the first {free} each has to have {BYTES_PER_BLOCK} bytes on average"),
             Self::LeftOut => "the files that are left out are larger than a site can be",
             Self::NoIndex => "there is no index.html at the top of the archive, nor in a folder that everything else lies in",
@@ -233,6 +229,9 @@ pub struct ZipLimits {
     pub left_out_bytes: u64,
     /// This much may come out of any archive, however small it is; an upload has [`FREE_BYTES`].
     pub free_bytes: u64,
+    /// Beyond that, how many bytes may come out for each byte of the archive. Text packs to a tenth or a twentieth. DEFLATE can say up
+    /// to 1 032 bytes with one, which takes somebody no time to send and the server a disk to store.
+    pub ratio: u64,
     /// So many blocks of DEFLATE behind which another follows are free; an upload has [`FREE_BLOCKS`].
     pub free_blocks: u64,
     /// The most that the names of all entries take together; an upload has [`MAX_NAME_BYTES`].
@@ -550,6 +549,10 @@ fn widened(short: u32, wide: &mut Option<Fields<'_>>) -> Result<u64, Reason> {
     }
 }
 
+/// Files that somebody put there for a program, not for visitors: nobody has to hear that they are missing. Every other hidden name may
+/// be a mistake (`.env`, `.git/`), so it refuses the archive.
+const FOR_PROGRAMS: [&str; 3] = [".nojekyll", ".gitkeep", ".gitignore"];
+
 /// Whether a component is one of the names that systems leave behind.
 fn is_rubbish(component: &str) -> bool {
     component == "__MACOSX"
@@ -570,29 +573,31 @@ fn sort(name: &[u8]) -> Result<(Sort, SafeRelPath), Reason> {
         Some(name) => (name, true),
         None => (name, false),
     };
-    if !name.split('/').any(is_rubbish) {
-        let path = SafeRelPath::parse(name).map_err(Reason::Path)?;
-        let sort = if directory {
-            Sort::Directory
-        } else {
-            Sort::File
-        };
-        return Ok((sort, path));
+    let mut left_out = false;
+    let mut components: Vec<&str> = name.split('/').collect();
+    if let Some(file) = components.last_mut().filter(|_last| !directory)
+        && FOR_PROGRAMS.contains(file)
+    {
+        left_out = true;
+        *file = without_dot(file);
     }
-    let shown: Vec<&str> = name
-        .split('/')
-        .map(|component| match component.strip_prefix('.') {
-            Some(rest) if is_rubbish(component) => rest,
-            _ => component,
-        })
-        .collect();
-    let path = SafeRelPath::parse(&shown.join("/")).map_err(Reason::Path)?;
-    let sort = if directory {
-        Sort::Directory
-    } else {
-        Sort::LeftOut
+    for component in &mut components {
+        if is_rubbish(component) {
+            left_out = true;
+            *component = without_dot(component);
+        }
+    }
+    let path = SafeRelPath::parse(&components.join("/")).map_err(Reason::Path)?;
+    let sort = match (directory, left_out) {
+        (true, _) => Sort::Directory,
+        (false, true) => Sort::LeftOut,
+        (false, false) => Sort::File,
     };
     Ok((sort, path))
+}
+
+fn without_dot(component: &str) -> &str {
+    component.strip_prefix('.').unwrap_or(component)
 }
 
 /// A name for an error, whatever its bytes are.
@@ -1005,9 +1010,9 @@ impl ZipReader {
         let most = self
             .limits
             .free_bytes
-            .saturating_add(self.at.saturating_mul(MAX_RATIO));
+            .saturating_add(self.at.saturating_mul(self.limits.ratio));
         if self.unpacked > most {
-            return Err(Reason::Ratio(self.limits.free_bytes));
+            return Err(Reason::Ratio(self.limits.free_bytes, self.limits.ratio));
         }
         if at == At::Block {
             self.blocks = self.blocks.saturating_add(1);

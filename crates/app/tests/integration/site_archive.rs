@@ -155,6 +155,35 @@ async fn an_archive_becomes_a_version() {
     assert_eq!(hosted.counted(), bytes + 1);
 }
 
+/// #52: `index.html` is a rule for archives. A version of single files needs none, and one from an archive that somebody changed is
+/// one of single files.
+#[tokio::test]
+async fn a_version_that_was_changed_afterwards_needs_no_index() {
+    let hosted = with_a_site().await;
+    let without = archive(&[Entry::stored("a.txt", b"x"), Entry::stored("b.txt", b"x")]);
+    let path = format!("{GARDEN}/archive");
+    let refused = hosted
+        .app
+        .send(request(&hosted.alice, &path, &without))
+        .await;
+    let problem = refused.problem(422, "archive-refused");
+    assert!(
+        problem["detail"].as_str().unwrap().contains("index.html"),
+        "{problem}"
+    );
+
+    let reply = unpack(&hosted, &site([Entry::stored("a.txt", b"x")])).await;
+    let version = version_in(&reply);
+    let index = format!("{version}/files/index.html");
+    let deleted = hosted
+        .ask(&hosted.alice, Method::DELETE, &index, None)
+        .await;
+    assert_eq!(deleted.status, 200, "{}", deleted.text());
+    let done = publish(&hosted, &version).await;
+    assert_eq!(done.status, 200, "{}", done.text());
+    assert_eq!(hosted.served(), ["example.org/garden/a.txt"]);
+}
+
 /// The folder that everything lies in is not part of the paths, and what was reserved for it is given back.
 #[tokio::test]
 async fn the_folder_around_everything_is_taken_away() {
@@ -164,6 +193,10 @@ async fn the_folder_around_everything_is_taken_away() {
         Entry::stored("garden/index.html", b"new"),
         Entry::stored("garden/garden/a.txt", b"x"),
         Entry::stored("__MACOSX/garden/._index.html", b"rubbish"),
+        Entry::stored(".nojekyll", b""),
+        Entry::stored("garden/.gitignore", b"*.log"),
+        // A folder with nothing else in it does not become one of the site.
+        Entry::stored("garden/empty/.gitkeep", b""),
     ]);
     let reply = unpack(&hosted, &around).await;
     let version = version_in(&reply);
@@ -172,6 +205,10 @@ async fn the_folder_around_everything_is_taken_away() {
     assert_eq!(
         archive["usage"],
         json!({"bytes": 4, "files": 2, "folders": 1})
+    );
+    assert_eq!(
+        archive["left_out"],
+        json!({"count": 4, "names": ["__MACOSX/garden/._index.html", ".nojekyll", "garden/.gitignore", "garden/empty/.gitkeep"]})
     );
     assert_eq!(
         meta(&hosted, GARDEN).await["version"]["usage"],

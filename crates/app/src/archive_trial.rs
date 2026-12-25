@@ -13,7 +13,7 @@ use stuffcloud_core::unzip::{
 use stuffcloud_storage::{Limits, Rehearsal, StorageError, Usage};
 use utoipa::ToSchema;
 
-use crate::hosting::{noted, storage_problem};
+use crate::hosting::{ARCHIVE_LIMITS, noted, storage_problem};
 use crate::problem::{Problem, ProblemKind};
 use crate::sites::UsageDocument;
 
@@ -47,8 +47,8 @@ pub struct ArchiveDocument {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(example = "garden")]
     pub folder: Option<String>,
-    /// What systems put into archives and nobody wants on a site: everything in `__MACOSX`, `.DS_Store`, names that begin
-    /// with `._`, `Thumbs.db` and `desktop.ini`.
+    /// What is in archives and nobody wants on a site: everything in `__MACOSX`, `.DS_Store`, names that begin with `._`,
+    /// `Thumbs.db` and `desktop.ini`, and the files `.nojekyll`, `.gitkeep` and `.gitignore`.
     pub left_out: LeftOutFiles,
 }
 
@@ -145,6 +145,7 @@ impl Trial {
                 entries: usize::try_from(entries).unwrap_or(usize::MAX),
                 left_out_bytes: limits.bytes,
                 free_bytes: FREE_BYTES,
+                ratio: ARCHIVE_LIMITS.ratio,
                 free_blocks: FREE_BLOCKS,
                 name_bytes: MAX_NAME_BYTES,
                 class: SiteClass::Account,

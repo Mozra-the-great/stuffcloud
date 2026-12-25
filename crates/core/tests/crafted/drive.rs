@@ -10,6 +10,7 @@ pub(crate) const WIDE: ZipLimits = ZipLimits {
     entries: 1_000,
     left_out_bytes: 1_000_000,
     free_bytes: FREE_BYTES,
+    ratio: 100,
     free_blocks: FREE_BLOCKS,
     name_bytes: MAX_NAME_BYTES,
     class: SiteClass::Account,

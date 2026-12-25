@@ -174,6 +174,12 @@ fn a_place_is_given_back() {
 /// #52: one for an account, so nobody keeps the threads busy alone.
 #[test]
 fn archives_have_places_of_their_own() {
+    let ArchiveLimits {
+        total,
+        per_account,
+        ratio,
+    } = ARCHIVE_LIMITS;
+    assert_eq!((total, per_account, ratio), (8, 1, 100));
     let hosting = Hosting::new(None);
     let mut all: Vec<Place> = (1..=8)
         .map(|user| hosting.begin_archive(user).unwrap())

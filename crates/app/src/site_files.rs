@@ -29,7 +29,6 @@ use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::settings::BYTES_PER_ENTRY;
 use stuffcloud_core::site_request::{FileQuery, PublishRequest};
 use stuffcloud_core::site_state::{Refusal, SiteState, Version};
-use stuffcloud_core::unzip::INDEX;
 use stuffcloud_db::{
     Change, Database, Preconditions, Site, SiteStep, SiteTarget, SiteUsage, UploadRequest,
     UploadRoom, UsageChange, Whose, WriteContext,
@@ -39,9 +38,7 @@ use utoipa::ToSchema;
 
 use crate::accounts::parse_body;
 use crate::auth::Authentication;
-use crate::hosting::{
-    Hosting, Place, UploadLimits, difference, noted, site_limits, storage_problem,
-};
+use crate::hosting::{Place, UploadLimits, difference, noted, site_limits, storage_problem};
 use crate::incoming::{Broken, Incoming};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{WriteChange, preconditions};
@@ -474,7 +471,7 @@ async fn put_file_inner(
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the permission sites:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site, or it has no such version", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The site or the account would have too much (limit-reached; a file that is replaced counts until the new one is there), the name collides with one that is there or the version is being published (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The site or the account would have too much (limit-reached; a file that is replaced counts until the new one is there), the name collides with one that is there, or the version is being published or an archive is being unpacked into it (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 411, description = "No Content-Length", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many uploads at once, of the account or in all, or too many files in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used or has no room to spare (storage-unavailable), or the file came too slowly (timeout)", body = ProblemBody, content_type = "application/problem+json"),
@@ -565,7 +562,7 @@ async fn delete_file_inner(
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the permission sites:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site, it has no such version, or that has no such file", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The version is being published (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The version is being published or an archive is being unpacked into it (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many requests for files at once, of the account or in all, or too many files in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used", body = ProblemBody, content_type = "application/problem+json"),
     ),
@@ -936,27 +933,6 @@ fn begin(db: &Database, wanted: &Publish) -> Result<(Site, Change, Site), Proble
     Ok((before, change, site))
 }
 
-/// Whether a version has the page that a visitor of the site gets first. Without it the web server has nothing to show there, and it lists no
-/// directory.
-async fn has_index(hosting: &Hosting, draft: &DraftId) -> Result<(), Problem> {
-    let index = SafeRelPath::parse(INDEX).map_err(|error| Problem::internal(&error))?;
-    match hosting
-        .files()?
-        .stat(&Tree::Draft(draft.clone()), &index)
-        .await
-    {
-        Ok(_size) => Ok(()),
-        Err(StorageError::FileNotFound) => Err(Problem::with_detail(
-            ProblemKind::Conflict,
-            "the version has no index.html at the top, so a visitor of the site would see nothing",
-        )),
-        Err(error) => {
-            hosting.note_failure("publishing a site", &error);
-            Err(storage_problem(&error, &stuffcloud_storage::Limits::NONE))
-        }
-    }
-}
-
 /// The whole publish, in the task that goes on when the request goes away.
 async fn publish(state: AppState, wanted: Publish) -> Result<SiteWritten, Problem> {
     let hosting = Arc::clone(state.hosting());
@@ -994,7 +970,6 @@ async fn publish(state: AppState, wanted: Publish) -> Result<SiteWritten, Proble
             "the version has no files",
         ));
     }
-    has_index(&hosting, &wanted.draft).await?;
     let (ctx, version, unknown) = (
         wanted.ctx.clone(),
         wanted.version.clone(),
@@ -1063,7 +1038,7 @@ async fn publish_inner(
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the permission sites:write, the caller may not host such a site there any more, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site, or it has no such version", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The version has no files or is being published (conflict), it has more than a site can have now (limit-reached), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The version has no files, is being published or an archive is being unpacked into it (conflict), it has more than a site can have now (limit-reached), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),

@@ -2,8 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-12-25
-- Decided in: issue [#52](https://github.com/Mozra-the-great/stuffcloud/issues/52). The owner has not confirmed the rules of decision 6 (hidden files), the
-  numbers of decision 8 and that every version needs an `index.html` (decision 5) yet
+- Decided in: issue [#52](https://github.com/Mozra-the-great/stuffcloud/issues/52). The owner decided on 2026-12-25 which hidden files are left out
+  (decision 6), that only an archive needs an `index.html` (decision 5), that three numbers of decision 8 become settings later, and that names with backslashes stay refused
 - Builds on [ADR 0048](0048-files-of-hosted-sites.md), [ADR 0056](0056-the-life-of-a-site.md) and [ADR 0057](0057-hosting-in-the-running-app.md)
 
 ## Context
@@ -39,12 +39,15 @@
    - Sizes and checksums are compared with what really came out. No number of the archive reserves memory or room.
 5. **Every name is a `SafeRelPath`** with a type that a site can have. Absolute names, `..`, backslashes, hidden files and so on refuse the whole archive, as do two files with one path and names that
    collide when upper and lower case are the same. Nothing is renamed or skipped, because a site with silent changes is worse than an answer that names the entry (`entry` in the problem document). An archive in the archive is a file like any other.
-   **`index.html` is required at the top**, also when a version of single files is published (`409`). There is no generated list of files: it would show what somebody did not mean to show.
+   **An archive needs an `index.html` at the top.** It is a whole site, so a missing page is nearly always an archive of the wrong folder. A version of single files needs none, and one that came from an archive counts as such from its first
+   change on: nobody looks at the publish where the files came from. There is no generated list of files: it would show what somebody did not mean to show.
    **One folder around everything** is taken away when it has the `index.html`, because that is what "compress folder" makes. The answer names it (`folder`).
-6. **Rubbish of the systems is left out**, and the answer says how many files and names the first 20 (`left_out`): `__MACOSX/`, `.DS_Store`, names that begin with `._`, `Thumbs.db`, `desktop.ini`.
-   Their names have to be safe all the same, and they are unpacked and checked. Every other hidden file refuses the archive: `.env` or `.git/` in it is a mistake its owner should hear about.
+6. **What nobody wants on a site is left out**, and the answer says how many files and names the first 20 (`left_out`). That is the rubbish of the systems (`__MACOSX/`, `.DS_Store`, names that begin with `._`, `Thumbs.db`, `desktop.ini`),
+   and three files that are there for programs: `.nojekyll`, `.gitkeep` and `.gitignore`, with exactly these names, in any folder. A folder with one of these names is no such file.
+   Their paths have to be safe all the same, and they are unpacked, checked and counted. They do not decide whether there is one folder around everything: `.nojekyll` next to `garden/` leaves `garden/` the only one. Every other hidden
+   name refuses the archive: `.env` or `.git/` in it is a mistake its owner should hear about.
 7. **Room is reserved by what comes out**, up to 8 MB, 256 files and 256 directories ahead so that not every file asks the database, exactly when that does not fit, and settled in the end. A site or an account that would have too much ends the archive in the middle.
-8. **Limits.** Not settings.
+8. **Limits.** Constants for now. How much may come out, and how many archives at once and for an account (`ARCHIVE_LIMITS` in `crates/app/src/hosting.rs`), become settings of the admin with fixed upper bounds, in a change of its own.
    - After the first 16 MB at most 100 times the bytes that came in. DEFLATE reaches about 1 000; pages and scripts stay below 20.
    - After the first 65 536 blocks of DEFLATE at least 64 bytes for each block, over the whole archive; the last block of an entry does not count. Inside a block the work is as much as what goes in and comes out, but a block can be empty, so
      an archive of empty blocks took the server minutes and gave nothing. Programs make blocks of some thousand bytes. Who flushes after each piece makes two of them, which is fine from pieces of 128 bytes on, and below that for the first 32 768.
@@ -70,7 +73,7 @@
 
 ## Open points
 
-- Hidden files without harm (`.nojekyll`): refuse as now, or leave out and say so? The owner decides; it is one more line in the list of decision 6.
+- The three limits of decision 8 as settings.
 - The upload of a folder in the browser is the second part of #52.
 
 ## Alternatives considered

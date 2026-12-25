@@ -22,7 +22,7 @@ use stuffcloud_core::hosting::SiteClass;
 use stuffcloud_core::path::{MAX_PATH_BYTES, PathError, SafeRelPath};
 use stuffcloud_core::unzip::{
     BYTES_PER_BLOCK, Event, FREE_BLOCKS, FREE_BYTES, LeftOut, MAX_LEFT_OUT_NAMES, MAX_NAME_BYTES,
-    MAX_RATIO, Reason, Refused, ZipLimits, ZipReader,
+    Reason, Refused, ZipLimits, ZipReader,
 };
 
 /// The entry and the reason of a refusal, whatever the size of the pieces.
@@ -868,6 +868,71 @@ fn files_that_systems_leave_behind_are_left_out_and_named() {
     assert_eq!(at_fault(damaged), Reason::Checksum);
 }
 
+/// #52, the answer of the owner: these three, as files, and no other hidden name.
+#[test]
+fn files_for_programs_are_left_out_and_named() {
+    let three = [".nojekyll", ".gitkeep", ".gitignore"];
+    let below = three.map(|name| format!("img/a/{name}"));
+    let at_the_top = three.map(|name| Entry::stored(name, b""));
+    let entries = at_the_top
+        .into_iter()
+        .chain(below.iter().map(|name| Entry::packed(name, b"*.log")));
+    let unpacked = good(&site(entries));
+    assert_eq!(names(&unpacked), ["index.html"]);
+    assert_eq!(unpacked.left_out.files, 6);
+    assert_eq!(unpacked.left_out.names[..3], three);
+    assert_eq!(unpacked.left_out.names[3..], below);
+
+    for hidden in [
+        ".Nojekyll",
+        ".GITKEEP",
+        ".gitignore2",
+        ".gitkeep.txt",
+        "..gitkeep",
+        ".gitattributes",
+        ".env",
+        ".git/config",
+        ".htaccess",
+        // Only what is in the folder has the name.
+        ".gitkeep/a",
+        ".nojekyll/.gitkeep",
+        ".git/.gitignore",
+        "a/.gitignore/b.txt",
+    ] {
+        let reason = at_fault(Entry::stored(hidden, b"x"));
+        assert!(matches!(reason, Reason::Path(_)), "{hidden}: {reason}");
+    }
+    for folder in [".gitkeep/", "a/.nojekyll/", ".gitignore/"] {
+        let reason = at_fault(Entry::folder(folder));
+        assert!(matches!(reason, Reason::Path(_)), "{folder}: {reason}");
+    }
+    // Without the dot it is a file like any other.
+    assert_eq!(
+        names(&good(&site([Entry::stored("gitignore", b"")]))),
+        ["index.html", "gitignore"]
+    );
+
+    // It has to be a proper entry with a safe path all the same, and it counts.
+    let link = Entry::stored(".gitignore", b"/etc").with(|entry| entry.mode = LINK);
+    assert_eq!(at_fault(link), Reason::Link);
+    let damaged = Entry::stored(".gitkeep", b"x").both(|said| said.crc = 1);
+    assert_eq!(at_fault(damaged), Reason::Checksum);
+    for path in ["../.gitkeep", "/.gitkeep", "a?/.gitkeep", "._a?"] {
+        let reason = at_fault(Entry::stored(path, b""));
+        assert!(matches!(reason, Reason::Path(_)), "{path}: {reason}");
+    }
+    let limits = ZipLimits {
+        left_out_bytes: 4,
+        ..WIDE
+    };
+    let refusal = read_in(
+        &site([Entry::stored(".gitignore", b"12345")]),
+        (9, 9),
+        limits,
+    );
+    assert_eq!(refusal.unwrap_err().reason, Reason::LeftOut);
+}
+
 #[test]
 fn types_that_no_site_can_have_are_refused() {
     let anonymous = ZipLimits {
@@ -909,8 +974,21 @@ fn the_site_is_the_top_or_the_one_folder_that_has_the_page() {
         folder(&["y/", "x/index.html", "__MACOSX/x/._index.html", ".DS_Store"]),
         one
     );
+    // Nor do they when they lie next to the folder, before or after it, or in it, or in another one.
     for names in [
-        &["a.css"][..],
+        &[".nojekyll", "x/index.html"][..],
+        &["x/index.html", ".gitignore"],
+        &["x/.gitkeep", "x/index.html", "x/.nojekyll"],
+        &["y/.gitkeep", "x/index.html", "z/a/.gitignore"],
+    ] {
+        assert_eq!(folder(names), one, "{names:?}");
+    }
+    assert_eq!(folder(&["index.html", "x/.gitkeep"]), Ok(None));
+    for names in [
+        &[".nojekyll"][..],
+        &[".nojekyll", "x/.gitkeep"],
+        &[".gitignore", "x/a.css"],
+        &["a.css"],
         &["Index.html"],
         &["index.htm"],
         &["index.html/x"],
@@ -1017,18 +1095,18 @@ fn a_bomb_is_refused_while_it_unpacks() {
     let size = u64::try_from(bomb.len()).unwrap();
     assert!(size < 1_200, "{size}");
     let (out, end) = poured(&bomb, TIGHT);
-    assert_eq!(end, Err(Reason::Ratio(FREE)));
-    assert!(out <= FREE + size * MAX_RATIO && out > FREE);
+    assert_eq!(end, Err(Reason::Ratio(FREE, 100)));
+    assert!(out <= FREE + size * WIDE.ratio && out > FREE);
     // Spread over many entries, and over those that are left out.
     let part = Entry::packed("x", &[0; 10_000]);
     let many = (0..6).map(|n| part.clone().both(|said| said.name = format!("{n}").into()));
-    assert_eq!(poured(&site(many), TIGHT).1, Err(Reason::Ratio(FREE)));
+    assert_eq!(poured(&site(many), TIGHT).1, Err(Reason::Ratio(FREE, 100)));
     let hidden = (0..6).map(|n| {
         part.clone()
             .both(|said| said.name = format!("{n}/._x").into())
     });
     let refusal = read_in(&site(hidden), (65_536, 1_024), TIGHT).unwrap_err();
-    assert_eq!(refusal.reason, Reason::Ratio(FREE));
+    assert_eq!(refusal.reason, Reason::Ratio(FREE, 100));
 }
 
 #[test]
@@ -1048,7 +1126,10 @@ fn the_ratio_counts_what_went_in() {
         ])
     };
     assert_eq!(poured(&entries(&noise), TIGHT).1, Ok(()));
-    assert_eq!(poured(&entries(b""), TIGHT).1, Err(Reason::Ratio(FREE)));
+    assert_eq!(
+        poured(&entries(b""), TIGHT).1,
+        Err(Reason::Ratio(FREE, 100))
+    );
 }
 
 /// An archive with a page whose content is packed like this.
@@ -1157,7 +1238,7 @@ fn content_cannot_refer_to_before_its_beginning() {
 fn the_ratio_is_exact() {
     let entry = Entry::packed("index.html", &vec![0; 20_000]);
     let came = parts(std::slice::from_ref(&entry)).entries.len();
-    let free = 20_000 - MAX_RATIO * u64::try_from(came).unwrap();
+    let free = 20_000 - WIDE.ratio * u64::try_from(came).unwrap();
     let whole = archive(&[entry]);
     let read = |free_bytes| {
         let limits = ZipLimits { free_bytes, ..WIDE };
@@ -1165,7 +1246,7 @@ fn the_ratio_is_exact() {
     };
     assert_eq!(read(free), Ok(1));
     let refused = read(free - 1).unwrap_err();
-    assert_eq!(refused.reason, Reason::Ratio(free - 1));
+    assert_eq!(refused.reason, Reason::Ratio(free - 1, 100));
 }
 
 #[test]
@@ -1200,7 +1281,7 @@ fn a_refusal_says_which_entry_and_why() {
         Reason::Type,
         Reason::Entries,
         Reason::Names,
-        Reason::Ratio(FREE_BYTES),
+        Reason::Ratio(FREE_BYTES, 100),
         Reason::Blocks(FREE_BLOCKS),
         Reason::LeftOut,
         Reason::NoIndex,
@@ -1214,7 +1295,7 @@ fn a_refusal_says_which_entry_and_why() {
         "it is packed with the method 12; only 0 (stored) and 8 (DEFLATE) are read"
     );
     assert_eq!(
-        refusal(None, Reason::Ratio(FREE_BYTES)),
+        refusal(None, Reason::Ratio(FREE_BYTES, 100)),
         "far more comes out of the archive than went in: after the first 16000000 bytes it can be 100 times its size"
     );
 }

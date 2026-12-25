@@ -100,7 +100,7 @@ test('from the account to the sign-up mode, with the keyboard alone', async ({
   expect(api.unknown).toEqual([]);
 });
 
-test('the number of sites of an account', async ({ page, api, a11y }) => {
+test('the limits for sites', async ({ page, api, a11y }) => {
   await page.goto('/admin/quotas');
   const sites = page.getByRole('textbox', { name: 'Sites per account' });
   await expect(sites).toHaveValue('100');
@@ -111,10 +111,23 @@ test('the number of sites of an account', async ({ page, api, a11y }) => {
   await expect(sites).toBeFocused();
   await a11y.check(page, 'quotas, wrong number');
   await sites.fill('5');
+  const storage = page.getByRole('textbox', { name: 'Storage per account in megabytes' });
+  await storage.fill('100000001');
+  await page.getByRole('textbox', { name: 'Files per site' }).fill('20');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Enter a whole number from 1 to 100,000,000.')).toBeVisible();
+  await expect(storage).toBeFocused();
+  await storage.fill('100000000');
   await page.keyboard.press('Enter');
   await expect(status(page)).toHaveText('Saved.');
   await a11y.check(page, 'quotas, saved');
-  expect(api.setting('quotas')).toEqual({ sites_per_account: 5 });
+  expect(api.setting('quotas')).toEqual({
+    sites_per_account: 5,
+    storage_megabytes: 100_000_000,
+    site_megabytes: 200,
+    site_files: 20,
+    site_folders: 5000,
+  });
   expect(api.unknown).toEqual([]);
   await page.reload();
   await expect(sites).toHaveValue('5');

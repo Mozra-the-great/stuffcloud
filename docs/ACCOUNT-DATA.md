@@ -42,7 +42,7 @@ answer names those to look at.
 | `invitations` | the hash of the link; the address it is for | used, or its end (30 days at most) | gone: those the account made and those for its address, whoever made them; only an admin sees in the answer that others had made some |
 | `sign_in_changes` | the last five changes of each kind to the ways to log in | newer ones | gone |
 | `sites` | address and visibility of its sites, whether it chose the name, times (made, changed, first published, and the end of the hold when it took the name back), its state, its end, how much its files use | the site is deleted, by somebody or some days after its end (`lifetimes`) | gone |
-| `site_drafts` | for a new version of a site: when it was started and changed, how much its files use, and while it is being published the end chosen for the site | published or dropped | gone |
+| `site_drafts` | for a new version of a site: when it was started and changed, how much its files use, and while it is being published the end chosen for the site and who began it (the numbers of the account and its token, as in `audit_log`) | published or dropped | gone |
 | `site_removals` | the name of a deleted site whose files are not gone yet, the number of a draft | the files are gone | the name stays until then, without the account: nobody gets the address with the old files |
 | `site_name_holds` | the chosen names of its deleted sites that were published for a day or longer, kept for it alone | 90 days after the site | the name stays to its end, without the account: nobody can take the address over; an admin can release it earlier; the answer counts these names (`held_names`) |
 | `zone_hosters` | the zones that name it among those who may host | taken from the list | gone |
@@ -73,7 +73,9 @@ What is over is removed every 10 minutes.
 | Free space of the database file, write-ahead log | old pages | rewritten about 10 minutes after a deletion while the app runs, or 10 minutes after its next start. The file is rebuilt at most once an hour, so it is up to about 70 minutes when another account was deleted shortly before. Later while another program reads the database (the app warns in its log) or when the rebuild fails, for example on a full disk |
 | A temporary file next to the database | a copy of the database while it is rebuilt | seconds; on Linux it has no name, so a crash leaves none |
 | The disk below | the file system and an SSD can keep old blocks | nothing the app can do: encrypt the disk |
-| Server log | no login name, no address of an account | the operator's rules |
+| **Files of its sites** (`STUFFCLOUD_SITES_DIR`) | what it uploaded, published or not. The copy does not have them yet (part 3 of #49) | the version is replaced or dropped, or the site is deleted; the app then deletes them, normally within two minutes. A new version that nobody touches is dropped after 7 days. The same after the deletion of the account |
+| Memory of the app | how fast the account makes sites, and how many uploads it has running. Numbers only | they mean nothing after 20 minutes; the uploads, until they end |
+| Server log | no login name, no address of an account, no name of a site or file. One exception: a publish that the operator has to repair is written with the directory of the site | the operator's rules |
 | **Backups** | the whole account as it was | **the operator's rules: a deletion does not reach them** |
 
 A backup that is restored brings a deleted account back. Whoever restores one deletes the account again: `user.deleted` in the

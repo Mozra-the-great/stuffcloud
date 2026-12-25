@@ -20,11 +20,15 @@
 
 use std::fmt;
 
+use serde::Serialize;
+
 use crate::lifetime::End;
 use crate::session::{HOUR_MS, UnknownName};
 
 /// The state of a site. Deleted is none of them: a deleted site has no row, only files that have to go.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "lowercase")]
 pub enum SiteState {
     /// Nothing of it was ever published.
     Draft,

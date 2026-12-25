@@ -1,0 +1,523 @@
+//! Tests of [`crate::site_files`].
+
+use std::sync::{Arc, Barrier};
+
+use proptest::prelude::*;
+use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_core::subdomain::Subdomain;
+use stuffcloud_core::zone::{Domain, Zone};
+
+use super::*;
+use crate::site_life::SiteStep;
+use crate::sites::{NewSite, SiteCreation, SiteName, SiteUsage};
+use crate::store::Preconditions;
+
+const NOW: i64 = 1_800_000_000_000;
+const MB: u64 = 1_000_000;
+const APP: &str = "app.example.com";
+
+fn ctx(now: i64) -> WriteContext {
+    WriteContext {
+        now,
+        actor: None,
+        dry_run: false,
+    }
+}
+
+fn org() -> Domain {
+    Domain::parse("example.org").unwrap()
+}
+
+fn draft(number: i64) -> String {
+    format!("{number:032x}")
+}
+
+fn at_most(number: u32) -> NonZeroU32 {
+    NonZeroU32::new(number).unwrap()
+}
+
+struct Scene {
+    _dir: tempfile::TempDir,
+    db: Database,
+    alice: SiteOwner<'static>,
+    bob: SiteOwner<'static>,
+}
+
+impl Scene {
+    /// Two accounts with `megabytes` of storage each.
+    fn new(megabytes: u32) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("files.sqlite3")).unwrap();
+        let _ = db.migrate().unwrap();
+        let user = |login: &str| SiteOwner::Session {
+            user_id: db
+                .create_user(login, UserKind::Person, Role::User, None, 1)
+                .unwrap()
+                .id,
+        };
+        let (alice, bob) = (user("alice"), user("bob"));
+        let scene = Self {
+            _dir: dir,
+            db,
+            alice,
+            bob,
+        };
+        scene.zone("example.org", &Zone::default());
+        scene.quotas(megabytes);
+        scene
+    }
+
+    fn zone(&self, domain: &str, zone: &Zone) {
+        let domain = Domain::parse(domain).unwrap();
+        let none = Preconditions::default();
+        let _written = self
+            .db
+            .put_zone(&domain, zone, None, &none, &ctx(NOW))
+            .unwrap();
+    }
+
+    fn quotas(&self, megabytes: u32) {
+        let quotas = Quotas {
+            storage_megabytes: megabytes,
+            ..Quotas::default()
+        };
+        let body = stuffcloud_core::body::canonical(&quotas);
+        let none = Preconditions::default();
+        let _written = self
+            .db
+            .put("settings", Quotas::GROUP, &body, &none, &ctx(NOW))
+            .unwrap();
+    }
+
+    fn site(&self, name: &str, owner: &SiteOwner<'_>, now: i64) -> i64 {
+        let created = self.db.create_site(
+            &NewSite {
+                zone: &org(),
+                name: SiteName::Chosen(&Subdomain::parse(name).unwrap()),
+                visibility: Visibility::Internal,
+                app_host: APP,
+            },
+            &SiteHost::from(*owner),
+            &ctx(now),
+        );
+        match created.unwrap() {
+            SiteCreation::Created { site, .. } => site.id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A site with a new version that has the id `draft(id)`.
+    fn uploading(&self, name: &str, owner: &SiteOwner<'_>) -> i64 {
+        let id = self.site(name, owner, NOW);
+        done(self.db.start_version(id, &draft(id), owner, &ctx(NOW)));
+        id
+    }
+
+    fn reserve(&self, site: i64, owner: &SiteOwner<'_>, bytes: u64) -> UploadRoom {
+        let request = UploadRequest {
+            site,
+            draft: &draft(site),
+            bytes,
+            now: NOW + 5,
+        };
+        self.db.reserve_upload(&request, owner).unwrap()
+    }
+
+    fn fits(&self, site: i64, bytes: u64) -> bool {
+        match self.reserve(site, &self.alice, bytes) {
+            UploadRoom::Reserved(_) => true,
+            UploadRoom::StorageFull(_) => false,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn uses(&self, owner: &SiteOwner<'_>) -> SiteUsage {
+        self.db.hosting_usage(owner.user_id()).unwrap().usage
+    }
+}
+
+#[track_caller]
+fn done(step: Result<SiteStep, DbError>) {
+    let step = step.unwrap();
+    assert!(matches!(step, SiteStep::Done(..)), "{step:?}");
+}
+
+fn bytes(bytes: i64) -> UsageChange {
+    UsageChange {
+        bytes,
+        ..UsageChange::default()
+    }
+}
+
+/// #49, T4: the room is taken in the transaction that compares, with everything the account has.
+#[test]
+fn room_is_reserved_up_to_the_last_byte() {
+    let scene = Scene::new(3);
+    let (one, two) = (
+        scene.uploading("one", &scene.alice),
+        scene.uploading("two", &scene.alice),
+    );
+    let quotas = scene.db.quotas().unwrap();
+    assert_eq!(
+        scene.reserve(one, &scene.alice, 2 * MB),
+        UploadRoom::Reserved(quotas)
+    );
+    assert_eq!(
+        scene.reserve(two, &scene.alice, MB + 1),
+        UploadRoom::StorageFull(3 * MB)
+    );
+    assert!(!scene.fits(two, u64::MAX));
+    assert!(scene.fits(two, MB));
+    assert!(!scene.fits(one, 1));
+    assert!(scene.fits(one, 0));
+    // Somebody else has room of their own.
+    let foreign = scene.uploading("three", &scene.bob);
+    assert!(matches!(
+        scene.reserve(foreign, &scene.bob, 3 * MB),
+        UploadRoom::Reserved(_)
+    ));
+
+    // The file was smaller than announced, and it was one.
+    let change = UsageChange {
+        bytes: 10,
+        files: 1,
+        folders: 2,
+    };
+    scene
+        .db
+        .settle_upload(&draft(one), 2 * MB, &change, NOW + 6)
+        .unwrap();
+    let version = scene
+        .db
+        .site_by_id(one, Whose::Everybody)
+        .unwrap()
+        .unwrap()
+        .version;
+    let version = version.unwrap();
+    assert_eq!(version.updated_at, NOW + 6);
+    let expected = SiteUsage {
+        bytes: 10,
+        files: 1,
+        folders: 2,
+    };
+    assert_eq!(version.usage, expected);
+    assert!(scene.fits(one, 2 * MB - 10));
+    assert!(!scene.fits(one, 1));
+
+    // What is published counts as well, and what is deleted does not, also while its files wait to go.
+    let week = Some(stuffcloud_core::lifetime::Lifetime::Preset(
+        stuffcloud_core::lifetime::Preset::Week,
+    ));
+    let ctx = ctx(NOW);
+    done(
+        scene
+            .db
+            .begin_publish(one, &draft(one), week, &scene.alice, &ctx),
+    );
+    let usage = SiteUsage {
+        bytes: 2 * MB,
+        files: 1,
+        folders: 0,
+    };
+    done(scene.db.finish_publish(one, &draft(one), &usage, &ctx));
+    assert!(scene.db.has_site_files().unwrap());
+    assert!(!scene.fits(two, 1));
+    done(scene.db.delete_site(one, Whose::Everybody, &ctx));
+    assert_eq!(scene.db.waiting_removals().unwrap().count, 1);
+    assert!(!scene.db.has_site_files().unwrap());
+    assert!(scene.fits(two, 2 * MB));
+}
+
+#[test]
+fn room_is_only_for_the_own_version_that_is_being_filled() {
+    let scene = Scene::new(3);
+    let id = scene.uploading("one", &scene.alice);
+    assert_eq!(scene.reserve(id, &scene.bob, 1), UploadRoom::NotFound);
+    assert_eq!(scene.reserve(id + 1, &scene.alice, 1), UploadRoom::NotFound);
+    let empty = scene.site("two", &scene.alice, NOW);
+    let none = UploadRoom::Refused(Refusal::NoVersion);
+    assert_eq!(scene.reserve(empty, &scene.alice, 1), none);
+    let other = UploadRequest {
+        site: id,
+        draft: &draft(77),
+        bytes: 1,
+        now: NOW,
+    };
+    assert_eq!(scene.db.reserve_upload(&other, &scene.alice).unwrap(), none);
+    assert_eq!(scene.uses(&scene.alice), SiteUsage::default());
+
+    let hour = Some(stuffcloud_core::lifetime::Lifetime::Preset(
+        stuffcloud_core::lifetime::Preset::Hour,
+    ));
+    assert!(scene.fits(id, 7));
+    done(
+        scene
+            .db
+            .begin_publish(id, &draft(id), hour, &scene.alice, &ctx(NOW)),
+    );
+    let publishing = UploadRoom::Refused(Refusal::Publishing);
+    assert_eq!(scene.reserve(id, &scene.alice, 1), publishing);
+    // The publish may fail, and then the reservation of an upload that ended meanwhile must not stay.
+    scene
+        .db
+        .settle_upload(&draft(id), 7, &bytes(0), NOW)
+        .unwrap();
+    done(scene.db.fail_publish(id, &draft(id), &ctx(NOW)));
+    assert_eq!(scene.uses(&scene.alice), SiteUsage::default());
+    // For a version that is gone there is nothing to note.
+    scene
+        .db
+        .settle_upload(&draft(99), 7, &bytes(5), NOW)
+        .unwrap();
+}
+
+/// #49, T4: of many uploads at the same moment exactly as many get room as fit.
+#[test]
+fn uploads_at_once_do_not_get_past_the_limit() {
+    let scene = Arc::new(Scene::new(3));
+    let ids = [
+        scene.uploading("one", &scene.alice),
+        scene.uploading("two", &scene.alice),
+    ];
+    let start = Arc::new(Barrier::new(8));
+    let threads: Vec<_> = (0..8)
+        .map(|number| {
+            let (scene, start) = (Arc::clone(&scene), Arc::clone(&start));
+            std::thread::spawn(move || {
+                let _leader = start.wait();
+                scene.fits(ids[number % 2], MB)
+            })
+        })
+        .collect();
+    let got = threads
+        .into_iter()
+        .map(|thread| thread.join().unwrap())
+        .filter(|fits| *fits)
+        .count();
+    assert_eq!(got, 3);
+    assert_eq!(scene.uses(&scene.alice).bytes, 3 * MB);
+}
+
+crate::tests::database_proptest! {
+    #![cases(48)]
+
+    /// Whatever the order in which uploads begin and end: when all are over, the version uses what they stored.
+    #[test]
+    fn reservations_leave_nothing_behind(
+        uploads in prop::collection::vec((0_u32..500_000, 0_u32..500_000, any::<bool>()), 1..5)
+    ) {
+        let scene = Scene::new(3);
+        let id = scene.uploading("one", &scene.alice);
+        for (announced, _stored, _early) in &uploads {
+            assert!(scene.fits(id, u64::from(*announced)));
+        }
+        let (early, late): (Vec<_>, Vec<_>) = uploads.iter().partition(|(_, _, early)| *early);
+        for &(announced, stored, _) in early.into_iter().chain(late) {
+            let change = UsageChange { bytes: i64::from(stored), files: 1, folders: 0 };
+            scene.db.settle_upload(&draft(id), u64::from(announced), &change, NOW).unwrap();
+        }
+        let expected = SiteUsage {
+            bytes: uploads.iter().map(|(_, stored, _)| u64::from(*stored)).sum(),
+            files: u64::try_from(uploads.len()).unwrap(),
+            folders: 0,
+        };
+        assert_eq!(scene.uses(&scene.alice), expected);
+    }
+}
+
+#[test]
+fn sites_come_in_pages() {
+    let scene = Scene::new(3);
+    let ids: Vec<i64> = ["one", "two", "three", "four"]
+        .into_iter()
+        .enumerate()
+        .map(|(number, name)| {
+            let owner = if number == 1 {
+                &scene.bob
+            } else {
+                &scene.alice
+            };
+            scene.site(name, owner, NOW)
+        })
+        .collect();
+    let page = |whose, after, limit| {
+        let page = scene
+            .db
+            .sites_page(whose, &SiteQuery { after, limit })
+            .unwrap();
+        let sites: Vec<(i64, String)> = page
+            .sites
+            .into_iter()
+            .map(|(site, owner)| (site.id, owner.unwrap()))
+            .collect();
+        (sites, page.unreadable, page.next)
+    };
+    let of = |index: usize, login: &str| (ids[index], login.to_owned());
+    let alice = Whose::Account(scene.alice.user_id());
+    assert_eq!(
+        page(alice, 0, 3),
+        (
+            vec![of(0, "alice"), of(2, "alice"), of(3, "alice")],
+            vec![],
+            None
+        )
+    );
+    assert_eq!(
+        page(alice, 0, 2),
+        (vec![of(0, "alice"), of(2, "alice")], vec![], Some(ids[2]))
+    );
+    assert_eq!(page(alice, ids[2], 2), (vec![of(3, "alice")], vec![], None));
+    let everybody = Whose::Everybody;
+    assert_eq!(page(everybody, 0, 200).0.len(), 4);
+    assert_eq!(
+        page(everybody, ids[0], 1),
+        (vec![of(1, "bob")], vec![], Some(ids[1]))
+    );
+
+    // A row that cannot be read is on its page and hides no other.
+    scene
+        .db
+        .lock()
+        .unwrap()
+        .execute_batch(&format!(
+            "PRAGMA ignore_check_constraints = ON; UPDATE sites SET state = 'later' WHERE id = {};
+             PRAGMA ignore_check_constraints = OFF;",
+            ids[1]
+        ))
+        .unwrap();
+    assert_eq!(
+        page(everybody, 0, 1),
+        (vec![of(0, "alice")], vec![], Some(ids[0]))
+    );
+    assert_eq!(
+        page(everybody, ids[0], 1),
+        (vec![], vec![ids[1]], Some(ids[1]))
+    );
+    assert_eq!(
+        page(everybody, 0, 4),
+        (
+            vec![of(0, "alice"), of(2, "alice"), of(3, "alice")],
+            vec![ids[1]],
+            None
+        )
+    );
+    let none = SitePage::default();
+    let empty = scene
+        .db
+        .sites_page(Whose::Account(99), &SiteQuery::default());
+    assert_eq!(empty.unwrap(), none);
+}
+
+#[test]
+fn the_options_are_the_zones_where_one_may_host() {
+    let scene = Scene::new(3);
+    scene.zone(
+        "public.example",
+        &Zone {
+            public_sites: true,
+            ..Zone::default()
+        },
+    );
+    scene.zone(
+        "off.example",
+        &Zone {
+            enabled: false,
+            ..Zone::default()
+        },
+    );
+    scene.zone(
+        "bob.example",
+        &Zone {
+            hosting_accounts: Some(vec!["bob".to_owned()]),
+            ..Zone::default()
+        },
+    );
+    // No number is the default, so whoever does not read the group is found out.
+    let lifetimes = Lifetimes {
+        max_days: 90,
+        grace_days: 3,
+        ..Lifetimes::default()
+    };
+    let body = stuffcloud_core::body::canonical(&lifetimes);
+    let none = Preconditions::default();
+    let _written = scene
+        .db
+        .put("settings", Lifetimes::GROUP, &body, &none, &ctx(NOW))
+        .unwrap();
+    assert_eq!(scene.db.lifetimes().unwrap(), lifetimes);
+    let options = |owner| {
+        let options = scene.db.hosting_options(owner).unwrap();
+        assert_eq!(options.quotas.storage_bytes(), 3 * MB);
+        assert_eq!(options.lifetimes, lifetimes);
+        options
+            .zones
+            .into_iter()
+            .map(|zone| (zone.zone.domain.to_string(), zone.public))
+            .collect::<Vec<_>>()
+    };
+    let zone = |domain: &str, public| (domain.to_owned(), public);
+    let both = [zone("example.org", false), zone("public.example", true)];
+    assert_eq!(options(&scene.alice), both);
+    let [first, second] = both;
+    assert_eq!(
+        options(&scene.bob),
+        [zone("bob.example", false), first, second]
+    );
+}
+
+/// #49, T5: a name that nobody uses goes after a while. Everything else stays.
+#[test]
+fn empty_sites_go_after_a_while() {
+    let scene = Scene::new(3);
+    let gone = |since| {
+        scene
+            .db
+            .delete_empty_sites(since, at_most(2), NOW + 9)
+            .unwrap()
+    };
+    let _uploading = scene.uploading("busy", &scene.alice);
+    let old = scene.site("old", &scene.alice, NOW + 1);
+    assert_eq!(gone(NOW), 0);
+    assert_eq!(gone(NOW + 1), 1);
+    assert_eq!(scene.db.site_by_id(old, Whose::Everybody).unwrap(), None);
+    assert_eq!(
+        scene.db.audit_log().unwrap().last().unwrap().action,
+        "deleted"
+    );
+
+    // One whose version is dropped has the whole time from then on.
+    let dropped = scene.uploading("dropped", &scene.alice);
+    let drop = scene
+        .db
+        .drop_version(dropped, &draft(dropped), Whose::Everybody, &ctx(NOW + 4));
+    done(drop);
+    assert_eq!(gone(NOW + 3), 0);
+    assert_eq!(gone(NOW + 4), 1);
+
+    for name in ["one", "two", "three"] {
+        let _id = scene.site(name, &scene.bob, NOW);
+    }
+    assert_eq!([gone(NOW), gone(NOW), gone(NOW)], [2, 1, 0]);
+}
+
+#[test]
+fn a_draft_is_known_until_its_files_are_gone() {
+    let scene = Scene::new(3);
+    let db = &scene.db;
+    assert_eq!(db.waiting_removals().unwrap(), WaitingRemovals::default());
+    let id = scene.uploading("one", &scene.alice);
+    assert!(db.knows_draft(&draft(id)).unwrap());
+    assert!(!db.knows_draft(&draft(id + 1)).unwrap());
+    done(db.delete_site(id, Whose::Everybody, &ctx(NOW + 7)));
+    let later = scene.uploading("two", &scene.alice);
+    done(db.delete_site(later, Whose::Everybody, &ctx(NOW + 8)));
+    assert!(db.knows_draft(&draft(id)).unwrap());
+    let waiting = WaitingRemovals {
+        count: 2,
+        oldest: Some(NOW + 7),
+    };
+    assert_eq!(db.waiting_removals().unwrap(), waiting);
+    let first = db.site_removals(0, 1).unwrap()[0].id;
+    assert!(db.removal_done(first).unwrap());
+    assert!(!db.knows_draft(&draft(id)).unwrap());
+}

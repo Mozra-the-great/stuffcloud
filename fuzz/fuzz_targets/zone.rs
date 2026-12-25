@@ -1,12 +1,16 @@
-//! Feeds arbitrary bytes to the parsers of a zone: its key, its document and the query of its held names. Fails on a panic and on
-//! an accepted value that breaks a rule of `stuffcloud_core::zone`.
+//! Feeds arbitrary bytes to the parsers of a zone: its key, its document and the query of its held names, and to those of what a client sends about
+//! its sites. Fails on a panic and on an accepted value that breaks a rule of `stuffcloud_core::zone` or `stuffcloud_core::site_request`.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use stuffcloud_core::Subdomain;
-use stuffcloud_core::body::{Writable, canonical, parse_writable};
+use stuffcloud_core::body::{Writable, canonical, parse_action, parse_writable};
 use stuffcloud_core::held_name::{HeldNameQuery, MAX_AFTER_LEN};
 use stuffcloud_core::list_query::MAX_PAGE;
+use stuffcloud_core::path::MAX_PATH_BYTES;
+use stuffcloud_core::site_request::{
+    FileQuery, LifetimeRequest, NewSiteRequest, PublishRequest, SiteQuery,
+};
 use stuffcloud_core::zone::{
     Domain, MAX_DOMAIN_LEN, MAX_SITE_BASE_LEN, Zone, derived_names, label_towards, site_address,
     site_base,
@@ -42,6 +46,15 @@ fuzz_target!(|data: &[u8]| {
             let after = query.after.unwrap_or_default();
             assert!(after.len() <= MAX_AFTER_LEN && !after.chars().any(char::is_control));
         }
+        if let Ok(query) = SiteQuery::parse(Some(text)) {
+            assert!((1..=MAX_PAGE).contains(&query.limit));
+            assert!(query.after >= 0);
+        }
+        if let Ok(query) = FileQuery::parse(Some(text)) {
+            assert!((1..=MAX_PAGE).contains(&query.limit));
+            let after = query.after.unwrap_or_default();
+            assert!(after.len() <= MAX_PATH_BYTES && !after.chars().any(char::is_control));
+        }
         // An address from outside, such as the one of the app.
         if let Some(label) = label_towards("example.org", text) {
             assert!(!label.is_empty() && !label.contains('.'));
@@ -51,6 +64,15 @@ fuzz_target!(|data: &[u8]| {
                 1
             );
         }
+    }
+    if let Ok(new) = parse_action::<NewSiteRequest>(data) {
+        check_domain(&Domain::parse(&new.zone).unwrap());
+    }
+    if let Ok(request) = parse_action::<LifetimeRequest>(data) {
+        assert!(request.chosen().is_some());
+    }
+    if let Ok(request) = parse_action::<PublishRequest>(data) {
+        assert_eq!(request.chosen().is_some(), request.lifetime.is_some());
     }
     let Ok(zone) = parse_writable::<Zone>(data) else {
         return;

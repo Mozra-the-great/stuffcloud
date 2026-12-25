@@ -11,6 +11,7 @@ Domain types and validation, API building blocks. No I/O.
 - `hosting.rs`: zone rules, `may_host`
 - `lifetime.rs`: how long a site may last, the settings group `lifetimes`
 - `path.rs`: `SafeRelPath`, the relative path of a file in a site
+- `site_request.rs`: what a client sends about its sites, the queries of a list of sites and of files; ADR 0057
 - `site_route.rs`: the file that switches a site on, what has to change; ADR 0050
 - `site_state.rs`: the life of a site: states, versions, the grace clock; ADR 0056
 - `subdomain.rs`: `Subdomain`, the name of a site

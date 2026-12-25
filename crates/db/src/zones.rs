@@ -180,6 +180,13 @@ pub(crate) fn read_zone(conn: &Connection, domain: &Domain) -> Result<Option<Sto
     .transpose()
 }
 
+/// Every zone, by domain.
+pub(crate) fn read_zones(conn: &Connection) -> Result<Vec<StoredZone>, DbError> {
+    let mut statement = conn.prepare(&format!("{SELECT_ZONE} ORDER BY dns_name"))?;
+    let rows: Vec<RawZone> = statement.query_map([], raw)?.collect::<Result<_, _>>()?;
+    rows.into_iter().map(|zone| zone.into_zone(conn)).collect()
+}
+
 /// The site bases of all zones.
 pub(crate) fn site_bases(conn: &Connection) -> Result<Vec<String>, DbError> {
     let mut statement = conn.prepare("SELECT site_base FROM zones ORDER BY site_base")?;
@@ -323,10 +330,7 @@ impl Database {
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
     pub fn zones(&self) -> Result<Vec<StoredZone>, DbError> {
-        let conn = self.lock()?;
-        let mut statement = conn.prepare(&format!("{SELECT_ZONE} ORDER BY dns_name"))?;
-        let rows: Vec<RawZone> = statement.query_map([], raw)?.collect::<Result<_, _>>()?;
-        rows.into_iter().map(|zone| zone.into_zone(&conn)).collect()
+        read_zones(&*self.lock()?)
     }
 
     /// Creates a zone or replaces its settings, idempotently. `managed` sets or clears the mark "managed

@@ -4,6 +4,7 @@ import { differences, errorsOf } from '../src/admin/compare.ts';
 import {
   appearance,
   namesOf,
+  QUOTAS,
   quotas,
   reservedNames,
   SEASONS,
@@ -15,6 +16,7 @@ import {
 } from '../src/admin/groups.ts';
 import { ADMIN_PAGES, adminPath } from '../src/admin/pages.ts';
 import { i18n } from '../src/i18n/index.ts';
+import { t } from '../src/i18n/pages/admin.ts';
 
 afterEach(() => {
   i18n.setLocale('en');
@@ -78,35 +80,80 @@ describe('the reserved names', () => {
 });
 
 describe('the limits for sites', () => {
+  const START = {
+    sites_per_account: 100,
+    storage_megabytes: 5000,
+    site_megabytes: 200,
+    site_files: 5000,
+    site_folders: 5000,
+  };
+  const TYPED = {
+    sites_per_account: '100',
+    storage_megabytes: '5000',
+    site_megabytes: '200',
+    site_files: '5000',
+    site_folders: '5000',
+  };
+
   it.each([
-    ['0', false],
-    ['1', true],
-    [' 100000 ', true],
-    ['100001', false],
-    ['', false],
-    ['1.5', false],
-  ])('%j: %s', (sites, good) => {
-    const errors = quotas.check({ sites_per_account: sites });
-    expect(errors['sites_per_account']?.()).toBe(
-      good ? undefined : 'Enter a whole number from 1 to 100,000.',
-    );
+    ['sites_per_account', 100_000, '100,000'],
+    ['storage_megabytes', 100_000_000, '100,000,000'],
+    ['site_megabytes', 100_000, '100,000'],
+    ['site_files', 100_000, '100,000'],
+    ['site_folders', 100_000, '100,000'],
+  ] as const)('%s', (name, max, most) => {
+    const said = (text: string): Record<string, string | undefined> =>
+      Object.fromEntries(
+        Object.entries(quotas.check({ ...TYPED, [name]: text })).map(([field, say]) => [
+          field,
+          say?.(),
+        ]),
+      );
+    for (const good of ['1', ` ${String(max)} `]) {
+      expect(said(good)).toEqual({});
+    }
+    for (const bad of ['0', String(max + 1), '', '1.5']) {
+      expect(said(bad)).toEqual({ [name]: `Enter a whole number from 1 to ${most}.` });
+    }
+    expect(quotas.invalid[name]?.([])).toBe(`Enter a whole number from 1 to ${most}.`);
+    expect(quotas.api.parse({ ...START, [name]: '7' })).toBeUndefined();
   });
 
   it('goes into the form and back', () => {
-    expect(quotas.defaults).toEqual({ sites_per_account: 100 });
-    expect(quotas.toDraft(undefined)).toEqual({ sites_per_account: '100' });
-    expect(quotas.toDraft({ sites_per_account: 7 })).toEqual({ sites_per_account: '7' });
-    expect(quotas.toValue({ sites_per_account: ' 7' })).toEqual({ sites_per_account: 7 });
-    expect(quotas.api.parse({ sites_per_account: '7' })).toBeUndefined();
-    expect(quotas.invalid['sites_per_account']?.([])).toMatch(/^Enter a whole number/);
+    expect(quotas.defaults).toEqual(START);
+    expect(quotas.toDraft(undefined)).toEqual(TYPED);
+    expect(quotas.toDraft({ ...START, site_files: 7 })).toEqual({ ...TYPED, site_files: '7' });
+    expect(quotas.toValue({ ...TYPED, site_files: ' 7' })).toEqual({ ...START, site_files: 7 });
+    expect(quotas.api.parse({ ...START, meta: {} })).toEqual(START);
   });
 
   it('reads as sites', () => {
-    expect(quotas.describe({ sites_per_account: 1 })).toEqual([
+    const ones = {
+      sites_per_account: 1,
+      storage_megabytes: 1,
+      site_megabytes: 1,
+      site_files: 1,
+      site_folders: 1,
+    };
+    expect(quotas.describe(ones)).toEqual([
       { label: 'admin.quotas.sites', text: '1 site' },
+      { label: 'admin.quotas.storage', text: '1 MB' },
+      { label: 'admin.quotas.siteSize', text: '1 MB' },
+      { label: 'admin.quotas.files', text: '1 file' },
+      { label: 'admin.quotas.folders', text: '1 folder' },
     ]);
-    expect(quotas.describe({ sites_per_account: 100 })[0]?.text).toBe('100 sites');
+    expect(quotas.describe(START).map(({ text }) => text)).toEqual([
+      '100 sites',
+      '5,000 MB',
+      '200 MB',
+      '5,000 files',
+      '5,000 folders',
+    ]);
     expect(quotas.describe(undefined)).toEqual([]);
+  });
+
+  it.each(QUOTAS)('$name has a hint with its largest number', ({ hint, max }) => {
+    expect(t(hint, { max })).toMatch(/^From 1 to 100,000/);
   });
 });
 

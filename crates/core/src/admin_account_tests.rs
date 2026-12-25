@@ -166,7 +166,7 @@ fn the_whole_query_is_bounded() {
     assert_eq!(parse(&at_the_bound), Ok(AccountQuery::default()));
     assert_eq!(
         parse(&format!("{at_the_bound}&")),
-        Err(ListQueryError::TooLong)
+        Err(ListQueryError::TooLong(MAX_QUERY_LEN))
     );
 }
 
@@ -215,7 +215,7 @@ fn unknown_repeated_and_broken_parameters_are_refused() {
 fn messages_say_what_is_wrong() {
     for (error, message) in [
         (
-            ListQueryError::TooLong,
+            ListQueryError::TooLong(MAX_QUERY_LEN),
             "query string is longer than 1024 bytes",
         ),
         (

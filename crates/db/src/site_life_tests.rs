@@ -243,14 +243,14 @@ fn a_draft_has_no_route_and_the_old_version_keeps_its_own() {
     let id = scene.new_site("garden");
     let route = ["garden.internal-account"];
     let first = draft(1);
-    assert!(scene.routes().is_empty());
+    assert_eq!(scene.routes(), Vec::<String>::new());
     let site = done(db.start_version(id, &first, &scene.alice, &ctx(NOW)));
     assert_eq!(site.version.unwrap().draft, first);
     assert!(db.note_draft_usage(id, &first, &USAGE, NOW).unwrap());
     let site = done(db.begin_publish(id, &first, WEEK, &scene.alice, &ctx(NOW)));
     assert_eq!((site.state, site.expires_at), (SiteState::Draft, None));
     // The store has it in its place by now.
-    assert!(scene.routes().is_empty());
+    assert_eq!(scene.routes(), Vec::<String>::new());
     let site = done(db.finish_publish(id, &first, &USAGE, &ctx(NOW + 5)));
     assert_eq!(
         (site.state, site.usage, site.version.as_ref()),
@@ -497,7 +497,11 @@ fn a_dropped_version_leaves_its_draft_to_the_clean_up() {
     let _site = done(db.begin_publish(id, &draft(9), None, &scene.alice, &ctx(NOW)));
     refused(drop(id, &ctx(NOW)), Refusal::Publishing);
     let _site = done(db.fail_publish(id, &draft(9), &ctx(NOW)));
-    assert_eq!(done(drop(id, &ctx(NOW + 1))), before);
+    let after = Site {
+        updated_at: NOW + 1,
+        ..before
+    };
+    assert_eq!(done(drop(id, &ctx(NOW + 1))), after);
     let removals = db.site_removals(0, 9).unwrap();
     assert_eq!(removals.len(), 1);
     assert_eq!(
@@ -603,7 +607,7 @@ fn a_site_goes_down_and_up() {
         (site.state, site.expires_at),
         (SiteState::Unpublished, Some(NOW + 7 * DAY))
     );
-    assert!(scene.routes().is_empty());
+    assert_eq!(scene.routes(), Vec::<String>::new());
     assert_eq!(
         changed(db.take_site_down(id, Whose::Everybody, &ctx(NOW + 2))).0,
         Change::Unchanged
@@ -613,7 +617,7 @@ fn a_site_goes_down_and_up() {
         SiteStep::NotFound
     );
     let _site = done(db.put_site_up(id, &scene.alice, &dry(NOW)));
-    assert!(scene.routes().is_empty());
+    assert_eq!(scene.routes(), Vec::<String>::new());
     let _site = done(db.put_site_up(id, &scene.alice, &ctx(NOW + 3)));
     assert_eq!(scene.routes().len(), 1);
     let (change, _site) = changed(db.put_site_up(id, &scene.alice, &ctx(NOW + 4)));
@@ -675,7 +679,7 @@ fn a_site_ends_and_is_deleted_after_its_grace() {
     let skip = scene.audit(0).len();
     assert_eq!(scene.settle(end), (1, 0));
     assert_eq!(scene.state(id), SiteState::Expired);
-    assert!(scene.routes().is_empty());
+    assert_eq!(scene.routes(), Vec::<String>::new());
     assert_eq!(scene.settle(end), (0, 0));
     // Extended: online again, for a day from now on.
     let back = Lifetime::Preset(Preset::Day);
@@ -798,7 +802,7 @@ fn a_disabled_account_or_zone_keeps_its_ended_sites() {
         let id = scene.published("garden", Preset::Day);
         let later = scene.published("shed", Preset::Month);
         switch(false);
-        assert!(scene.routes().is_empty());
+        assert_eq!(scene.routes(), Vec::<String>::new());
         let end = NOW + DAY;
         assert_eq!(scene.settle(end), (1, 0));
         scene.settle_through(end, end + GRACE + HOUR);
@@ -1289,7 +1293,8 @@ fn the_audit_log_has_what_happens_to_a_version() {
         if stop {
             let _site = done(db.take_site_down(id, Whose::Everybody, &by("mod")));
         }
-        done(db.finish_publish(id, &draft, &USAGE, &by("alice"))).state
+        // The app finishes it by itself, for whoever began it.
+        done(db.finish_publish(id, &draft, &USAGE, &ctx(NOW))).state
     };
     // The first version, and a later one of a site that is online.
     assert_eq!(publish(1, true), SiteState::Unpublished);
@@ -1305,6 +1310,73 @@ fn the_audit_log_has_what_happens_to_a_version() {
     let _site = done(db.start_version(id, &draft(4), &scene.alice, &by("alice")));
     let _site = done(db.drop_version(id, &draft(4), Whose::Everybody, &by("mod")));
     assert_eq!(rows(before + 5), [row("mod", SITE_VERSION_DROPPED)]);
+    // Who began a publish that failed is forgotten, and the next one has its own.
+    let begun_by = || {
+        let conn = db.lock().unwrap();
+        let read = |row: &rusqlite::Row<'_>| row.get::<_, Option<String>>(0);
+        conn.query_row("SELECT publish_actor FROM site_drafts", [], read)
+            .unwrap()
+    };
+    let five = draft(5);
+    let _site = done(db.start_version(id, &five, &scene.alice, &by("alice")));
+    assert_eq!(begun_by(), None);
+    let _site = done(db.begin_publish(id, &five, WEEK, &scene.alice, &by("alice")));
+    assert_eq!(begun_by().as_deref(), Some("alice"));
+    let _site = done(db.fail_publish(id, &five, &ctx(NOW)));
+    assert_eq!(begun_by(), None);
+    let _site = done(db.begin_publish(id, &five, WEEK, &scene.alice, &by("token")));
+    let _site = done(db.finish_publish(id, &five, &USAGE, &ctx(NOW)));
+    assert_eq!(rows(before + 6), [row("token", SITE_PUBLISHED)]);
+}
+
+/// Review of #500: a zone whose row cannot be read keeps its own sites, and those of the other zones are deleted.
+#[test]
+fn a_zone_that_cannot_be_read_holds_up_no_other_site() {
+    let scene = Scene::new();
+    let _written = scene
+        .db
+        .put_zone(
+            &Domain::parse("example.net").unwrap(),
+            &Zone::default(),
+            None,
+            &Preconditions::default(),
+            &ctx(NOW),
+        )
+        .unwrap();
+    let ids: Vec<i64> = ["one", "two", "three"]
+        .into_iter()
+        .map(|name| scene.published(name, Preset::Day))
+        .collect();
+    let set = |assignments: &str| {
+        let conn = scene.db.lock().unwrap();
+        conn.execute_batch(&format!(
+            "PRAGMA ignore_check_constraints = ON; {assignments}; PRAGMA ignore_check_constraints = OFF;"
+        ))
+        .unwrap();
+    };
+    // The last one is in the other zone.
+    set(&format!(
+        "UPDATE sites SET zone_id = (SELECT id FROM zones WHERE dns_name = 'example.net') WHERE id = {}",
+        ids[2]
+    ));
+    let end = NOW + DAY;
+    let settle = |now| scene.db.settle_sites(now, limit(9)).unwrap();
+    assert_eq!(settle(end).ended, 3);
+    let mut now = end;
+    while now < end + GRACE - HOUR {
+        now += HOUR;
+        assert_eq!(settle(now), Settled::default());
+    }
+    set("UPDATE zones SET hosting_roles = 'later' WHERE dns_name = 'example.org'");
+    let kept = |deleted| Settled {
+        deleted,
+        unreadable: vec![ids[0], ids[1]],
+        ..Settled::default()
+    };
+    assert_eq!(settle(end + GRACE), kept(1));
+    assert_eq!(settle(end + GRACE), kept(0));
+    set("UPDATE zones SET hosting_roles = 'user' WHERE dns_name = 'example.org'");
+    assert_eq!(settle(end + GRACE).deleted, 2);
 }
 
 /// Decided in ADR 0056 (#49, K1): who may not host any more cannot extend a site either, so it is kept as with a disabled

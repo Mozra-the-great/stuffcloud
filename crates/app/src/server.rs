@@ -61,6 +61,17 @@ use crate::settings::{
     put_quotas, put_reserved_names, put_signup, put_smtp, put_token_settings, put_tool_switches,
 };
 use crate::sign_in_changes::{SIGN_IN_CHANGES_PATH, list_sign_in_changes};
+use crate::site_files::{
+    PUBLISH_PATH, SITE_FILES_PATH, VERSION_FILE_PATH, VERSION_FILES_PATH, VERSION_PATH,
+    VERSIONS_PATH, delete_site_file, drop_site_version, list_site_files, list_version_files,
+    publish_site_version, put_site_file, start_site_version,
+};
+use crate::sites::{
+    ADMIN_SITE_PATH, ADMIN_SITE_TAKE_DOWN_PATH, ADMIN_SITES_PATH, HOSTING_PATH, SITE_LIFETIME_PATH,
+    SITE_PATH, SITE_PUT_UP_PATH, SITE_TAKE_DOWN_PATH, SITES_PATH, create_site, delete_any_site,
+    delete_site, get_any_site, get_hosting, get_site, list_all_sites, list_sites, put_site,
+    put_site_up, set_site_lifetime, take_any_site_down, take_site_down,
+};
 use crate::state::AppState;
 use crate::token_api::{
     ADMIN_TOKENS_PATH, SERVICE_ACCOUNT_PATH, SERVICE_ACCOUNTS_PATH, TOKEN_PATH, TOKEN_ROTATE_PATH,
@@ -231,13 +242,48 @@ fn table(endpoints: Endpoints) -> Endpoints {
     limits_table(token_table(oidc_table(passkey_table(endpoints))))
 }
 
+/// The routes of hosted sites (H-05, ADR 0057). The matrix lets everyone have `sites:write`, for the anonymous sites of
+/// #54; these routes work on what an account owns, so they need one. A zone decides further who may host in it. What an admin
+/// does with everybody's sites goes with the zones; the moderators get theirs with #55.
+fn site_table(endpoints: Endpoints) -> Endpoints {
+    let read = Requirement::Permit(Permission::new(Area::Sites, Level::Read));
+    let own = Requirement::Account(Permission::new(Area::Sites, Level::Write));
+    let read_all = Requirement::Permit(Permission::new(Area::AdminZones, Level::Read));
+    let write_all = Requirement::Permit(Permission::new(Area::AdminZones, Level::Write));
+    endpoints
+        .get(&v1(HOSTING_PATH), read, get_hosting)
+        .get(&v1(SITES_PATH), read, list_sites)
+        .post(&v1(SITES_PATH), own, create_site)
+        .get(&v1(SITE_PATH), read, get_site)
+        .put(&v1(SITE_PATH), own, put_site)
+        .delete(&v1(SITE_PATH), own, delete_site)
+        .put(&v1(SITE_LIFETIME_PATH), own, set_site_lifetime)
+        .post(&v1(SITE_TAKE_DOWN_PATH), own, take_site_down)
+        .post(&v1(SITE_PUT_UP_PATH), own, put_site_up)
+        .get(&v1(SITE_FILES_PATH), read, list_site_files)
+        .post(&v1(VERSIONS_PATH), own, start_site_version)
+        .delete(&v1(VERSION_PATH), own, drop_site_version)
+        .post(&v1(PUBLISH_PATH), own, publish_site_version)
+        .get(&v1(VERSION_FILES_PATH), read, list_version_files)
+        .put(&v1(VERSION_FILE_PATH), own, put_site_file)
+        .delete(&v1(VERSION_FILE_PATH), own, delete_site_file)
+        .get(&v1(ADMIN_SITES_PATH), read_all, list_all_sites)
+        .get(&v1(ADMIN_SITE_PATH), read_all, get_any_site)
+        .delete(&v1(ADMIN_SITE_PATH), write_all, delete_any_site)
+        .post(
+            &v1(ADMIN_SITE_TAKE_DOWN_PATH),
+            write_all,
+            take_any_site_down,
+        )
+}
+
 /// The routes of the limits of one account (SF53, ADR 0053). A limit is a number and gives no right, so a
 /// write needs no step-up.
 fn limits_table(endpoints: Endpoints) -> Endpoints {
     let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));
     let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
     let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
-    endpoints
+    site_table(endpoints)
         .get(&v1(OWN_LIMITS_PATH), read_account, get_own_limits)
         .get(&v1(USER_LIMITS_PATH), read_users, get_user_limits)
         .put(&v1(USER_LIMITS_PATH), write_users, put_user_limits)

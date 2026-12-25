@@ -32,6 +32,7 @@ stuffcloud-db.workspace = true
 stuffcloud-mail.workspace = true
 stuffcloud-oidc.workspace = true
 stuffcloud-passkey.workspace = true
+stuffcloud-storage.workspace = true
 time.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true

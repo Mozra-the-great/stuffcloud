@@ -316,8 +316,34 @@ pub const DEFAULT_SITES_PER_ACCOUNT: u32 = 100;
 /// Largest accepted [`Quotas::sites_per_account`].
 pub const MAX_SITES_PER_ACCOUNT: u32 = 100_000;
 
+/// Default of [`Quotas::site_megabytes`] (SPEC 8.4).
+pub const DEFAULT_SITE_MEGABYTES: u32 = 200;
+
+/// Largest accepted [`Quotas::site_megabytes`]: 100 GB.
+pub const MAX_SITE_MEGABYTES: u32 = 100_000;
+
+/// Default of [`Quotas::site_files`] (SPEC 8.4).
+pub const DEFAULT_SITE_FILES: u32 = 5_000;
+
+/// Default of [`Quotas::site_folders`].
+pub const DEFAULT_SITE_FOLDERS: u32 = 5_000;
+
+/// Largest accepted [`Quotas::site_files`] and [`Quotas::site_folders`]: the names of a version are kept in memory while
+/// it is uploaded.
+pub const MAX_SITE_ENTRIES: u32 = 100_000;
+
+/// Default of [`Quotas::storage_megabytes`] (SPEC 8.4): 5 GB.
+pub const DEFAULT_STORAGE_MEGABYTES: u32 = 5_000;
+
+/// Largest accepted [`Quotas::storage_megabytes`]: 100 TB.
+pub const MAX_STORAGE_MEGABYTES: u32 = 100_000_000;
+
+/// The bytes of a megabyte: a million, as on the label of a disk.
+const MEGABYTE: u64 = 1_000_000;
+
 /// Settings group `quotas`: how much an account may have (SPEC 8.4). A group that was never written
-/// means the defaults.
+/// means the defaults. So does a field that a stored group does not have, because an older version wrote it; whoever writes the
+/// group gives all of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
@@ -330,12 +356,63 @@ pub struct Quotas {
         schema(example = 100, minimum = 1, maximum = 100_000)
     )]
     pub sites_per_account: u32,
+    /// The most megabytes (a million bytes each) one version of a site may have (1 to 100000, default 200). A lower number
+    /// takes no published site away, and stops the next upload and the next publish.
+    #[serde(default = "default_site_megabytes")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(required, example = 200, minimum = 1, maximum = 100_000)
+    )]
+    pub site_megabytes: u32,
+    /// The most files of one version of a site (1 to 100000, default 5000).
+    #[serde(default = "default_site_files")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(required, example = 5000, minimum = 1, maximum = 100_000)
+    )]
+    pub site_files: u32,
+    /// The most directories of one version of a site (1 to 100000, default 5000). They take space on the disk that the sizes of the
+    /// files do not show.
+    #[serde(default = "default_site_folders")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(required, example = 5000, minimum = 1, maximum = 100_000)
+    )]
+    pub site_folders: u32,
+    /// The most megabytes of all sites of an account together, with the versions that are being uploaded (1 to
+    /// 100000000, default 5000). A lower number only refuses the next upload.
+    #[serde(default = "default_storage_megabytes")]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(required, example = 5000, minimum = 1, maximum = 100_000_000)
+    )]
+    pub storage_megabytes: u32,
+}
+
+const fn default_site_megabytes() -> u32 {
+    DEFAULT_SITE_MEGABYTES
+}
+
+const fn default_site_files() -> u32 {
+    DEFAULT_SITE_FILES
+}
+
+const fn default_site_folders() -> u32 {
+    DEFAULT_SITE_FOLDERS
+}
+
+const fn default_storage_megabytes() -> u32 {
+    DEFAULT_STORAGE_MEGABYTES
 }
 
 impl Default for Quotas {
     fn default() -> Self {
         Self {
             sites_per_account: DEFAULT_SITES_PER_ACCOUNT,
+            site_megabytes: DEFAULT_SITE_MEGABYTES,
+            site_files: DEFAULT_SITE_FILES,
+            site_folders: DEFAULT_SITE_FOLDERS,
+            storage_megabytes: DEFAULT_STORAGE_MEGABYTES,
         }
     }
 }
@@ -344,7 +421,59 @@ impl Quotas {
     /// Name of the settings group in URLs and configuration files.
     pub const GROUP: &'static str = "quotas";
 
-    /// The one rule: 1 to [`MAX_SITES_PER_ACCOUNT`] sites.
+    /// [`Quotas::site_megabytes`] in bytes.
+    #[must_use]
+    pub fn site_bytes(&self) -> u64 {
+        u64::from(self.site_megabytes).saturating_mul(MEGABYTE)
+    }
+
+    /// [`Quotas::storage_megabytes`] in bytes.
+    #[must_use]
+    pub fn storage_bytes(&self) -> u64 {
+        u64::from(self.storage_megabytes).saturating_mul(MEGABYTE)
+    }
+
+    /// The numbers for uploads, each from 1 to its own largest.
+    fn check_uploads(&self) -> Vec<FieldError> {
+        [
+            (
+                "site_megabytes",
+                self.site_megabytes,
+                MAX_SITE_MEGABYTES,
+                "megabytes: a site may have",
+            ),
+            (
+                "site_files",
+                self.site_files,
+                MAX_SITE_ENTRIES,
+                "files: a site may have",
+            ),
+            (
+                "site_folders",
+                self.site_folders,
+                MAX_SITE_ENTRIES,
+                "directories: a site may have",
+            ),
+            (
+                "storage_megabytes",
+                self.storage_megabytes,
+                MAX_STORAGE_MEGABYTES,
+                "megabytes: the sites of an account may have",
+            ),
+        ]
+        .into_iter()
+        .filter(|(_field, number, most, _what)| !(1..=*most).contains(number))
+        .map(|(field, number, most, what)| {
+            FieldError::new(
+                JsonPointer::root().key(field),
+                FieldErrorCode::InvalidValue,
+                format!("{number} {what} 1 to {most}"),
+            )
+        })
+        .collect()
+    }
+
+    /// 1 to [`MAX_SITES_PER_ACCOUNT`] sites.
     fn check_sites(&self) -> Vec<FieldError> {
         if (1..=MAX_SITES_PER_ACCOUNT).contains(&self.sites_per_account) {
             Vec::new()
@@ -362,8 +491,14 @@ impl Quotas {
 }
 
 impl Writable for Quotas {
-    const FIELDS: &'static [&'static str] = &["sites_per_account"];
-    const RULES: &'static [Rule<Self>] = &[Self::check_sites];
+    const FIELDS: &'static [&'static str] = &[
+        "sites_per_account",
+        "site_megabytes",
+        "site_files",
+        "site_folders",
+        "storage_megabytes",
+    ];
+    const RULES: &'static [Rule<Self>] = &[Self::check_sites, Self::check_uploads];
 }
 
 impl Writable for TokenLimits {
@@ -583,7 +718,13 @@ mod tests {
     fn quotas() {
         assert_eq!(Quotas::GROUP, "quotas");
         assert_eq!(Quotas::default().sites_per_account, 100);
-        let of = |sites_per_account| Quotas { sites_per_account }.validate();
+        let of = |sites_per_account| {
+            Quotas {
+                sites_per_account,
+                ..Quotas::default()
+            }
+            .validate()
+        };
         for good in [1, 100, 100_000] {
             assert_eq!(of(good), [], "{good}");
         }
@@ -597,12 +738,97 @@ mod tests {
                 )]
             );
         }
-        let parsed: Quotas = parse_writable(br#"{"sites_per_account": 5, "meta": {}}"#).unwrap();
-        assert_eq!(parsed.sites_per_account, 5);
+        let whole =
+            br#"{"sites_per_account": 5, "site_megabytes": 6, "site_files": 7, "site_folders": 8,
+                         "storage_megabytes": 9, "meta": {}}"#;
+        let parsed: Quotas = parse_writable(whole).unwrap();
+        assert_eq!(
+            parsed,
+            Quotas {
+                sites_per_account: 5,
+                site_megabytes: 6,
+                site_files: 7,
+                site_folders: 8,
+                storage_megabytes: 9,
+            }
+        );
+        assert_eq!(parsed.site_bytes(), 6_000_000);
+        assert_eq!(parsed.storage_bytes(), 9_000_000);
         assert!(matches!(
             parse_writable::<Quotas>(b"{}"),
             Err(BodyError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn the_limits_of_uploads() {
+        let defaults = Quotas::default();
+        assert_eq!(defaults.site_bytes(), 200_000_000);
+        assert_eq!((defaults.site_files, defaults.site_folders), (5_000, 5_000));
+        assert_eq!(defaults.storage_bytes(), 5_000_000_000);
+        let of = |field: usize, number: u32| {
+            let mut quotas = Quotas::default();
+            *[
+                &mut quotas.site_megabytes,
+                &mut quotas.site_files,
+                &mut quotas.site_folders,
+                &mut quotas.storage_megabytes,
+            ][field] = number;
+            quotas.validate()
+        };
+        for (index, field, most, what) in [
+            (0, "site_megabytes", 100_000, "megabytes: a site may have"),
+            (1, "site_files", 100_000, "files: a site may have"),
+            (2, "site_folders", 100_000, "directories: a site may have"),
+            (
+                3,
+                "storage_megabytes",
+                100_000_000,
+                "megabytes: the sites of an account may have",
+            ),
+        ] {
+            for good in [1, most] {
+                assert_eq!(of(index, good), [], "{field} {good}");
+            }
+            for bad in [0, most + 1] {
+                assert_eq!(
+                    of(index, bad),
+                    [FieldError::new(
+                        JsonPointer::root().key(field),
+                        FieldErrorCode::InvalidValue,
+                        format!("{bad} {what} 1 to {most}")
+                    )]
+                );
+            }
+        }
+    }
+
+    /// A group from before the limits of uploads is read with their defaults. Whoever writes gives all fields.
+    #[test]
+    fn quotas_of_an_older_version_are_read() {
+        let old = r#"{"sites_per_account":5}"#;
+        assert_eq!(
+            serde_json::from_str::<Quotas>(old).unwrap(),
+            Quotas {
+                sites_per_account: 5,
+                ..Quotas::default()
+            }
+        );
+        match parse_writable::<Quotas>(old.as_bytes()) {
+            Err(BodyError::Invalid(errors)) => {
+                let missing: Vec<&str> = errors.iter().map(|e| e.pointer.as_str()).collect();
+                assert_eq!(
+                    missing,
+                    [
+                        "/site_megabytes",
+                        "/site_files",
+                        "/site_folders",
+                        "/storage_megabytes"
+                    ]
+                );
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

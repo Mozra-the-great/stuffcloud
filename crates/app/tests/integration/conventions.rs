@@ -537,6 +537,15 @@ fn two_documents(group: &str) -> (Value, Value) {
             "roles": [],
         })
     };
+    let quotas = |sites: u32| {
+        json!({
+            "sites_per_account": sites,
+            "site_megabytes": 200,
+            "site_files": 5000,
+            "site_folders": 5000,
+            "storage_megabytes": 5000,
+        })
+    };
     match group {
         "appearance" => (json!({"season": "off"}), json!({"season": "winter"})),
         "legal" => {
@@ -556,10 +565,7 @@ fn two_documents(group: &str) -> (Value, Value) {
             (lifetimes(90), lifetimes(91))
         }
         "oidc" => (oidc("Login"), oidc("Sign in")),
-        "quotas" => (
-            json!({"sites_per_account": 5}),
-            json!({"sites_per_account": 6}),
-        ),
+        "quotas" => (quotas(5), quotas(6)),
         "reserved-names" => (json!({"names": ["intranet"]}), json!({"names": ["wiki"]})),
         "signup" => (json!({"mode": "open"}), json!({"mode": "invite-only"})),
         "smtp" => (smtp(25), smtp(2525)),

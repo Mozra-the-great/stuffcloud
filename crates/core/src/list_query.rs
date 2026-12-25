@@ -40,8 +40,8 @@ impl Parameter {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ListQueryError {
-    /// Longer than [`MAX_QUERY_LEN`] bytes.
-    TooLong,
+    /// Longer than this many bytes.
+    TooLong(usize),
     /// A parameter the list does not take.
     Unknown(String),
     /// A parameter given more than once.
@@ -55,7 +55,7 @@ pub enum ListQueryError {
 impl fmt::Display for ListQueryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::TooLong => write!(f, "query string is longer than {MAX_QUERY_LEN} bytes"),
+            Self::TooLong(most) => write!(f, "query string is longer than {most} bytes"),
             Self::Unknown(name) => write!(f, "unknown query parameter {}", quoted(name)),
             Self::Repeated(name) => {
                 write!(f, "query parameter {name:?} is given more than once")
@@ -122,11 +122,21 @@ pub(crate) fn find(parameters: &[Parameter], name: &str) -> Result<Parameter, Li
 pub(crate) fn read(
     query: Option<&str>,
     parameters: &[Parameter],
+    set: impl FnMut(&str, &str) -> Result<(), ListQueryError>,
+) -> Result<(), ListQueryError> {
+    read_up_to(MAX_QUERY_LEN, query, parameters, set)
+}
+
+/// As [`read`], for a list whose values can be long: `most` bytes are taken.
+pub(crate) fn read_up_to(
+    most: usize,
+    query: Option<&str>,
+    parameters: &[Parameter],
     mut set: impl FnMut(&str, &str) -> Result<(), ListQueryError>,
 ) -> Result<(), ListQueryError> {
     let query = query.unwrap_or_default();
-    if query.len() > MAX_QUERY_LEN {
-        return Err(ListQueryError::TooLong);
+    if query.len() > most {
+        return Err(ListQueryError::TooLong(most));
     }
     let mut seen: Vec<&'static str> = Vec::new();
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {

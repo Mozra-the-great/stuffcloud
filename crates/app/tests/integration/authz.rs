@@ -105,6 +105,8 @@ fn scope_grants(scope: &str, permission: &str) -> bool {
 enum Fresh {
     /// Any session (or token) with the permission.
     Any,
+    /// Any session or token with the permission; never an anonymous client.
+    Account,
     /// A session that stepped up a short time ago; never a token.
     StepUp,
     /// A session that stepped up a short time ago, or a token with the permission (issuing
@@ -119,6 +121,9 @@ fn need(requirement: Requirement) -> Option<(bool, Option<String>, Fresh)> {
         Requirement::Public => None,
         Requirement::Session => Some((true, None, Fresh::Any)),
         Requirement::Permit(permission) => Some((false, Some(permission.to_string()), Fresh::Any)),
+        Requirement::Account(permission) => {
+            Some((false, Some(permission.to_string()), Fresh::Account))
+        }
         Requirement::StepUp(permission) => {
             Some((false, Some(permission.to_string()), Fresh::StepUp))
         }
@@ -148,7 +153,7 @@ fn expected(caller: &Caller, requirement: Requirement) -> Expected {
     let permission = permission.unwrap();
     let (anonymous, lowest) = lowest_role(&permission);
     match caller {
-        Caller::Anonymous if anonymous => Expected::Allowed,
+        Caller::Anonymous if anonymous && fresh_needed != Fresh::Account => Expected::Allowed,
         Caller::Anonymous => Expected::Status(401),
         Caller::Session {
             kind: UserKind::Service,
@@ -158,7 +163,7 @@ fn expected(caller: &Caller, requirement: Requirement) -> Expected {
         // is checked before the age of the session, so a refusal never tells a stale session of
         // a role without the permission to step up.
         Caller::Session { role, fresh, .. } if *role >= lowest => {
-            if fresh_needed != Fresh::Any && !fresh {
+            if matches!(fresh_needed, Fresh::StepUp | Fresh::Issue) && !fresh {
                 Expected::StepUp
             } else {
                 Expected::Allowed
@@ -335,7 +340,76 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 110] = [
+const REQUIREMENTS: [(&str, &str, &str); 130] = [
+    ("/api/v1/hosting", "GET", "sites:read"),
+    ("/api/v1/sites", "GET", "sites:read"),
+    // The matrix gives `sites:write` to everyone for the sites of #54; these belong to an account.
+    ("/api/v1/sites", "POST", "sites:write (account)"),
+    ("/api/v1/sites/{domain}/{name}", "GET", "sites:read"),
+    (
+        "/api/v1/sites/{domain}/{name}",
+        "PUT",
+        "sites:write (account)",
+    ),
+    (
+        "/api/v1/sites/{domain}/{name}",
+        "DELETE",
+        "sites:write (account)",
+    ),
+    ("/api/v1/sites/{domain}/{name}/files", "GET", "sites:read"),
+    (
+        "/api/v1/sites/{domain}/{name}/lifetime",
+        "PUT",
+        "sites:write (account)",
+    ),
+    (
+        "/api/v1/sites/{domain}/{name}/take-down",
+        "POST",
+        "sites:write (account)",
+    ),
+    (
+        "/api/v1/sites/{domain}/{name}/put-up",
+        "POST",
+        "sites:write (account)",
+    ),
+    (
+        "/api/v1/sites/{domain}/{name}/versions",
+        "POST",
+        "sites:write (account)",
+    ),
+    (
+        "/api/v1/sites/{domain}/{name}/versions/{version}",
+        "DELETE",
+        "sites:write (account)",
+    ),
+    (
+        "/api/v1/sites/{domain}/{name}/versions/{version}/publish",
+        "POST",
+        "sites:write (account)",
+    ),
+    (
+        "/api/v1/sites/{domain}/{name}/versions/{version}/files",
+        "GET",
+        "sites:read",
+    ),
+    (
+        "/api/v1/sites/{domain}/{name}/versions/{version}/files/{path}",
+        "PUT",
+        "sites:write (account)",
+    ),
+    (
+        "/api/v1/sites/{domain}/{name}/versions/{version}/files/{path}",
+        "DELETE",
+        "sites:write (account)",
+    ),
+    ("/api/v1/admin/sites", "GET", "admin:zones:read"),
+    ("/api/v1/admin/sites/{id}", "GET", "admin:zones:read"),
+    ("/api/v1/admin/sites/{id}", "DELETE", "admin:zones:write"),
+    (
+        "/api/v1/admin/sites/{id}/take-down",
+        "POST",
+        "admin:zones:write",
+    ),
     // A copy of the account, and its end: never for a token (ADR 0045).
     ("/api/v1/account", "DELETE", "account:write (step-up)"),
     ("/api/v1/account/identities", "GET", "account:read"),

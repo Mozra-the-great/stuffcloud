@@ -12,6 +12,7 @@
 //! | `STUFFCLOUD_APP_URL` | required | the app address (`http(s)://host[:port]`); passkeys are bound to its host, so another host makes them unusable (ADR 0031) |
 //! | `STUFFCLOUD_DATA_DIR` | required | directory of the database (must exist) |
 //! | `STUFFCLOUD_ROUTES_DIR` | unset | directory of the files that tell the web server which sites there are (must exist, writable for the app and read-only for the web server; [`crate::site_routes`], ADR 0050). Unset, no site is served, and a host command that changes a zone or a site warns; unsetting it later leaves the files as they are, so empty the directory then |
+//! | `STUFFCLOUD_SITES_DIR` | unset | directory of the files of hosted sites (must exist, writable for the app alone and readable for the web server, nothing else belongs there, neither the data directory nor a directory inside or around it; [`crate::hosting`], ADR 0057). One app process at a time uses it. Unset, nobody can host; existing sites can still be taken offline and deleted |
 //! | `STUFFCLOUD_LISTEN` | `127.0.0.1:8000` | address the API listens on; with port 0 the system chooses a free port, and the log line `listening` names it |
 //! | `STUFFCLOUD_LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
 //! | `STUFFCLOUD_LOG_FORMAT` | `json` | `json` or `text` |
@@ -40,7 +41,7 @@
 use std::fmt;
 use std::io::Read;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use axum::http::Uri;
@@ -307,6 +308,8 @@ pub struct Config {
     pub data_dir: PathBuf,
     /// Directory of the route files of the sites; `None`: this instance serves none.
     pub routes_dir: Option<PathBuf>,
+    /// Directory of the files of the sites; `None`: nobody hosts here.
+    pub sites_dir: Option<PathBuf>,
     /// The app address.
     pub app_url: AppUrl,
     /// Log verbosity.
@@ -754,6 +757,23 @@ fn token_secret(contents: std::io::Result<String>) -> Result<ApiSecret, TokenFil
     }
 }
 
+/// Where `path` is without links and `..`. What is not there yet is taken as it is written.
+fn resolved(path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_unknown| path.to_owned());
+    path.ancestors()
+        .find_map(|there| {
+            let rest = path.strip_prefix(there).ok()?;
+            Some(there.canonicalize().ok()?.join(rest))
+        })
+        .unwrap_or(path.clone())
+}
+
+/// Whether one of the directories is the other one or has it inside.
+fn share_files(one: &Path, other: &Path) -> bool {
+    let (one, other) = (resolved(one), resolved(other));
+    one.starts_with(&other) || other.starts_with(&one)
+}
+
 /// The settings of local accounts.
 fn account_settings<E: Environment + ?Sized>(reader: &mut Reader<'_, E>) -> AccountSettings {
     let argon2 = argon2_settings(reader);
@@ -826,6 +846,17 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
     // Not checked here: a directory that is missing is no reason to refuse the start, but one not to be ready
     // (ADR 0050).
     let routes_dir = reader.var("STUFFCLOUD_ROUTES_DIR").map(PathBuf::from);
+    // Nor here: the app tries again until it can be opened (ADR 0057). But the web server gets this directory to read, so
+    // the database must not be in it.
+    let sites_dir = reader.var("STUFFCLOUD_SITES_DIR").map(PathBuf::from);
+    if let (Some(sites), Some(data)) = (&sites_dir, &data_dir)
+        && share_files(sites, data)
+    {
+        reader.fail(
+            "STUFFCLOUD_SITES_DIR",
+            "must be neither STUFFCLOUD_DATA_DIR nor inside it nor around it: the web server reads the files of the sites, and would have the database",
+        );
+    }
 
     let log_level = match reader.var("STUFFCLOUD_LOG_LEVEL").as_deref() {
         None | Some("info") => LogLevel::Info,
@@ -886,6 +917,7 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
             listen,
             data_dir,
             routes_dir,
+            sites_dir,
             app_url,
             log_level,
             log_format,
@@ -944,7 +976,7 @@ impl Environment for MapEnvironment {
 mod tests {
     use super::*;
 
-    fn base(dir: &std::path::Path) -> MapEnvironment {
+    fn base(dir: &Path) -> MapEnvironment {
         MapEnvironment::default()
             .with("STUFFCLOUD_APP_URL", "http://stuff.localhost:8080")
             .with("STUFFCLOUD_DATA_DIR", dir.to_str().unwrap())
@@ -1038,6 +1070,60 @@ mod tests {
                 "STUFFCLOUD_SESSION_ABSOLUTE_HOURS: must not be shorter than STUFFCLOUD_SESSION_IDLE_MINUTES"
             ]
         );
+    }
+
+    #[test]
+    fn a_missing_sites_directory_does_not_stop_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        assert_eq!(from_env(&base(&data)).unwrap().sites_dir, None);
+        let missing = dir.path().join("missing");
+        let env = base(&data).with("STUFFCLOUD_SITES_DIR", missing.to_str().unwrap());
+        assert_eq!(from_env(&env).unwrap().sites_dir, Some(missing));
+    }
+
+    /// Review of #500: whoever mounts the directory of the sites into the web server would mount the database with it.
+    #[test]
+    fn the_sites_and_the_database_have_directories_of_their_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(data.join("sites")).unwrap();
+        std::fs::create_dir(dir.path().join("data-sites")).unwrap();
+        let with = |sites: PathBuf| {
+            let sites = sites.to_str().unwrap().to_owned();
+            from_env(&base(&data).with("STUFFCLOUD_SITES_DIR", &sites))
+        };
+        for sites in [
+            data.clone(),
+            data.join("sites"),
+            data.join("not-yet").join("there"),
+            dir.path().to_owned(),
+            data.join("sites").join("..").join("..").join("data"),
+        ] {
+            let refused = with(sites.clone()).unwrap_err().to_string();
+            assert!(
+                refused.contains("STUFFCLOUD_SITES_DIR: must be neither"),
+                "{sites:?}: {refused}"
+            );
+        }
+        for sites in ["data-sites", "sites", "dat"] {
+            assert!(with(dir.path().join(sites)).is_ok(), "{sites}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_does_not_hide_that_the_directories_are_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let link = dir.path().join("sites");
+        std::os::unix::fs::symlink(&data, &link).unwrap();
+        for sites in [link.clone(), link.join("missing")] {
+            let env = base(&data).with("STUFFCLOUD_SITES_DIR", sites.to_str().unwrap());
+            assert!(from_env(&env).is_err(), "{sites:?}");
+        }
     }
 
     #[test]
@@ -1513,7 +1599,7 @@ mod tests {
         let config = from_env(&with_file(&format!("{boot_secret}\n"))).unwrap();
         assert_eq!(
             config.bootstrap_token_file.as_deref(),
-            Some(std::path::Path::new("/run/secrets/token"))
+            Some(Path::new("/run/secrets/token"))
         );
         assert_eq!(config.bootstrap_token_problem, None);
         let token = config.bootstrap_token.unwrap();

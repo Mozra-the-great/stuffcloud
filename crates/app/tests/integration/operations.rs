@@ -167,6 +167,12 @@ async fn every_response_has_the_security_headers() {
     }
 }
 
+/// Takes longer than the limit of the test.
+async fn a_while() -> &'static str {
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    "done"
+}
+
 #[tokio::test]
 async fn slow_requests_hit_the_time_limit() {
     let dir = tempfile::tempdir().unwrap();
@@ -194,6 +200,11 @@ async fn slow_requests_hit_the_time_limit() {
             }),
         )
         .route("/fast", axum::routing::get(|| async { "quick" }))
+        .route(
+            "/api/v1/sites/{domain}/{name}/versions/{version}/files/{*path}",
+            axum::routing::put(a_while).delete(a_while),
+        )
+        .route("/api/v1/sites/{domain}/{name}", axum::routing::put(a_while))
         .layer(axum::middleware::from_fn_with_state(
             state,
             stuffcloud_app::middleware::timeout,
@@ -211,8 +222,19 @@ async fn slow_requests_hit_the_time_limit() {
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert!(json["type"].as_str().unwrap().ends_with("#timeout"));
     assert_eq!(json["detail"], "the request took longer than 50 ms");
-    let fast = tower::ServiceExt::oneshot(app, Request::get("/fast").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(fast.status().as_u16(), 200);
+    // Of the slow ones only an upload goes on: it has a time of its own (ADR 0057).
+    let file = "/api/v1/sites/example.org/garden/versions/1/files/a.html";
+    for (request, status) in [
+        (Request::get("/fast"), 200),
+        (Request::put(file), 200),
+        (Request::delete(file), 503),
+        (Request::put("/api/v1/sites/example.org/garden"), 503),
+    ] {
+        let request = request.body(Body::empty()).unwrap();
+        let what = format!("{} {}", request.method(), request.uri());
+        let answer = tower::ServiceExt::oneshot(app.clone(), request)
+            .await
+            .unwrap();
+        assert_eq!(answer.status().as_u16(), status, "{what}");
+    }
 }

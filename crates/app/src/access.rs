@@ -71,7 +71,8 @@ pub type DenialKey = (i64, Option<Permission>, &'static str, Option<i64>);
 pub struct Declared {
     /// The HTTP method.
     pub method: Method,
-    /// The path as the router and the OpenAPI document spell it (`/api/v1/...`).
+    /// The path as the OpenAPI document spells it (`/api/v1/...`). The router has `{*name}` for a last part that goes
+    /// over several segments, which the document cannot say.
     pub path: String,
     /// What the route needs.
     pub requirement: Requirement,
@@ -188,7 +189,8 @@ impl Endpoints {
         self.router = self.router.route(path, route);
         self.declared.push(Declared {
             method,
-            path: path.to_owned(),
+            // The document has no name for a part that goes over several segments.
+            path: path.replace("{*", "{"),
             requirement,
         });
         self
@@ -273,6 +275,7 @@ async fn refuse(
 pub fn audit_subject(requirement: Requirement) -> (&'static str, &'static str) {
     match requirement {
         Requirement::Permit(permission)
+        | Requirement::Account(permission)
         | Requirement::StepUp(permission)
         | Requirement::Issue(permission) => (permission.area.as_str(), permission.level.as_str()),
         Requirement::Session => ("session", "use"),
@@ -290,6 +293,7 @@ async fn audit_denial(
 ) {
     let permission = match requirement {
         Requirement::Permit(permission)
+        | Requirement::Account(permission)
         | Requirement::StepUp(permission)
         | Requirement::Issue(permission) => Some(permission),
         Requirement::Session | Requirement::Public => None,
@@ -676,7 +680,8 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
          \n\
          Every operation of the OpenAPI document declares one requirement: `public` (nobody has to\n\
          log in), `session` (a browser session of a person; no token, no anonymous client) or a\n\
-         permission from the matrix. `with step-up` means a browser session that has confirmed its\n\
+         permission from the matrix. `with an account` means that an anonymous client never passes,\n\
+         whatever the matrix grants it. `with step-up` means a browser session that has confirmed its\n\
          password (and second factor) or a passkey in the last five minutes, by logging in, by\n\
          `POST /api/v1/auth/step-up` or `POST /api/v1/auth/step-up/passkey`; an older session gets 403 `step-up-required`, a token never\n\
          passes (A-05, ADR 0020). `with step-up for a session` (creating, changing and rotating\n\
@@ -694,6 +699,7 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
     for route in routes {
         let requirement = match route.requirement {
             Requirement::Permit(permission) => format!("`{permission}`"),
+            Requirement::Account(permission) => format!("`{permission}` with an account"),
             Requirement::StepUp(permission) => format!("`{permission}` with step-up"),
             Requirement::Issue(permission) => {
                 format!("`{permission}`, with step-up for a session")
@@ -719,7 +725,8 @@ mod tests {
     fn declared(method: Method, path: &str, requirement: Requirement) -> Declared {
         Declared {
             method,
-            path: path.to_owned(),
+            // The document has no name for a part that goes over several segments.
+            path: path.replace("{*", "{"),
             requirement,
         }
     }

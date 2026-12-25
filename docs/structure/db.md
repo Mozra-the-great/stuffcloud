@@ -41,6 +41,7 @@ SQLite (rusqlite, WAL).
 - `app_addresses.rs`: the hold of former addresses of the app
 - `held_names.rs`: the held names for an admin
 - `routes.rs`: which route files there should be, hooks that notice writes to zones and sites; ADR 0050
+- `site_files.rs`: the room for uploads, lists of sites, files that have to go; ADR 0057
 - `site_life.rs`: the states, ends and versions of sites, the files that have to go; ADR 0056
 - `sites.rs`: names, visibility and holds of sites, names per account; ADR 0047
 - `zones.rs`: zones and what a write would strand

@@ -184,6 +184,29 @@ proptest! {
         );
     }
 
+    /// ADR 0057: a route that needs an account is what its permission says for whoever has one, and closed for everybody else, whatever
+    /// the matrix gives to them.
+    #[test]
+    fn a_route_that_needs_an_account_differs_only_for_anonymous_clients(
+        role in role(), kind in kind(), scopes in scopes(), needed in permission(),
+    ) {
+        let owner = Account { login: "alice", kind, role };
+        for subject in [
+            Subject::Token { owner, scopes: &scopes },
+            Subject::Session(owner),
+            Subject::FreshSession(owner),
+        ] {
+            prop_assert_eq!(
+                decide(&subject, Requirement::Account(needed)),
+                decide(&subject, Requirement::Permit(needed))
+            );
+        }
+        prop_assert_eq!(
+            decide(&Subject::Anonymous, Requirement::Account(needed)),
+            Decision::Deny(Denial::Unauthenticated)
+        );
+    }
+
     #[test]
     fn anonymous_is_the_lowest_and_roles_only_add(role_a in role(), role_b in role()) {
         prop_assert!(anonymous_permissions().is_subset(&role_permissions(Role::User)));

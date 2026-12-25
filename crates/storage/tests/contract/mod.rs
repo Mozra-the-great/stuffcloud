@@ -33,6 +33,7 @@ macro_rules! contract {
             files_come_back_as_they_were_sent
             a_draft_has_to_exist
             a_put_replaces_and_a_delete_repeats
+            every_change_says_what_it_did
             a_name_is_free_again_after_a_delete
             names_that_collide_are_refused
             the_byte_limit_stops_the_stream
@@ -84,6 +85,7 @@ pub(crate) async fn put(
     backend
         .put(draft, &path(name), Limits::NONE, &mut &*content)
         .await
+        .map(|stored| stored.size)
 }
 
 pub(crate) async fn get(
@@ -263,21 +265,73 @@ pub(crate) async fn a_put_replaces_and_a_delete_repeats(backend: Backend) {
     );
     assert_eq!(usage(&backend, &tree).await, (4, 2, 1));
     for _ in 0..2 {
-        backend.delete(&id, &path("a/b")).await.unwrap();
+        let _changed = backend.delete(&id, &path("a/b")).await.unwrap();
         assert_eq!(all(&backend, &tree).await, owned(&[("c", b"1")]));
         assert_eq!(usage(&backend, &tree).await, (1, 1, 0));
     }
 }
 
+/// What each change did adds up to the usage of the draft, also when many run at once.
+pub(crate) async fn every_change_says_what_it_did(backend: Backend) {
+    let id = filled(&backend, &[("a/b", b"12345")]).await;
+    let numbers = |usage: Usage| (usage.bytes, usage.files, usage.folders);
+    let content = b"123";
+    let stored = backend
+        .put(&id, &path("a/c/d"), Limits::NONE, &mut &content[..])
+        .await
+        .unwrap();
+    assert_eq!(stored.size, 3);
+    assert_eq!(numbers(stored.change.before), (5, 1, 1));
+    assert_eq!(numbers(stored.change.after), (8, 2, 2));
+    let stored = backend
+        .put(&id, &path("a/b"), Limits::NONE, &mut &content[..])
+        .await
+        .unwrap();
+    assert_eq!(numbers(stored.change.before), (8, 2, 2));
+    assert_eq!(numbers(stored.change.after), (6, 2, 2));
+    let deleted = backend.delete(&id, &path("a/c/d")).await.unwrap();
+    assert_eq!(numbers(deleted.before), (6, 2, 2));
+    assert_eq!(numbers(deleted.after), (3, 1, 1));
+    let again = backend.delete(&id, &path("a/c/d")).await.unwrap();
+    assert_eq!(numbers(again.before), (3, 1, 1));
+    assert_eq!(again.after, again.before);
+
+    let mut tasks = Vec::new();
+    for number in 0..12_usize {
+        let (backend, id) = (Arc::clone(&backend), id.clone());
+        tasks.push(tokio::spawn(async move {
+            // Some of them replace what another one has stored.
+            let name = path(&format!("n{}", number % 5));
+            let content = vec![1; number];
+            backend
+                .put(&id, &name, Limits::NONE, &mut &content[..])
+                .await
+                .unwrap()
+                .change
+        }));
+    }
+    let (mut bytes, mut files) = (3_i128, 1_i128);
+    for task in tasks {
+        let change = task.await.unwrap();
+        bytes += i128::from(change.after.bytes) - i128::from(change.before.bytes);
+        files += i128::from(change.after.files) - i128::from(change.before.files);
+    }
+    let usage = backend.usage(&Tree::Draft(id)).await.unwrap();
+    assert_eq!(
+        (bytes, files),
+        (i128::from(usage.bytes), i128::from(usage.files))
+    );
+}
+
 pub(crate) async fn a_name_is_free_again_after_a_delete(backend: Backend) {
     let id = filled(&backend, &[("a/b/c", b"1"), ("a/d", b"2")]).await;
     let tree = Tree::Draft(id.clone());
-    backend.delete(&id, &path("a/b/c")).await.unwrap();
+    let _changed = backend.delete(&id, &path("a/b/c")).await.unwrap();
     // `a/b` is no directory any more, `a` still is.
     let _size = put(&backend, &id, "a/b", b"3").await.unwrap();
     assert!(put(&backend, &id, "a", b"4").await.is_err());
-    backend.delete(&id, &path("a/b")).await.unwrap();
-    backend.delete(&id, &path("a/d")).await.unwrap();
+    let _changed = backend.delete(&id, &path("a/b")).await.unwrap();
+    let _changed = backend.delete(&id, &path("a/d")).await.unwrap();
     let _size = put(&backend, &id, "A", b"5").await.unwrap();
     assert_eq!(all(&backend, &tree).await, owned(&[("A", b"5")]));
 }
@@ -400,7 +454,8 @@ pub(crate) async fn a_stream_that_breaks_off_changes_nothing(backend: Backend) {
     let size = backend
         .put(&id, &path("b"), bytes(100_003), &mut &content[..])
         .await
-        .unwrap();
+        .unwrap()
+        .size;
     assert_eq!(size, 100_000);
 }
 
@@ -424,7 +479,8 @@ pub(crate) async fn a_put_that_is_given_up_leaves_nothing(backend: Backend) {
     let size = backend
         .put(&id, &path("a"), bytes(100), &mut &[1; 100][..])
         .await
-        .unwrap();
+        .unwrap()
+        .size;
     assert_eq!(size, 100);
 }
 
@@ -610,7 +666,7 @@ pub(crate) async fn a_site_can_go_offline_and_come_back(backend: Backend) {
 
     // It is a draft like any other.
     let _size = put(&backend, &away, "d", b"3").await.unwrap();
-    backend.delete(&away, &path("a/b")).await.unwrap();
+    let _changed = backend.delete(&away, &path("a/b")).await.unwrap();
     let published = backend.publish(&away, &key, Limits::NONE).await.unwrap();
     assert!(!published.replaced);
     assert_eq!(
@@ -720,7 +776,7 @@ pub(crate) async fn long_and_deep_paths_work(backend: Backend) {
     assert_eq!(get(&backend, &tree, &deep).await.unwrap(), b"2");
     let away = draft();
     backend.unpublish(&key, &away).await.unwrap();
-    backend.delete(&away, &path(&deep)).await.unwrap();
+    let _changed = backend.delete(&away, &path(&deep)).await.unwrap();
     let tree = Tree::Draft(away.clone());
     assert_eq!(usage(&backend, &tree).await, (1, 1, 4));
     backend.discard(&away).await.unwrap();
@@ -767,7 +823,7 @@ pub(crate) async fn a_sweep_takes_nothing_that_is_used(backend: Backend) {
     backend.sweep().await.unwrap();
     backend.sweep().await.unwrap();
     drop(sender);
-    assert_eq!(task.await.unwrap().unwrap(), 64);
+    assert_eq!(task.await.unwrap().unwrap().size, 64);
     assert_eq!(
         all(&backend, &Tree::Draft(id)).await,
         owned(&[("b", b"2"), ("c", &[3; 64])])

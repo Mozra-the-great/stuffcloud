@@ -71,7 +71,13 @@ Operator guide: `docs/OIDC.md`.
 ## Hosting (`src/`)
 
 - `held_names.rs`: the names held after a deletion, shared with `cli_zones.rs`
+- `hosting.rs`: the open store, places for uploads and for other calls, pace of new sites, what an error of the store means; ADR 0057
+- `incoming.rs`: the body of an upload: exactly as long as announced, never endless
+- `site_files.rs`: the routes of versions and files, the publish that outlives its request
 - `site_routes.rs`: keeps the route files as the database says; ADR 0050
+- `site_work.rs`: what the app does by itself: ends, deletions, cut-off publishes; the only place that deletes sites in
+  the store
+- `sites.rs`: the routes of sites for owners and admins, shared with `cli_sites.rs`; ADR 0057
 - `stranded.rs`: the answer that lists sites in the way, the check of the app address at the start
 - `zones.rs`: the zones, shared by the routes and `cli_zones.rs`; ADR 0047
 
@@ -96,6 +102,7 @@ with the OpenAPI document.
 - `service-account ...`: `cli.rs`, tests in `cli_token_tests.rs`
 - `settings get|put|delete <group>`: `cli_settings.rs`
 - `sign-in-changes`: `cli_sign_in_changes.rs`
+- `site ...`: `cli_sites.rs`
 - `token ...`: `cli.rs`, tests in `cli_token_tests.rs`
 - `user ...`: `cli_user.rs`, tests in `cli_user_tests.rs`
 - `version`: `cli.rs`
@@ -118,6 +125,7 @@ One test binary, `tests/integration/`:
 - `conventions.rs`: the resource conventions of ADR 0010, through the router
 - `ended.rs`: requests whose session or token ends while they run, #327
 - `fake_provider.rs`: a provider that can misbehave, for `oidc.rs`
+- `hosted.rs`: the scene of `sites.rs` and `site_store.rs`: a real store that can fail or stop at each step
 - `legal.rs`: the settings group `legal`, the facts of the privacy page
 - `limits.rs`: the limits of one account
 - `mail.rs`: the reset mail end to end + the `smtp` group
@@ -130,6 +138,8 @@ One test binary, `tests/integration/`:
 - `session_cookies.rs`: which answers clear the session cookie, #308
 - `sign_in_changes.rs`: the list and the mails about a changed login
 - `site_routes.rs`: the route files end to end
+- `site_store.rs`: crashes at each step, broken disks, slow and parallel uploads, the passes of the app
+- `sites.rs`: hosted sites end to end, limits, whose site it is
 - `tokens.rs`: API tokens end to end
 - `tool_switches.rs`: the settings group `tools`
 - `totp_secrets.rs`: encrypted TOTP secrets, #350

@@ -2,8 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-12-24
-- Decided in: issue [#49](https://github.com/Mozra-the-great/stuffcloud/issues/49), part 1. The numbers of decision 5 can be changed by an admin, and
-  the owner has not confirmed the defaults yet
+- Decided in: issue [#49](https://github.com/Mozra-the-great/stuffcloud/issues/49), part 1. The owner confirmed the defaults of decision 5, which an
+  admin can change, and decision 8 on 2026-12-24
 - Fills the open point of [ADR 0055](0055-only-names-that-were-in-use-are-held.md) (`note_published`) and the one about expiry of
   [ADR 0050](0050-routes-follow-the-database.md)
 
@@ -75,7 +75,7 @@
 - Positive: after a crash at any point two queries say what to repeat, and repeating is safe.
 - Positive: every way to delete a site, also with its account, leaves the same list of files.
 - Negative: an expired or offline site uses its space until it is deleted, and counts for the account.
-- Negative: without the pass nothing ends and nothing is deleted. It is part 2 of #49.
+- Negative: without the pass nothing ends and nothing is deleted. It runs in the app since [ADR 0057](0057-hosting-in-the-running-app.md).
 - Negative: a clock far ahead takes every site with an end offline at once, and each needs a new end. Nothing is lost.
 - Negative: when the store cannot delete files, the name stays taken. The list says since when.
 - Sites from before this (nothing in the app could make one) become drafts: nobody is served something that no publish recorded.
@@ -83,7 +83,8 @@
 ## Open points
 
 - Part 2 of #49: the routes, the commands, the pages (also one for the group `lifetimes`), the pass each minute, the clean-up of files and the start. Drafts that nobody
-  touched for a day should be dropped; the list of drafts has the time.
+  touched for 7 days are dropped (decided by the owner); the list of drafts has the time.
+  *Done with [ADR 0057](0057-hosting-in-the-running-app.md), except the page for `lifetimes` (the next pull request) and the pages for owners (#58).*
 - Part 3 of #49: the files of a deleted account. They are in `site_removals` already. After the last one of an account is gone, the traces in the file of the database are to be
   removed again ([ADR 0045](0045-export-and-deletion-of-an-account.md)), because the name of a site can be personal.
 - [#50](https://github.com/Mozra-the-great/stuffcloud/issues/50) compares the counted usage with limits.

@@ -14,6 +14,8 @@
 //!   `admin`), so a higher role has everything a lower one has (SPEC 6: "all of the above").
 //! - An account with a session has the permissions of its role. A **service account** never
 //!   has a session ([`Denial::ServiceSession`]): it has tokens only.
+//! - A route that works on what an account owns declares [`Requirement::Account`] when the matrix grants its permission
+//!   to anonymous clients too: these never pass it.
 //! - A route that changes how an account proves who it is (the second factor, A-05) declares
 //!   [`Requirement::StepUp`]: the permission **and** a session whose owner entered the password
 //!   (and the second factor) or confirmed a passkey a short time ago ([`Subject::FreshSession`], see
@@ -145,6 +147,9 @@ pub enum Requirement {
     Session,
     /// A permission: the role (or, for a token, the scope and the owner's role) must have it.
     Permit(Permission),
+    /// A permission, and an account behind the request: a session or a token. For what the matrix also grants to anonymous
+    /// clients, on a route that works on what an account owns (the sites of #49). Anonymous clients never qualify.
+    Account(Permission),
     /// A permission, and a browser session that stepped up a short time ago (A-05): changing the
     /// second factor and the other things that must not follow from a stolen session alone.
     /// Tokens never qualify.
@@ -163,6 +168,7 @@ impl Requirement {
             Self::Public => "public".to_owned(),
             Self::Session => "session".to_owned(),
             Self::Permit(permission) => permission.to_string(),
+            Self::Account(permission) => format!("{permission} (account)"),
             Self::StepUp(permission) => format!("{permission} (step-up)"),
             Self::Issue(permission) => format!("{permission} (step-up for a session)"),
         }
@@ -271,6 +277,10 @@ pub fn decide(subject: &Subject<'_>, requirement: Requirement) -> Decision {
             },
         },
         Requirement::Permit(permission) => permit(subject, permission),
+        Requirement::Account(permission) => match subject {
+            Subject::Anonymous => Decision::Deny(Denial::Unauthenticated),
+            _account => permit(subject, permission),
+        },
         Requirement::StepUp(permission) => match subject {
             Subject::Anonymous => Decision::Deny(Denial::Unauthenticated),
             Subject::Token { .. } => Decision::Deny(Denial::SessionRequired),
@@ -420,6 +430,10 @@ mod tests {
         assert_eq!(
             Requirement::Permit(p("admin:zones:write")).label(),
             "admin:zones:write"
+        );
+        assert_eq!(
+            Requirement::Account(p("sites:write")).label(),
+            "sites:write (account)"
         );
         assert_eq!(
             Requirement::StepUp(p("account:write")).label(),
@@ -587,6 +601,36 @@ mod tests {
                 decide(&service, Requirement::Permit(p("sites:read"))),
                 Decision::Deny(Denial::ServiceSession)
             );
+        }
+    }
+
+    /// The sites of an account: what the matrix grants to everyone still needs an account on such a route.
+    #[test]
+    fn an_account_route_never_lets_anonymous_clients_in() {
+        for (name, _, _) in MATRIX {
+            let (account, permit) = (Requirement::Account(p(name)), Requirement::Permit(p(name)));
+            assert_eq!(
+                decide(&Subject::Anonymous, account),
+                Decision::Deny(Denial::Unauthenticated),
+                "{name}"
+            );
+            let scopes = Scopes::of([p("sites:write")]);
+            for role in Role::ALL {
+                for subject in [
+                    Subject::Session(person(role)),
+                    Subject::FreshSession(person(role)),
+                    Subject::Token {
+                        owner: person(role),
+                        scopes: &scopes,
+                    },
+                ] {
+                    assert_eq!(
+                        decide(&subject, account),
+                        decide(&subject, permit),
+                        "{name}"
+                    );
+                }
+            }
         }
     }
 

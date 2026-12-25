@@ -17,6 +17,7 @@
 
 - `app/bootstrap.dev.json`: bootstrap of the dev stack (reserved names, open sign-up, `smtp` group for Mailpit)
 - `app/Dockerfile`: distroless, non-root
+- `app/zone.dev.json`: the zone for sites that somebody makes in the dev stack (README)
 - `authentik/`: blueprints, `Caddyfile`, `bootstrap.json` of `compose.authentik.yml`
 - `caddy/Caddyfile.dev`: the Caddy of the dev stack
 - `caddy/Dockerfile`: web build baked in

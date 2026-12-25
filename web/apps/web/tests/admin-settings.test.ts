@@ -234,7 +234,17 @@ describe('the requests of the groups', () => {
   it.each([
     ['reserved-names', reservedNames, { names: ['a-b'] }],
     ['tokens', tokenLimits, { admin_max_days: 5 }],
-    ['quotas', quotas, { sites_per_account: 5 }],
+    [
+      'quotas',
+      quotas,
+      {
+        sites_per_account: 5,
+        storage_megabytes: 1,
+        site_megabytes: 2,
+        site_files: 3,
+        site_folders: 4,
+      },
+    ],
     ['appearance', appearance, { season: 'winter' }],
     ['signup', signup, { mode: 'open' }],
     [

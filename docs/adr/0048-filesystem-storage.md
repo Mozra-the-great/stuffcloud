@@ -84,6 +84,7 @@ What this does **not** promise:
 
 - The limit for directories needs a number next to the quotas of SPEC 8.4; decided with the quotas,
   [#50](https://github.com/Mozra-the-great/stuffcloud/issues/50).
+  *Done with [ADR 0057](0057-hosting-in-the-running-app.md): `site_folders`, 5 000.*
 
 ## Alternatives considered
 

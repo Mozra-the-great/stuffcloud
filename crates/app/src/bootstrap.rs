@@ -847,7 +847,7 @@ mod tests {
         let writes = parse_file(
             br#"{"version":1,"settings":{
                 "lifetimes":{"default_lifetime":"7d","max_days":90,"grace_days":3},
-                "quotas":{"sites_per_account":5}}}"#,
+                "quotas":{"sites_per_account":5,"site_megabytes":6,"site_files":7,"site_folders":8,"storage_megabytes":9}}}"#,
         )
         .unwrap();
         let groups: Vec<_> = writes.iter().map(|write| write.1).collect();

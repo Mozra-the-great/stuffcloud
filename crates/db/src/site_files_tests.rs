@@ -432,11 +432,23 @@ fn the_options_are_the_zones_where_one_may_host() {
             ..Zone::default()
         },
     );
+    // No number is the default, so whoever does not read the group is found out.
+    let lifetimes = Lifetimes {
+        max_days: 90,
+        grace_days: 3,
+        ..Lifetimes::default()
+    };
+    let body = stuffcloud_core::body::canonical(&lifetimes);
+    let none = Preconditions::default();
+    let _written = scene
+        .db
+        .put("settings", Lifetimes::GROUP, &body, &none, &ctx(NOW))
+        .unwrap();
+    assert_eq!(scene.db.lifetimes().unwrap(), lifetimes);
     let options = |owner| {
         let options = scene.db.hosting_options(owner).unwrap();
         assert_eq!(options.quotas.storage_bytes(), 3 * MB);
-        assert_eq!(options.lifetimes, scene.db.lifetimes().unwrap());
-        assert_eq!(options.lifetimes, Lifetimes::default());
+        assert_eq!(options.lifetimes, lifetimes);
         options
             .zones
             .into_iter()

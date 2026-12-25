@@ -1008,6 +1008,24 @@ async fn an_admin_cleans_up_what_others_have() {
         .assert_problem(403, "forbidden");
 }
 
+/// A site that cannot be read is an error of the server. It is not taken for one that is missing and can be made.
+#[tokio::test]
+async fn a_site_that_cannot_be_read_is_not_a_missing_one() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    hosted.tamper("UPDATE sites SET state = 'later'");
+    let mut headers = hosted.alice.write_headers();
+    // For a missing one the answer would be 412.
+    headers.push(("if-match".to_owned(), "\"other\"".to_owned()));
+    let body = json!({"visibility": "internal"});
+    let refused = hosted
+        .app
+        .call(Method::PUT, GARDEN, &headers, Some(&body))
+        .await;
+    assert_eq!(refused.status, 500, "{}", refused.text());
+    assert_eq!(hosted.number("SELECT count(*) FROM sites"), 1);
+}
+
 /// SPEC 6.3: a service account may host as the zone allows, and only with the scope.
 #[tokio::test]
 async fn a_service_account_hosts_with_its_token() {

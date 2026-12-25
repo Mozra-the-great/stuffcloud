@@ -1196,6 +1196,23 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/sites/{domain}/{name}/archive": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/sites/{domain}/{name}/archive`. */
+        readonly post: operations["startSiteVersionFromArchive"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/sites/{domain}/{name}/files": {
         readonly parameters: {
             readonly query?: never;
@@ -1878,6 +1895,22 @@ export interface components {
              *     decoration off for themselves in their browser.
              */
             readonly season: components["schemas"]["SeasonChoice"];
+        };
+        /** @description What an archive came to. */
+        readonly ArchiveDocument: {
+            /**
+             * @description The folder of the archive that everything lies in. Its content is the site, and its name is not part of any path. Absent when
+             *     `index.html` is at the top.
+             * @example garden
+             */
+            readonly folder?: string | null;
+            /**
+             * @description What is in archives and nobody wants on a site: everything in `__MACOSX`, `.DS_Store`, names that begin with `._`,
+             *     `Thumbs.db` and `desktop.ini`, and the files `.nojekyll`, `.gitkeep` and `.gitignore`.
+             */
+            readonly left_out: components["schemas"]["LeftOutFiles"];
+            /** @description What its files use on the site. */
+            readonly usage: components["schemas"]["UsageDocument"];
         };
         /** @description The answer of an authenticator that signed (`AuthenticatorAssertionResponseJSON`). */
         readonly AssertionAnswer: {
@@ -2902,6 +2935,16 @@ export interface components {
          * @enum {string}
          */
         readonly Language: "en" | "de";
+        /** @description The files of an archive that are not in the version. */
+        readonly LeftOutFiles: {
+            /**
+             * Format: int64
+             * @description How many there are.
+             */
+            readonly count: number;
+            /** @description The names of the first 20. */
+            readonly names: readonly string[];
+        };
         /**
          * @description Settings group `legal`. A group that was never written means that every field is empty. Its `GET` is
          *     public: the pages show it to visitors who are not signed in.
@@ -3289,6 +3332,11 @@ export interface components {
             readonly affected_sites?: components["schemas"]["AffectedSites"] | null;
             /** @description Explanation of this occurrence. */
             readonly detail?: string | null;
+            /**
+             * @description The entry of an archive that is at fault (`archive-refused` and `limit-reached`): its path in the archive, cut when it
+             *     is long. It is whatever the archive says, so show it as text.
+             */
+            readonly entry?: string | null;
             /** @description Every invalid field (validation problems only). */
             readonly errors?: readonly components["schemas"]["FieldError"][];
             /**
@@ -3855,6 +3903,11 @@ export interface components {
          * @enum {string}
          */
         readonly SignupMode: "open" | "invite-only" | "oidc-only";
+        /** @description The answer to an archive. */
+        readonly SiteArchiveWritten: components["schemas"]["SiteWritten"] & {
+            /** @description What the archive came to. */
+            readonly archive: components["schemas"]["ArchiveDocument"];
+        };
         /** @description A site as `GET` returns it: the writable shape plus `meta`. */
         readonly SiteDocument: components["schemas"]["SiteSpec"] & {
             /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
@@ -4336,7 +4389,7 @@ export interface components {
          * @description How far a new version is.
          * @enum {string}
          */
-        readonly VersionState: "draft" | "publishing";
+        readonly VersionState: "draft" | "receiving" | "publishing";
         /**
          * @description Who may see a site (ADR 0009 decision 2).
          * @enum {string}
@@ -12275,6 +12328,162 @@ export interface operations {
             };
         };
     };
+    readonly startSiteVersionFromArchive: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Read and check the whole archive, store nothing. The id of the version in the answer is an example */
+                readonly dry_run?: boolean;
+            };
+            readonly header: {
+                /** @description The size of the archive; nothing is taken without it */
+                readonly "Content-Length": number;
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description Write only if the current ETag does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /**
+                 * @description The domain of the zone in lower case.
+                 * @example example.org
+                 */
+                readonly domain: string;
+                /**
+                 * @description The name of the site in lower case.
+                 * @example garden
+                 */
+                readonly name: string;
+            };
+            readonly cookie?: never;
+        };
+        /** @description A ZIP archive with index.html at the top, or directly in the one folder that everything else lies in. application/x-zip-compressed and application/octet-stream are taken too */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/zip": readonly number[];
+            };
+        };
+        readonly responses: {
+            /** @description A dry run: a site can have what is in the archive */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteArchiveWritten"];
+                };
+            };
+            /** @description The site has a new version with the content of the archive: `meta.version.id`. What is published stays as it is until the version is */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteArchiveWritten"];
+                };
+            };
+            /** @description Malformed header or query, or the archive did not arrive as announced */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The token lacks the permission sites:write, the caller may not host there any more, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller has no such site */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The site has a new version already, or somebody dropped this one meanwhile (conflict), the site or the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No Content-Length */
+            readonly 411: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is no ZIP archive by its Content-Type */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It is no ZIP archive that this server reads, or no site can have what is in it (archive-refused); `entry` says which entry is at fault. Nothing of it is kept */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Another archive of the account is being unpacked, too many are in all, or too many changes or files in a short time; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The storage of the sites cannot be used or has no room to spare (storage-unavailable), or the archive came too slowly (timeout) */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly listSiteFiles: {
         readonly parameters: {
             readonly query?: {
@@ -13369,7 +13578,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The site or the account would have too much (limit-reached; a file that is replaced counts until the new one is there), the name collides with one that is there or the version is being published (conflict), or this instance hosts no sites (hosting-not-configured) */
+            /** @description The site or the account would have too much (limit-reached; a file that is replaced counts until the new one is there), the name collides with one that is there, or the version is being published or an archive is being unpacked into it (conflict), or this instance hosts no sites (hosting-not-configured) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -13485,7 +13694,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The version is being published (conflict), or this instance hosts no sites (hosting-not-configured) */
+            /** @description The version is being published or an archive is being unpacked into it (conflict), or this instance hosts no sites (hosting-not-configured) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -13599,7 +13808,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The version has no files or is being published (conflict), it has more than a site can have now (limit-reached), or this instance hosts no sites (hosting-not-configured) */
+            /** @description The version has no files, is being published or an archive is being unpacked into it (conflict), it has more than a site can have now (limit-reached), or this instance hosts no sites (hosting-not-configured) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;

@@ -155,6 +155,7 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | DELETE | `/api/v1/sites/{domain}/{name}` | `sites:write` with an account |
 | GET | `/api/v1/sites/{domain}/{name}` | `sites:read` |
 | PUT | `/api/v1/sites/{domain}/{name}` | `sites:write` with an account |
+| POST | `/api/v1/sites/{domain}/{name}/archive` | `sites:write` with an account |
 | GET | `/api/v1/sites/{domain}/{name}/files` | `sites:read` |
 | PUT | `/api/v1/sites/{domain}/{name}/lifetime` | `sites:write` with an account |
 | DELETE | `/api/v1/sites/{domain}/{name}/password` | `sites:write` with an account |

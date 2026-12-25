@@ -24,6 +24,7 @@ use axum::response::{IntoResponse, Response};
 use crate::metrics::UNMATCHED;
 use crate::problem::{Problem, ProblemKind};
 use crate::server::API_V1;
+use crate::site_archive::ARCHIVE_PATH;
 use crate::site_files::VERSION_FILE_PATH;
 use crate::state::AppState;
 
@@ -83,11 +84,15 @@ pub async fn security_headers(request: Request, next: Next) -> Response {
 /// Answers 503 when the request takes longer than the configured limit. Not for an upload.
 pub async fn timeout(State(state): State<AppState>, request: Request, next: Next) -> Response {
     // An upload takes as long as the line of the client; it has limits of its own (`hosting::UploadLimits`).
-    let upload = request.method() == Method::PUT
-        && request
-            .extensions()
-            .get::<MatchedPath>()
-            .is_some_and(|path| path.as_str().strip_prefix(API_V1) == Some(VERSION_FILE_PATH));
+    let path = request
+        .extensions()
+        .get::<MatchedPath>()
+        .and_then(|path| path.as_str().strip_prefix(API_V1));
+    let upload = match *request.method() {
+        Method::PUT => path == Some(VERSION_FILE_PATH),
+        Method::POST => path == Some(ARCHIVE_PATH),
+        _ => false,
+    };
     if upload {
         return next.run(request).await;
     }

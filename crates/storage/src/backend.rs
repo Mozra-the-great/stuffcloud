@@ -126,6 +126,16 @@ pub trait StorageBackend: Send + Sync {
     /// Errors: [`StorageError::DraftNotFound`].
     fn delete<'a>(&'a self, draft: &'a DraftId, path: &'a SafeRelPath) -> BoxFuture<'a, Changed>;
 
+    /// Makes the directory `folder` at the top of a draft the draft itself: `folder/a` is `a` afterwards. Everything else in the
+    /// draft has to be gone before, or it is [`StorageError::Collision`] with one of the others.
+    ///
+    /// **Only for a draft that is thrown away when this fails**: after any other error, and after a crash, it may have no files or
+    /// be gone, so [`discard`](Self::discard) it. Nobody may put a file into it meanwhile.
+    ///
+    /// Errors: [`StorageError::DraftNotFound`], [`StorageError::FileNotFound`] when there is no such directory,
+    /// [`StorageError::Collision`]; the draft is as it was after these.
+    fn lift<'a>(&'a self, draft: &'a DraftId, folder: &'a SafeRelPath) -> BoxFuture<'a, Changed>;
+
     /// Deletes a draft with all its files; one that is not there is no error. Never touches a site, also not
     /// after a publish of the draft that failed. After an error the draft may still be there, or be back after a
     /// crash; calling it again until it returns `Ok` settles both.

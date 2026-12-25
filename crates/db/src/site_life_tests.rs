@@ -1652,3 +1652,103 @@ fn only_a_higher_id_moves_on() {
     assert!(!moves_on(5, 5));
     assert!(moves_on(5, 6));
 }
+
+/// The marks that say into which drafts an archive is unpacked.
+fn marks(db: &Database) -> i64 {
+    db.lock()
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM instance_state WHERE name LIKE 'site_archive:%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn an_archive_is_a_version_when_it_is_whole() {
+    let scene = Scene::new();
+    let db = &scene.db;
+    let id = scene.new_site("garden");
+    let one = draft(1);
+    let start = |host, ctx: &WriteContext| db.start_filling(id, &one, host, ctx);
+    assert_eq!(start(&scene.bob, &ctx(NOW)).unwrap(), SiteStep::NotFound);
+    let _site = done(start(&scene.alice, &dry(NOW)));
+    assert_eq!((scene.site(id).version, marks(db)), (None, 0));
+    let started = done(start(&scene.alice, &ctx(NOW)));
+    let stage = |site: &Site| site.version.as_ref().map(|version| version.stage);
+    assert_eq!(stage(&started), Some(Version::Filling));
+    assert_eq!(scene.site(id), started);
+    let again = start(&scene.alice, &ctx(NOW)).unwrap();
+    assert_eq!(again, SiteStep::Refused(Refusal::VersionExists));
+    let publish = db.begin_publish(id, &one, WEEK, &scene.alice, &ctx(NOW));
+    assert_eq!(publish.unwrap(), SiteStep::Refused(Refusal::Filling));
+
+    // Another draft, and a site that is not there.
+    for end in [Database::finish_filling, Database::fail_filling] {
+        let none = SiteStep::Refused(Refusal::NoVersion);
+        assert_eq!(end(db, id, &draft(2), &ctx(NOW)).unwrap(), none);
+        assert_eq!(end(db, 99, &one, &ctx(NOW)).unwrap(), SiteStep::NotFound);
+    }
+    let whole = done(db.finish_filling(id, &one, &ctx(NOW + 1)));
+    assert_eq!((stage(&whole), marks(db)), (Some(Version::Draft), 0));
+    assert_ne!(whole.etag(), started.etag());
+    // It is a version like any other now.
+    let late = db.fail_filling(id, &one, &ctx(NOW)).unwrap();
+    assert_eq!(late, SiteStep::Refused(Refusal::NoVersion));
+    let _site = done(db.begin_publish(id, &one, WEEK, &scene.alice, &ctx(NOW)));
+}
+
+#[test]
+fn an_archive_that_is_not_whole_leaves_only_its_draft_to_the_clean_up() {
+    let scene = Scene::new();
+    let db = &scene.db;
+    let id = scene.published("garden", Preset::Week);
+    let before = scene.site(id);
+    let actions = || scene.audit(0).len();
+    let rows = actions();
+    let _site = done(db.start_filling(id, &draft(5), &scene.alice, &ctx(NOW)));
+    let after = Site {
+        updated_at: NOW + 1,
+        ..before
+    };
+    assert_eq!(done(db.fail_filling(id, &draft(5), &ctx(NOW + 1))), after);
+    assert_eq!((marks(db), actions()), (0, rows));
+    let left = || -> Vec<String> {
+        let removals = db.site_removals(0, 9).unwrap();
+        assert!(removals.iter().all(|removal| removal.site.is_none()));
+        removals
+            .into_iter()
+            .filter_map(|entry| entry.draft)
+            .collect()
+    };
+    assert_eq!(left(), [draft(5)]);
+
+    // Its owner drops it, or deletes the whole site: no mark stays.
+    let mine = Whose::Account(scene.alice.user_id());
+    let _site = done(db.start_filling(id, &draft(6), &scene.alice, &ctx(NOW)));
+    let _site = done(db.drop_version(id, &draft(6), mine, &ctx(NOW)));
+    assert_eq!((marks(db), left()), (0, vec![draft(5), draft(6)]));
+    let other = scene.new_site("other");
+    let _site = done(db.start_filling(other, &draft(7), &scene.alice, &ctx(NOW)));
+    let _site = scene.delete(other, NOW);
+    assert_eq!((marks(db), left().len()), (0, 3));
+}
+
+#[test]
+fn archives_that_were_cut_off_are_found_again() {
+    let scene = Scene::new();
+    let db = &scene.db;
+    let sites = ["one", "two", "three"].map(|name| scene.new_site(name));
+    let found = |after| -> Vec<i64> {
+        let batch = db.sites_being_filled(after, limit(9)).unwrap();
+        batch.sites.iter().map(|site| site.id).collect()
+    };
+    assert!(found(0).is_empty());
+    let _site = done(db.start_filling(sites[0], &draft(1), &scene.alice, &ctx(NOW)));
+    let _site = done(db.start_version(sites[1], &draft(2), &scene.alice, &ctx(NOW)));
+    let _site = done(db.start_filling(sites[2], &draft(3), &scene.alice, &ctx(NOW)));
+    assert_eq!(found(0), [sites[0], sites[2]]);
+    assert_eq!(found(sites[0]), [sites[2]]);
+    assert_eq!(db.sites_being_filled(0, limit(1)).unwrap().sites.len(), 1);
+}

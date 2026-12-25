@@ -13,7 +13,7 @@
 //!   name that Windows does not take.
 //! - From 4 GiB or 65 535 files on it uses ZIP64, and only then.
 //!
-//! There is no reader here: nothing in the app reads an archive. The tests have one (`tests/unzip/`).
+//! The reader for the archives that people send is [`crate::unzip`]. The tests have a stricter one of their own (`tests/unzip/`).
 
 use std::fmt;
 use std::sync::LazyLock;
@@ -42,7 +42,7 @@ const LINE_BYTES: usize = 46 + 28;
 
 /// The checksum of ZIP: CRC-32 as in IEEE 802.3.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Crc32(u32);
+pub(crate) struct Crc32(u32);
 
 /// What each byte does to the checksum.
 static CRC_TABLE: LazyLock<[u32; 256]> = LazyLock::new(|| {
@@ -56,11 +56,11 @@ static CRC_TABLE: LazyLock<[u32; 256]> = LazyLock::new(|| {
 });
 
 impl Crc32 {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self(u32::MAX)
     }
 
-    fn add(&mut self, data: &[u8]) {
+    pub(crate) fn add(&mut self, data: &[u8]) {
         let table = &*CRC_TABLE;
         for byte in data {
             let [low, ..] = self.0.to_le_bytes();
@@ -72,7 +72,7 @@ impl Crc32 {
         }
     }
 
-    const fn value(self) -> u32 {
+    pub(crate) const fn value(self) -> u32 {
         !self.0
     }
 }

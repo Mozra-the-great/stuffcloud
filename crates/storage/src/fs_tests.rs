@@ -418,6 +418,113 @@ async fn a_crash_before_any_step_leaves_all_or_nothing() {
     }
 }
 
+/// Draft 3 with everything in one directory; what it is after [`lift`](StorageBackend::lift).
+async fn wrapped(storage: &FsStorage) {
+    let files = new();
+    let below = files
+        .iter()
+        .map(|(name, content)| (format!("top/{name}"), content.clone()))
+        .collect();
+    fill(storage, &id(3), &below).await;
+}
+
+async fn lift(storage: &FsStorage) -> Result<Changed, StorageError> {
+    storage.lift(&id(3), &path("top")).await
+}
+
+/// The one change of a draft that is not all or nothing: the draft is as it was, or lifted, or not there, and never
+/// something else. The site knows nothing of it, and nothing is left when the draft is thrown away.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lift_that_is_cut_off_or_fails_leaves_a_whole_draft_or_none() {
+    let ends = |found: &Option<Files>, what: &str| {
+        let whole = found.as_ref().is_none_or(|found| {
+            *found == new() || found.keys().all(|name| name.starts_with("top/")) && found.len() == 3
+        });
+        assert!(whole, "{what}: {found:?}");
+    };
+    let first = world(Way::Two).await;
+    wrapped(&first.storage).await;
+    let crashes = tempfile::tempdir().unwrap();
+    let count = Arc::new(AtomicU64::new(0));
+    first.script.set({
+        let (from, to) = (first.dir.path().to_owned(), crashes.path().to_owned());
+        let count = Arc::clone(&count);
+        move |_, _| {
+            let number = count.fetch_add(1, Ordering::Relaxed);
+            copy(&from, &to.join(number.to_string()));
+            Ok(())
+        }
+    });
+    let changed = lift(&first.storage).await.unwrap();
+    first.script.clear();
+    assert_eq!((changed.before.folders, changed.after.folders), (3, 2));
+    assert_eq!(
+        content(&first.storage, Tree::Draft(id(3))).await,
+        Some(new())
+    );
+    // Nothing is left for a sweep to clear away.
+    assert_clean(&first.storage, first.dir.path()).await;
+    let count = count.load(Ordering::Relaxed);
+    assert!(count >= 4, "{count}");
+
+    for number in 0..count {
+        let what = format!("before step {number}");
+        let root = crashes.path().join(number.to_string());
+        let storage = reopen(&root, Way::Two, Duration::ZERO, &Script::default()).await;
+        ends(&content(&storage, Tree::Draft(id(3))).await, &what);
+        storage.discard(&id(3)).await.unwrap();
+        storage.sweep().await.unwrap();
+        assert_clean(&storage, &root).await;
+        assert_eq!(live(&root), Some(old()), "{what}");
+
+        let world = world(Way::Two).await;
+        wrapped(&world.storage).await;
+        let calls = AtomicU64::new(0);
+        world.script.set(move |_, _| {
+            if calls.fetch_add(1, Ordering::Relaxed) == number {
+                return Err(io::ErrorKind::StorageFull.into());
+            }
+            Ok(())
+        });
+        let result = lift(&world.storage).await;
+        world.script.clear();
+        let found = content(&world.storage, Tree::Draft(id(3))).await;
+        ends(&found, &what);
+        assert!(result.is_err() || found == Some(new()), "{what}");
+        world.storage.discard(&id(3)).await.unwrap();
+        world.storage.sweep().await.unwrap();
+        assert_clean(&world.storage, world.dir.path()).await;
+        assert_eq!(live(world.dir.path()), Some(old()), "{what}");
+    }
+}
+
+/// The draft lies among the parts for a moment, and a sweep takes parts that nobody is at.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sweep_leaves_a_draft_that_is_lifted() {
+    let world = world(Way::Two).await;
+    wrapped(&world.storage).await;
+    let store = Arc::clone(&world.storage.store);
+    let seen = Arc::new(AtomicU64::new(0));
+    world.script.set({
+        let seen = Arc::clone(&seen);
+        move |step, _| {
+            if step == Step::Rename && store.parts.names().is_ok_and(|names| !names.is_empty()) {
+                store.clear_parts().unwrap();
+                let _before = seen.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(())
+        }
+    });
+    let _changed = lift(&world.storage).await.unwrap();
+    world.script.clear();
+    assert_eq!(seen.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        content(&world.storage, Tree::Draft(id(3))).await,
+        Some(new())
+    );
+    assert!(lock(&world.storage.store.active).is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failure_of_any_step_leaves_all_or_nothing() {
     for way in ways() {

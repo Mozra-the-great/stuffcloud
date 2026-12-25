@@ -10,14 +10,65 @@ from __future__ import annotations
 
 import io
 import json
+import struct
 import unittest
 import zipfile
+import zlib
 
 from harness import APP_HOST, BASE, Answer, ask
 from hosting import GONE, SLACK, TICK, App, Person, until
 
 PAGE = b"<!doctype html><title>the page of a person</title>"
 NEXT = b"<!doctype html><title>the next page of a person</title>"
+
+
+GOOD, EVIL = b"<h1>harmless</h1>", b"<h1>another page</h1>"
+
+
+def record(mark: bytes, form: str, *numbers: int) -> bytes:
+    return b"PK" + mark + struct.pack("<" + form, *numbers)
+
+
+def local(name: bytes, data: bytes) -> bytes:
+    return record(b"\3\4", "5H3I2H", 20, 0x800, 0, 0, 0x21, zlib.crc32(data), len(data), len(data), len(name), 0) + name + data
+
+
+def line(name: bytes, data: bytes, offset: int, comment: bytes = b"", length: int | None = None) -> bytes:
+    size, length = len(data), len(comment) if length is None else length
+    head = record(b"\1\2", "6H3I5H2I", 0x314, 20, 0x800, 0, 0, 0x21, zlib.crc32(data), size, size, len(name), 0, length, 0, 0, 0o100644 << 16, offset)
+    return head + name + comment
+
+
+def end(count: int, size: int, offset: int, comment: bytes = b"") -> bytes:
+    return record(b"\5\6", "4H2IH", 0, 0, count, count, size, offset, len(comment)) + comment
+
+
+def in_the_length_of_the_comment() -> bytes:
+    """The comment has 0x4b50 bytes, which is `PK`, and goes on with the rest of the mark of an end."""
+    length = 0x4B50
+    first = local(b"index.html", GOOD)
+    start = len(first) + 30 + len(b"data.bin")
+    page = local(b"index.html", EVIL)
+    directory_length = 46 + len(b"index.html") + 46 + len(b"data.bin")
+    # Its comment goes over the directory of the archive up to the second end.
+    hidden = page + line(b"index.html", EVIL, start, length=directory_length + 20)
+    body = first + local(b"data.bin", hidden)
+    directory = line(b"index.html", GOOD, 0) + line(b"data.bin", hidden, len(first))
+    place = start + len(page)
+    second = end(1, len(body) + directory_length + 20 - place, place, b"x" * (length - 20))
+    return body + directory + end(2, directory_length, len(body), second[2:])
+
+
+def in_the_comment_of_a_line() -> bytes:
+    """The last line ends with a ZIP64 end and its locator, right before the end, which does not ask for them."""
+    first = local(b"index.html", GOOD)
+    place = len(first) + 46 + len(b"index.html")
+    page = local(b"index.html", EVIL)
+    second = line(b"index.html", EVIL, place)
+    at = place + len(page)
+    wide = record(b"\6\6", "Q2H2I4Q", 44, 45, 45, 0, 0, 1, 1, len(second), at) + record(b"\6\7", "IQI", 0, at + len(second), 1)
+    directory = line(b"index.html", GOOD, 0, page + second + wide)
+    return first + directory + end(1, len(directory), len(first))
 
 
 class HostingTest(unittest.TestCase):
@@ -83,6 +134,40 @@ class HostingTest(unittest.TestCase):
         # Without its last byte this one cannot be opened.
         with self.assertRaises(zipfile.BadZipFile):
             zipfile.ZipFile(io.BytesIO(answer.body[:-1]))
+        person.delete_account()
+
+    def test_a_site_from_an_archive_is_what_python_sees_in_it(self) -> None:
+        person = Person(self.app, "frank")
+        person.expect(201, "PUT", f"/sites/{BASE}/franks", {"visibility": "public"})
+        path = f"/sites/{BASE}/franks/archive"
+
+        # Python shows the other page of these two, so nobody may get a site from them.
+        for archive in (in_the_length_of_the_comment(), in_the_comment_of_a_line()):
+            with zipfile.ZipFile(io.BytesIO(archive)) as other:
+                self.assertEqual(other.read("index.html"), EVIL)
+            answer = person.call("POST", path, content=archive, kind="application/zip")
+            self.assertEqual((answer.status, json.loads(answer.body)["type"].rsplit("#")[-1]), (422, "archive-refused"), answer.body)
+
+        inner = io.BytesIO()
+        with zipfile.ZipFile(inner, "w") as archive:
+            archive.writestr("index.html", "inner")
+        files = {"index.html": PAGE, "a/empty.txt": b"", "a/long.txt": b"a line\n" * 20_000, "inner.zip": inner.getvalue()}
+        for method in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            whole = io.BytesIO()
+            with zipfile.ZipFile(whole, "w", method) as archive:
+                archive.mkdir("a")
+                for name, content in files.items():
+                    # As somebody writes it who does not know how much comes.
+                    with archive.open(name, "w", force_zip64=name.endswith(".txt")) as file:
+                        file.write(content)
+                archive.comment = b"made by a test"
+            started = json.loads(person.call("POST", path, content=whole.getvalue(), kind="application/zip").body)
+            self.assertEqual(started["archive"]["usage"]["files"], len(files), started)
+            version = f"/sites/{BASE}/franks/versions/{started['resource']['meta']['version']['id']}"
+            person.expect(200, "POST", f"{version}/publish", {"lifetime": "1h"})
+            for name, content in files.items():
+                answer = ask(self.app.stack.lan, f"franks.{BASE}", f"/{name}")
+                self.assertEqual((answer.status, answer.body), (200, content), name)
         person.delete_account()
 
     def test_the_deletion_of_the_account_leaves_nothing(self) -> None:

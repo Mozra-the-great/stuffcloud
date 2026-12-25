@@ -111,6 +111,13 @@ curl -T index.html -H "Authorization: Bearer $SECRET" $api/versions/$VERSION/fil
 curl -X POST -H "Authorization: Bearer $SECRET" --json '{"lifetime":"1d"}' $api/versions/$VERSION/publish
 ```
 
+A whole folder goes up as one ZIP archive with `index.html` at its top. It becomes a new version (or none, and the answer says which entry is wrong), which is published
+like the other:
+
+```sh
+curl -X POST -H "Authorization: Bearer $SECRET" -H "Content-Type: application/zip" --data-binary @site.zip $api/archive
+```
+
 A password for the site, which `edge` asks for from then on ([docs/EDGE.md](docs/EDGE.md) says what a deployment needs for it). Removing it is a `DELETE`:
 
 ```sh

@@ -78,6 +78,9 @@ impl SiteState {
 pub enum Version {
     /// Its files arrive. A missing draft in the store was never made.
     Draft,
+    /// An archive is unpacked into it (#52, ADR 0065). It is all or nothing: nobody else changes or publishes it, and one that was
+    /// cut off is dropped.
+    Filling,
     /// The store publishes it, or did. A missing draft in the store means "done".
     Publishing {
         /// Whether the site is online afterwards. Somebody who takes the site offline meanwhile clears it.
@@ -115,6 +118,12 @@ pub struct Life {
 pub enum Event {
     /// Somebody starts a new version.
     StartVersion,
+    /// Somebody starts a new version and sends all of it as an archive.
+    StartFilling,
+    /// The archive is unpacked as a whole. It is a version like any other from now on.
+    FinishFilling,
+    /// The archive was refused or did not come as a whole.
+    FailFilling,
     /// Somebody drops the new version.
     DropVersion,
     /// The publish of the new version begins. `end` is the end of the site from its finish on; `None` keeps the one it has.
@@ -145,6 +154,8 @@ pub enum Refusal {
     NoVersion,
     /// The new version is being published.
     Publishing,
+    /// An archive is being unpacked into the new version.
+    Filling,
     /// No publish has begun.
     NotPublishing,
     /// The site was never published.
@@ -161,6 +172,9 @@ impl fmt::Display for Refusal {
             Self::VersionExists => f.write_str("the site has a new version already"),
             Self::NoVersion => f.write_str("the site has no new version"),
             Self::Publishing => f.write_str("the new version is being published"),
+            Self::Filling => {
+                f.write_str("an archive is being unpacked into the new version; dropping the version stops that")
+            }
             Self::NotPublishing => f.write_str("no publish of the site has begun"),
             Self::NeverPublished => f.write_str("the site was never published"),
             Self::NeedsEnd => f.write_str("the site needs a new end"),
@@ -213,10 +227,28 @@ impl Life {
         }
     }
 
+    fn start(self, version: Version) -> Result<Self, Refusal> {
+        match self.version {
+            None => Ok(Self {
+                version: Some(version),
+                ..self
+            }),
+            Some(_) => Err(Refusal::VersionExists),
+        }
+    }
+
+    fn end_filling(self, version: Option<Version>) -> Result<Self, Refusal> {
+        match self.version {
+            Some(Version::Filling) => Ok(Self { version, ..self }),
+            _ => Err(Refusal::NoVersion),
+        }
+    }
+
     fn begin(self, end: Option<End>, at: Moment) -> Result<Self, Refusal> {
         match self.version {
             None => return Err(Refusal::NoVersion),
             Some(Version::Publishing { .. }) => return Err(Refusal::Publishing),
+            Some(Version::Filling) => return Err(Refusal::Filling),
             Some(Version::Draft) => {}
         }
         match end {
@@ -292,7 +324,7 @@ impl Life {
                     goes_online: true,
                     end,
                 },
-                Version::Draft => Version::Draft,
+                other => other,
             }),
             ..self
         })
@@ -318,7 +350,7 @@ impl Life {
                     goes_online,
                     end: None,
                 },
-                Version::Draft => Version::Draft,
+                other => other,
             }),
         })
     }
@@ -345,17 +377,14 @@ impl Life {
     /// The [`Refusal`]; the life stays as it is.
     pub fn after(self, event: Event, at: Moment) -> Result<Self, Refusal> {
         match event {
-            Event::StartVersion => match self.version {
-                None => Ok(Self {
-                    version: Some(Version::Draft),
-                    ..self
-                }),
-                Some(_) => Err(Refusal::VersionExists),
-            },
+            Event::StartVersion => self.start(Version::Draft),
+            Event::StartFilling => self.start(Version::Filling),
+            Event::FinishFilling => self.end_filling(Some(Version::Draft)),
+            Event::FailFilling => self.end_filling(None),
             Event::DropVersion => match self.version {
                 None => Err(Refusal::NoVersion),
                 Some(Version::Publishing { .. }) => Err(Refusal::Publishing),
-                Some(Version::Draft) => Ok(Self {
+                Some(Version::Draft | Version::Filling) => Ok(Self {
                     version: None,
                     ..self
                 }),

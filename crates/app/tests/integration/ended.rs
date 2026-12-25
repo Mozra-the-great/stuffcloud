@@ -176,6 +176,11 @@ fn site_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value
         ("/api/v1/sites/{domain}/{name}/versions", "POST") => {
             (Some("/api/v1/sites/example.net/garden/versions"), None)
         }
+        // No archive, which is not looked at before the right to start a version is.
+        ("/api/v1/sites/{domain}/{name}/archive", "POST") => (
+            Some("/api/v1/sites/example.net/garden/archive"),
+            Some(json!({})),
+        ),
         ("/api/v1/sites/{domain}/{name}/versions/{version}", "DELETE") => (
             Some(concat!(
                 "/api/v1/sites/example.net/garden/versions/",
@@ -504,12 +509,19 @@ async fn ask(
     let mut request = Request::builder()
         .method(method.clone())
         .uri(format!("{path}{query}"))
-        .header("content-type", "application/json");
+        .header(
+            "content-type",
+            if path.ends_with("/archive") {
+                "application/zip"
+            } else {
+                "application/json"
+            },
+        );
     if path == "/api/v1/account" {
         // Its deletion says which account it means; whether the session is there is asked before that is compared.
         request = request.header("if-match", "\"some-account\"");
     }
-    if path.contains("/files/") {
+    if path.contains("/files/") || path.ends_with("/archive") {
         request = request.header(
             "content-length",
             body.map_or(0, |json| json.to_string().len()),

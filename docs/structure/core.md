@@ -20,6 +20,9 @@ Domain types and validation, API building blocks. No I/O.
 - `site_route.rs`: the file that switches a site on, what has to change; ADR 0050
 - `site_state.rs`: the life of a site: states, versions, the grace clock; ADR 0056
 - `subdomain.rs`: `Subdomain`, the name of a site
+- `unzip.rs`: strict reader of ZIP archives, piece by piece while they arrive; ADR 0065
+- `unzip/inflater.rs`: DEFLATE block by block, so that the blocks can be counted; ADR 0065
+- `unzip/marks.rs`: no place in an archive where another program would begin to read something else; ADR 0065
 - `zip.rs`: writer of ZIP archives that are sent while they are made; ADR 0058
 - `zone.rs`: domains, sub-levels, the document of a zone, derived names, the hold of a name; ADR 0047
 
@@ -90,6 +93,8 @@ Property tests (proptest), one file per topic, and the attack corpus:
 - `api_token_properties.rs`
 - `audit_properties.rs`
 - `auth_properties.rs`
+- `crafted/`: archives whose records can lie, and a driver of the reader; shared with the tests of `app` and the fuzz
+  target
 - `hidden_char_properties.rs`
 - `mail_properties.rs`
 - `oidc_properties.rs`
@@ -103,4 +108,6 @@ Property tests (proptest), one file per topic, and the attack corpus:
 - `site_state_properties.rs`
 - `unzip/`: strict reader of what `zip.rs` writes, shared with the tests of `app`
 - `zip_properties.rs`
+- `zip_reader.rs`: the rules of `unzip.rs`, with a crafted archive for each
+- `zip_reader_properties.rs`
 - `zone_properties.rs`

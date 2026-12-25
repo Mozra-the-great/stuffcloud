@@ -37,6 +37,8 @@ pub struct UploadRequest<'a> {
     pub site: i64,
     /// The id of its new version.
     pub draft: &'a str,
+    /// Whether it is for files of the archive that is unpacked into the version. Nobody else sends files meanwhile.
+    pub filling: bool,
     /// The most that the file can add: the announced size, itself, and the directories of its path.
     pub needs: SiteUsage,
     /// Unix milliseconds.
@@ -50,7 +52,7 @@ pub enum UploadRoom {
     Reserved(Quotas),
     /// There is no such site, or it is none of the caller's.
     NotFound,
-    /// It has no such version, or that is being published.
+    /// It has no such version, or that is being published or filled by an archive.
     Refused(Refusal),
     /// The account has no room for it.
     StorageFull {
@@ -168,8 +170,15 @@ impl Database {
         };
         match site.version {
             Some(version) if version.draft == request.draft => {
-                if version.stage != Version::Draft {
-                    return Ok(UploadRoom::Refused(Refusal::Publishing));
+                match (version.stage, request.filling) {
+                    (Version::Draft, false) | (Version::Filling, true) => {}
+                    (Version::Filling, false) => {
+                        return Ok(UploadRoom::Refused(Refusal::Filling));
+                    }
+                    (Version::Draft, true) => return Ok(UploadRoom::Refused(Refusal::NoVersion)),
+                    (Version::Publishing { .. }, _) => {
+                        return Ok(UploadRoom::Refused(Refusal::Publishing));
+                    }
                 }
             }
             _ => return Ok(UploadRoom::Refused(Refusal::NoVersion)),

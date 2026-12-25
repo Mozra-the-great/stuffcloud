@@ -111,6 +111,8 @@ pub enum ProblemKind {
     UnsupportedMediaType,
     /// 422: the document has invalid fields (all of them are listed).
     ValidationFailed,
+    /// 422: a site cannot have what is in the archive, or it is none (#52, ADR 0065).
+    ArchiveRefused,
     /// 429: too many attempts; the `Retry-After` header says when to try again.
     TooManyRequests,
     /// 500: the stored document of a resource does not have its shape; a write replaces it (#457).
@@ -168,7 +170,7 @@ impl ProblemKind {
             Self::PreconditionRequired => StatusCode::PRECONDITION_REQUIRED,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            Self::ValidationFailed => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::ValidationFailed | Self::ArchiveRefused => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Internal | Self::UnreadableDocument => StatusCode::INTERNAL_SERVER_ERROR,
             Self::NotReady
             | Self::StillServed
@@ -225,6 +227,7 @@ impl ProblemKind {
             Self::PayloadTooLarge => Some("payload-too-large"),
             Self::UnsupportedMediaType => Some("unsupported-media-type"),
             Self::ValidationFailed => Some("validation-failed"),
+            Self::ArchiveRefused => Some("archive-refused"),
             Self::UnreadableDocument => Some("unreadable-document"),
             Self::Internal => Some("internal"),
             Self::NotReady => Some("not-ready"),
@@ -287,6 +290,7 @@ impl ProblemKind {
             Self::PayloadTooLarge => "Payload too large",
             Self::UnsupportedMediaType => "Unsupported media type",
             Self::ValidationFailed => "Validation failed",
+            Self::ArchiveRefused => "Archive refused",
             Self::UnreadableDocument => "Unreadable document",
             Self::Internal => "Internal error",
             Self::NotReady => "Not ready",
@@ -317,6 +321,10 @@ pub struct ProblemBody {
     /// The sites that are in the way of the change (`stranded-sites` only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub affected_sites: Option<AffectedSites>,
+    /// The entry of an archive that is at fault (`archive-refused` and `limit-reached`): its path in the archive, cut when it
+    /// is long. It is whatever the archive says, so show it as text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
 }
 
 /// An error response of the API.
@@ -327,7 +335,16 @@ pub struct Problem {
     errors: Vec<FieldError>,
     retry_after: Option<u64>,
     refusal: Option<&'static str>,
-    sites: Option<AffectedSites>,
+    about: Option<About>,
+}
+
+/// What a problem is about; never two of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum About {
+    /// Sites in the way.
+    Sites(AffectedSites),
+    /// An entry of an archive.
+    Entry(String),
 }
 
 impl Problem {
@@ -340,7 +357,7 @@ impl Problem {
             errors: Vec::new(),
             retry_after: None,
             refusal: None,
-            sites: None,
+            about: None,
         }
     }
 
@@ -353,7 +370,7 @@ impl Problem {
             errors: Vec::new(),
             retry_after: None,
             refusal: None,
-            sites: None,
+            about: None,
         }
     }
 
@@ -370,7 +387,7 @@ impl Problem {
             errors,
             retry_after: None,
             refusal: None,
-            sites: None,
+            about: None,
         }
     }
 
@@ -512,7 +529,7 @@ impl Problem {
             errors: Vec::new(),
             retry_after: Some(seconds),
             refusal: None,
-            sites: None,
+            about: None,
         }
     }
 
@@ -527,7 +544,14 @@ impl Problem {
     /// The same answer with the sites that are in the way ([`crate::stranded`]).
     #[must_use]
     pub fn with_sites(mut self, sites: AffectedSites) -> Self {
-        self.sites = Some(sites);
+        self.about = Some(About::Sites(sites));
+        self
+    }
+
+    /// The same answer with the entry of an archive that it is about.
+    #[must_use]
+    pub fn with_entry(mut self, entry: Option<String>) -> Self {
+        self.about = entry.map(About::Entry);
         self
     }
 
@@ -599,13 +623,19 @@ impl Problem {
     /// The document that is sent.
     #[must_use]
     pub fn body(&self) -> ProblemBody {
+        let (affected_sites, entry) = match &self.about {
+            Some(About::Sites(sites)) => (Some(sites.clone()), None),
+            Some(About::Entry(entry)) => (None, Some(entry.clone())),
+            None => (None, None),
+        };
         ProblemBody {
             type_uri: self.kind.type_uri(),
             title: self.kind.title().to_owned(),
             status: self.kind.status().as_u16(),
             detail: self.detail.clone(),
             errors: self.errors.clone(),
-            affected_sites: self.sites.clone(),
+            affected_sites,
+            entry,
         }
     }
 }
@@ -639,7 +669,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 46] = [
+    const ALL: [ProblemKind; 47] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -679,6 +709,7 @@ mod tests {
         ProblemKind::PayloadTooLarge,
         ProblemKind::UnsupportedMediaType,
         ProblemKind::ValidationFailed,
+        ProblemKind::ArchiveRefused,
         ProblemKind::TooManyRequests,
         ProblemKind::UnreadableDocument,
         ProblemKind::Internal,
@@ -776,6 +807,7 @@ mod tests {
                 (413, "Payload too large", t("payload-too-large")),
                 (415, "Unsupported media type", t("unsupported-media-type")),
                 (422, "Validation failed", t("validation-failed")),
+                (422, "Archive refused", t("archive-refused")),
                 (429, "Too many requests", t("too-many-requests")),
                 (500, "Unreadable document", t("unreadable-document")),
                 (500, "Internal error", t("internal")),

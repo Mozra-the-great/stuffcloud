@@ -119,6 +119,9 @@ impl From<SiteUsage> for UsageDocument {
 pub enum VersionState {
     /// Files can be sent.
     Draft,
+    /// An archive is being unpacked into it. It is there as a whole or not at all; until then no other file can be sent, and it cannot be
+    /// published. Dropping it stops that.
+    Receiving,
     /// It is being published. When the storage fails the server repeats that until it is done.
     Publishing,
 }
@@ -146,6 +149,7 @@ impl VersionDocument {
             id: version.draft.clone(),
             state: match version.stage {
                 Version::Draft => VersionState::Draft,
+                Version::Filling => VersionState::Receiving,
                 Version::Publishing { .. } => VersionState::Publishing,
             },
             usage: version.usage.into(),

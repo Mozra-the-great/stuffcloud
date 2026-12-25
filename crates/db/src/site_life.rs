@@ -26,8 +26,8 @@ use stuffcloud_core::site_state::{Event, GraceClock, Life, Moment, Refusal, Vers
 use crate::account_deletion::count_traces;
 use crate::sites::{
     SITE_KIND, Site, SiteHost, SiteOwner, SiteTarget, SiteUsage, SiteVersion, Whose,
-    answers_unless_refused, audit_site, decide, delete_in, find, lifetimes, remove_files, select,
-    select_readable, zone_of,
+    answers_unless_refused, audit_site, decide, delete_in, find, lifetimes, mark_filling,
+    remove_files, select, select_readable, unmark_filling, zone_of,
 };
 use crate::store::{Change, WriteContext, audit, finish};
 use crate::{Database, DbError};
@@ -184,10 +184,16 @@ fn grant(
     Ok(decide(conn, &zone_of(conn, site)?, &host, site.visibility)?.map(|grant| grant.permanent))
 }
 
-/// The audit action of a transition; `None` for a start or an attempt, which only the version on its way in takes part in.
+/// The audit action of a transition; `None` for a start or an attempt, which only the version on its way in takes part in. An
+/// archive that is unpacked is a start until it is there as a whole.
 fn action(event: Event, before: &Life, after: &Life) -> Option<&'static str> {
     match event {
-        Event::StartVersion | Event::BeginPublish { .. } | Event::FailPublish => None,
+        Event::StartVersion
+        | Event::StartFilling
+        | Event::FinishFilling
+        | Event::FailFilling
+        | Event::BeginPublish { .. }
+        | Event::FailPublish => None,
         Event::DropVersion => Some(SITE_VERSION_DROPPED),
         Event::FinishPublish if after.is_served() => Some(SITE_PUBLISHED),
         Event::FinishPublish => Some(SITE_VERSION_STORED),
@@ -226,7 +232,10 @@ fn step(
         ..life
     };
     // A site that is left without anything is deleted some time after that ([`Database::delete_empty_sites`]).
-    let noted = matches!(event, Event::FinishPublish | Event::DropVersion);
+    let noted = matches!(
+        event,
+        Event::FinishPublish | Event::DropVersion | Event::FailFilling
+    );
     if noted || of_site(before) != of_site(after) {
         // The first time it is online counts for its name (ADR 0055).
         let _rows = tx.execute(
@@ -244,11 +253,17 @@ fn step(
         )?;
     }
     if after.version != before.version {
+        if let Some(version) = &site.version
+            && version.stage == Version::Filling
+        {
+            unmark_filling(tx, &version.draft)?;
+        }
         let _rows = match after.version {
             None => tx.execute("DELETE FROM site_drafts WHERE site_id = ?1", [site.id])?,
             Some(version) => {
                 let (state, goes_online, end) = match version {
-                    Version::Draft => ("draft", true, None),
+                    // What is filled is a draft with a mark, and the mark is not set here: only a start fills.
+                    Version::Draft | Version::Filling => ("draft", true, None),
                     Version::Publishing { goes_online, end } => ("publishing", goes_online, end),
                 };
                 tx.execute(
@@ -422,11 +437,37 @@ impl Database {
         owner: &SiteOwner<'_>,
         ctx: &WriteContext,
     ) -> Result<SiteStep, DbError> {
-        let target = target.into();
+        self.start(&target.into(), draft, Event::StartVersion, owner, ctx)
+    }
+
+    /// As [`Database::start_version`], for an archive that is unpacked into the version ([`Version::Filling`]): nobody else changes or
+    /// publishes it before [`Database::finish_filling`], and [`Database::fail_filling`] drops it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::may_host`]. Every refusal is an outcome.
+    pub fn start_filling<'t>(
+        &self,
+        target: impl Into<SiteTarget<'t>>,
+        draft: &str,
+        owner: &SiteOwner<'_>,
+        ctx: &WriteContext,
+    ) -> Result<SiteStep, DbError> {
+        self.start(&target.into(), draft, Event::StartFilling, owner, ctx)
+    }
+
+    fn start(
+        &self,
+        target: &SiteTarget<'_>,
+        draft: &str,
+        event: Event,
+        owner: &SiteOwner<'_>,
+        ctx: &WriteContext,
+    ) -> Result<SiteStep, DbError> {
         let id = target.id;
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let site = match find(&tx, &target, Whose::Account(owner.user_id()))? {
+        let site = match find(&tx, target, Whose::Account(owner.user_id()))? {
             Ok(site) => site,
             Err(refused) => return Ok(refused),
         };
@@ -437,16 +478,88 @@ impl Database {
             now: ctx.now,
             grace: 0,
         };
-        if let Err(refusal) = site.life().after(Event::StartVersion, at) {
-            return Ok(SiteStep::Refused(refusal));
-        }
+        let life = match site.life().after(event, at) {
+            Ok(life) => life,
+            Err(refusal) => return Ok(SiteStep::Refused(refusal)),
+        };
         let _rows = tx.execute(
             "INSERT INTO site_drafts (site_id, draft, state, created_at, updated_at)
              VALUES (?1, ?2, 'draft', ?3, ?3)",
             params![id, draft, ctx.now],
         )?;
+        if life.version == Some(Version::Filling) {
+            mark_filling(&tx, draft)?;
+        }
         let site = site_of(&tx, id)?.ok_or(DbError::Corrupt("a site is gone after its change"))?;
         close(tx, SiteStep::Done(Change::Updated, Box::new(site)), ctx)
+    }
+
+    /// Notes that the archive is unpacked into the draft as a whole. What its files use is noted already
+    /// ([`Database::settle_upload`]). Somebody may have dropped the version or deleted the site meanwhile: then it is
+    /// [`Refusal::NoVersion`] or `NotFound`, and [`Database::site_removals`] has the draft.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`]. Every refusal is an outcome.
+    pub fn finish_filling(
+        &self,
+        id: i64,
+        draft: &str,
+        ctx: &WriteContext,
+    ) -> Result<SiteStep, DbError> {
+        self.end_filling(id, draft, Event::FinishFilling, ctx)
+    }
+
+    /// Drops a version whose archive was refused or did not come as a whole; the draft goes to
+    /// [`Database::site_removals`]. The audit log says nothing: there never was a version.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::finish_filling`].
+    pub fn fail_filling(
+        &self,
+        id: i64,
+        draft: &str,
+        ctx: &WriteContext,
+    ) -> Result<SiteStep, DbError> {
+        self.end_filling(id, draft, Event::FailFilling, ctx)
+    }
+
+    fn end_filling(
+        &self,
+        id: i64,
+        draft: &str,
+        event: Event,
+        ctx: &WriteContext,
+    ) -> Result<SiteStep, DbError> {
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let Some(site) = site_of(&tx, id)? else {
+            return Ok(SiteStep::NotFound);
+        };
+        if !has_draft(&site, draft) {
+            return Ok(SiteStep::Refused(Refusal::NoVersion));
+        }
+        let before = site.clone();
+        let step = step(&tx, site, event, ctx)?;
+        if event == Event::FailFilling && matches!(step, SiteStep::Done(..)) {
+            remove_files(&tx, &before, false, ctx.now)?;
+        }
+        close(tx, step, ctx)
+    }
+
+    /// The sites into whose new version an archive is unpacked, by id and after the site `after`. At the start they are
+    /// those of archives that were cut off.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn sites_being_filled(&self, after: i64, limit: NonZeroU32) -> Result<SiteBatch, DbError> {
+        batch(
+            &*self.lock()?,
+            "EXISTS (SELECT 1 FROM instance_state i WHERE i.name = 'site_archive:' || d.draft) AND ?3",
+            (after, limit, 1),
+        )
     }
 
     /// Notes what the draft of a site uses, whatever was noted before: for the start, when nobody sends files. While they

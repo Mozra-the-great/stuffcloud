@@ -10321,6 +10321,241 @@
         }
       }
     },
+    "/api/v1/sites/{domain}/{name}/archive": {
+      "post": {
+        "tags": [
+          "sites"
+        ],
+        "summary": "`POST /api/v1/sites/{domain}/{name}/archive`.",
+        "operationId": "startSiteVersionFromArchive",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "description": "The domain of the zone in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "example.org"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The name of the site in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "garden"
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Read and check the whole archive, store nothing. The id of the version in the answer is an example",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "Content-Length",
+            "in": "header",
+            "description": "The size of the archive; nothing is taken without it",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Write only if the current ETag does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "A ZIP archive with index.html at the top, or directly in the one folder that everything else lies in. application/x-zip-compressed and application/octet-stream are taken too",
+          "content": {
+            "application/zip": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A dry run: a site can have what is in the archive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteArchiveWritten"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The site has a new version with the content of the archive: `meta.version.id`. What is published stays as it is until the version is",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteArchiveWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query, or the archive did not arrive as announced",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the permission sites:write, the caller may not host there any more, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller has no such site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The site has a new version already, or somebody dropped this one meanwhile (conflict), the site or the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "411": {
+            "description": "No Content-Length",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is no ZIP archive by its Content-Type",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "It is no ZIP archive that this server reads, or no site can have what is in it (archive-refused); `entry` says which entry is at fault. Nothing of it is kept",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Another archive of the account is being unpacked, too many are in all, or too many changes or files in a short time; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The storage of the sites cannot be used or has no room to spare (storage-unavailable), or the archive came too slowly (timeout)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sites/{domain}/{name}/files": {
       "get": {
         "tags": [
@@ -11943,7 +12178,7 @@
             }
           },
           "409": {
-            "description": "The site or the account would have too much (limit-reached; a file that is replaced counts until the new one is there), the name collides with one that is there or the version is being published (conflict), or this instance hosts no sites (hosting-not-configured)",
+            "description": "The site or the account would have too much (limit-reached; a file that is replaced counts until the new one is there), the name collides with one that is there, or the version is being published or an archive is being unpacked into it (conflict), or this instance hosts no sites (hosting-not-configured)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12096,7 +12331,7 @@
             }
           },
           "409": {
-            "description": "The version is being published (conflict), or this instance hosts no sites (hosting-not-configured)",
+            "description": "The version is being published or an archive is being unpacked into it (conflict), or this instance hosts no sites (hosting-not-configured)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12275,7 +12510,7 @@
             }
           },
           "409": {
-            "description": "The version has no files or is being published (conflict), it has more than a site can have now (limit-reached), or this instance hosts no sites (hosting-not-configured)",
+            "description": "The version has no files, is being published or an archive is being unpacked into it (conflict), it has more than a site can have now (limit-reached), or this instance hosts no sites (hosting-not-configured)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -14380,6 +14615,32 @@
           }
         },
         "additionalProperties": false
+      },
+      "ArchiveDocument": {
+        "type": "object",
+        "description": "What an archive came to.",
+        "required": [
+          "usage",
+          "left_out"
+        ],
+        "properties": {
+          "folder": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The folder of the archive that everything lies in. Its content is the site, and its name is not part of any path. Absent when\n`index.html` is at the top.",
+            "example": "garden"
+          },
+          "left_out": {
+            "$ref": "#/components/schemas/LeftOutFiles",
+            "description": "What is in archives and nobody wants on a site: everything in `__MACOSX`, `.DS_Store`, names that begin with `._`,\n`Thumbs.db` and `desktop.ini`, and the files `.nojekyll`, `.gitkeep` and `.gitignore`."
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UsageDocument",
+            "description": "What its files use on the site."
+          }
+        }
       },
       "AssertionAnswer": {
         "type": "object",
@@ -16529,6 +16790,29 @@
           "de"
         ]
       },
+      "LeftOutFiles": {
+        "type": "object",
+        "description": "The files of an archive that are not in the version.",
+        "required": [
+          "count",
+          "names"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many there are.",
+            "minimum": 0
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of the first 20."
+          }
+        }
+      },
       "Legal": {
         "type": "object",
         "description": "Settings group `legal`. A group that was never written means that every field is empty. Its `GET` is\npublic: the pages show it to visitors who are not signed in.",
@@ -17284,6 +17568,13 @@
               "null"
             ],
             "description": "Explanation of this occurrence."
+          },
+          "entry": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The entry of an archive that is at fault (`archive-refused` and `limit-reached`): its path in the archive, cut when it\nis long. It is whatever the archive says, so show it as text."
           },
           "errors": {
             "type": "array",
@@ -18405,6 +18696,27 @@
           "oidc-only"
         ]
       },
+      "SiteArchiveWritten": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SiteWritten",
+            "description": "The site with its new version, as after the start of an empty one."
+          },
+          {
+            "type": "object",
+            "required": [
+              "archive"
+            ],
+            "properties": {
+              "archive": {
+                "$ref": "#/components/schemas/ArchiveDocument",
+                "description": "What the archive came to."
+              }
+            }
+          }
+        ],
+        "description": "The answer to an archive."
+      },
       "SiteDocument": {
         "allOf": [
           {
@@ -19320,6 +19632,7 @@
         "description": "How far a new version is.",
         "enum": [
           "draft",
+          "receiving",
           "publishing"
         ]
       },

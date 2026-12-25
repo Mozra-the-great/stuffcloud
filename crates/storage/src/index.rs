@@ -1,28 +1,13 @@
 //! Which names a draft holds: finds collisions and counts, without touching the disk.
 //!
-//! Two names collide when a file system could take them for one. A path is in NFC already
-//! ([`SafeRelPath`]), so what is left is case: `A.txt` and `a.txt` are two files on Linux and one on
-//! Windows and macOS, where somebody may unpack an export. The comparison is on purpose wider than
-//! that of any single file system (`ß` equals `SS`, `ı` equals `i`).
+//! Two names collide when a file system could take them for one ([`folded`]).
 
 use std::collections::HashMap;
 
-use stuffcloud_core::path::SafeRelPath;
-use unicode_normalization::UnicodeNormalization;
+use stuffcloud_core::path::{SafeRelPath, folded};
 
 use crate::error::StorageError;
 use crate::usage::{Limits, Usage};
-
-/// The form in which two colliding names are equal.
-fn folded(name: &str) -> String {
-    // Lower case first: the capital sharp s has no other upper case, its small form has `SS`.
-    name.nfd()
-        .flat_map(char::to_lowercase)
-        .flat_map(char::to_uppercase)
-        .flat_map(char::to_lowercase)
-        .nfc()
-        .collect()
-}
 
 #[derive(Debug)]
 enum Node {

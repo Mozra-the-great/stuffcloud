@@ -126,12 +126,13 @@ export type Group =
   | 'reserved-names'
   | 'tokens'
   | 'quotas'
+  | 'lifetimes'
   | 'appearance'
   | 'tools'
   | 'legal';
 const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>(['signup', 'smtp', 'oidc']);
 const SETTINGS =
-  /^(GET|PUT|DELETE) \/settings\/(signup|smtp|oidc|reserved-names|tokens|quotas|appearance|tools|legal)$/;
+  /^(GET|PUT|DELETE) \/settings\/(signup|smtp|oidc|reserved-names|tokens|quotas|lifetimes|appearance|tools|legal)$/;
 
 /** The periods of the mocked server: other ones than the defaults. */
 export const RETENTION = {

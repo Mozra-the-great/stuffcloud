@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { SessionStore } from '../src/account/session.ts';
-import { appearance, quotas, reservedNames, signup, tokenLimits } from '../src/admin/groups.ts';
+import {
+  appearance,
+  lifetimes,
+  quotas,
+  reservedNames,
+  signup,
+  tokenLimits,
+} from '../src/admin/groups.ts';
 import { oidc } from '../src/admin/oidc.ts';
 import { smtp } from '../src/admin/smtp.ts';
 import { readSettings, writeSettings, type Version } from '../src/admin/settings.ts';
@@ -245,6 +252,7 @@ describe('the requests of the groups', () => {
         site_folders: 4,
       },
     ],
+    ['lifetimes', lifetimes, { default_lifetime: '7d', max_days: 40, grace_days: 2 }],
     ['appearance', appearance, { season: 'winter' }],
     ['signup', signup, { mode: 'open' }],
     [

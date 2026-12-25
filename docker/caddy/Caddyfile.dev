@@ -103,14 +103,14 @@ https://tunnel.stuffcloud.internal:8090 {
 	import stuffcloud_sites_tunnel /srv/sites /srv/routes edge:8002
 }
 
-# The sites that `app` hosts. The connector names the listener in the TLS handshake and the site in `Host`, so this needs no
-# certificate of its own.
-https://*.hosted.localhost:8090 {
-	import stuffcloud_tunnel_tls_other
-	import stuffcloud_sites_tunnel /srv/hosted/files /srv/hosted/routes edge:8002
-}
-
+# The connector names the listener in the TLS handshake and the site in `Host`, so the sites arrive here. Those that `app` hosts
+# have directories of their own. No block for their names: it would get a certificate.
 https://:8090 {
 	import stuffcloud_tunnel_tls_other
-	import stuffcloud_sites_tunnel /srv/sites /srv/routes edge:8002
+
+	map {host} {sites_dir} {routes_dir} {
+		~^[a-z0-9-]+\.hosted\.localhost$ /srv/hosted/files /srv/hosted/routes
+		default /srv/sites /srv/routes
+	}
+	import stuffcloud_sites_tunnel {sites_dir} {routes_dir} edge:8002
 }

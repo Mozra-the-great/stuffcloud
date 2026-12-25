@@ -164,6 +164,40 @@ test('how long sites stay, with the keyboard alone', async ({ page, api, a11y })
   await expectKeyboardOnly(page, 'lifetimes');
 });
 
+test('the settings of texts, with the keyboard alone', async ({ page, api, a11y }) => {
+  await page.goto('/admin/texts');
+  const files = page.getByRole('textbox', { name: 'Files per text' });
+  await expect(files).toHaveValue('50');
+  const pictures = page.getByRole('switch', { name: 'Pictures from other servers' });
+  await expect(pictures).toBeChecked();
+  await expect(page.getByText(/that server learns the network address of everybody/)).toBeVisible();
+  await a11y.check(page, 'texts');
+  await pictures.focus();
+  await page.keyboard.press('Space');
+  await expect(pictures).not.toBeChecked();
+  await files.fill('51');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Enter a whole number from 1 to 50.')).toBeVisible();
+  await expect(files).toBeFocused();
+  await a11y.check(page, 'texts, wrong number');
+  await files.fill('5');
+  await page.getByRole('textbox', { name: 'Size of all files of a text in kilobytes' }).fill('20');
+  await page.keyboard.press('Enter');
+  await expect(status(page)).toHaveText('Saved.');
+  await a11y.check(page, 'texts, saved');
+  expect(api.setting('texts')).toEqual({
+    max_files: 5,
+    file_kilobytes: 1000,
+    text_kilobytes: 20,
+    pictures: false,
+  });
+  expect(api.unknown).toEqual([]);
+  await page.reload();
+  await expect(files).toHaveValue('5');
+  await expect(pictures).not.toBeChecked();
+  await expectKeyboardOnly(page, 'texts');
+});
+
 test('a change of somebody else is never overwritten', async ({ page, api, a11y }, testInfo) => {
   api.write('tokens', { admin_max_days: 30 });
   await page.goto('/admin/token-limits');

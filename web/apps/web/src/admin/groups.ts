@@ -49,6 +49,7 @@ type ReservedNames = components['schemas']['ReservedNames'];
 type TokenLimits = components['schemas']['TokenLimits'];
 type Quotas = components['schemas']['Quotas'];
 type Lifetimes = components['schemas']['Lifetimes'];
+type TextSettings = components['schemas']['TextSettings'];
 type Appearance = components['schemas']['Appearance'];
 
 export const SIGNUP_MODES = [
@@ -327,6 +328,76 @@ export const lifetimes: SettingsGroup<
         ],
   invalid: lifetimesInvalid,
 };
+
+/** The largest number of each size of a text; the smallest is 1. A larger text would take more memory than the server keeps for one. */
+export const TEXT_SIZES = { max_files: 50, file_kilobytes: 1000, text_kilobytes: 2000 } as const;
+
+type TextSize = keyof typeof TEXT_SIZES;
+const TEXT_SIZE_NAMES = ['max_files', 'file_kilobytes', 'text_kilobytes'] as const;
+
+const textsInvalid: Readonly<Record<TextSize, () => string>> = {
+  max_files: () => t('admin.texts.invalid', { max: TEXT_SIZES.max_files }),
+  file_kilobytes: () => t('admin.texts.invalid', { max: TEXT_SIZES.file_kilobytes }),
+  text_kilobytes: () => t('admin.texts.invalid', { max: TEXT_SIZES.text_kilobytes }),
+};
+
+export const texts: SettingsGroup<TextSettings, Record<TextSize, string> & { pictures: boolean }> =
+  {
+    api: {
+      get: (client) => client.GET('/api/v1/settings/texts'),
+      put: (client, body, params) => client.PUT('/api/v1/settings/texts', { body, params }),
+      remove: (client, params) => client.DELETE('/api/v1/settings/texts', { params }),
+      parse: ({ max_files: files, file_kilobytes: file, text_kilobytes: text, pictures }) =>
+        typeof files !== 'number' ||
+        typeof file !== 'number' ||
+        typeof text !== 'number' ||
+        typeof pictures !== 'boolean'
+          ? undefined
+          : { max_files: files, file_kilobytes: file, text_kilobytes: text, pictures },
+    },
+    defaults: { ...TEXT_SIZES, pictures: true },
+    toDraft: (value) => ({
+      max_files: String(value?.max_files ?? TEXT_SIZES.max_files),
+      file_kilobytes: String(value?.file_kilobytes ?? TEXT_SIZES.file_kilobytes),
+      text_kilobytes: String(value?.text_kilobytes ?? TEXT_SIZES.text_kilobytes),
+      pictures: value?.pictures ?? true,
+    }),
+    check: (draft) =>
+      Object.fromEntries(
+        TEXT_SIZE_NAMES.filter((name) => {
+          const number = wholeNumber(draft[name]);
+          return !(number >= 1 && number <= TEXT_SIZES[name]);
+        }).map((name) => [name, textsInvalid[name]]),
+      ),
+    toValue: (draft) => ({
+      max_files: wholeNumber(draft.max_files),
+      file_kilobytes: wholeNumber(draft.file_kilobytes),
+      text_kilobytes: wholeNumber(draft.text_kilobytes),
+      pictures: draft.pictures,
+    }),
+    describe: (value) =>
+      value === undefined
+        ? []
+        : [
+            {
+              label: 'admin.texts.files',
+              text: t('admin.quotas.filesText', { count: value.max_files }),
+            },
+            {
+              label: 'admin.texts.fileSize',
+              text: t('admin.texts.kilobytes', { count: value.file_kilobytes }),
+            },
+            {
+              label: 'admin.texts.textSize',
+              text: t('admin.texts.kilobytes', { count: value.text_kilobytes }),
+            },
+            {
+              label: 'admin.texts.pictures',
+              text: t(value.pictures ? 'admin.texts.allowed' : 'admin.texts.forbidden'),
+            },
+          ],
+    invalid: textsInvalid,
+  };
 
 /** A number typed into a field; `NaN` for anything but digits. */
 export function wholeNumber(text: string): number {

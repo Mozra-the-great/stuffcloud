@@ -25,8 +25,9 @@ use rusqlite::{Connection, Row, Transaction, TransactionBehavior, params};
 use stuffcloud_core::keyring::{Place, Sealed};
 use stuffcloud_core::secret::{binding_of, bound_values, changed_binding};
 
+use crate::routes::moves_routes;
 use crate::store::{
-    Document, Preconditions, PutOutcome, Stored, WriteContext, audit, finish, put_in, read,
+    Change, Document, Preconditions, PutOutcome, Stored, WriteContext, audit, finish, put_in, read,
 };
 use crate::{Database, DbError};
 
@@ -352,6 +353,9 @@ impl Database {
         let tx = self.begin(&mut conn)?;
         let outcome = put_in(&tx, kind, key, document, preconditions, ctx)?;
         finish(tx, ctx.dry_run)?;
+        if let PutOutcome::Written(written) = &outcome {
+            moves_routes((kind, key), written.change != Change::Unchanged, ctx);
+        }
         Ok(outcome)
     }
 

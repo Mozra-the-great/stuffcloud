@@ -3,7 +3,7 @@
 //!
 //! - **Everything here is hostile**: titles, names, contents. Text gets into the page through one function, `push_text`, and
 //!   the page has only the elements and attributes that are written out in this crate. Markdown can choose among them and
-//!   name the address of a link, nothing else. HTML in it is shown as text.
+//!   name the address of a link, and of a picture where its owner wants them ([`Pictures`]), nothing else. HTML in it is shown as text.
 //! - **The page is whole without scripts and without colours.** It brings a policy of its own that is stricter than that
 //!   of a site of an account ([`page::POLICY`]).
 //! - **No I/O, no clock, no regular expressions.** The lexer and the parser of Markdown are our own and read a text
@@ -24,5 +24,5 @@ mod rules;
 pub mod text;
 
 pub use language::Language;
-pub use page::RENDERER;
-pub use text::{NewFile, Text, TextFile, raw_path_of};
+pub use page::{Pictures, RENDERER};
+pub use text::{NewFile, Text, TextFile, TextLimits, raw_path_of};

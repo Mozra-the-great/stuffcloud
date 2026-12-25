@@ -28,8 +28,9 @@ use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::settings::{Quotas, ReservedNames, storage_of};
 use stuffcloud_core::site_pass::PasswordVersion;
 use stuffcloud_core::site_state::{Life, SiteState, Version};
-use stuffcloud_core::site_text::{NextText, SavedText, TextRecord};
+use stuffcloud_core::site_text::{NextText, PageForm, SavedText, TextRecord};
 use stuffcloud_core::subdomain::{RANDOM_LEN, Subdomain};
+use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_core::zone::{
     Domain, ReservedBy, derived_names, label_towards, name_hold, reserved_by, site_address,
 };
@@ -41,6 +42,7 @@ use crate::app_addresses::former_hosts;
 use crate::auth::read_user;
 use crate::routes::answers_for_routes;
 use crate::site_life::SiteStep;
+use crate::site_texts::pictures_allowed;
 use crate::store::{self, Change, Preconditions, WriteContext, audit, etag_for, finish};
 use crate::zones::{StoredZone, read_zone, site_bases};
 use crate::{Database, DbError};
@@ -458,16 +460,18 @@ pub enum SiteCreation {
 }
 
 /// The columns every read of a site selects.
-const SELECT_SITE: &str =
+const SELECT_SITE: &str = concat!(
     "SELECT s.id, z.dns_name, z.site_base, s.name, s.chosen, s.owner_id, s.visibility,
             s.created_at, s.updated_at, s.first_published_at, s.name_held_until, s.state, s.expires_at,
             s.grace_from, s.bytes, s.files, s.folders, d.draft, d.state = 'publishing', d.goes_online,
             d.bytes, d.files, d.folders, d.created_at, d.updated_at,
             d.sets_end, d.ends_at, s.password_version,
             EXISTS (SELECT 1 FROM instance_state i WHERE i.name = 'site_archive:' || d.draft),
-            d.text, t.record, t.renderer, t.rewrite_failed_at
-     FROM sites s JOIN zones z ON z.id = s.zone_id LEFT JOIN site_drafts d ON d.site_id = s.id
-          LEFT JOIN site_texts t ON t.site_id = s.id";
+            d.text, t.record, t.renderer, t.pictures, t.rewrite_failed_at, ",
+    pictures_allowed!(),
+    " FROM sites s JOIN zones z ON z.id = s.zone_id LEFT JOIN site_drafts d ON d.site_id = s.id
+          LEFT JOIN site_texts t ON t.site_id = s.id"
+);
 
 struct RawSite {
     id: i64,
@@ -489,8 +493,15 @@ struct RawSite {
     password: Option<PasswordVersion>,
     /// The JSON of the text of the version.
     next_text: Option<String>,
-    /// That of the published text, its renderer and [`SavedText::rewrite_failed_at`].
-    text: Option<(String, u32, Option<i64>)>,
+    /// That of the published text, and the rest of [`SavedText`].
+    text: Option<RawText>,
+}
+
+struct RawText {
+    record: String,
+    page: PageForm,
+    rewrite_failed_at: Option<i64>,
+    pictures_allowed: bool,
 }
 
 /// The three numbers of a usage from the column `first` on. The table holds none below zero.
@@ -557,7 +568,15 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawSite> {
         password: row.get::<_, Option<_>>(27)?.map(PasswordVersion),
         next_text: row.get(29)?,
         text: match row.get(30)? {
-            Some(record) => Some((record, row.get(31)?, row.get(32)?)),
+            Some(record) => Some(RawText {
+                record,
+                page: PageForm {
+                    renderer: row.get(31)?,
+                    pictures: row.get(32)?,
+                },
+                rewrite_failed_at: row.get(33)?,
+                pictures_allowed: row.get(34)?,
+            }),
             None => None,
         },
     })
@@ -588,11 +607,12 @@ impl RawSite {
             .transpose()?;
         let text = self
             .text
-            .map(|(record, renderer, rewrite_failed_at)| {
+            .map(|text| {
                 Ok::<_, DbError>(SavedText {
-                    record: TextRecord::parse(&record).ok_or_else(broken)?,
-                    renderer,
-                    rewrite_failed_at,
+                    record: TextRecord::parse(&text.record).ok_or_else(broken)?,
+                    page: text.page,
+                    shows_pictures: text.page.pictures && text.pictures_allowed,
+                    rewrite_failed_at: text.rewrite_failed_at,
                 })
             })
             .transpose()?;
@@ -760,6 +780,15 @@ pub(crate) fn lifetimes(conn: &Connection) -> Result<Lifetimes, DbError> {
         conn,
         Lifetimes::GROUP,
         "the settings group lifetimes cannot be read",
+    )
+}
+
+/// What a text can be.
+pub(crate) fn text_settings(conn: &Connection) -> Result<TextSettings, DbError> {
+    group(
+        conn,
+        TextSettings::GROUP,
+        "the settings group texts cannot be read",
     )
 }
 
@@ -1315,8 +1344,8 @@ impl Database {
     }
 
     /// What is wrong with the settings that decide about sites, a sentence for each group that cannot be read. While
-    /// there is one, no site is created, or with `lifetimes` none gets an end or is deleted after it, until an admin
-    /// replaces it, which works all the same.
+    /// there is one, no site is created, with `lifetimes` none gets an end or is deleted after it, or with `texts` no text is
+    /// stored and none shows pictures, until an admin replaces it, which works all the same.
     ///
     /// # Errors
     ///
@@ -1327,6 +1356,7 @@ impl Database {
             instance_names(&conn).map(|_names| ()),
             quotas(&conn).map(|_quotas| ()),
             lifetimes(&conn).map(|_lifetimes| ()),
+            text_settings(&conn).map(|_settings| ()),
         ];
         let mut broken = Vec::new();
         for group in groups {

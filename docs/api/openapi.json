@@ -9088,6 +9088,311 @@
         }
       }
     },
+    "/api/v1/settings/texts": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`GET /api/v1/settings/texts`.",
+        "operationId": "getTextSettings",
+        "responses": {
+          "200": {
+            "description": "What a text can be",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag, for If-Match"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_TextSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:settings:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Never written; the defaults apply (50 files, 1000 kilobytes each and 2000 together, pictures allowed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`PUT /api/v1/settings/texts`.",
+        "operationId": "putTextSettings",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Validate and report the diff, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "managed",
+            "in": "query",
+            "description": "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "`*`: create only",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The full writable shape; a `meta` member is ignored",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated or unchanged (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_TextSettings"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_TextSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields, all of them listed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`DELETE /api/v1/settings/texts` (reset to the defaults).",
+        "operationId": "deleteTextSettings",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Report what would be deleted, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Delete only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_TextSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Never written",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/tokens": {
       "get": {
         "tags": [
@@ -11638,7 +11943,7 @@
             }
           },
           "429": {
-            "description": "Too many requests for files or answers with a text at once, of the account or in all; see Retry-After. A place is free again when the client has taken its answer",
+            "description": "Too many requests for files or answers with a text at once, of the account or in all, or the account took its answers too slowly or read too many in a short time; see Retry-After. A place is free again when the client has taken its answer",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15900,6 +16205,64 @@
         ],
         "description": "A resource as `GET` returns it: the writable shape plus `meta`."
       },
+      "Envelope_TextSettings": {
+        "allOf": [
+          {
+            "type": "object",
+            "description": "Settings group `texts`: what a text can be (SPEC 8.1). A group that was never written means the defaults.\n\nThe sizes count when a text is stored. One that is there already stays as it is, can be read, and its page is still written again.",
+            "required": [
+              "max_files",
+              "file_kilobytes",
+              "text_kilobytes",
+              "pictures"
+            ],
+            "properties": {
+              "file_kilobytes": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The size of one file in kilobytes of 1000 bytes (1 to 1000, default 1000).",
+                "example": 1000,
+                "maximum": 1000,
+                "minimum": 1
+              },
+              "max_files": {
+                "type": "integer",
+                "format": "int32",
+                "description": "How many files a text can have (1 to 50, default 50).",
+                "example": 50,
+                "maximum": 50,
+                "minimum": 1
+              },
+              "pictures": {
+                "type": "boolean",
+                "description": "Whether the owner of a text can have its pictures shown (default `true`; each text has a switch of its own, which is off at\nfirst). A picture is loaded from the server that the text names, so **that server learns the network address of every reader**.\n`false`: every page has links instead, also those with the switch on. The web server stops loading pictures at once, and the pages are\nwritten again bit by bit."
+              },
+              "text_kilobytes": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The size of all files of a text together, in the same kilobytes (1 to 2000, default 2000). When it is smaller than\n`file_kilobytes`, it counts for one file too.",
+                "example": 2000,
+                "maximum": 2000,
+                "minimum": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "meta"
+            ],
+            "properties": {
+              "meta": {
+                "$ref": "#/components/schemas/ResourceMeta",
+                "description": "Read-only facts; ignored when the document is sent back with `PUT`."
+              }
+            }
+          }
+        ],
+        "description": "A resource as `GET` returns it: the writable shape plus `meta`."
+      },
       "Envelope_TokenLimits": {
         "allOf": [
           {
@@ -16462,7 +16825,8 @@
         "description": "The text that a site shows.",
         "required": [
           "title",
-          "files"
+          "files",
+          "pictures"
         ],
         "properties": {
           "files": {
@@ -16471,6 +16835,10 @@
               "$ref": "#/components/schemas/ExportedTextFile"
             },
             "description": "Its files, in the order of the page."
+          },
+          "pictures": {
+            "type": "boolean",
+            "description": "Whether its pictures were wanted on the page."
           },
           "title": {
             "type": "string",
@@ -16853,6 +17221,7 @@
           "max_days",
           "grace_days",
           "site_limits",
+          "texts",
           "storage_bytes",
           "storage_used_bytes",
           "entry_bytes"
@@ -16908,6 +17277,10 @@
             "format": "int64",
             "description": "How many of them they take now.",
             "minimum": 0
+          },
+          "texts": {
+            "$ref": "#/components/schemas/TextLimitsDocument",
+            "description": "What a new text can be."
           },
           "zones": {
             "type": "array",
@@ -19338,7 +19711,8 @@
         "type": "object",
         "description": "What a site says of its text.",
         "required": [
-          "files"
+          "files",
+          "pictures_shown"
         ],
         "properties": {
           "etag": {
@@ -19352,6 +19726,10 @@
             "type": "integer",
             "description": "How many files it has.",
             "minimum": 0
+          },
+          "pictures_shown": {
+            "type": "boolean",
+            "description": "Whether its page shows pictures from other servers now, which learn the network address of every reader."
           },
           "rewrite_failed_at": {
             "type": [
@@ -19597,13 +19975,51 @@
         },
         "additionalProperties": false
       },
+      "TextLimitsDocument": {
+        "type": "object",
+        "description": "What a text can be that is stored now (`PUT /api/v1/sites/{domain}/{name}/text`).",
+        "required": [
+          "files",
+          "file_bytes",
+          "bytes",
+          "pictures"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The bytes of all its files together.",
+            "example": 2000000,
+            "minimum": 0
+          },
+          "file_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The bytes of one file.",
+            "example": 1000000,
+            "minimum": 0
+          },
+          "files": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many files it can have.",
+            "example": 50,
+            "minimum": 0
+          },
+          "pictures": {
+            "type": "boolean",
+            "description": "Whether the admin allows a text to show its pictures. Each has a switch of its own (`pictures`)."
+          }
+        }
+      },
       "TextMeta": {
         "type": "object",
         "description": "The read-only facts of a text.",
         "required": [
           "address",
           "raw",
-          "etag"
+          "etag",
+          "pictures_shown"
         ],
         "properties": {
           "address": {
@@ -19614,6 +20030,10 @@
           "etag": {
             "type": "string",
             "description": "The entity tag of the text, as in the `ETag` header."
+          },
+          "pictures_shown": {
+            "type": "boolean",
+            "description": "Whether the page shows its pictures now. Not when the admin allows none, and for a moment after a change of that also while the\npage is still to be written again."
           },
           "raw": {
             "type": "array",
@@ -19634,12 +20054,54 @@
           }
         }
       },
+      "TextSettings": {
+        "type": "object",
+        "description": "Settings group `texts`: what a text can be (SPEC 8.1). A group that was never written means the defaults.\n\nThe sizes count when a text is stored. One that is there already stays as it is, can be read, and its page is still written again.",
+        "required": [
+          "max_files",
+          "file_kilobytes",
+          "text_kilobytes",
+          "pictures"
+        ],
+        "properties": {
+          "file_kilobytes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The size of one file in kilobytes of 1000 bytes (1 to 1000, default 1000).",
+            "example": 1000,
+            "maximum": 1000,
+            "minimum": 1
+          },
+          "max_files": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many files a text can have (1 to 50, default 50).",
+            "example": 50,
+            "maximum": 50,
+            "minimum": 1
+          },
+          "pictures": {
+            "type": "boolean",
+            "description": "Whether the owner of a text can have its pictures shown (default `true`; each text has a switch of its own, which is off at\nfirst). A picture is loaded from the server that the text names, so **that server learns the network address of every reader**.\n`false`: every page has links instead, also those with the switch on. The web server stops loading pictures at once, and the pages are\nwritten again bit by bit."
+          },
+          "text_kilobytes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The size of all files of a text together, in the same kilobytes (1 to 2000, default 2000). When it is smaller than\n`file_kilobytes`, it counts for one file too.",
+            "example": 2000,
+            "maximum": 2000,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
       "TextSpec": {
         "type": "object",
         "description": "`PUT /api/v1/sites/{domain}/{name}/text`: the whole text.",
         "required": [
           "title",
-          "files"
+          "files",
+          "pictures"
         ],
         "properties": {
           "files": {
@@ -19647,7 +20109,11 @@
             "items": {
               "$ref": "#/components/schemas/TextFileSpec"
             },
-            "description": "The files, in the order of the page: 1 to 50, each 1 000 000 bytes at most and 2 000 000 together."
+            "description": "The files, in the order of the page: 1 to 50, each 1 000 000 bytes at most and 2 000 000 together. The admin can allow less\n(`texts` in `GET /api/v1/hosting`), which does not count for files that are stored already."
+          },
+          "pictures": {
+            "type": "boolean",
+            "description": "Whether the page shows the pictures that Markdown names with an `https:` address. `false`: there is a link to each. **A picture is\nloaded from the server that it is on, and that server learns the network address of everybody who reads the page**, but neither\nthe address of the page nor anything in it. When the admin allows no pictures, the choice is kept and the page has links\n(`meta.pictures_shown`)."
           },
           "title": {
             "type": "string",
@@ -20665,6 +21131,61 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Envelope_Smtp",
+                "description": "The resource after the write; absent after a delete."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "$ref": "#/components/schemas/WriteChange",
+            "description": "What happened."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretFieldChange"
+            },
+            "description": "What happened (or would happen) to each stored secret; absent when none was touched. A new\nvalue is always `set` or `replaced`, never compared with the stored one."
+          }
+        }
+      },
+      "WriteResult_TextSettings": {
+        "type": "object",
+        "description": "The answer to a write.",
+        "required": [
+          "result",
+          "dry_run",
+          "diff"
+        ],
+        "properties": {
+          "diff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            },
+            "description": "Every field that changed (or would change). When the stored document was changed outside the app, also what\nis lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.\nA value that may be a secret shows as `[redacted]`."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "lost_logins": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LostLoginsDocument",
+                "description": "The accounts that can no longer log in through the sign-in provider after the write. Only for the\nsettings group `oidc`, when its issuer changes or the group is deleted; absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resource": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Envelope_TextSettings",
                 "description": "The resource after the write; absent after a delete."
               },
               {

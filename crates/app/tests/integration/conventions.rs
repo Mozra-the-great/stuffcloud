@@ -566,6 +566,10 @@ fn two_documents(group: &str) -> (Value, Value) {
         }
         "oidc" => (oidc("Login"), oidc("Sign in")),
         "quotas" => (quotas(5), quotas(6)),
+        "texts" => {
+            let texts = |files: u32| json!({"max_files": files, "file_kilobytes": 100, "text_kilobytes": 200, "pictures": false});
+            (texts(10), texts(11))
+        }
         "reserved-names" => (json!({"names": ["intranet"]}), json!({"names": ["wiki"]})),
         "signup" => (json!({"mode": "open"}), json!({"mode": "invite-only"})),
         "smtp" => (smtp(25), smtp(2525)),

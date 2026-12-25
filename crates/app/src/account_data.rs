@@ -393,6 +393,8 @@ pub struct ExportedText {
     pub title: String,
     /// Its files, in the order of the page.
     pub files: Vec<ExportedTextFile>,
+    /// Whether its pictures were wanted on the page.
+    pub pictures: bool,
 }
 
 /// A file of a text.
@@ -418,6 +420,7 @@ impl From<SavedText> for ExportedText {
                     language: file.language,
                 })
                 .collect(),
+            pictures: text.record.pictures,
         }
     }
 }

@@ -618,6 +618,7 @@ async fn an_account_learns_what_it_can_host() {
             "site_limits": {"bytes": 200_000_000, "files": 5000, "folders": 5000},
             "storage_bytes": 5_000_000_000_u64,
             "storage_used_bytes": 0,
+            "texts": {"files": 50, "file_bytes": 1_000_000, "bytes": 2_000_000, "pictures": true},
             "entry_bytes": 4096,
             "site_passwords": true,
             "site_password_min_length": 8,

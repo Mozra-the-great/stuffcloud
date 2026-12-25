@@ -3,7 +3,7 @@ use crate::limits::{MAX_ADDRESS_BYTES, MAX_ELEMENTS};
 use crate::text::{NewFile, Text};
 
 fn rendered(source: &str) -> String {
-    render(source, &[], &mut Budget::new()).unwrap()
+    render(source, &[], Pictures::AsLinks, &mut Budget::new()).unwrap()
 }
 
 #[test]
@@ -152,6 +152,79 @@ fn a_picture_is_a_link_to_it() {
 }
 
 #[test]
+fn a_picture_is_shown_when_its_owner_wants_that() {
+    let shown = |source: &str| render(source, &[], Pictures::Shown, &mut Budget::new()).unwrap();
+    let picture = |address: &str, words: &str| {
+        format!("<img loading=\"lazy\" src=\"{address}\" alt=\"{words}\">")
+    };
+    let link = |address: &str, inner: &str| {
+        format!("<a href=\"{address}\" rel=\"nofollow noreferrer\">{inner}</a>")
+    };
+    let a = "https://a.example/?b&amp;c";
+    for (source, expected) in [
+        // Whatever stands in it is words.
+        (
+            "![a *b* `c\nd` \\*  \n<https://e> <f@g> [h](https://i) \"](https://a.example/?b&c \"title\") *j*",
+            picture(a, "a b c\nd *\nhttps://e f@g h &#34;") + " <em>j</em>",
+        ),
+        (
+            "**![a](HTTPS://b)**",
+            format!("<strong>{}</strong>", picture("HTTPS://b", "a")),
+        ),
+        ("![](https://b)", picture("https://b", "")),
+        // A picture in a picture is its words, and what comes after it is a link again.
+        (
+            "![a ![b](https://c) d](https://e) [f](https://g)",
+            picture("https://e", "a b d") + " " + &link("https://g", "f"),
+        ),
+        // In a link it is the link, which has words in any case.
+        (
+            "[![a](https://b)](https://c) d",
+            link("https://c", &picture("https://b", "a")) + " d",
+        ),
+        (
+            "[![](https://b)](https://c?&)",
+            link("https://c?&amp;", &picture("https://b", "https://c?&amp;")),
+        ),
+        ("[![a](https://b)](c)", picture("https://b", "a")),
+        // One that is not encrypted, and what is no address, is what it is without pictures.
+        ("![a](http://b)", link("http://b", "🖼 a")),
+        ("![a](mailto:b)", link("mailto:b", "🖼 a")),
+        ("![a](b.png)", "🖼 a".to_owned()),
+        ("![a](javascript:b)", "🖼 a".to_owned()),
+        ("![a](data:image/png;base64,AA)", "🖼 a".to_owned()),
+        ("![a](//b)", "🖼 a".to_owned()),
+        ("[a](https://b)", link("https://b", "a")),
+    ] {
+        assert_eq!(shown(source), format!("<p>{expected}</p>\n"), "{source}");
+    }
+    // An address from a definition.
+    let defined = |address: &str| shown(&format!("[a]: {address}\n\n![a] ![b][a]"));
+    assert_eq!(
+        defined("https://c"),
+        format!(
+            "<p>{} {}</p>\n",
+            picture("https://c", "a"),
+            picture("https://c", "b")
+        )
+    );
+    assert_eq!(
+        defined("http://c"),
+        format!(
+            "<p>{} {}</p>\n",
+            link("http://c", "🖼 a"),
+            link("http://c", "🖼 b")
+        )
+    );
+    assert_eq!(defined("c"), "<p>🖼 a 🖼 b</p>\n");
+    // Each is one of the elements of a page.
+    let mut budget = Budget::new();
+    let before = budget;
+    let _html = render("![a *b*](https://c)", &[], Pictures::Shown, &mut budget).unwrap();
+    assert_eq!(before.since(budget), 2);
+}
+
+#[test]
 fn an_address_is_a_link_unless_it_is_in_one() {
     assert_eq!(
         rendered("<https://a.example/?b&c>"),
@@ -185,6 +258,7 @@ fn a_link_to_another_file_leads_to_its_place() {
     let html = render(
         "[a](<./b c.rs>) [b](a.md) [c](d.md)",
         text.files(),
+        Pictures::AsLinks,
         &mut Budget::new(),
     )
     .unwrap();
@@ -405,16 +479,32 @@ fn more_elements_than_a_page_has_are_none() {
     // Each `*a*` is one, the paragraph is another.
     let source = |count: usize| "*a* ".repeat(count);
     let mut budget = Budget::new();
-    assert!(render(&source(MAX_ELEMENTS - 1), &[], &mut budget).is_some());
+    assert!(
+        render(
+            &source(MAX_ELEMENTS - 1),
+            &[],
+            Pictures::AsLinks,
+            &mut budget
+        )
+        .is_some()
+    );
     assert!(!budget.spend());
     let mut budget = Budget::new();
-    assert_eq!(render(&source(MAX_ELEMENTS), &[], &mut budget), None);
+    assert_eq!(
+        render(&source(MAX_ELEMENTS), &[], Pictures::AsLinks, &mut budget),
+        None
+    );
     // The budget is as it was: the file gets colours like any other then, and so do the next ones.
     assert_eq!(Budget::new().since(budget), 0);
     // Line breaks, rules and code count too.
     for one in ["`a` ", "a\\\n", "***\n"] {
         assert_eq!(
-            render(&one.repeat(MAX_ELEMENTS + 1), &[], &mut Budget::new()),
+            render(
+                &one.repeat(MAX_ELEMENTS + 1),
+                &[],
+                Pictures::AsLinks,
+                &mut Budget::new()
+            ),
             None,
             "{one}"
         );
@@ -431,18 +521,26 @@ fn a_few_bytes_cannot_become_many() {
             "[a]\n".repeat(count)
         )
     };
-    let html = render(&source(5), &[], &mut Budget::new()).unwrap();
+    let html = render(&source(5), &[], Pictures::AsLinks, &mut Budget::new()).unwrap();
     assert!(html.len() > 5 * 1_900);
-    assert_eq!(render(&source(50), &[], &mut Budget::new()), None);
+    assert_eq!(
+        render(&source(50), &[], Pictures::AsLinks, &mut Budget::new()),
+        None
+    );
     // What only has many elements is fine: an empty cell is one byte long, and nine on the page.
     let table = format!(
         "a|b\n-|-\n{}",
         format!("{}\n", "|".repeat(1_000)).repeat(90)
     );
-    let html = render(&table, &[], &mut Budget::new()).unwrap();
+    let html = render(&table, &[], Pictures::AsLinks, &mut Budget::new()).unwrap();
     assert!(html.len() > table.len() * MARKDOWN_GROWTH + MARKDOWN_EXTRA);
     let many = "&*a*".repeat(10_000);
-    assert!(render(&many, &[], &mut Budget::new()).unwrap().len() > many.len() * 3);
+    assert!(
+        render(&many, &[], Pictures::AsLinks, &mut Budget::new())
+            .unwrap()
+            .len()
+            > many.len() * 3
+    );
 }
 
 #[test]
@@ -470,6 +568,7 @@ fn a_definition_leads_where_a_link_would() {
         let html = render(
             &format!("[a]: {to}\n\n[a] [b][a]"),
             files.files(),
+            Pictures::AsLinks,
             &mut Budget::new(),
         )
         .unwrap();

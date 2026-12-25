@@ -8,6 +8,7 @@ import {
   lifetimes,
   LIFETIMES,
   lifetimeText,
+  texts,
   quotas,
   reservedNames,
   SEASONS,
@@ -329,6 +330,74 @@ describe('the lifetimes of sites', () => {
   });
 });
 
+describe('the settings of texts', () => {
+  const START = {
+    max_files: 50,
+    file_kilobytes: 1000,
+    text_kilobytes: 2000,
+    pictures: true,
+  } as const;
+  const TYPED = {
+    max_files: '50',
+    file_kilobytes: '1000',
+    text_kilobytes: '2000',
+    pictures: true,
+  };
+
+  it.each([
+    ['max_files', 50, '50'],
+    ['file_kilobytes', 1000, '1,000'],
+    ['text_kilobytes', 2000, '2,000'],
+  ] as const)('%s', (name, max, most) => {
+    const said = (text: string): (readonly [string, string | undefined])[] =>
+      Object.entries(texts.check({ ...TYPED, [name]: text })).map(([field, say]) => [
+        field,
+        say?.(),
+      ]);
+    for (const good of ['1', ` ${String(max)} `]) {
+      expect(said(good)).toEqual([]);
+    }
+    for (const bad of ['0', String(max + 1), '', '1.5']) {
+      expect(said(bad)).toEqual([[name, `Enter a whole number from 1 to ${most}.`]]);
+    }
+    expect(texts.invalid[name]?.([])).toBe(`Enter a whole number from 1 to ${most}.`);
+    expect(texts.api.parse({ ...START, [name]: '4' })).toBeUndefined();
+  });
+
+  it('go into the form and back', () => {
+    const other = { max_files: 5, file_kilobytes: 6, text_kilobytes: 7, pictures: false } as const;
+    expect(texts.defaults).toEqual(START);
+    expect(texts.toDraft(undefined)).toEqual(TYPED);
+    expect(texts.toDraft(other)).toEqual({
+      max_files: '5',
+      file_kilobytes: '6',
+      text_kilobytes: '7',
+      pictures: false,
+    });
+    expect(
+      texts.toValue({
+        max_files: ' 5',
+        file_kilobytes: '6 ',
+        text_kilobytes: '7',
+        pictures: false,
+      }),
+    ).toEqual(other);
+    expect(texts.api.parse({ ...other, meta: {} })).toEqual(other);
+    expect(texts.api.parse({ ...START, pictures: 'yes' })).toBeUndefined();
+  });
+
+  it('read as words', () => {
+    expect(texts.describe({ ...START, max_files: 1 })).toEqual([
+      { label: 'admin.texts.files', text: '1 file' },
+      { label: 'admin.texts.fileSize', text: '1,000 KB' },
+      { label: 'admin.texts.textSize', text: '2,000 KB' },
+      { label: 'admin.texts.pictures', text: 'Allowed' },
+    ]);
+    expect(texts.describe({ ...START, pictures: false }).at(-1)?.text).toBe('Not allowed');
+    expect(texts.describe(undefined)).toEqual([]);
+  });
+});
+
 describe('the pages of the admin area', () => {
   it('have an address each, and a component', async () => {
     expect(ADMIN_PAGES.map(adminPath)).toEqual([
@@ -344,6 +413,7 @@ describe('the pages of the admin area', () => {
       '/admin/quotas',
       '/admin/usage',
       '/admin/lifetimes',
+      '/admin/texts',
       '/admin/service-accounts',
       '/admin/tokens',
       '/admin/token-limits',
@@ -366,6 +436,7 @@ describe('the pages of the admin area', () => {
         'quotas',
         'usage',
         'lifetimes',
+        'texts',
         'service',
         'token',
         'tokens',

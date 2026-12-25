@@ -60,13 +60,17 @@ impl Visibility {
     }
 }
 
-/// Whose a site is, which decides what its pages may do (`docs/security/hosting.md` section 6).
+/// Whose a site is and what it has, which decides what its pages may do (`docs/security/hosting.md` section 6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SiteClass {
     /// Nobody's: internal, temporary, no JavaScript.
     Anonymous,
     /// An account's.
     Account,
+    /// A text of an account: its page is written by stuffcloud, runs nothing and loads nothing.
+    Text,
+    /// The same with pictures from elsewhere.
+    PicturedText,
 }
 
 /// The policy of one zone, as the admin set it.

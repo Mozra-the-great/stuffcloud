@@ -24,8 +24,12 @@ from harness import (
     tags,
 )
 
-INTERNAL = ("internal-anonymous", "internal-account", "internal-anonymous-protected", "internal-account-protected")
-PUBLIC = ("public-account", "public-account-protected")
+CLASSES = {
+    "account": "site-account", "anonymous": "site-anonymous", "text": "site-text", "text-pictures": "site-text-pictures",
+}
+INTERNAL = tuple(f"internal-{name}{end}" for name in CLASSES for end in ("", "-protected"))
+PUBLIC = tuple(f"public-{name}{end}" for name in CLASSES if name != "anonymous" for end in ("", "-protected"))
+PROTECTED = tuple(kind for kind in (*INTERNAL, *PUBLIC) if kind.endswith("-protected"))
 ENTRY = {"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none"}
 PASS = {"Cookie": Stub.PASS}
 # Written by `crates/text/tests/attack_suite.rs`.
@@ -94,7 +98,7 @@ class HeaderTest(ServingTest):
     def test_every_answer_of_a_site_has_exactly_the_set_of_its_class(self) -> None:
         for kind in (*INTERNAL, *PUBLIC):
             for listener, port in self.listeners(kind):
-                name = "site-anonymous" if "anonymous" in kind else "site-account"
+                name = CLASSES[kind.split("-", 1)[1].removesuffix("-protected")]
                 expected = header_set(name, listener, protected=kind.endswith("-protected"))
                 first = ask(port, host(kind), headers=PASS)
                 tag = first.get("ETag") or ""
@@ -201,9 +205,9 @@ class ContentTypeTest(ServingTest):
                 paths = {f"a.png.html{extension}" if extension else "a", f"dir.html/FILE{extension.upper()}"}
                 if extension in (".unknown", "", ".htmlx", ".\u017fvg"):
                     paths = {f"x{extension}", f"dir.html/x{extension}"}
-                for path, site in itertools.product(paths, ("internal-anonymous", "internal-account")):
+                for path, site in itertools.product(paths, ("internal-anonymous", "internal-account", "internal-text")):
                     self.stack.file(site, path, path.encode())
-                    how = row.anonymous if site == "internal-anonymous" else row.account
+                    how = row.account if site == "internal-account" else row.anonymous
                     with self.subTest(site=site, path=path):
                         self.check(site, row, how, path)
 
@@ -460,6 +464,12 @@ class RouteTest(ServingTest):
         self.stack.site("both", "internal-account")
         self.stack.site("both", "internal-account-protected")
         self.assertEqual(self.lan("both").status, 401)
+        # The admin has just forbidden pictures, and only one of the two files is changed.
+        for listener, listens, visibility in (("lan", self.stack.lan, "internal"), ("tunnel", self.stack.tunnel, "public")):
+            name = f"both-{visibility}"
+            self.stack.site(name, f"{visibility}-text-pictures")
+            self.stack.site(name, f"{visibility}-text")
+            self.assertEqual(ask(listens, host(name), headers=PASS).policy(), header_set("site-text", listener))
 
     def test_what_no_rule_knows_is_not_served(self) -> None:
         self.stack.file("filesonly", "index.html")
@@ -539,7 +549,7 @@ class EdgeTest(ServingTest):
         return self.stack.edge_lan if port == self.stack.lan else self.stack.edge_tunnel
 
     def test_every_path_of_a_protected_site_asks_first(self) -> None:
-        for kind in (*INTERNAL[2:], PUBLIC[1]):
+        for kind in PROTECTED:
             for _, port in self.listeners(kind):
                 for target, method in itertools.product(("/", "/style.css", "/dir", "/none", "/%2e%2e/", "/a//b"), ("GET", "HEAD", "POST")):
                     with self.subTest(kind=kind, target=target, method=method):
@@ -645,7 +655,7 @@ class EdgeTest(ServingTest):
 
     def test_nobody_passes_while_edge_is_down(self) -> None:
         port = self.stack.lan_without_edge
-        for kind in (*INTERNAL[2:], PUBLIC[1]):
+        for kind in PROTECTED:
             self.assert_page(ask(port, host(kind), headers=PASS), 502, kind)
         self.assert_page(ask(port, host("internal-account"), "/.stuffcloud/report"), 502)
         self.assertEqual(ask(port, host("internal-account")).status, 200)

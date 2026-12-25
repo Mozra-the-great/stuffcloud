@@ -181,6 +181,8 @@ pub struct SiteTextFacts {
     /// The `ETag` of the text, not that of the site. Absent for admins: whoever guesses a text could check it with this.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub etag: Option<String>,
+    /// Whether its page shows pictures from other servers now, which learn the network address of every reader.
+    pub pictures_shown: bool,
     /// When the server tried in vain to write the page again after an update (RFC 3339, UTC); for a moment also while it tries. The page is still
     /// the old one, and the server tries again a day later. Absent: nothing failed.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -194,6 +196,7 @@ impl SiteTextFacts {
             title: own.then(|| text.record.title.clone()),
             files: text.record.files.len(),
             etag: own.then(|| format!("\"{}\"", text.record.etag)),
+            pictures_shown: text.shows_pictures,
             rewrite_failed_at: text.rewrite_failed_at.map(rfc3339).transpose()?,
         })
     }
@@ -716,6 +719,8 @@ pub struct HostingDocument {
     pub grace_days: u32,
     /// What one version of a site can have at most.
     pub site_limits: UsageDocument,
+    /// What a new text can be.
+    pub texts: TextLimitsDocument,
     /// The bytes that all sites of the account can take together, with the versions that are not published yet. Each file and each
     /// directory counts `entry_bytes` on top of its content.
     pub storage_bytes: u64,
@@ -723,6 +728,22 @@ pub struct HostingDocument {
     pub storage_used_bytes: u64,
     /// What a file or a directory counts on top of its content, also an empty one.
     pub entry_bytes: u64,
+}
+
+/// What a text can be that is stored now (`PUT /api/v1/sites/{domain}/{name}/text`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct TextLimitsDocument {
+    /// How many files it can have.
+    #[schema(example = 50)]
+    pub files: u32,
+    /// The bytes of one file.
+    #[schema(example = 1_000_000)]
+    pub file_bytes: u64,
+    /// The bytes of all its files together.
+    #[schema(example = 2_000_000)]
+    pub bytes: u64,
+    /// Whether the admin allows a text to show its pictures. Each has a switch of its own (`pictures`).
+    pub pictures: bool,
 }
 
 /// A zone in which the caller may make sites.
@@ -790,6 +811,12 @@ pub async fn get_hosting(State(state): State<AppState>, request: Request<Body>) 
                     bytes: limits.bytes,
                     files: limits.files,
                     folders: limits.folders,
+                },
+                texts: TextLimitsDocument {
+                    files: options.texts.max_files,
+                    file_bytes: options.texts.file_bytes(),
+                    bytes: options.texts.text_bytes(),
+                    pictures: options.texts.pictures,
                 },
                 storage_bytes: options.quotas.storage_bytes(),
                 storage_used_bytes: used.usage.storage(),

@@ -2,7 +2,7 @@
 //!
 //! - **One file after the other** goes from the store to the client. Neither a second copy on the disk nor a whole file in memory;
 //!   what stays is the directory of the archive, a line for each file, and the list of the files that are being sent. One archive has
-//!   a limit, and all of them share one ([`CopyLimits`]).
+//!   a limit, and all of them share one ([`CopyLimits`](crate::hosting::CopyLimits)).
 //! - **The document comes last**, so it says what is really in the archive: for every site the folder of its files, or why
 //!   they are left out. The same document without files is [`crate::account_data`].
 //! - **One site does not stop the others.** Before the first byte of a site is sent the copy can still go on without it: when its files
@@ -33,7 +33,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::account_data::{ExportedTree, Files, FilesLeftOut, Piece, Pieces, Sent, SiteFiles};
-use crate::hosting::{CopyLimits, Memory, Place};
+use crate::hosting::{Memory, Patience, Place};
 use crate::state::AppState;
 
 /// The name of the document in the archive.
@@ -68,7 +68,7 @@ struct Stopped;
 /// The way to the client.
 struct Outlet {
     client: mpsc::Sender<Sent>,
-    limits: CopyLimits,
+    patience: Patience,
     /// How long the copy waited for the client. What the server needs itself is not the client's fault.
     waited: Duration,
     sent: u64,
@@ -99,13 +99,14 @@ impl Outlet {
         }
         let length = u64::try_from(piece.len()).unwrap_or(u64::MAX);
         let began = Instant::now();
-        let taken = tokio::time::timeout(self.limits.stalled, self.client.send(Sent::Data(piece)));
+        let taken =
+            tokio::time::timeout(self.patience.stalled, self.client.send(Sent::Data(piece)));
         if !matches!(taken.await, Ok(Ok(()))) {
             return Err(Stopped);
         }
         self.waited = self.waited.saturating_add(began.elapsed());
         self.sent = self.sent.saturating_add(length);
-        if self.limits.too_slow(self.waited, self.sent) {
+        if self.patience.too_slow(self.waited, self.sent) {
             return Err(Stopped);
         }
         Ok(())
@@ -268,7 +269,7 @@ impl Sender<'_> {
                 return Ok(Some((site, files)));
             }
             attempt = attempt.saturating_add(1);
-            tokio::time::sleep(self.outlet.limits.pause).await;
+            tokio::time::sleep(self.state.hosting().copy_limits().pause).await;
         }
     }
 
@@ -292,7 +293,7 @@ impl Sender<'_> {
             .map(|file| ZipWriter::line_bytes(folder.saturating_add(file.path.as_str().len())))
             .fold(0, usize::saturating_add);
         let needed = self.archive.directory_bytes_with(lines);
-        if needed > self.outlet.limits.directory_bytes {
+        if needed > self.state.hosting().copy_limits().directory_bytes {
             return Ok(Some(ExportedTree::left_out(FilesLeftOut::TooMany)));
         }
         let more = needed.saturating_sub(self.archive.directory_bytes());
@@ -423,10 +424,10 @@ pub(crate) async fn send(copy: Copy, client: mpsc::Sender<Sent>) {
         now,
         place,
     } = copy;
-    let limits = state.hosting().copy_limits();
+    let patience = state.hosting().copy_limits().patience();
     let mut outlet = Outlet {
         client,
-        limits,
+        patience,
         waited: Duration::ZERO,
         sent: 0,
     };
@@ -435,26 +436,26 @@ pub(crate) async fn send(copy: Copy, client: mpsc::Sender<Sent>) {
         .is_ok()
     {
         // Whether a client is still there to read it makes no difference any more.
-        let _taken = tokio::time::timeout(limits.stalled, outlet.client.send(Sent::End)).await;
+        let _taken = tokio::time::timeout(patience.stalled, outlet.client.send(Sent::End)).await;
     }
     drop(place);
 }
 
-/// Sends `bytes` to `client`, as fast as a copy has to go. `place` is taken until the client has all of it, or is too slow.
-pub(crate) async fn send_bytes(
+/// Sends `bytes` to `client`. `place` is taken until the client has all of it, or is slower than `patience` allows.
+pub(crate) async fn send_bytes<P: Send>(
     bytes: Vec<u8>,
-    place: Place,
-    limits: CopyLimits,
+    place: P,
+    patience: Patience,
     client: mpsc::Sender<Sent>,
 ) {
     let mut outlet = Outlet {
         client,
-        limits,
+        patience,
         waited: Duration::ZERO,
         sent: 0,
     };
     if outlet.give(bytes).await.is_ok() {
-        let _taken = tokio::time::timeout(limits.stalled, outlet.client.send(Sent::End)).await;
+        let _taken = tokio::time::timeout(patience.stalled, outlet.client.send(Sent::End)).await;
     }
     drop(place);
 }

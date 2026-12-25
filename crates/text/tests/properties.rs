@@ -12,7 +12,7 @@ mod strict;
 use proptest::prelude::*;
 use strict::{read, shown};
 use stuffcloud_text::language::LANGUAGES;
-use stuffcloud_text::{NewFile, Text};
+use stuffcloud_text::{NewFile, Pictures, Text};
 
 /// Pieces that mean something to HTML, to Markdown or to a language, and any other character.
 fn content() -> impl Strategy<Value = String> {
@@ -166,7 +166,7 @@ proptest! {
     fn code_is_shown_whole_in_every_language(content in content(), language in language()) {
         prop_assume!(language != "markdown");
         let text = Text::new("", vec![file("a", language, content.clone())]).unwrap();
-        let page = read(&text.page()).map_err(TestCaseError::fail)?;
+        let page = read(&text.page(Pictures::AsLinks)).map_err(TestCaseError::fail)?;
         prop_assert_eq!(&page.sections[0].text, &shown(&content));
         prop_assert_eq!(text.files()[0].content(), content);
     }
@@ -176,10 +176,13 @@ proptest! {
         let title = if Text::new(&title, vec![file("a", "text", String::new())]).is_ok() { title } else { String::new() };
         let files = vec![file("a.md", "markdown", content), file("b", "text", String::new())];
         let text = Text::new(&title, files).unwrap();
-        let page = read(&text.page()).map_err(TestCaseError::fail)?;
-        prop_assert_eq!(page.sections.len(), 2);
-        prop_assert_eq!(page.title.as_str(), text.heading());
-        prop_assert!(page.sections[0].markdown);
+        for pictures in [Pictures::AsLinks, Pictures::Shown] {
+            let page = read(&text.page(pictures)).map_err(TestCaseError::fail)?;
+            prop_assert_eq!(page.sections.len(), 2);
+            prop_assert_eq!(page.title.as_str(), text.heading());
+            prop_assert!(page.sections[0].markdown);
+            prop_assert!(pictures == Pictures::Shown || page.sections[0].pictures.is_empty());
+        }
     }
 
     #[test]
@@ -187,7 +190,7 @@ proptest! {
         let Ok(text) = Text::new("", vec![file(&name, "text", String::new()), file(&other, "text", String::new())]) else {
             return Ok(());
         };
-        let page = read(&text.page()).map_err(TestCaseError::fail)?;
+        let page = read(&text.page(Pictures::AsLinks)).map_err(TestCaseError::fail)?;
         prop_assert_ne!(&page.sections[0].raw, &page.sections[1].raw);
         prop_assert_ne!(text.files()[0].raw_path(), text.files()[1].raw_path());
         prop_assert_eq!(&page.sections[0].name, text.files()[0].name());
@@ -205,14 +208,16 @@ proptest! {
         // So that `[a][b]` is a link.
         content.push_str("\n\n[b]: https://b.example/");
         let text = Text::new("", vec![file("a.md", "markdown", content.clone())]).unwrap();
-        let page = read(&text.page()).map_err(TestCaseError::fail)?;
-        let mut rest = page.sections[0].text.as_str();
-        for number in 0..pieces.len() {
-            let word = format!("w{number}x");
-            let Some((_, after)) = rest.split_once(&word) else {
-                return Err(TestCaseError::fail(format!("{word} is missing: {content:?}")));
-            };
-            rest = after;
+        for pictures in [Pictures::AsLinks, Pictures::Shown] {
+            let page = read(&text.page(pictures)).map_err(TestCaseError::fail)?;
+            let mut rest = page.sections[0].text.as_str();
+            for number in 0..pieces.len() {
+                let word = format!("w{number}x");
+                let Some((_, after)) = rest.split_once(&word) else {
+                    return Err(TestCaseError::fail(format!("{word} is missing: {content:?}")));
+                };
+                rest = after;
+            }
         }
     }
 }

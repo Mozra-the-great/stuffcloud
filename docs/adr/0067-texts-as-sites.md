@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-25
 - Decided in: issue [#51](https://github.com/Mozra-the-great/stuffcloud/issues/51), part 2 (SPEC 8.1)
-- Uses the page of [ADR 0064](0064-the-page-of-a-text.md), the versions of [ADR 0056](0056-states-and-lifetimes-of-sites.md) and the store of
+- Uses the page of [ADR 0064](0064-the-page-of-a-text.md), the versions of [ADR 0056](0056-the-life-of-a-site.md) and the store of
   [ADR 0057](0057-hosting-in-the-running-app.md)
 
 ## Context
@@ -36,7 +36,8 @@
    - That is no write of the owner. It changes neither the end nor the state, needs no free storage of the account and no right in the zone, and leaves no row in the audit log.
    - **When it fails, the old page stays**, the log has a line with the number of the site, and `meta.text.rewrite_failed_at` of the site says since when. It is tried again a day later, so one broken site does not
      use up every pass. **The try is noted before the work**: a text that ends the whole process does not do it again at every start.
-   - Each site is read again when its turn has come, and a failure is noted only for the text it was about, so one that is replaced or deleted meanwhile has not failed.
+   - Each site is read again when its turn has come, and a failure is noted only for the text it was about, so one that is replaced or deleted meanwhile has not failed, and does not count as one of the ten.
+     "The same text" is one with the same entity tag, not the same bytes in the database: another version of the app may write the row in another way.
    - A disk without room, and others who render at this moment, are no failure of a text: the pass stops, and the next one goes on. The store keeper never waits for a rendering.
    - Sites that are over are left out. They are written again when their owner extends them.
 5. **What texts take in memory is bounded, for one account and for all**, and what one client holds is never what others need for the store:
@@ -45,12 +46,16 @@
    |---|---|---|---|
    | Bodies, on their way in or waiting (`MAX_TEXT_BODIES`) | 8 | 2 | 6.25 MB, 9 MB with the reserve of the buffer |
    | Renderings, from reading the body until the page is stored (`MAX_RENDERINGS`) | 2 | 2 | about 100 MB: the text twice, 70 MB for the work, the page |
-   | Answers of `GET`, until the client has all of it (`MAX_TEXT_ANSWERS`) | 8 | 2 | 17 MB (12 MB of JSON and the reserve of the buffer), for a moment 30 MB while one is made |
+   | Answers of `GET`, until the client has all of it (`AnswerLimits`) | 4 | 1 | 8.4 MB (6.25 MB of JSON and the reserve of the buffer), and the text once more while it is made |
 
-   Together that is **about 500 MB when everything is taken by the worst texts there can be**: 2 MB of control characters, which JSON writes with six characters each. Usual texts are read with a few MB.
+   An answer is never longer than the body that brought the text: a character that JSON has to escape was sent escaped. When everything was taken by the worst texts there can be, the whole process had a peak of
+   **387 MB**. That was measured with 8 answers at once; now there are 4. Usual texts are read with a few MB.
+   - **An account has a place for an answer only for a part of the time.** Otherwise a few accounts that read slowly keep everybody else from reading. The seconds in which it holds a place are counted: 30 are free, and five
+     seconds give one back. After that its next `GET` is `429`. An answer takes 250 ms at least, so many quick ones count too. One that takes nothing for 10 seconds is cut off, and so is one that is slower than 128 KiB/s after
+     30 seconds: this is stricter than for the copy of an account, which is much larger. Who finds no place waits for up to five seconds.
    - A body has at most 6.25 MB: a client that escapes every character that is not ASCII sends three times the text. It is read **straight into the document** (`core::lean`). A tree of all its JSON, as the other
      routes make one of their small bodies, took up to ninety times its length (measured: 571 MB for `"meta":[{"":0},...`). A test of its own measures the peak.
-   - A client that sends or takes too slowly is cut off, by the limits for uploads and for copies of an account. The request takes one of the 16 places for calls of the store only when its body is there, and an
+   - A client that sends or takes too slowly is cut off, by the limits for uploads and by those for answers above. The request takes one of the 16 places for calls of the store only when its body is there, and an
      answer gives its place back when the files are read.
    - Rendering runs on the threads for blocking work. **A thread cannot be stopped**, so a rendering that hangs would keep its place until the app starts again. The parsers are made so that this cannot
      happen (ADR 0064); should it happen, the log says so after ten seconds.
@@ -73,8 +78,7 @@
 
 ## Open points
 
-- **The size limits as settings of the admin, and pictures** (allowed by the admin, switched on for a site): the next pull request of #51. A switch for pictures is a further field of the text, and its change
-  uses the same way to write a page again.
+- The size limits as settings of the admin, and pictures: decided in [ADR 0068](0068-pictures-in-texts.md).
 - **Who else may change a text** (a link for editing) comes after that. Until then only the owner can, also with an API token.
 - **Texts without an account** come with [#54](https://github.com/Mozra-the-great/stuffcloud/issues/54), and the web pages with [#58](https://github.com/Mozra-the-great/stuffcloud/issues/58).
 

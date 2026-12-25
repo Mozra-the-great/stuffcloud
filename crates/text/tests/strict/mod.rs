@@ -16,6 +16,8 @@ pub(crate) struct Section {
     pub(crate) text: String,
     /// The addresses of the links in the content.
     pub(crate) links: Vec<String>,
+    /// The addresses of its pictures. Their words are in `text`.
+    pub(crate) pictures: Vec<String>,
     /// How many elements of each kind the content has.
     pub(crate) elements: BTreeMap<String, usize>,
 }
@@ -29,7 +31,7 @@ pub(crate) struct Page {
     pub(crate) sections: Vec<Section>,
 }
 
-const INLINE: &[&str] = &["a", "br", "code", "del", "em", "span", "strong"];
+const INLINE: &[&str] = &["a", "br", "code", "del", "em", "img", "span", "strong"];
 const BLOCKS: &[&str] = &[
     "blockquote",
     "h3",
@@ -109,6 +111,7 @@ fn allowed(element: &str, attributes: &[(String, String)]) -> bool {
                     ("name", "viewport"),
                     ("content", "width=device-width, initial-scale=1")
                 ]
+                | [("name", "referrer"), ("content", "no-referrer")]
         ),
         "h1" => matches!(given, [("dir", "auto")]),
         "nav" => matches!(given, [("aria-label", "Files / Dateien")]),
@@ -128,6 +131,10 @@ fn allowed(element: &str, attributes: &[(String, String)]) -> bool {
             given,
             [("class", "c" | "s" | "n" | "w" | "k" | "a" | "r") | ("lang", "de")]
         ),
+        "img" => {
+            matches!(given, [("loading", "lazy"), ("src", from), ("alt", _)]
+                if is_link(from) && from.to_ascii_lowercase().starts_with("https://"))
+        }
         "ol" => match given {
             [] => true,
             [("start", first)] => number_after(first, ""),
@@ -275,6 +282,9 @@ impl Reader {
             *count = count.saturating_add(1);
             if name == "a" {
                 section.links.push(first);
+            } else if name == "img" {
+                section.pictures.push(given[1].1.clone());
+                section.text.push_str(&given[2].1);
             }
         } else if name == "section" {
             self.page.sections.push(Section::default());
@@ -285,7 +295,7 @@ impl Reader {
         } else if name == "meta" && first == "Content-Security-Policy" {
             self.page.policy.clone_from(&given[1].1);
         }
-        if !matches!(name, "br" | "hr" | "meta") {
+        if !matches!(name, "br" | "hr" | "img" | "meta") {
             self.open.push((name.to_owned(), given));
             self.deepest = self.deepest.max(self.open.len());
         }

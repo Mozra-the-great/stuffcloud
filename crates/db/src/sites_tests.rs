@@ -1288,6 +1288,11 @@ fn settings_that_cannot_be_read_stop_new_sites() {
             "the settings group quotas cannot be read"
         ]
     );
+    // One about texts stops no site.
+    store_raw(&db, "quotas", r#"{"sites_per_account":5}"#);
+    store_raw(&db, "reserved-names", r#"{"names":[]}"#);
+    store_raw(&db, "texts", "{}");
+    assert_eq!(wrong(), ["the settings group texts cannot be read"]);
     let conn = db.lock().unwrap();
     conn.execute_batch("ALTER TABLE resources RENAME TO elsewhere")
         .unwrap();

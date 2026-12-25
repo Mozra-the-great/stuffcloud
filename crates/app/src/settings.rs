@@ -12,6 +12,7 @@ use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::oidc::Oidc;
 use stuffcloud_core::settings::{Appearance, Quotas, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
+use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_core::tool_switches::ToolSwitches;
 
 use crate::problem::ProblemBody;
@@ -47,6 +48,8 @@ pub const TOKENS_SETTINGS_PATH: &str = "/settings/tokens";
 
 /// Route of the `lifetimes` group below `/api/v1`.
 pub const LIFETIMES_PATH: &str = "/settings/lifetimes";
+/// Route of the `texts` group below `/api/v1`.
+pub const TEXTS_PATH: &str = "/settings/texts";
 /// Route of the `quotas` group below `/api/v1`.
 pub const QUOTAS_PATH: &str = "/settings/quotas";
 
@@ -738,6 +741,86 @@ pub async fn put_lifetimes(State(state): State<AppState>, request: Request<Body>
 pub async fn delete_lifetimes(State(state): State<AppState>, request: Request<Body>) -> Response {
     let (parts, _body) = request.into_parts();
     resource::delete::<Lifetimes>(&state, &parts, KIND, Lifetimes::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `GET /api/v1/settings/texts`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/settings/texts",
+    tag = "settings",
+    operation_id = "getTextSettings",
+    responses(
+        (status = 200, description = "What a text can be", body = Envelope<TextSettings>,
+            headers(("ETag" = String, description = "Strong entity tag, for If-Match"))),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission admin:settings:read", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "Never written; the defaults apply (50 files, 1000 kilobytes each and 2000 together, pictures allowed)", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_text_settings(State(state): State<AppState>) -> Response {
+    resource::get::<TextSettings>(&state, KIND, TextSettings::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `PUT /api/v1/settings/texts`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/settings/texts",
+    tag = "settings",
+    operation_id = "putTextSettings",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
+        ("managed" = Option<bool>, Query, description = "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
+        ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
+    ),
+    request_body(content = TextSettings, description = "The full writable shape; a `meta` member is ignored"),
+    responses(
+        (status = 200, description = "Updated or unchanged (or a dry run)", body = WriteResult<TextSettings>),
+        (status = 201, description = "Created", body = WriteResult<TextSettings>),
+        (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields, all of them listed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn put_text_settings(State(state): State<AppState>, request: Request<Body>) -> Response {
+    resource::put::<TextSettings>(&state, request, KIND, TextSettings::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `DELETE /api/v1/settings/texts` (reset to the defaults).
+#[utoipa::path(
+    delete,
+    path = "/api/v1/settings/texts",
+    tag = "settings",
+    operation_id = "deleteTextSettings",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Report what would be deleted, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Delete only if the current ETag matches"),
+    ),
+    responses(
+        (status = 200, description = "Deleted (or a dry run)", body = WriteResult<TextSettings>),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "Never written", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn delete_text_settings(
+    State(state): State<AppState>,
+    request: Request<Body>,
+) -> Response {
+    let (parts, _body) = request.into_parts();
+    resource::delete::<TextSettings>(&state, &parts, KIND, TextSettings::GROUP)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }

@@ -1685,7 +1685,6 @@ fn attacks_on_edge_are_rejected() {
         "password%3Da",
         "password=a\r\npassword=b&c",
     ] {
-        let form: &[u8] = b"application/x-www-form-urlencoded";
-        assert_eq!(password_of(&[form], body.as_bytes()), None, "{body:?}");
+        assert_eq!(password_of(body.as_bytes()), None, "{body:?}");
     }
 }

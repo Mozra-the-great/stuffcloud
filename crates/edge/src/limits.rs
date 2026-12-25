@@ -1,14 +1,20 @@
 //! How often somebody may try the password of a site, and how many passwords are checked at once.
 //!
-//! Everything is in memory and gone with the process. A client is known by a number only: a hash of its address (IPv6: of
-//! its /64) and the site, under a random key of the process, so neither an address nor a name is kept.
+//! Everything is in memory and gone with the process. A client is known by numbers only: hashes of its address and the
+//! site under a random key of the process, so neither an address nor a name is kept.
 //!
-//! - **A client** has five wrong passwords for each site. After that it waits, one second first and twice as long each
-//!   time, a minute at most. It is slowed down, never locked out.
-//! - **A site** takes two attempts a second from everybody together, and 30 at once after a quiet time. While somebody floods it from
-//!   many addresses, others may have to try again; whoever is in already notices nothing.
-//! - **The process** checks a few passwords at once, because each takes the memory and time of a hash. Each side has places of its
-//!   own, so nobody from the internet can keep the LAN waiting.
+//! - **A client** (an IPv4 address, or a /64 of IPv6) has five wrong passwords for each site. After that it waits, one second
+//!   first and twice as long each time, a minute at most. It is slowed down, never locked out.
+//! - **A line** ([`line_of`]: an IPv4 address, or a /56 of IPv6, which has 256 clients in it) has twenty for each site, with the same waits, and one
+//!   attempt a second over all sites, 30 at once after a quiet time. This one counts right passwords too: somebody with a
+//!   hundred sites of their own could keep all places busy with them.
+//! - **A site** takes two attempts a second from everybody together, and 30 at once after a quiet time. While somebody floods
+//!   it from many lines, others may have to try again; whoever is in already notices nothing.
+//! - **The process** checks a few passwords at once, because each takes the memory and time of a hash. A site has one of these
+//!   places at most, and its other attempts wait for that one. Each side has places of its own, so nobody from the internet can keep the LAN waiting.
+//!
+//! A client without a known address has no rules of its own, because they would hold for everybody together: then a few wrong
+//! passwords of one visitor would keep all others out. The pace of the site stays.
 
 use std::collections::HashMap;
 use std::hash::{BuildHasher as _, RandomState};
@@ -19,9 +25,9 @@ use std::time::Duration;
 use argon2::password_hash::Error as HashError;
 use argon2::{Argon2, PasswordHash, PasswordVerifier as _};
 use stuffcloud_core::account::normalize_password;
-use stuffcloud_core::client_ip::Bucket;
+use stuffcloud_core::client_ip::{Bucket, line_of};
 use stuffcloud_core::throttle::{Failures, Pace, Rule};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// Wrong passwords of one client for one site.
 pub const CLIENT_RULE: Rule = Rule {
@@ -31,31 +37,58 @@ pub const CLIENT_RULE: Rule = Rule {
     window_ms: 900_000,
 };
 
+/// Wrong passwords of one line for one site.
+pub const LINE_RULE: Rule = Rule {
+    free: 20,
+    ..CLIENT_RULE
+};
+
+/// Attempts of one line for all sites, right ones included.
+pub const LINE_PACE: Pace = Pace {
+    interval_ms: 1_000,
+    burst: 30,
+};
+
 /// Attempts of everybody for one site.
 pub const SITE_PACE: Pace = Pace {
     interval_ms: 500,
     burst: 30,
 };
 
-/// The most clients, and the most sites, that are remembered. Beyond that the one that was quiet longest is forgotten.
+/// The most entries of each kind that are remembered. Beyond that the one that was quiet longest is forgotten.
 pub const CAPACITY: usize = 10_000;
 
 /// Checks that wait for a place, for each place.
 const QUEUE_PER_PLACE: usize = 8;
 
+/// Attempts for one site at once: one that is checked or waits for a place, the others wait for it.
+const PER_SITE: usize = 8;
+
 /// The longest that a check waits for its place.
 pub const MAX_WAIT: Duration = Duration::from_secs(3);
 
-/// Whose attempt it is, as two numbers.
+/// Whose attempt it is, as numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Attempt {
-    client: u64,
+    /// The client and the line at this site, and the line alone.
+    client: Option<Client>,
     site: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Client {
+    here: u64,
+    line_here: u64,
+    line: u64,
 }
 
 #[derive(Debug, Default)]
 struct Tables {
+    /// Wrong passwords of clients and of lines, for each site.
     clients: HashMap<u64, Failures>,
+    lines_here: HashMap<u64, Failures>,
+    /// The paces of lines and of sites.
+    lines: HashMap<u64, i64>,
     sites: HashMap<u64, i64>,
 }
 
@@ -65,6 +98,29 @@ pub struct Attempts {
     random: RandomState,
     tables: Mutex<Tables>,
     capacity: usize,
+}
+
+/// Forgets who has no failures left that count.
+fn forget_failures(map: &mut HashMap<u64, Failures>, rule: Rule, now: i64) {
+    map.retain(|_, failures| {
+        *failures = rule.current(*failures, now);
+        failures.count > 0
+    });
+}
+
+/// Forgets who could start anew.
+fn forget_idle(map: &mut HashMap<u64, i64>, pace: Pace, now: i64) {
+    map.retain(|_, spent| {
+        *spent = pace.current(*spent, now);
+        !pace.is_idle(*spent, now)
+    });
+}
+
+/// Takes one failure back.
+fn take_back(map: &mut HashMap<u64, Failures>, key: u64) {
+    if let Some(failures) = map.get_mut(&key) {
+        failures.count = failures.count.saturating_sub(1);
+    }
 }
 
 /// Puts `value` into `map` and keeps it at `capacity` entries: the one with the smallest `age` goes.
@@ -86,7 +142,7 @@ fn remember<V: Copy>(
 }
 
 impl Attempts {
-    /// Nobody has tried anything yet; at most `capacity` clients and sites are remembered.
+    /// Nobody has tried anything yet; at most `capacity` entries of each kind are remembered.
     #[must_use]
     pub fn new(capacity: usize) -> Self {
         Self {
@@ -97,54 +153,78 @@ impl Attempts {
     }
 
     /// Admits an attempt for `host` at `now` (Unix milliseconds) and counts it as a wrong one until [`Attempts::undo`]
-    /// or [`Attempts::succeeded`] says otherwise, so many at once gain nothing. Clients without an address count as one.
+    /// or [`Attempts::succeeded`] says otherwise, so many at once gain nothing. `client` is `None` when nobody can say who it is.
     ///
     /// # Errors
     ///
     /// The time to wait in milliseconds. Then nothing was counted.
     pub fn begin(&self, client: Option<IpAddr>, host: &str, now: i64) -> Result<Attempt, i64> {
         let attempt = Attempt {
-            client: self.random.hash_one((client.map(Bucket::of), host)),
+            client: client.map(|address| Client {
+                here: self.random.hash_one((Bucket::of(address), host)),
+                line_here: self.random.hash_one((line_of(address), host)),
+                line: self.random.hash_one(line_of(address)),
+            }),
             site: self.random.hash_one(host),
         };
         let mut tables = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
-        let Tables { clients, sites } = &mut *tables;
-        clients.retain(|_, failures| {
-            *failures = CLIENT_RULE.current(*failures, now);
-            failures.count > 0
-        });
-        sites.retain(|_, spent| {
-            *spent = SITE_PACE.current(*spent, now);
-            !SITE_PACE.is_idle(*spent, now)
-        });
-        let failures = clients.get(&attempt.client).copied().unwrap_or_default();
-        if let Some(wait) = CLIENT_RULE.wait(failures, now) {
+        let Tables {
+            clients,
+            lines_here,
+            lines,
+            sites,
+        } = &mut *tables;
+        forget_failures(clients, CLIENT_RULE, now);
+        forget_failures(lines_here, LINE_RULE, now);
+        forget_idle(lines, LINE_PACE, now);
+        forget_idle(sites, SITE_PACE, now);
+        let spent = sites.get(&attempt.site).copied().unwrap_or_default();
+        let Some(client) = attempt.client else {
+            let spent = SITE_PACE.admit(spent, now)?;
+            remember(sites, attempt.site, spent, self.capacity, |spent| *spent);
+            return Ok(attempt);
+        };
+        let failures = clients.get(&client.here).copied().unwrap_or_default();
+        let line_failures = lines_here
+            .get(&client.line_here)
+            .copied()
+            .unwrap_or_default();
+        let waits = [
+            CLIENT_RULE.wait(failures, now),
+            LINE_RULE.wait(line_failures, now),
+        ];
+        if let Some(wait) = waits.into_iter().flatten().max() {
             return Err(wait);
         }
-        let spent = SITE_PACE.admit(sites.get(&attempt.site).copied().unwrap_or_default(), now)?;
+        let line = lines.get(&client.line).copied().unwrap_or_default();
+        let line = LINE_PACE.admit(line, now)?;
+        // The last one that can refuse, so nothing is counted before it.
+        let spent = SITE_PACE.admit(spent, now)?;
         remember(sites, attempt.site, spent, self.capacity, |spent| *spent);
+        remember(lines, client.line, line, self.capacity, |spent| *spent);
+        let last = |failures: &Failures| failures.last_at;
         let failures = CLIENT_RULE.fail(failures, now);
-        remember(
-            clients,
-            attempt.client,
-            failures,
-            self.capacity,
-            |failures| failures.last_at,
-        );
+        remember(clients, client.here, failures, self.capacity, last);
+        let failures = LINE_RULE.fail(line_failures, now);
+        remember(lines_here, client.line_here, failures, self.capacity, last);
         Ok(attempt)
     }
 
-    /// The password was right: the client starts anew.
+    /// The password was right: the client starts anew, and the attempt was no wrong one of its line. The pace stays spent.
     pub fn succeeded(&self, attempt: Attempt) {
+        self.undo(attempt);
         let mut tables = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
-        let _gone = tables.clients.remove(&attempt.client);
+        let _gone = attempt
+            .client
+            .and_then(|client| tables.clients.remove(&client.here));
     }
 
-    /// Nothing was checked, so it was no wrong password.
+    /// It was no wrong password.
     pub fn undo(&self, attempt: Attempt) {
         let mut tables = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(failures) = tables.clients.get_mut(&attempt.client) {
-            failures.count = failures.count.saturating_sub(1);
+        if let Some(client) = attempt.client {
+            take_back(&mut tables.clients, client.here);
+            take_back(&mut tables.lines_here, client.line_here);
         }
     }
 }
@@ -158,11 +238,13 @@ pub enum NotChecked {
     Broken(String),
 }
 
-/// Checks passwords, a few at once.
+/// Checks passwords, a few at once and one of each site.
 #[derive(Debug)]
 pub struct Checks {
     places: Arc<Semaphore>,
     queue: Semaphore,
+    /// Whose turn it is at a site. Everybody who waits or is checked holds a part of the `Arc`.
+    turns: Mutex<HashMap<u64, Arc<Semaphore>>>,
     max_wait: Duration,
 }
 
@@ -178,28 +260,56 @@ fn matches(password: &str, stored: &str) -> Result<bool, NotChecked> {
 }
 
 impl Checks {
-    /// `places` checks at once; up to eight times as many wait, each for at most `max_wait`.
+    /// `places` checks at once; up to eight times as many wait for a place. Each waits for at most `max_wait`.
     #[must_use]
     pub fn new(places: usize, max_wait: Duration) -> Self {
         Self {
             places: Arc::new(Semaphore::new(places)),
-            queue: Semaphore::new(places.saturating_add(places.saturating_mul(QUEUE_PER_PLACE))),
+            queue: Semaphore::new(places.saturating_mul(QUEUE_PER_PLACE)),
+            turns: Mutex::default(),
             max_wait,
         }
     }
 
-    /// Whether `password` is the one of the hash `stored`. A check that has begun keeps its place until it is done, also when
-    /// the visitor goes away.
+    /// The turn at a site, unless enough wait for it already.
+    fn turn(&self, site: u64) -> Result<Arc<Semaphore>, NotChecked> {
+        let mut turns = self.turns.lock().unwrap_or_else(PoisonError::into_inner);
+        // The table holds one part itself.
+        turns.retain(|_, turn| Arc::strong_count(turn) > 1);
+        let turn = turns
+            .entry(site)
+            .or_insert_with(|| Arc::new(Semaphore::new(1)));
+        if Arc::strong_count(turn) > PER_SITE {
+            return Err(NotChecked::Busy);
+        }
+        Ok(Arc::clone(turn))
+    }
+
+    /// Waits for the turn at the site first and then for a place, so one site never fills the queue for the places.
+    async fn place(&self, turn: Arc<Semaphore>) -> Result<[OwnedSemaphorePermit; 2], NotChecked> {
+        let closed = |error: tokio::sync::AcquireError| NotChecked::Broken(error.to_string());
+        let turn = turn.acquire_owned().await.map_err(closed)?;
+        let _queued = self.queue.try_acquire().map_err(|_full| NotChecked::Busy)?;
+        let place = Arc::clone(&self.places).acquire_owned().await;
+        Ok([turn, place.map_err(closed)?])
+    }
+
+    /// Whether `password` is the one of the hash `stored`. A check that has begun keeps its place and the turn of its site until it is
+    /// done, also when the visitor goes away.
     ///
     /// # Errors
     ///
     /// [`NotChecked`].
-    pub async fn check(&self, password: String, stored: String) -> Result<bool, NotChecked> {
-        let _queued = self.queue.try_acquire().map_err(|_full| NotChecked::Busy)?;
-        let place = tokio::time::timeout(self.max_wait, Arc::clone(&self.places).acquire_owned())
+    pub async fn check(
+        &self,
+        attempt: Attempt,
+        password: String,
+        stored: String,
+    ) -> Result<bool, NotChecked> {
+        let place = self.place(self.turn(attempt.site)?);
+        let place = tokio::time::timeout(self.max_wait, place)
             .await
-            .map_err(|_late| NotChecked::Busy)?
-            .map_err(|closed| NotChecked::Broken(closed.to_string()))?;
+            .map_err(|_late| NotChecked::Busy)??;
         tokio::task::spawn_blocking(move || {
             let _place = place;
             matches(&password, &stored)

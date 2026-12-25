@@ -65,6 +65,17 @@ const HEAD: &str = "\
 # Generated from crates/core/src/caddy.rs, do not edit:
 #   cargo run -q -p stuffcloud-app -- caddyfile > docker/caddy/serving.caddy
 # The header sets are those of docs/security/hosting.md, section 6. ADR 0049 says how it fits together.
+#
+# What it cannot set itself, the global options of the Caddyfile that imports it have to, or `edge` cannot do its work (ADR 0060):
+#   servers <address of the tunnel listener> {
+#       trusted_proxies static <address of the tunnel connector>
+#       client_ip_headers <the header in which the tunnel names the client>
+#       timeouts {
+#           read_body 10s
+#       }
+#   }
+# Without the first two everybody on the internet looks like one client, and nobody is slowed down for guessing. The third
+# ends requests that send their body drop by drop; the LAN listener needs more time, because uploads go through it.
 ";
 
 /// A `header` block that sets every header of `set`.
@@ -282,8 +293,13 @@ const EDGE: &str = "
 		max_size 64KB
 	}
 	rewrite * {args[1]}
+	# The whole form is here before `edge` hears of it, so a client that sends it drop by drop keeps no place there.
 	reverse_proxy {args[0]} {
 		header_up X-Forwarded-For {client_ip}
+		request_buffers 64KB
+		transport http {
+			response_header_timeout 20s
+		}
 	}
 }
 ";
@@ -358,6 +374,9 @@ fn site_parts() -> String {
 	forward_auth {{args[0]}} {{
 		uri /authorize?
 		header_up X-Forwarded-For {{client_ip}}
+		transport http {{
+			response_header_timeout 20s
+		}}
 	}}
 }}
 "

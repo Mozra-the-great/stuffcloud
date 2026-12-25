@@ -33,7 +33,8 @@ pub struct Limits {
 }
 
 /// The limits of the process. The total time is longer than the wait for a password check
-/// ([`crate::limits::MAX_WAIT`]) and shorter than the 30 seconds that Caddy waits.
+/// ([`crate::limits::MAX_WAIT`]) after a slow body ([`crate::service::BODY_TIME`]), and shorter than the 20 seconds that Caddy waits
+/// for an answer (`response_header_timeout` in serving.caddy).
 pub const LIMITS: Limits = Limits {
     connections: 128,
     header_time: Duration::from_secs(5),

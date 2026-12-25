@@ -6,7 +6,7 @@
 ## What is in it
 
 - [ ] No new dependency without a reason in `scripts/ci/check_edge_dependencies.py`. Never `stuffcloud-app` or `stuffcloud-db`.
-- [ ] No outgoing connection, no process that is started, no file that is written, except into the outgoing directory (from part 3 on).
+- [ ] No outgoing connection, no process that is started, no file that is written, except into the directories for reports and marks (from part 3 on).
 - [ ] No new column in `crates/edge-db/src/schema.sql` that says something about an account, and none that `edge` does not need. A change of the schema raises `FORMAT`.
 
 ## Requests
@@ -17,12 +17,16 @@
 - [ ] Every `POST` goes through `check_origin` before anything is looked at or changed.
 - [ ] No decision depends on `X-Forwarded-*`, except whose attempts are counted.
 - [ ] Every loop, wait, list and body has a limit, and the limit is there before the work.
+- [ ] What the head tells is checked before the body is read, and reading one needs a place for forms, never the last connections.
+- [ ] Work that costs memory or time has a limit for each line over all sites, one for each site and one for the process. Right answers count too.
+- [ ] No limit holds for everybody together because the client is unknown, except the pace of a site.
 
 ## Answers
 
 - [ ] A listener that does not serve a site answers it like a name that does not exist: same status, headers and body, before a password, an origin or a form is looked at.
 - [ ] When the file cannot be read, nobody gets in.
-- [ ] Every answer has a header set of [hosting.md](hosting.md), section 6.4, and holds nothing of the request.
+- [ ] Every answer has a header set of [hosting.md](hosting.md), section 6.4, and holds nothing of the request. The only exceptions are the answers that `hyper` gives itself (400,
+  414, 431): it offers no way to add headers, they have no body, and Caddy refuses such requests before.
 - [ ] No cookie but `__Host-stuffcloud-site` is read or set.
 
 ## Secrets and people

@@ -60,6 +60,11 @@ async fn the_log_says_nothing_about_who_and_where() {
             .await
             .starts_with("HTTP/1.1 503")
     );
+    // Whoever has no address is worth one line, not one for each request.
+    let unnamed = unlock.replace("X-Forwarded-For: 192.0.2.77\r\n", "");
+    for _ in 0..2 {
+        let _closed = rest(send(edge.address, &unnamed).await).await;
+    }
     let _nothing = rest(
         send(
             edge.address,
@@ -79,14 +84,25 @@ async fn the_log_says_nothing_about_who_and_where() {
     let _before = edge.stop.send_replace(true);
     edge.done.await.unwrap();
     let text = log.text();
-    for secret in [
+    for word in [
         "canary",
         "example.org",
         "192.0.2.77",
         "127.0.0.1",
         "no hash",
     ] {
-        assert!(!text.contains(secret), "{secret} is in the log");
+        assert!(!text.contains(word));
+    }
+    // A form is worth a line in every log, a file of a site only when somebody looks for a mistake.
+    for (request, level) in [
+        ("unlock", "INFO"),
+        ("authorize", "DEBUG"),
+        ("nothing", "DEBUG"),
+    ] {
+        let request = format!(r#""request":"{request}""#);
+        let level = format!(r#""level":"{level}""#);
+        let mut lines = text.lines().filter(|line| line.contains(&request));
+        assert!(lines.all(|line| line.contains(&level)), "{text}");
     }
     let count = |what: &str| text.matches(what).count();
     assert_eq!(
@@ -94,9 +110,10 @@ async fn the_log_says_nothing_about_who_and_where() {
         3,
         "{text}"
     );
-    assert_eq!(count(r#""request":"unlock","status":503"#), 1, "{text}");
+    assert_eq!(count(r#""request":"unlock","status":503"#), 3, "{text}");
     assert_eq!(count(r#""request":"nothing","status":404"#), 1, "{text}");
-    assert_eq!(count("a password could not be checked"), 1);
+    assert_eq!(count("a password could not be checked"), 3);
+    assert_eq!(count("nobody can tell the visitors apart"), 1);
     assert_eq!(
         count("the file of the app cannot be read"),
         1,

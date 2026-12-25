@@ -46,7 +46,7 @@ python scripts/ci/license_gate.py             # npm license gate (needs pnpm; in
 python scripts/ci/third_party.py --write      # regenerate docs/THIRD-PARTY.md after a lockfile change
 cargo run -q -p stuffcloud-app -- permissions > docs/api/permissions.md   # after a route or matrix change (a test fails when stale)
 STUFFCLOUD_CADDY=/path/to/caddy python3 -m unittest discover -s tests/serving   # the serving layer against a real Caddy (Linux, WSL)
-cargo run -q -p stuffcloud-app -- caddyfile > docker/caddy/serving.caddy   # after a change of headers.rs, content_type.rs, site_route.rs or caddy.rs in crates/core/src (a test fails when stale)
+cargo run -q -p stuffcloud-app -- caddyfile > docker/caddy/serving.caddy   # after a change of headers.rs, content_type.rs, site_route.rs, platform_page.rs or caddy.rs in crates/core/src (a test fails when stale)
 cargo run -q -p stuffcloud-app -- openapi > docs/api/openapi.json   # after a handler change, then:
 (cd web && pnpm --filter @stuffcloud/api-client generate -- --input ../../../docs/api/openapi.json)
 docker compose -f compose.dev.yml up --build  # local dev stack (README, "Local development stack")

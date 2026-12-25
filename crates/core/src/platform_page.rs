@@ -214,6 +214,38 @@ mod tests {
     }
 
     #[test]
+    fn every_page_has_its_own_texts_in_both_languages() {
+        for (page, english, german) in [
+            (UNKNOWN, "Nothing here", "Hier ist nichts"),
+            (MISSING, "Not found", "Nicht gefunden"),
+            (WORKER, "Not allowed", "Nicht erlaubt"),
+            (ERROR, "That did not work", "Das hat nicht geklappt"),
+            (
+                INTERSTITIAL,
+                "This site was made by a user",
+                "Diese Seite stammt von einem Nutzer",
+            ),
+            (
+                PASSWORD,
+                "This site has a password",
+                "Diese Seite hat ein Passwort",
+            ),
+            (
+                WRONG_PASSWORD,
+                "That was not the password",
+                "Das war nicht das Passwort",
+            ),
+            (TOO_MANY_ATTEMPTS, "Too many attempts", "Zu viele Versuche"),
+        ] {
+            assert_eq!((page.english.0, page.german.0), (english, german));
+            let html = page.html();
+            for text in [page.english.1, page.german.1] {
+                assert!(html.contains(&format!("<p>{text}</p>")), "{text}");
+            }
+        }
+    }
+
+    #[test]
     fn no_page_has_a_brace_or_a_script() {
         for page in [
             UNKNOWN,

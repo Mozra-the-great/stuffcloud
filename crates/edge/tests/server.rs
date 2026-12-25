@@ -15,6 +15,9 @@ use stuffcloud_edge::server::{LIMITS, Limits};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 
+/// A form with a good head, whose body stops in the middle.
+const SLOW_FORM: &str = "POST /.stuffcloud/unlock HTTP/1.1\r\nHost: open.example.org\r\nOrigin: https://open.example.org\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 10\r\n\r\npass";
+
 #[tokio::test]
 async fn a_connection_carries_one_request() {
     let edge = start(LIMITS).await;
@@ -57,8 +60,7 @@ async fn slow_headers_and_slow_bodies_end() {
         ..LIMITS
     })
     .await;
-    let half = "POST /.stuffcloud/unlock HTTP/1.1\r\nHost: open.example.org\r\nContent-Length: 9\r\n\r\npass";
-    assert_eq!(rest(send(body.address, half).await).await, "");
+    assert_eq!(rest(send(body.address, SLOW_FORM).await).await, "");
 }
 
 #[tokio::test]
@@ -110,4 +112,20 @@ async fn the_end_waits_for_open_connections_and_not_for_ever() {
         .await
         .unwrap()
         .unwrap();
+}
+
+/// Forms whose bodies never come: more than there are connections. Everybody else is still answered.
+#[tokio::test]
+async fn slow_forms_keep_nobody_waiting() {
+    let edge = start(LIMITS).await;
+    let mut open = Vec::new();
+    for _ in 0..140 {
+        open.push(send(edge.address, SLOW_FORM).await);
+    }
+    let asked = async { rest(send(edge.address, ASK).await).await };
+    // Before the first of the slow ones runs out of time, which is after five seconds.
+    let got = tokio::time::timeout(Duration::from_secs(3), asked).await;
+    assert!(got.unwrap().starts_with("HTTP/1.1 401"));
+    let refused = rest(open.pop().unwrap()).await;
+    assert!(refused.starts_with("HTTP/1.1 429"), "{refused}");
 }

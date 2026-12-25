@@ -9,7 +9,7 @@ visitor sends is parsed in `crates/core`. Not in use before `app` writes its fil
 - `src/answer.rs`: the answers with their header sets; the only place that sets a cookie
 - `src/cli.rs`: `serve` and `healthcheck`
 - `src/config.rs`: the environment
-- `src/limits.rs`: attempts, in memory and without addresses; password checks, a few at once
+- `src/limits.rs`: attempts of clients, lines and sites, in memory and without addresses; password checks, a few at once and one of each site
 - `src/logging.rs`: the log; no site, address, path or cookie is in it
 - `src/server.rs`: one listener for each of Caddy's, limits of time, size and connections
 - `src/service.rs`: what a request gets; method and path count as they arrive

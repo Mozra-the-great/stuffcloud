@@ -103,7 +103,9 @@ fn create_private(path: &Path) -> io::Result<fs::File> {
     options.open(path)
 }
 
-/// Replaces the file in `directory`. After an error the old one is still there, as it was. One caller at a time.
+/// Replaces the file in `directory`. One caller at a time: whoever calls this holds the lock of ADR 0060, decision 4, from before
+/// it read what it writes. After an error the old file is still there, with one exception: when only the last step fails, the new one is
+/// there already, and a power failure could bring the old one back. So after any error the caller writes again.
 ///
 /// # Errors
 ///
@@ -122,7 +124,7 @@ pub fn write(directory: &Path, contents: &Contents) -> Result<(), EdgeDbError> {
     let file = create_private(&new)?;
     let mut conn = Connection::open_with_flags(
         &new,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        OpenFlags::SQLITE_OPEN_READ_WRITE.union(OpenFlags::SQLITE_OPEN_NO_MUTEX),
     )?;
     // Nobody reads this file before it is complete and on the disk, so SQLite needs no journal.
     conn.execute_batch("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF;")?;
@@ -153,11 +155,14 @@ pub fn write(directory: &Path, contents: &Contents) -> Result<(), EdgeDbError> {
 
 /// Opens the file for one question and checks its format.
 fn open(directory: &Path) -> Result<Connection, EdgeDbError> {
+    // The directory may be reached through a link, the file may not be one.
     let conn = Connection::open_with_flags(
-        directory.join(FILE_NAME),
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        directory.canonicalize()?.join(FILE_NAME),
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            .union(OpenFlags::SQLITE_OPEN_NO_MUTEX)
+            .union(OpenFlags::SQLITE_OPEN_NOFOLLOW),
     )?;
-    conn.execute_batch("PRAGMA trusted_schema = OFF;")?;
+    conn.execute_batch("PRAGMA trusted_schema = OFF; PRAGMA cell_size_check = ON;")?;
     let format = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if format == FORMAT {
         Ok(conn)

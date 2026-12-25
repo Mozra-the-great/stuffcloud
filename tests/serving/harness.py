@@ -171,12 +171,15 @@ class Stub:
 
     def __init__(self, kind: str) -> None:
         self.received: list[Received] = []
+        # Requests whose head is here, their body maybe not yet.
+        self.begun = 0
         stub = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
             def _answer(self) -> None:
+                stub.begun += 1
                 body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
                 stub.received.append(Received(self.command, self.path, tuple(self.headers.items()), body))
                 status, headers, text = stub.edge(self.path, self.headers) if kind == "edge" else stub.app()
@@ -337,6 +340,9 @@ class Stack:
 		protocols h1 h2
 		trusted_proxies static {CONNECTOR}/32
 		client_ip_headers Cf-Connecting-Ip
+		timeouts {{
+			read_body 10s
+		}}
 	}}
 }}
 import {SERVING}

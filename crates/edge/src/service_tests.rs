@@ -1,9 +1,14 @@
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
+use std::task::{Context, Poll};
 
 use argon2::password_hash::PasswordHasher as _;
 use argon2::{Argon2, Params};
 use http_body_util::Full;
+use hyper::body::Frame;
 use hyper::header::{LOCATION, RETRY_AFTER};
 use stuffcloud_core::headers::HeaderSet;
 use stuffcloud_core::platform_page::{ERROR, PASSWORD, TOO_MANY_ATTEMPTS, UNKNOWN, WRONG_PASSWORD};
@@ -107,6 +112,14 @@ async fn ask(
     let request = request
         .body(Full::new(Bytes::from(body.to_owned())))
         .unwrap();
+    answer_to(service, now, request).await
+}
+
+async fn answer_to<B>(service: &Service, now: i64, request: Request<B>) -> Got
+where
+    B: Body<Data = Bytes>,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
     let route = Route::of(service.side, request.method(), request.uri());
     let (head, body) = service.answer(route, request, now).await.into_parts();
     Got {
@@ -399,27 +412,192 @@ async fn a_body_that_is_not_our_form_is_refused() {
         status(("content-type", "text/plain"), "password=a").await,
         400
     );
-    assert_eq!(status(FORM, &"x".repeat(65_536)).await, 400);
-    assert_eq!(status(FORM, &"x".repeat(65_537)).await, 413);
+    assert_eq!(status(FORM, &"x".repeat(4_096)).await, 400);
+    assert_eq!(status(FORM, &"x".repeat(4_097)).await, 413);
+}
+
+/// A body that does not say how long it is: 1 KiB at a time, and then it breaks off, ends or stops.
+struct Pieces {
+    left: usize,
+    end: End,
+    taken: Arc<AtomicUsize>,
+}
+
+#[derive(Clone, Copy)]
+enum End {
+    Breaks,
+    Ends,
+    Stops,
+}
+
+fn pieces(left: usize, end: End) -> (Pieces, Arc<AtomicUsize>) {
+    let taken = Arc::new(AtomicUsize::new(0));
+    let body = Pieces {
+        left,
+        end,
+        taken: Arc::clone(&taken),
+    };
+    (body, taken)
+}
+
+impl Body for Pieces {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, std::io::Error>>> {
+        if let Some(left) = self.left.checked_sub(1) {
+            self.left = left;
+            let _before = self.taken.fetch_add(1, Ordering::Relaxed);
+            return Poll::Ready(Some(Ok(Frame::data(Bytes::from(vec![b'x'; 1_024])))));
+        }
+        match self.end {
+            End::Breaks => Poll::Ready(Some(Err(std::io::Error::other("gone")))),
+            End::Ends => Poll::Ready(None),
+            // Nobody wakes it again, so only a time limit ends the wait.
+            End::Stops => Poll::Pending,
+        }
+    }
 }
 
 #[tokio::test]
-async fn a_body_that_breaks_off_is_refused() {
-    use hyper::body::Frame;
+async fn a_body_has_a_largest_size_and_a_time() {
+    let read = async |left, end, time| read(pieces(left, end).0, time).await;
+    let long = Duration::from_mins(1);
+    assert_eq!(read(4, End::Ends, long).await.unwrap().len(), 4_096);
+    let refused = async |left, end, time| read(left, end, time).await.unwrap_err();
+    assert_eq!(
+        refused(5, End::Ends, long).await,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    assert_eq!(refused(1, End::Breaks, long).await, StatusCode::BAD_REQUEST);
+    let short = Duration::from_millis(20);
+    assert_eq!(
+        refused(1, End::Stops, short).await,
+        StatusCode::REQUEST_TIMEOUT
+    );
+}
 
-    /// One frame that is an error.
-    struct Broken;
-    impl Body for Broken {
-        type Data = Bytes;
-        type Error = std::io::Error;
-        fn poll_frame(
-            self: std::pin::Pin<&mut Self>,
-            _context: &mut std::task::Context<'_>,
-        ) -> std::task::Poll<Option<Result<Frame<Bytes>, std::io::Error>>> {
-            std::task::Poll::Ready(Some(Err(std::io::Error::other("gone"))))
-        }
+/// It ends on its own: `SOON` is only there so that a mistake is a failure.
+#[tokio::test]
+async fn a_body_that_nobody_wants_is_taken_up_to_a_limit() {
+    for (left, end, expected) in [
+        (3, End::Ends, 3),
+        (3, End::Breaks, 3),
+        (3, End::Stops, 3),
+        (64, End::Ends, 64),
+        (90, End::Ends, 65),
+    ] {
+        let (body, taken) = pieces(left, end);
+        tokio::time::timeout(SOON, discard(body)).await.unwrap();
+        assert_eq!(taken.load(Ordering::Relaxed), expected);
     }
-    assert_eq!(read(Broken).await, Err(StatusCode::BAD_REQUEST));
+}
+
+const SOON: Duration = Duration::from_secs(4);
+
+fn form_with<B>(headers: &[(&str, &str)], body: B) -> Request<B> {
+    let mut request = Request::builder().method("POST").uri(UNLOCK_PATH);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    request.body(body).unwrap()
+}
+
+/// A client that sends its body drop by drop keeps no place when the head says that nothing will come of it.
+#[tokio::test]
+async fn what_the_head_tells_is_checked_before_the_body_is_read() {
+    let fixture = fixture();
+    let own = ("origin", "https://open.example.org");
+    let host = ("host", OPEN);
+    let mut service = service(Side::Internet, fixture.directory.path(), Scheme::Https);
+    service.body_time = Duration::from_hours(1);
+    // Reading the body needs a place, and there is none.
+    service.forms = Semaphore::new(0);
+    for (headers, status) in [
+        (&[("host", HOME), own, FORM][..], 404),
+        (&[("host", "never.example.org"), own, FORM], 404),
+        (&[host, FORM], 403),
+        (&[host, ("origin", "https://evil.example.net"), FORM], 403),
+        (&[host, own], 400),
+        (&[host, own, ("content-type", "text/plain")], 400),
+        (&[host, own, FORM], 429),
+    ] {
+        let (body, taken) = pieces(2, End::Stops);
+        let answer = answer_to(&service, NOW, form_with(headers, body));
+        let got = tokio::time::timeout(SOON, answer).await.unwrap();
+        assert_eq!(got.status, status, "{headers:?}");
+        assert_eq!(taken.load(Ordering::Relaxed), 2, "what is there is taken");
+    }
+    // A length that is too much is refused although no place is free.
+    let long = Full::new(Bytes::from("x".repeat(4_097)));
+    let got = answer_to(&service, NOW, form_with(&[host, own, FORM], long)).await;
+    assert_eq!(got.status, 413);
+    // Without a place for forms, those who are in stay in.
+    let cookie = unlock(&fixture.internet, NOW, OPEN, RIGHT).await.cookie();
+    let passed = authorize(&service, NOW, OPEN, &[&cookie]).await;
+    assert_eq!(passed.status, 204);
+}
+
+#[tokio::test]
+async fn a_form_keeps_its_place_until_its_body_is_there() {
+    let fixture = fixture();
+    let mut service = service(Side::Lan, fixture.directory.path(), Scheme::Https);
+    assert_eq!(service.forms.available_permits(), 32);
+    service.body_time = Duration::from_millis(50);
+    let headers = [("host", OPEN), ("origin", "https://open.example.org"), FORM];
+    let slow = answer_to(&service, NOW, form_with(&headers, pieces(1, End::Stops).0));
+    let look = async {
+        tokio::task::yield_now().await;
+        // The look into the file comes first.
+        while service.forms.available_permits() == 32 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let (got, looked) = tokio::join!(slow, tokio::time::timeout(SOON, look));
+    looked.unwrap();
+    assert_eq!((got.status, got.body), (408, ERROR.html()));
+    assert_eq!(service.forms.available_permits(), 32);
+}
+
+/// Without `trusted_proxies` in Caddy everybody on the internet has the address of the connector.
+#[tokio::test]
+async fn visitors_that_cannot_be_told_apart_do_not_slow_each_other_down() {
+    let fixture = fixture();
+    let guess = async |service: &Service, client: &str| {
+        let mut statuses = Vec::new();
+        for _ in 0..8 {
+            let mut headers = vec![("host", OPEN), ("origin", "https://open.example.org"), FORM];
+            if !client.is_empty() {
+                headers.push(("x-forwarded-for", client));
+            }
+            let got = ask(service, NOW, UNLOCK, &headers, "password=wrong").await;
+            statuses.push(got.status);
+        }
+        statuses
+    };
+    let slowed = [403, 403, 403, 403, 403, 403, 429, 429];
+    for client in ["", "192.0.2.1, 192.0.2.2", "10.0.0.1", "fd00::1"] {
+        // Each has the pace of the site, so a new one.
+        let service = service(Side::Internet, fixture.directory.path(), Scheme::Https);
+        assert_eq!(guess(&service, client).await, [403; 8], "{client:?}");
+    }
+    assert_eq!(guess(&fixture.internet, "192.0.2.1").await, slowed);
+    assert_eq!(guess(&fixture.lan, "10.0.0.1").await, slowed);
+}
+
+#[test]
+fn the_warning_comes_once_an_hour() {
+    let fixture = fixture();
+    let warn = |now| fixture.internet.may_warn(now);
+    assert!(warn(NOW));
+    assert!(!warn(NOW));
+    assert!(!warn(NOW + 3_599_999));
+    assert!(warn(NOW + 3_600_000));
+    assert!(!warn(NOW + 3_600_001));
+    assert!(warn(NOW - 86_400_000), "the clock was set back");
 }
 
 #[tokio::test]

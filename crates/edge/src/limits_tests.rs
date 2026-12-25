@@ -175,11 +175,72 @@ fn hash_of(password: &str) -> String {
         .to_string()
 }
 
+/// A /56 is what one home gets. Its 256 networks together must not use up the pace of a site.
+#[test]
+fn the_networks_of_one_line_count_together() {
+    let attempts = Attempts::new(CAPACITY);
+    let from = |network: u16, now| {
+        let address = format!("2001:db8:0:{network:x}::1").parse().unwrap();
+        attempts.begin(Some(address), SITE, now).map(|_attempt| ())
+    };
+    for network in 0x100..0x115 {
+        assert_eq!(from(network, NOW), Ok(()), "{network:x}");
+    }
+    assert_eq!(from(0x1ff, NOW), Err(1_000));
+    assert_eq!(from(0x200, NOW), Ok(()), "the next line");
+    // The longer one of two waits counts.
+    assert_eq!(from(0x1ff, NOW + 1_000), Ok(()));
+    assert_eq!(from(0x1fe, NOW + 1_000), Err(2_000));
+}
+
+/// Whoever has a hundred sites knows a hundred right passwords.
+#[test]
+fn right_passwords_at_many_sites_have_a_pace_too() {
+    let attempts = Attempts::new(CAPACITY);
+    let enter = |address: &str, site: usize, now| {
+        let address = Some(address.parse().unwrap());
+        let attempt = attempts.begin(address, &format!("s{site}.example.org"), now)?;
+        attempts.succeeded(attempt);
+        Ok::<(), i64>(())
+    };
+    for site in 0..30 {
+        assert_eq!(enter("2001:db8:0:100::1", site, NOW), Ok(()));
+    }
+    assert_eq!(enter("2001:db8:0:101::1", 30, NOW), Err(1_000));
+    assert_eq!(enter("2001:db8:0:200::1", 30, NOW), Ok(()));
+    assert_eq!(enter("2001:db8:0:101::1", 30, NOW + 999), Err(1));
+    assert_eq!(enter("2001:db8:0:101::1", 30, NOW + 1_000), Ok(()));
+    assert_eq!(attempts.tables.lock().unwrap().lines_here.len(), 1);
+    // They were no wrong ones, so each attempt forgets the one before. Only the paces are left, and a minute later not even they.
+    assert_eq!(enter("2001:db8:0:200::1", 31, NOW + 60_000), Ok(()));
+    let tables = attempts.tables.lock().unwrap();
+    assert_eq!((tables.lines_here.len(), tables.lines.len()), (1, 1));
+}
+
+/// Otherwise a few wrong passwords of one visitor would keep out all others.
+#[test]
+fn clients_that_nobody_knows_share_only_the_pace_of_the_site() {
+    let attempts = Attempts::new(CAPACITY);
+    for _ in 0..30 {
+        let attempt = attempts.begin(None, SITE, NOW).unwrap();
+        attempts.undo(attempt);
+        attempts.succeeded(attempt);
+    }
+    assert_eq!(attempts.begin(None, SITE, NOW), Err(500));
+    assert!(attempts.begin(None, "other.example.org", NOW).is_ok());
+    assert_eq!(sizes(&attempts), (0, 2));
+}
+
+/// An attempt at a site.
+fn at(site: u64) -> Attempt {
+    Attempt { client: None, site }
+}
+
 #[tokio::test]
 async fn a_password_is_compared_in_its_normal_form() {
     let checks = Checks::new(1, MAX_WAIT);
     let stored = hash_of("caf\u{e9}");
-    let check = |password: &str| checks.check(password.to_owned(), stored.clone());
+    let check = |password: &str| checks.check(at(1), password.to_owned(), stored.clone());
     assert_eq!(check("caf\u{e9}").await, Ok(true));
     assert_eq!(check("cafe\u{301}").await, Ok(true));
     assert_eq!(check("cafe").await, Ok(false));
@@ -198,7 +259,7 @@ async fn a_hash_that_cannot_be_used_lets_nobody_in() {
     let checks = Checks::new(1, MAX_WAIT);
     let foreign = "$scrypt$ln=1,r=8,p=1$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaA";
     for stored in ["", "plain", foreign] {
-        let answer = checks.check(String::new(), stored.to_owned()).await;
+        let answer = checks.check(at(1), String::new(), stored.to_owned()).await;
         assert!(matches!(answer, Err(NotChecked::Broken(_))), "{answer:?}");
     }
 }
@@ -211,7 +272,7 @@ async fn checks_wait_for_a_place_and_not_for_ever() {
         .acquire_many_owned(2)
         .await
         .unwrap();
-    let check = || checks.check("right".to_owned(), stored.clone());
+    let check = || checks.check(at(1), "right".to_owned(), stored.clone());
     assert_eq!(check().await, Err(NotChecked::Busy));
     drop(taken);
     assert_eq!(check().await, Ok(true));
@@ -220,8 +281,38 @@ async fn checks_wait_for_a_place_and_not_for_ever() {
         2,
         "the places are given back"
     );
-    assert_eq!(checks.queue.available_permits(), 18);
+    assert_eq!(checks.queue.available_permits(), 16);
     // With a full queue nobody waits at all.
-    let _full = checks.queue.acquire_many(18).await.unwrap();
+    let _full = checks.queue.acquire_many(16).await.unwrap();
     assert_eq!(check().await, Err(NotChecked::Busy));
+}
+
+/// One site never has more than one place, and its others do not stand in the queue for the places.
+#[tokio::test]
+async fn the_attempts_for_one_site_take_turns() {
+    let checks = Arc::new(Checks::new(2, Duration::from_secs(8)));
+    let stored = hash_of("right");
+    let taken = Arc::clone(&checks.places)
+        .acquire_many_owned(2)
+        .await
+        .unwrap();
+    let start = |site| {
+        let (checks, stored) = (Arc::clone(&checks), stored.clone());
+        tokio::spawn(async move { checks.check(at(site), "right".to_owned(), stored).await })
+    };
+    let waiting: Vec<_> = (0..8).map(|_| start(1)).collect();
+    // This test has one thread, so all of them run until they wait.
+    tokio::task::yield_now().await;
+    assert_eq!(checks.queue.available_permits(), 15);
+    assert_eq!(start(1).await.unwrap(), Err(NotChecked::Busy), "the ninth");
+    let other = start(2);
+    tokio::task::yield_now().await;
+    assert_eq!(checks.queue.available_permits(), 14);
+    drop(taken);
+    for check in waiting.into_iter().chain([other]) {
+        assert_eq!(check.await.unwrap(), Ok(true));
+    }
+    assert_eq!(start(3).await.unwrap(), Ok(true));
+    let sites: Vec<u64> = checks.turns.lock().unwrap().keys().copied().collect();
+    assert_eq!(sites, [3], "the others are forgotten");
 }

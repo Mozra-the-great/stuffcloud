@@ -4,14 +4,12 @@ use std::fmt::Write as _;
 
 use proptest::prelude::*;
 use stuffcloud_core::account::MAX_PASSWORD_BYTES;
-use stuffcloud_core::client_ip::{canonical, named_client};
+use stuffcloud_core::client_ip::{canonical, line_of, named_client};
 use stuffcloud_core::csrf::{Origin, Scheme};
 use stuffcloud_core::password_form::password_of;
 use stuffcloud_core::site_address::SiteAddress;
 use stuffcloud_core::site_pass::{PASS_SECONDS, PassKey, PasswordVersion, is_valid, issue};
 use stuffcloud_core::token::Token;
-
-const FORM: &[u8] = b"application/x-www-form-urlencoded";
 
 fn host() -> impl Strategy<Value = String> {
     "[a-z0-9]{1,8}(\\.[a-z][a-z0-9]{0,8}){1,3}"
@@ -52,7 +50,7 @@ proptest! {
         for byte in password.bytes() {
             write!(form, "%{byte:02x}").unwrap();
         }
-        let read = password_of(&[FORM], form.as_bytes());
+        let read = password_of(form.as_bytes());
         prop_assert_eq!(read, Some(password));
     }
 
@@ -60,7 +58,7 @@ proptest! {
     fn a_form_gives_a_password_of_a_possible_length(body in prop::collection::vec(any::<u8>(), 0..60)) {
         let mut form = b"password=".to_vec();
         form.extend(body);
-        if let Some(password) = password_of(&[FORM], &form) {
+        if let Some(password) = password_of(&form) {
             prop_assert!((1..=MAX_PASSWORD_BYTES).contains(&password.len()));
         }
     }
@@ -71,6 +69,9 @@ proptest! {
         prop_assert_eq!(named_client(&[one.as_bytes()]), Some(canonical(address)));
         prop_assert_eq!(named_client(&[one.as_bytes(), two.as_bytes()]), None);
         prop_assert_eq!(named_client(&[format!("{one}, {two}").as_bytes()]), None);
+        let line = line_of(address);
+        prop_assert_eq!(line, line_of(line));
+        prop_assert_eq!(line, line_of(canonical(address)));
     }
 
     #[test]

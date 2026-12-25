@@ -3,7 +3,8 @@
 //! It is a [`Token`], so it has one text form and its reader is the one of every other cookie: 8 bytes say when it ends
 //! (Unix seconds), 24 bytes are an HMAC-SHA256, cut to 192 bits, over the end, the version of the password and the
 //! host. The version is 16 random bytes that are new with every password, so a cookie counts for one password of one
-//! site, also after an older copy of the database was brought back. Nothing about the visitor is in it.
+//! site. An older copy of the database brings an old password back with its version; what ends the cookies then is that
+//! `app` makes new keys when it notices the restore (ADR 0060, decision 5). Nothing about the visitor is in it.
 //!
 //! Pure: the key and the time are arguments.
 

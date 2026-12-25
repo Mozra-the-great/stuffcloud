@@ -9,16 +9,19 @@ pub const PASSWORD_FIELD: &str = "password";
 
 const CONTENT_TYPE: &[u8] = b"application/x-www-form-urlencoded";
 
-/// The password in a form with these `Content-Type` values. `None` when it is not our form, is empty, or is longer than
-/// any password can be ([`MAX_PASSWORD_BYTES`]).
+/// The longest form that can hold a password: every byte of the longest one written as `%XX`.
+pub const MAX_FORM_BYTES: usize = PASSWORD_FIELD.len() + 1 + 3 * MAX_PASSWORD_BYTES;
+
+/// Whether these values of `Content-Type` are those of our form. Asked before the body is read.
 #[must_use]
-pub fn password_of(content_types: &[&[u8]], body: &[u8]) -> Option<String> {
-    let [one] = content_types else {
-        return None;
-    };
-    if !one.eq_ignore_ascii_case(CONTENT_TYPE) {
-        return None;
-    }
+pub fn is_form(content_types: &[&[u8]]) -> bool {
+    matches!(content_types, [one] if one.eq_ignore_ascii_case(CONTENT_TYPE))
+}
+
+/// The password in the body of a form. `None` when it is not our form, is empty, or is longer than any password can be
+/// ([`MAX_PASSWORD_BYTES`]).
+#[must_use]
+pub fn password_of(body: &[u8]) -> Option<String> {
     let value = std::str::from_utf8(body)
         .ok()?
         .strip_prefix(PASSWORD_FIELD)?
@@ -34,7 +37,7 @@ mod tests {
     use super::*;
 
     fn read(body: &str) -> Option<String> {
-        password_of(&[CONTENT_TYPE], body.as_bytes())
+        password_of(body.as_bytes())
     }
 
     #[test]
@@ -42,10 +45,6 @@ mod tests {
         assert_eq!(read("password=secret").unwrap(), "secret");
         assert_eq!(read("password=a+b%2Bc%26d%3D%25").unwrap(), "a b+c&d=%");
         assert_eq!(read("password=%C3%A4%c3%a4").unwrap(), "\u{e4}\u{e4}");
-        assert_eq!(
-            password_of(&[b"Application/X-WWW-Form-Urlencoded"], b"password=x").unwrap(),
-            "x"
-        );
     }
 
     #[test]
@@ -68,11 +67,13 @@ mod tests {
         ] {
             assert_eq!(read(body), None, "{body:?}");
         }
-        assert_eq!(password_of(&[CONTENT_TYPE], b"password=\xff"), None);
+        assert_eq!(password_of(b"password=\xff"), None);
     }
 
     #[test]
     fn the_type_is_that_of_a_form() {
+        assert!(is_form(&[CONTENT_TYPE]));
+        assert!(is_form(&[b"Application/X-WWW-Form-Urlencoded"]));
         for types in [
             &[][..],
             &[CONTENT_TYPE, CONTENT_TYPE],
@@ -80,13 +81,15 @@ mod tests {
             &[b"application/x-www-form-urlencoded; charset=utf-8"],
             &[b""],
         ] {
-            assert_eq!(password_of(types, b"password=a"), None);
+            assert!(!is_form(types), "{types:?}");
         }
     }
 
     #[test]
     fn a_password_has_a_longest_length() {
         let longest = format!("password={}", "%41".repeat(MAX_PASSWORD_BYTES));
+        assert_eq!(longest.len(), MAX_FORM_BYTES);
+        assert_eq!(MAX_FORM_BYTES, 3081);
         assert_eq!(read(&longest).unwrap().len(), MAX_PASSWORD_BYTES);
         assert_eq!(read(&format!("{longest}%41")), None);
     }

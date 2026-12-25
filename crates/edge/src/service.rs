@@ -10,32 +10,50 @@
 //! The method and the path are compared with these texts as they arrive; the query is ignored. A name that the file of `app`
 //! does not have is unknown, and so is an internal site on the side of the internet, before anything else is looked at. When
 //! the file cannot be read, nobody gets in.
+//!
+//! Of a form everything that the head tells is checked before its body is read. Then it needs one of [`FORMS`] places, which it keeps until it
+//! is answered, so forms never take the connections that `/authorize` and the health check need.
 
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use http_body_util::{BodyExt as _, LengthLimitError, Limited};
-use hyper::body::{Body, Bytes};
+use hyper::body::{Body, Buf, Bytes};
 use hyper::header::{CONTENT_TYPE, COOKIE, HOST, HeaderMap, HeaderName, HeaderValue, ORIGIN};
 use hyper::{Method, Request, StatusCode, Uri};
-use stuffcloud_core::client_ip::named_client;
+use stuffcloud_core::client_ip::{is_internal, named_client};
 use stuffcloud_core::cookie::{Lookup, lookup};
 use stuffcloud_core::csrf::{Scheme, check_origin};
-use stuffcloud_core::password_form::password_of;
+use stuffcloud_core::password_form::{is_form, password_of};
 use stuffcloud_core::platform_page::UNLOCK_PATH;
 use stuffcloud_core::site_address::SiteAddress;
 use stuffcloud_core::site_pass::{PASS_COOKIE, PASS_SECONDS, is_valid, issue};
 use stuffcloud_edge_db::{EdgeDbError, Protection, Side, find};
+use tokio::sync::Semaphore;
 
 use crate::answer::{self, Answer};
 use crate::config::Config;
 use crate::limits::{Attempts, CAPACITY, Checks, MAX_WAIT, NotChecked};
 use crate::logging::TARGET;
 
-/// The longest body, that of `request_body` in Caddy.
-pub const MAX_BODY_BYTES: usize = 65_536;
+/// The longest body. A form has [`stuffcloud_core::password_form::MAX_FORM_BYTES`] at most.
+pub const MAX_BODY_BYTES: usize = 4_096;
+
+/// The time for a body. Caddy has all of it before it asks (`request_buffers`).
+pub const BODY_TIME: Duration = Duration::from_secs(5);
+
+/// Forms at once, for each side: a quarter of its connections ([`crate::server::LIMITS`]).
+pub const FORMS: usize = 32;
+
+/// The time and the bytes for a body that nobody wants. Closing a connection with something unread in it can take the answer away
+/// from the other end.
+const UNWANTED_TIME: Duration = Duration::from_millis(100);
+const UNWANTED_BYTES: usize = 65_536;
+
+/// How often the log says that clients have no address.
+const WARNING_MS: u64 = 3_600_000;
 
 const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
@@ -48,6 +66,10 @@ pub struct Service {
     scheme: Scheme,
     attempts: Attempts,
     checks: Checks,
+    forms: Semaphore,
+    body_time: Duration,
+    /// When the log last said that a client has no address (Unix milliseconds).
+    warned: AtomicI64,
     /// Whether the file could be read last time, so the log says it once.
     readable: AtomicBool,
 }
@@ -104,16 +126,34 @@ fn now_ms() -> i64 {
 }
 
 /// The whole body, or the status that refuses it.
-async fn read<B>(body: B) -> Result<Bytes, StatusCode>
+async fn read<B>(body: B, time: Duration) -> Result<Bytes, StatusCode>
 where
     B: Body<Data = Bytes>,
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    match Limited::new(body, MAX_BODY_BYTES).collect().await {
-        Ok(whole) => Ok(whole.to_bytes()),
-        Err(error) if error.is::<LengthLimitError>() => Err(StatusCode::PAYLOAD_TOO_LARGE),
-        Err(_broken) => Err(StatusCode::BAD_REQUEST),
+    let whole = Limited::new(body, MAX_BODY_BYTES).collect();
+    match tokio::time::timeout(time, whole).await {
+        Err(_late) => Err(StatusCode::REQUEST_TIMEOUT),
+        Ok(Ok(whole)) => Ok(whole.to_bytes()),
+        Ok(Err(error)) if error.is::<LengthLimitError>() => Err(StatusCode::PAYLOAD_TOO_LARGE),
+        Ok(Err(_broken)) => Err(StatusCode::BAD_REQUEST),
     }
+}
+
+/// Takes what is there of a body that nobody wants.
+async fn discard<B: Body>(body: B) {
+    let mut body = std::pin::pin!(body);
+    let all = async {
+        let mut left = UNWANTED_BYTES;
+        while let Some(Ok(frame)) = body.frame().await {
+            let bytes = frame.data_ref().map_or(0, Buf::remaining);
+            let Some(rest) = left.checked_sub(bytes) else {
+                return;
+            };
+            left = rest;
+        }
+    };
+    let _done = tokio::time::timeout(UNWANTED_TIME, all).await;
 }
 
 impl Service {
@@ -126,6 +166,9 @@ impl Service {
             scheme: config.scheme,
             attempts: Attempts::new(CAPACITY),
             checks: Checks::new(config.checks, MAX_WAIT),
+            forms: Semaphore::new(FORMS),
+            body_time: BODY_TIME,
+            warned: AtomicI64::new(0),
             readable: AtomicBool::new(true),
         }
     }
@@ -174,10 +217,15 @@ impl Service {
             Route::Authorize => self.authorize(request.headers(), now).await,
             Route::Unlock => {
                 let (head, body) = request.into_parts();
-                // First of all: an answer before the end of the body could get lost.
-                match read(body).await {
-                    Ok(body) => self.unlock(&head.headers, &body, now).await,
-                    Err(status) => answer::refused(status),
+                match self.form(&head.headers, body.size_hint().lower()).await {
+                    Ok((address, protection)) => {
+                        self.unlock(&head.headers, &address, protection, body, now)
+                            .await
+                    }
+                    Err(answer) => {
+                        discard(body).await;
+                        answer
+                    }
                 }
             }
         }
@@ -243,26 +291,80 @@ impl Service {
         }
     }
 
-    async fn unlock(&self, headers: &HeaderMap, body: &[u8], now: i64) -> Answer {
-        let (address, protection) = match self.site(headers).await {
-            Ok(found) => found,
-            Err(answer) => return answer,
-        };
+    /// Everything about a form that its head tells: the site, where it comes from, what it is and how long (`bytes`).
+    async fn form(
+        &self,
+        headers: &HeaderMap,
+        bytes: u64,
+    ) -> Result<(SiteAddress, Protection), Answer> {
+        let (address, protection) = self.site(headers).await?;
         let origins = values(headers, &ORIGIN);
         let fetch_sites = values(headers, &SEC_FETCH_SITE);
         let own = |origin: &_| address.is_origin(self.scheme, origin);
         if check_origin(&origins, &fetch_sites, own).is_err() {
-            return answer::refused(StatusCode::FORBIDDEN);
+            return Err(answer::refused(StatusCode::FORBIDDEN));
         }
-        let Some(password) = password_of(&values(headers, &CONTENT_TYPE), body) else {
+        if !is_form(&values(headers, &CONTENT_TYPE)) {
+            return Err(answer::refused(StatusCode::BAD_REQUEST));
+        }
+        if usize::try_from(bytes).is_ok_and(|bytes| bytes <= MAX_BODY_BYTES) {
+            Ok((address, protection))
+        } else {
+            Err(answer::refused(StatusCode::PAYLOAD_TOO_LARGE))
+        }
+    }
+
+    /// Who sends a form, or `None` when that would be everybody. On the side of the internet an address of a local network is that of
+    /// something in between: Caddy does not know the tunnel connector.
+    fn client(&self, headers: &HeaderMap, now: i64) -> Option<IpAddr> {
+        let named = named_client(&values(headers, &X_FORWARDED_FOR))
+            .filter(|address| self.side == Side::Lan || !is_internal(*address));
+        if named.is_none() && self.may_warn(now) {
+            tracing::warn!(target: TARGET, side = self.side_name(), "nobody can tell the visitors apart, so only the pace of a site slows guessing down: set trusted_proxies and client_ip_headers in Caddy (see the head of serving.caddy)");
+        }
+        named
+    }
+
+    /// Whether it is time for the next warning. A clock that was set back does not silence it.
+    fn may_warn(&self, now: i64) -> bool {
+        let due = |last: i64| (now.abs_diff(last) >= WARNING_MS).then_some(now);
+        self.warned
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, due)
+            .is_ok()
+    }
+
+    async fn unlock<B>(
+        &self,
+        headers: &HeaderMap,
+        address: &SiteAddress,
+        protection: Protection,
+        body: B,
+        now: i64,
+    ) -> Answer
+    where
+        B: Body<Data = Bytes>,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        let Ok(_place) = self.forms.try_acquire() else {
+            discard(body).await;
+            return answer::too_many_attempts(1_000);
+        };
+        let body = match read(body, self.body_time).await {
+            Ok(body) => body,
+            Err(status) => return answer::refused(status),
+        };
+        let Some(password) = password_of(&body) else {
             return answer::refused(StatusCode::BAD_REQUEST);
         };
-        let client: Option<IpAddr> = named_client(&values(headers, &X_FORWARDED_FOR));
+        let client = self.client(headers, now);
         let attempt = match self.attempts.begin(client, address.host(), now) {
             Ok(attempt) => attempt,
             Err(wait) => return answer::too_many_attempts(wait),
         };
-        match self.checks.check(password, protection.password_hash).await {
+        let checked = self
+            .checks
+            .check(attempt, password, protection.password_hash);
+        match checked.await {
             Ok(true) => {
                 self.attempts.succeeded(attempt);
                 let pass = issue(

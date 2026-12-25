@@ -27,7 +27,7 @@
 //! by its /64, which one subscriber usually holds entirely); it is never stored or logged.
 
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 
 /// An address block: an address and a prefix length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,6 +206,19 @@ pub fn named_client(forwarded_for: &[&[u8]]) -> Option<IpAddr> {
         return None;
     };
     std::str::from_utf8(one).ok()?.parse().ok().map(canonical)
+}
+
+/// The line that an address stands for: an IPv4 address itself, and of an IPv6 address the first 56 bits. That is what one
+/// home usually gets, with 256 networks of the size of a [`Bucket`] in it.
+#[must_use]
+pub fn line_of(address: IpAddr) -> IpAddr {
+    match canonical(address) {
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+        IpAddr::V6(v6) => {
+            let [a, b, c, d, ..] = v6.segments();
+            IpAddr::V6(Ipv6Addr::new(a, b, c, d & 0xff00, 0, 0, 0, 0))
+        }
+    }
 }
 
 /// Whether an address belongs to a local network rather than to the internet: loopback,
@@ -578,6 +591,19 @@ mod tests {
             ))),
             Bucket::V6([0x20, 0x01, 0x0d, 0xb8, 0x12, 0x34, 0x56, 0x78])
         );
+    }
+
+    #[test]
+    fn a_line_is_an_ipv4_address_or_56_bits_of_ipv6() {
+        for (address, line) in [
+            ("192.0.2.1", "192.0.2.1"),
+            ("::ffff:192.0.2.1", "192.0.2.1"),
+            ("2001:db8:1:2ff:3:4:5:6", "2001:db8:1:200::"),
+            ("2001:db8:1:200::", "2001:db8:1:200::"),
+            ("2001:db8:1:300::1", "2001:db8:1:300::"),
+        ] {
+            assert_eq!(line_of(ip(address)), ip(line), "{address}");
+        }
     }
 
     #[test]

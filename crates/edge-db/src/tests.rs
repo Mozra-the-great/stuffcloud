@@ -195,6 +195,26 @@ fn a_reader_cannot_write() {
         .query_row("PRAGMA trusted_schema", [], |row| row.get(0))
         .unwrap();
     assert_eq!(trusted, 0);
+    let checked: i64 = conn
+        .query_row("PRAGMA cell_size_check", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(checked, 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_file_is_no_link_and_the_directory_may_be_one() {
+    let dir = directory();
+    let real = dir.path().join("real");
+    fs::create_dir(&real).unwrap();
+    write(&real, &contents()).unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    check(&link).unwrap();
+    let planted = dir.path().join("planted");
+    fs::create_dir(&planted).unwrap();
+    std::os::unix::fs::symlink(real.join(FILE_NAME), planted.join(FILE_NAME)).unwrap();
+    assert!(matches!(check(&planted), Err(EdgeDbError::Sqlite(_))));
 }
 
 /// The acceptance criterion of #104: no accounts, sessions or credentials.

@@ -266,6 +266,8 @@ class Stack:
     app_host: str = APP_HOST
     # The LAN listener and `visitors` over TLS, as browsers need it (browser_stack.py). The tunnel listener always is.
     tls: bool = False
+    # The port of the real app (hosting.py). Without one the app is a stub.
+    app_port: int | None = None
     root: pathlib.Path = field(default_factory=lambda: pathlib.Path(tempfile.mkdtemp(prefix="stuffcloud-serving-")))
 
     def __post_init__(self) -> None:
@@ -337,7 +339,7 @@ class Stack:
 import {SERVING}
 {scheme}://{self.app_host}:{self.lan.port} {{
 	{certificates}
-	import stuffcloud_app {self.web} 127.0.0.1:{self.app.port}
+	import stuffcloud_app {self.web} 127.0.0.1:{self.app_port or self.app.port}
 }}
 {scheme}://{sites}:{self.lan.port} {{
 	{certificates}

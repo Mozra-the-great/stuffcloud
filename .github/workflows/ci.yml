@@ -750,10 +750,13 @@ jobs:
           docker compose run --rm --no-deps --entrypoint caddy caddy fmt --diff /etc/caddy/Caddyfile
           docker compose run --rm --no-deps --entrypoint caddy caddy fmt --diff /etc/caddy/serving.caddy
       # Headers, content types and isolation on both listeners (docs/security/hosting.md) against the Caddy of the
-      # image, with made-up sites and stubs for `edge` and `app` (about 20 seconds).
+      # image, with made-up sites and stubs for `edge` and `app` (about 20 seconds). Then the life of real sites with the
+      # app of the image, up to the deletion of the account (two to four minutes: a site has to end by the clock,
+      # and files rest until the next look of the app before they are deleted).
       - name: Serving layer
         env:
           STUFFCLOUD_CADDY_IMAGE: stuffcloud-dev-caddy:local
+          STUFFCLOUD_APP_IMAGE: stuffcloud-dev-app:local
         run: python3 -m unittest discover -s tests/serving
       # What Chromium and Firefox make of it, against the same image: a site reaches neither the app nor another
       # site, installs no service worker, and the warning comes once for each visit (about two minutes, nearly all

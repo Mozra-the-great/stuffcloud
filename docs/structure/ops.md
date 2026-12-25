@@ -62,6 +62,8 @@ Headers, content types and isolation of the serving layer against a real Caddy (
 
 - `browser_stack.py`: the same Caddy over TLS for `web/apps/web/e2e/serving/`
 - `harness.py`: the Caddy, made-up sites, stubs for `edge` and `app`
+- `hosting.py`: the real app on the directories of that Caddy, and people who use it
+- `test_hosting.py`: the life of a site with the real app and the real Caddy, up to the deletion of the account
 - `test_serving.py`: the tests
 
 ## `fuzz/`

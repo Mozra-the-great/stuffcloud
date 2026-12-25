@@ -97,6 +97,24 @@ impl<'a, 's> Reader<'a, 's> {
     }
 }
 
+/// Reads `text` step by step. The one loop over a whole text, and it always ends: a step that reads nothing would do the same again
+/// for ever, so what is left is then handed on without a class.
+fn each_step<'a>(
+    text: &'a str,
+    sink: &mut dyn FnMut(Option<Class>, &'a str),
+    mut step: impl FnMut(&mut Reader<'a, '_>),
+) {
+    let mut reader = Reader::new(text, sink);
+    while !reader.rest.is_empty() {
+        let left = reader.rest.len();
+        step(&mut reader);
+        if reader.rest.len() == left {
+            (reader.sink)(None, reader.rest);
+            return;
+        }
+    }
+}
+
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '$')
 }
@@ -113,11 +131,12 @@ fn through(text: &str, mark: &str) -> usize {
 }
 
 fn code<'a>(rules: &Rules, text: &'a str, sink: &mut dyn FnMut(Option<Class>, &'a str)) {
-    let mut reader = Reader::new(text, sink);
-    while let Some(first) = reader.rest.chars().next() {
-        let (class, length) = next(rules, &reader, first);
-        reader.take(class, length);
-    }
+    each_step(text, sink, |reader| {
+        if let Some(first) = reader.rest.chars().next() {
+            let (class, length) = next(rules, reader, first);
+            reader.take(class, length);
+        }
+    });
 }
 
 fn next(rules: &Rules, reader: &Reader<'_, '_>, first: char) -> (Option<Class>, usize) {
@@ -228,17 +247,16 @@ fn key(rest: &str) -> Option<usize> {
 }
 
 fn markup<'a>(text: &'a str, sink: &mut dyn FnMut(Option<Class>, &'a str)) {
-    let mut reader = Reader::new(text, sink);
-    while !reader.rest.is_empty() {
+    each_step(text, sink, |reader| {
         let plain = length_of(reader.rest, |c| c != '<');
         reader.take(None, plain);
         if reader.rest.starts_with("<!--") {
             let length = through(reader.rest, "-->");
             reader.take(Some(Class::Comment), length);
         } else {
-            tag(&mut reader);
+            tag(reader);
         }
-    }
+    });
 }
 
 /// A tag from its `<` to its `>`, or a `<` that starts none.

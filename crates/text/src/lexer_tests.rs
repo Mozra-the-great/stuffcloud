@@ -132,13 +132,7 @@ fn keys_stand_at_the_start_of_a_line() {
         ["k:[a.b]", "k:c", "n:1", "k:d", "n:2", "n:3"]
     );
     assert_eq!(coloured("ini", "[a\nb] c\n: d"), Vec::<String>::new());
-    assert_eq!(
-        coloured(
-            "ini", "--a: b
--"
-        ),
-        ["k:a"]
-    );
+    assert_eq!(coloured("ini", "--a: b\n-"), ["k:a"]);
     // Other languages have none.
     assert_eq!(coloured("json", "a: [b]"), Vec::<String>::new());
 }
@@ -181,8 +175,207 @@ fn lines_of_a_diff() {
     );
 }
 
-/// Texts that make a lexer look ahead again and again. Each takes a moment; if one were read over and over, the time would
-/// grow with the square of its length, to minutes.
+#[test]
+fn a_step_that_reads_nothing_ends_the_reading() {
+    let mut found = Vec::new();
+    let mut steps = 0;
+    each_step(
+        "ab c",
+        &mut |class, piece| found.push((class, piece)),
+        |reader| {
+            steps += 1;
+            if steps == 1 {
+                reader.take(Some(Class::Word), 1);
+            }
+        },
+    );
+    assert_eq!(found, [(Some(Class::Word), "a"), (None, "b c")]);
+    assert_eq!(steps, 2);
+}
+
+/// One text for each table in `rules.rs`, which has something for each of its fields.
+const EXPECTED: &[(&str, &str, &[&str])] = &[
+    (
+        "c",
+        "int '\"' // a\n/* b */ 'a b",
+        &["w:int", "s:'\"'", "c:// a", "c:/* b */"],
+    ),
+    (
+        "cpp",
+        "class 'a' // a\n/* b */",
+        &["w:class", "s:'a'", "c:// a", "c:/* b */"],
+    ),
+    (
+        "csharp",
+        "using @\"a\\\" \"\"\"a\n\"\"\" 'a' // a\n/* b */",
+        &[
+            "w:using",
+            "s:@\"a\\\"",
+            "s:\"\"\"a\n\"\"\"",
+            "s:'a'",
+            "c:// a",
+            "c:/* b */",
+        ],
+    ),
+    (
+        "java",
+        "package \"\"\"a\n\"\"\" 'a' // a\n/* b */",
+        &[
+            "w:package",
+            "s:\"\"\"a\n\"\"\"",
+            "s:'a'",
+            "c:// a",
+            "c:/* b */",
+        ],
+    ),
+    (
+        "kotlin",
+        "fun \"\"\"a\n\"\"\" 'a' // a\n/* b */",
+        &["w:fun", "s:\"\"\"a\n\"\"\"", "s:'a'", "c:// a", "c:/* b */"],
+    ),
+    (
+        "swift",
+        "guard \"\"\"a\n\"\"\" 'a' // a\n/* b */",
+        &["w:guard", "s:\"\"\"a\n\"\"\"", "c:// a", "c:/* b */"],
+    ),
+    (
+        "go",
+        "func `a\n\\` 'a' // a\n/* b */",
+        &["w:func", "s:`a\n\\`", "s:'a'", "c:// a", "c:/* b */"],
+    ),
+    (
+        "rust",
+        "fn r##\"a\"# \"## r\"\\\" \"a\nb\" 'a // a\n/* b */",
+        &[
+            "w:fn",
+            "s:r##\"a\"# \"##",
+            "s:r\"\\\"",
+            "s:\"a\nb\"",
+            "c:// a",
+            "c:/* b */",
+        ],
+    ),
+    (
+        "javascript",
+        "let `a\nb` 'a b' // a\n/* b */",
+        &["w:let", "s:`a\nb`", "s:'a b'", "c:// a", "c:/* b */"],
+    ),
+    ("typescript", "keyof", &["w:keyof"]),
+    (
+        "php",
+        "Echo \"a\nb\" 'a\nb' // a\n# c\n/* b */",
+        &[
+            "w:Echo",
+            "s:\"a\nb\"",
+            "s:'a\nb'",
+            "c:// a",
+            "c:# c",
+            "c:/* b */",
+        ],
+    ),
+    (
+        "css",
+        "a: http://b 'c' // a\n/* b */",
+        &["k:a", "s:'c'", "c:// a", "c:/* b */"],
+    ),
+    (
+        "json",
+        "true 'a' \"b\" // a\n/* b */",
+        &["w:true", "s:\"b\"", "c:// a", "c:/* b */"],
+    ),
+    (
+        "python",
+        "def '''a\nb''' \"\"\"a\nb\"\"\" 'c' \"d\" # a",
+        &[
+            "w:def",
+            "s:'''a\nb'''",
+            "s:\"\"\"a\nb\"\"\"",
+            "s:'c'",
+            "s:\"d\"",
+            "c:# a",
+        ],
+    ),
+    (
+        "ruby",
+        "def 'a' \"b\" # a\n=begin\nb\n=end",
+        &["w:def", "s:'a'", "s:\"b\"", "c:# a", "c:=begin\nb\n=end"],
+    ),
+    (
+        "lua",
+        "local 'a' \"b\" [[a\nb]] -- a\n--[[b\n]]",
+        &[
+            "w:local",
+            "s:'a'",
+            "s:\"b\"",
+            "s:[[a\nb]]",
+            "c:-- a",
+            "c:--[[b\n]]",
+        ],
+    ),
+    (
+        "sql",
+        "Select 'a\n\\' \"b\\\" -- a\n/* b */",
+        &["w:Select", "s:'a\n\\'", "s:\"b\\\"", "c:-- a", "c:/* b */"],
+    ),
+    (
+        "shell",
+        "fi a#b \"a\nb\" 'a\n\\' # a",
+        &["w:fi", "s:\"a\nb\"", "s:'a\n\\'", "c:# a"],
+    ),
+    (
+        "powershell",
+        "Param a#b \"a\n`\"\" 'a\n\\' # a\n<# b #>",
+        &["w:Param", "s:\"a\n`\"\"", "s:'a\n\\'", "c:# a", "c:<# b #>"],
+    ),
+    (
+        "dockerfile",
+        "From a#b 'c' # a",
+        &["w:From", "s:'c'", "c:# a"],
+    ),
+    (
+        "makefile",
+        "a: b#c 'd'\nifeq # a",
+        &["k:a", "s:'d'", "w:ifeq", "c:# a"],
+    ),
+    (
+        "yaml",
+        "a: b#c 'd' true # a",
+        &["k:a", "s:'d'", "w:true", "c:# a"],
+    ),
+    (
+        "toml",
+        "a = b#c '\\' \"\"\"a\nb\"\"\" '''a\nb''' \"d\" true # a",
+        &[
+            "k:a",
+            "s:'\\'",
+            "s:\"\"\"a\nb\"\"\"",
+            "s:'''a\nb'''",
+            "s:\"d\"",
+            "w:true",
+            "c:# a",
+        ],
+    ),
+    (
+        "ini",
+        "a = b#c 'd' \"e\" # a\n; b",
+        &["k:a", "s:\"e\"", "c:# a", "c:; b"],
+    ),
+];
+
+#[test]
+fn every_field_of_a_table_counts() {
+    for (language, text, pieces) in EXPECTED {
+        assert_eq!(coloured(language, text), *pieces, "{language}");
+    }
+    let coded = crate::language::LANGUAGES
+        .iter()
+        .filter(|language| matches!(language.form, Form::Code(_)))
+        .count();
+    assert_eq!(EXPECTED.len(), coded);
+}
+
+/// Texts that make a lexer look ahead again and again. Each takes a few milliseconds. If one were read over and over, the time
+/// would grow with the square of its length, to several seconds.
 #[test]
 fn no_text_takes_long() {
     let seeds = [
@@ -190,12 +383,12 @@ fn no_text_takes_long() {
         "a-", "a ", " ", "\n", "\n-", "</", "<!", "<!--", "<a ", "<a '", "#", " #", "r#", "r#\"",
         "\"\"\"", "'''", "1.", "$", "\n[", "\n ", "ä", "@\"", "<#",
     ];
-    let start = std::time::Instant::now();
     for id in [
         "rust", "python", "lua", "shell", "yaml", "csharp", "html", "diff",
     ] {
         for seed in seeds {
-            let text = seed.repeat(100_000_usize.div_euclid(seed.len()));
+            let text = seed.repeat(20_000_usize.div_euclid(seed.len()));
+            let start = std::time::Instant::now();
             let mut length = 0;
             pieces(
                 &Language::of_id(id).unwrap().form,
@@ -203,7 +396,8 @@ fn no_text_takes_long() {
                 &mut |_, piece| length += piece.len(),
             );
             assert_eq!(length, text.len());
+            let took = start.elapsed();
+            assert!(took.as_millis() < 1_000, "{id}, {seed:?}: {took:?}");
         }
     }
-    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
 }

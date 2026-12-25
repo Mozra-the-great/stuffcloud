@@ -152,7 +152,7 @@ mod tests {
         assert!(LANGUAGES.is_sorted_by(|a, b| a.id < b.id));
         let mut seen = BTreeSet::new();
         for language in LANGUAGES {
-            assert!(!language.name.is_empty());
+            assert_ne!(language.name, "");
             assert!(language.id.bytes().all(|byte| byte.is_ascii_lowercase()));
             for ending in language.endings {
                 assert!(seen.insert(ending), "{ending}");

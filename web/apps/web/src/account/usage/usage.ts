@@ -123,6 +123,7 @@ export type SitesResult =
 
 /** One page of the own sites, from behind `after` (nothing: the first one). */
 export async function readSites(session: SessionStore, after?: number): Promise<SitesResult> {
+  // Stryker disable next-line ConditionalExpression: the client leaves a parameter that is undefined out of the address, so `{ after: undefined }` asks for the same
   const query = after === undefined ? {} : { after };
   const reply = await session.ask((client) => client.GET('/api/v1/sites', { params: { query } }));
   const data: unknown = reply?.data;

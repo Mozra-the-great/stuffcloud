@@ -43,6 +43,7 @@ function usageOf(entry: Readonly<Record<string, unknown>>): AccountUsage | undef
 
 /** One page of the accounts, those with the most storage first, from behind `after` (nothing: the first one). */
 export async function readUsage(session: SessionStore, after?: string): Promise<UsageResult> {
+  // Stryker disable next-line ConditionalExpression: the client leaves a parameter that is undefined out of the address, so `{ after: undefined }` asks for the same
   const query = after === undefined ? {} : { after };
   const reply = await session.ask((client) =>
     client.GET('/api/v1/admin/usage', { params: { query } }),

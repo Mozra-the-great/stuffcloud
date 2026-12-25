@@ -9,7 +9,7 @@ use stuffcloud_core::hidden_char::is_hidden_char;
 
 use crate::escape::push_text;
 use crate::highlight::{Budget, push_code};
-use crate::language::{Language, PLAIN};
+use crate::language::Language;
 use crate::limits::{MARKDOWN_EXTRA, MARKDOWN_GROWTH, MAX_ADDRESS_BYTES, MAX_DEPTH};
 use crate::text::TextFile;
 
@@ -34,8 +34,11 @@ pub(crate) fn render(source: &str, files: &[TextFile], budget: &mut Budget) -> O
         in_head: false,
         code: None,
     };
-    let options =
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let options = Options::from_iter([
+        Options::ENABLE_TABLES,
+        Options::ENABLE_STRIKETHROUGH,
+        Options::ENABLE_TASKLISTS,
+    ]);
     for event in Parser::new_ext(source, options) {
         if renderer.event(event).is_none()
             || !fits(
@@ -122,7 +125,6 @@ impl Renderer<'_> {
                 };
                 self.code = Some((Language::of_label(label), String::new()));
             }
-            Tag::HtmlBlock => self.code = Some((&PLAIN, String::new())),
             Tag::TableHead => self.in_head = true,
             _ => {}
         }

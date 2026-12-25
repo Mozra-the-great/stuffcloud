@@ -239,7 +239,16 @@ fn a_few_bytes_cannot_become_many() {
     let html = render(&source(5), &[], &mut Budget::new()).unwrap();
     assert!(html.len() > 5 * 1_900);
     assert_eq!(render(&source(50), &[], &mut Budget::new()), None);
-    // What only has many elements is fine.
+    // What only has many elements is fine: a row that is one byte long gets all the cells of its table.
+    let table = format!(
+        "{}\n{}\n{}",
+        "|a".repeat(50),
+        "|-".repeat(50),
+        "|b\n".repeat(500)
+    );
+    let html = render(&table, &[], &mut Budget::new()).unwrap();
+    assert_eq!(html.matches("<td>").count(), 50 * 500);
+    assert!(html.len() > table.len() * MARKDOWN_GROWTH + MARKDOWN_EXTRA);
     let many = "&*a*".repeat(10_000);
     assert!(render(&many, &[], &mut Budget::new()).unwrap().len() > many.len() * 3);
 }

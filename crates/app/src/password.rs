@@ -187,13 +187,59 @@ pub struct Passwords {
     dummy: String,
     policy: PasswordPolicy,
     blocklist: Blocklist,
-    permits: Arc<Semaphore>,
+    slots: Gate,
+    /// Those for the passwords of sites: one at a time, which then waits for a slot like everybody else.
+    sites: Gate,
     concurrency: usize,
-    queue: usize,
     max_wait: Duration,
-    waiting: AtomicUsize,
     verifications: AtomicU64,
     calibration_ms: u128,
+}
+
+/// A number of places, and a bounded queue for them.
+#[derive(Debug)]
+struct Gate {
+    permits: Arc<Semaphore>,
+    queue: usize,
+    waiting: AtomicUsize,
+}
+
+impl Gate {
+    fn new(places: usize, queue: usize) -> Self {
+        Self {
+            permits: Arc::new(Semaphore::new(places)),
+            queue,
+            waiting: AtomicUsize::new(0),
+        }
+    }
+
+    /// A free place at once, or one waited for in the queue for up to `max_wait`. The permit is owned, so it can move into the
+    /// blocking job that uses it.
+    async fn enter(&self, max_wait: Duration) -> Result<OwnedSemaphorePermit, Problem> {
+        match Arc::clone(&self.permits).try_acquire_owned() {
+            Ok(permit) => return Ok(permit),
+            Err(TryAcquireError::Closed) => {
+                return Err(Problem::internal(&"the hashing slots are closed"));
+            }
+            Err(TryAcquireError::NoPermits) => {}
+        }
+        let queue = self.queue;
+        if self
+            .waiting
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |waiting| {
+                (waiting < queue).then_some(waiting.saturating_add(1))
+            })
+            .is_err()
+        {
+            return Err(Problem::busy(BUSY_RETRY_MS));
+        }
+        let _waiting = Waiting(&self.waiting);
+        match tokio::time::timeout(max_wait, Arc::clone(&self.permits).acquire_owned()).await {
+            Ok(Ok(permit)) => Ok(permit),
+            Ok(Err(closed)) => Err(Problem::internal(&closed)),
+            Err(_elapsed) => Err(Problem::busy(BUSY_RETRY_MS)),
+        }
+    }
 }
 
 /// A place in the queue for a hashing slot, given back when the wait ends (also when the
@@ -288,11 +334,10 @@ impl Passwords {
             dummy,
             policy,
             blocklist,
-            permits: Arc::new(Semaphore::new(concurrency)),
+            slots: Gate::new(concurrency, concurrency.saturating_mul(QUEUE_PER_SLOT)),
+            sites: Gate::new(1, QUEUE_PER_SLOT),
             concurrency,
-            queue: concurrency.saturating_mul(QUEUE_PER_SLOT),
             max_wait: MAX_QUEUE_WAIT,
-            waiting: AtomicUsize::new(0),
             verifications: AtomicU64::new(0),
             calibration_ms,
         })
@@ -302,7 +347,7 @@ impl Passwords {
     /// for at most `max_wait`.
     #[must_use]
     pub const fn with_queue(mut self, queue: usize, max_wait: Duration) -> Self {
-        self.queue = queue;
+        self.slots.queue = queue;
         self.max_wait = max_wait;
         self
     }
@@ -310,7 +355,7 @@ impl Passwords {
     /// How many requests may wait for a hashing slot.
     #[must_use]
     pub const fn queue(&self) -> usize {
-        self.queue
+        self.slots.queue
     }
 
     /// The password policy.
@@ -347,7 +392,7 @@ impl Passwords {
     /// Takes every hashing slot, so the next request has to queue (tests of the callers).
     #[cfg(test)]
     pub(crate) fn hold_slots(&self) -> OwnedSemaphorePermit {
-        Arc::clone(&self.permits)
+        Arc::clone(&self.slots.permits)
             .try_acquire_many_owned(u32::try_from(self.concurrency).unwrap())
             .unwrap()
     }
@@ -355,42 +400,19 @@ impl Passwords {
     /// How many requests wait for a hashing slot now (tests of the callers).
     #[cfg(test)]
     pub(crate) fn waiting(&self) -> usize {
-        self.waiting.load(Ordering::Acquire)
+        self.slots.waiting.load(Ordering::Acquire)
     }
 
-    /// A hashing slot: a free one at once, or one waited for in the bounded queue. The permit is
-    /// owned, so it can move into the blocking job that uses it.
+    /// A hashing slot.
     async fn slot(&self) -> Result<OwnedSemaphorePermit, Problem> {
-        match Arc::clone(&self.permits).try_acquire_owned() {
-            Ok(permit) => return Ok(permit),
-            Err(TryAcquireError::Closed) => {
-                return Err(Problem::internal(&"the hashing slots are closed"));
-            }
-            Err(TryAcquireError::NoPermits) => {}
-        }
-        let queue = self.queue;
-        if self
-            .waiting
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |waiting| {
-                (waiting < queue).then_some(waiting.saturating_add(1))
-            })
-            .is_err()
-        {
-            return Err(Problem::busy(BUSY_RETRY_MS));
-        }
-        let _waiting = Waiting(&self.waiting);
-        match tokio::time::timeout(self.max_wait, Arc::clone(&self.permits).acquire_owned()).await {
-            Ok(Ok(permit)) => Ok(permit),
-            Ok(Err(closed)) => Err(Problem::internal(&closed)),
-            Err(_elapsed) => Err(Problem::busy(BUSY_RETRY_MS)),
-        }
+        self.slots.enter(self.max_wait).await
     }
 
     /// Runs `work` on the blocking pool with the hashing slot `slot`. The slot moves into the
     /// job and is given back when the job ends, not when the caller stops waiting: a dropped
     /// request cannot free it while its hash still runs (#307).
     async fn blocking<T: Send + 'static>(
-        slot: OwnedSemaphorePermit,
+        slot: impl Send + 'static,
         work: impl FnOnce() -> Result<T, String> + Send + 'static,
     ) -> Result<T, Problem> {
         tokio::task::spawn_blocking(move || {
@@ -412,6 +434,20 @@ impl Passwords {
         let password = password.to_owned();
         let slot = self.slot().await?;
         Self::blocking(slot, move || hash_blocking(&params, &password)).await
+    }
+
+    /// [`Passwords::hash`] for the password of a site. All sites together have one hash at a time, waiting or running, so however
+    /// many passwords somebody sets, a login waits for one of them at most.
+    ///
+    /// # Errors
+    ///
+    /// As [`Passwords::hash`]; [`Problem::busy`] also when too many of these wait.
+    pub async fn hash_for_site(&self, password: &str) -> Result<String, Problem> {
+        let params = self.params.clone();
+        let password = password.to_owned();
+        let turn = self.sites.enter(self.max_wait).await?;
+        let slot = self.slot().await?;
+        Self::blocking((turn, slot), move || hash_blocking(&params, &password)).await
     }
 
     /// [`Passwords::hash`] on the calling thread, outside the runtime (the first admin at
@@ -733,7 +769,7 @@ mod tests {
     /// queue fails the test instead of hanging it.
     async fn queued(passwords: &Passwords, count: usize) {
         tokio::time::timeout(Duration::from_secs(2), async {
-            while passwords.waiting.load(Ordering::Acquire) != count {
+            while passwords.slots.waiting.load(Ordering::Acquire) != count {
                 tokio::task::yield_now().await;
             }
         })
@@ -753,8 +789,8 @@ mod tests {
         let passwords = Arc::new(cheap().with_queue(1, Duration::from_secs(5)));
         assert_eq!(passwords.queue(), 1);
         assert_eq!(cheap().queue(), 2 * QUEUE_PER_SLOT);
-        let first = passwords.permits.try_acquire().unwrap();
-        let second = passwords.permits.try_acquire().unwrap();
+        let first = passwords.slots.permits.try_acquire().unwrap();
+        let second = passwords.slots.permits.try_acquire().unwrap();
         // One request may wait...
         let waiter = {
             let passwords = Arc::clone(&passwords);
@@ -779,23 +815,23 @@ mod tests {
         drop(first);
         assert!(!waiter.await.unwrap().unwrap().matches);
         assert_eq!(passwords.verifications(), 1);
-        assert_eq!(passwords.waiting.load(Ordering::Acquire), 0);
+        assert_eq!(passwords.slots.waiting.load(Ordering::Acquire), 0);
         drop(second);
         // With free slots nobody queues.
         assert!(!passwords.verify("anything", None).await.unwrap().matches);
-        assert_eq!(passwords.waiting.load(Ordering::Acquire), 0);
+        assert_eq!(passwords.slots.waiting.load(Ordering::Acquire), 0);
     }
 
     #[tokio::test]
     async fn a_request_waits_for_a_slot_only_so_long() {
         let passwords = cheap().with_queue(4, Duration::from_millis(20));
-        let _first = passwords.permits.try_acquire().unwrap();
-        let _second = passwords.permits.try_acquire().unwrap();
+        let _first = passwords.slots.permits.try_acquire().unwrap();
+        let _second = passwords.slots.permits.try_acquire().unwrap();
         let refused = passwords.verify("anything", None).await.unwrap_err();
         assert_eq!(refused.retry_after(), Some(1));
-        assert_eq!(passwords.waiting.load(Ordering::Acquire), 0);
+        assert_eq!(passwords.slots.waiting.load(Ordering::Acquire), 0);
         assert_eq!(passwords.verifications(), 0);
-        passwords.permits.close();
+        passwords.slots.permits.close();
         assert_eq!(
             passwords.verify("anything", None).await.unwrap_err().kind(),
             crate::problem::ProblemKind::Internal
@@ -805,19 +841,72 @@ mod tests {
     #[tokio::test]
     async fn closed_slots_are_an_internal_error_also_while_waiting() {
         let passwords = Arc::new(cheap().with_queue(4, Duration::from_secs(5)));
-        let first = passwords.permits.try_acquire().unwrap();
-        let _second = passwords.permits.try_acquire().unwrap();
+        let first = passwords.slots.permits.try_acquire().unwrap();
+        let _second = passwords.slots.permits.try_acquire().unwrap();
         let waiter = {
             let passwords = Arc::clone(&passwords);
             tokio::spawn(async move { passwords.hash("anything").await })
         };
         queued(&passwords, 1).await;
-        passwords.permits.close();
+        passwords.slots.permits.close();
         assert_eq!(
             waiter.await.unwrap().unwrap_err().kind(),
             crate::problem::ProblemKind::Internal
         );
         drop(first);
+    }
+
+    /// #53: passwords of sites wait for each other before they wait for a slot, so a login has one of them before it at most, and
+    /// only a few wait.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_passwords_of_sites_take_one_place_of_the_logins_at_most() {
+        let passwords = Arc::new(cheap().with_queue(8, Duration::from_secs(5)));
+        let hash = passwords.hash_for_site("tomatoes in may").await.unwrap();
+        assert!(
+            passwords
+                .verify("tomatoes in may", Some(&hash))
+                .await
+                .unwrap()
+                .matches
+        );
+        let first = passwords.slots.permits.try_acquire().unwrap();
+        let _second = passwords.slots.permits.try_acquire().unwrap();
+        let mut waiters = Vec::new();
+        for waiting in 0..=QUEUE_PER_SLOT {
+            let hashing = Arc::clone(&passwords);
+            waiters.push(tokio::spawn(async move {
+                hashing.hash_for_site("anything").await
+            }));
+            // The first waits for a slot, the others for the first.
+            queued(&passwords, 1).await;
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while passwords.sites.waiting.load(Ordering::Acquire) != waiting {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the request never queued");
+            assert_eq!(passwords.waiting(), 1);
+        }
+        let refused = at_once(passwords.hash_for_site("anything")).await;
+        assert_eq!(refused.unwrap_err().retry_after(), Some(1));
+        // One that is dropped gives its place back.
+        waiters.pop().unwrap().abort();
+        drop(first);
+        for waiter in waiters {
+            assert!(waiter.await.unwrap().is_ok());
+        }
+        assert_eq!(passwords.waiting(), 0);
+        assert_eq!(passwords.sites.permits.available_permits(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_password_of_a_site_waits_only_so_long() {
+        let passwords = cheap().with_queue(4, Duration::from_millis(20));
+        let _turn = passwords.sites.permits.try_acquire().unwrap();
+        let refused = passwords.hash_for_site("anything").await.unwrap_err();
+        assert_eq!(refused.retry_after(), Some(1));
+        assert_eq!(passwords.sites.waiting.load(Ordering::Acquire), 0);
     }
 
     /// #307: the slot belongs to the blocking job, not to the request. A request dropped while
@@ -826,7 +915,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_dropped_request_keeps_its_slot_until_the_hash_is_done() {
         let passwords = Arc::new(cheap());
-        assert_eq!(passwords.permits.available_permits(), 2);
+        assert_eq!(passwords.slots.permits.available_permits(), 2);
         let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
         let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         let request = {
@@ -848,14 +937,14 @@ mod tests {
         request.abort();
         assert!(request.await.unwrap_err().is_cancelled());
         // ...and its slot is still taken: the next requests get only the other one.
-        assert_eq!(passwords.permits.available_permits(), 1);
-        let held = passwords.permits.try_acquire().unwrap();
-        assert!(passwords.permits.try_acquire().is_err());
+        assert_eq!(passwords.slots.permits.available_permits(), 1);
+        let held = passwords.slots.permits.try_acquire().unwrap();
+        assert!(passwords.slots.permits.try_acquire().is_err());
         drop(held);
         // The slot comes back when the hash is done.
         release_tx.send(()).unwrap();
         tokio::time::timeout(Duration::from_secs(2), async {
-            while passwords.permits.available_permits() != 2 {
+            while passwords.slots.permits.available_permits() != 2 {
                 tokio::task::yield_now().await;
             }
         })
@@ -876,9 +965,9 @@ mod tests {
                 .unwrap()
                 .matches
         );
-        assert_eq!(passwords.permits.available_permits(), 2);
+        assert_eq!(passwords.slots.permits.available_permits(), 2);
         let _all = passwords.hold_slots();
-        assert_eq!(passwords.permits.available_permits(), 0);
+        assert_eq!(passwords.slots.permits.available_permits(), 0);
         let waiter = {
             let passwords = Arc::clone(&passwords);
             tokio::spawn(async move { passwords.verify("anything", None).await })

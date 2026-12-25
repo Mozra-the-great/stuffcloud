@@ -504,6 +504,12 @@ fn owner_routes(site: &str) -> Vec<(Method, String, Option<Value>)> {
             format!("{site}/lifetime"),
             Some(json!({"lifetime": "1d"})),
         ),
+        (
+            Method::PUT,
+            format!("{site}/password"),
+            Some(json!({"password": "tomatoes in may"})),
+        ),
+        (Method::DELETE, format!("{site}/password"), None),
         (Method::POST, format!("{site}/take-down"), None),
         (Method::POST, format!("{site}/put-up"), None),
         (Method::GET, format!("{site}/files"), None),
@@ -634,6 +640,8 @@ async fn an_account_learns_what_it_can_host() {
             "storage_bytes": 5_000_000_000_u64,
             "storage_used_bytes": 0,
             "entry_bytes": 4096,
+            "site_passwords": true,
+            "site_password_min_length": 8,
         })
     );
 }
@@ -949,7 +957,10 @@ async fn an_account_changes_its_sites_at_a_pace() {
         reply.assert_problem(404, "not-found");
     }
     let gone = |method: &Method, path: &str| {
-        path.ends_with("/take-down") || (*method == Method::DELETE && !path.contains("/files/"))
+        path.ends_with("/take-down")
+            || (*method == Method::DELETE
+                && !path.contains("/files/")
+                && !path.ends_with("/password"))
     };
     let mut writes = owner_routes(MEADOW);
     writes.retain(|(method, _, _)| *method != Method::GET);
@@ -970,7 +981,7 @@ async fn an_account_changes_its_sites_at_a_pace() {
             assert_eq!(reply.header("retry-after"), Some("30"), "{method} {path}");
         }
     }
-    assert_eq!((writes.len(), free), (10, 4));
+    assert_eq!((writes.len(), free), (12, 4));
     let take_down = format!("{GARDEN}/take-down");
     let drop = || hosted.ask(&hosted.alice, Method::DELETE, &version, None);
     let delete = || hosted.ask(&hosted.alice, Method::DELETE, GARDEN, None);
@@ -1198,6 +1209,12 @@ async fn a_write_is_for_the_site_that_was_seen() {
             format!("{GARDEN}/lifetime"),
             Some(json!({"lifetime": "1d"})),
         ),
+        (
+            Method::PUT,
+            format!("{GARDEN}/password"),
+            Some(json!({"password": "tomatoes in may"})),
+        ),
+        (Method::DELETE, format!("{GARDEN}/password"), None),
         (Method::POST, format!("{GARDEN}/take-down"), None),
         (Method::POST, format!("{GARDEN}/put-up"), None),
         (Method::POST, format!("{version}/publish"), Some(json!({}))),

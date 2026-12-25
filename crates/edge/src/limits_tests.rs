@@ -8,6 +8,11 @@ fn client(last: u8) -> IpAddr {
     IpAddr::from([192, 0, 2, last])
 }
 
+/// A client in a network of its own.
+fn elsewhere(number: u8) -> IpAddr {
+    IpAddr::from([203, 0, number, 1])
+}
+
 fn sizes(attempts: &Attempts) -> (usize, usize) {
     let tables = attempts.tables.lock().unwrap();
     (tables.clients.len(), tables.sites.len())
@@ -89,20 +94,23 @@ fn a_site_takes_a_burst_and_then_two_attempts_a_second() {
     let attempts = Attempts::new(CAPACITY);
     let begin = |last, now| {
         attempts
-            .begin(Some(client(last)), SITE, now)
+            .begin(Some(elsewhere(last)), SITE, now)
             .map(|_attempt| ())
     };
+    // The reserve fills up as fast as the rest, so it is two each second.
     for last in 0..30 {
         assert_eq!(begin(last, NOW), Ok(()));
     }
-    assert_eq!(begin(30, NOW), Err(500));
+    assert_eq!(begin(30, NOW), Err(1_000));
     assert_eq!(
         sizes(&attempts).0,
         30,
         "a refused attempt counts for nobody"
     );
-    assert_eq!(begin(30, NOW + 500), Ok(()));
-    assert_eq!(begin(31, NOW + 500), Err(500));
+    assert_eq!(begin(30, NOW + 999), Err(1));
+    assert_eq!(begin(30, NOW + 1_000), Ok(()));
+    assert_eq!(begin(31, NOW + 1_000), Ok(()));
+    assert_eq!(begin(32, NOW + 1_000), Err(1_000));
     assert!(
         attempts
             .begin(Some(client(32)), "other.example.org", NOW)
@@ -115,11 +123,15 @@ fn a_clock_that_is_set_back_keeps_nobody_waiting() {
     let attempts = Attempts::new(CAPACITY);
     for last in 0..30 {
         let _one = attempts
-            .begin(Some(client(last)), SITE, NOW + 3_600_000)
+            .begin(Some(elsewhere(last)), SITE, NOW + 3_600_000)
             .unwrap();
     }
-    assert_eq!(attempts.begin(Some(client(40)), SITE, NOW), Err(500));
-    assert!(attempts.begin(Some(client(40)), SITE, NOW + 500).is_ok());
+    assert_eq!(attempts.begin(Some(elsewhere(40)), SITE, NOW), Err(1_000));
+    assert!(
+        attempts
+            .begin(Some(elsewhere(40)), SITE, NOW + 1_000)
+            .is_ok()
+    );
 }
 
 #[test]
@@ -128,11 +140,11 @@ fn what_is_over_is_forgotten() {
     let _one = attempts.begin(Some(client(1)), SITE, NOW).unwrap();
     assert_eq!(sizes(&attempts), (1, 1));
     let _other = attempts
-        .begin(Some(client(2)), "other.example.org", NOW + 499)
+        .begin(Some(client(2)), "other.example.org", NOW + 999)
         .unwrap();
     assert_eq!(sizes(&attempts), (2, 2));
     let _other = attempts
-        .begin(Some(client(2)), "other.example.org", NOW + 500)
+        .begin(Some(client(2)), "other.example.org", NOW + 1_000)
         .unwrap();
     assert_eq!(sizes(&attempts), (2, 1));
     let _other = attempts
@@ -183,14 +195,167 @@ fn the_networks_of_one_line_count_together() {
         let address = format!("2001:db8:0:{network:x}::1").parse().unwrap();
         attempts.begin(Some(address), SITE, now).map(|_attempt| ())
     };
+    // Slow enough for the pace of the /48.
+    let mut now = NOW;
     for network in 0x100..0x115 {
-        assert_eq!(from(network, NOW), Ok(()), "{network:x}");
+        now += 2_000;
+        assert_eq!(from(network, now), Ok(()), "{network:x}");
     }
-    assert_eq!(from(0x1ff, NOW), Err(1_000));
-    assert_eq!(from(0x200, NOW), Ok(()), "the next line");
+    assert_eq!(from(0x1ff, now), Err(1_000));
+    assert_eq!(from(0x200, now), Ok(()), "the next line");
     // The longer one of two waits counts.
-    assert_eq!(from(0x1ff, NOW + 1_000), Ok(()));
-    assert_eq!(from(0x1fe, NOW + 1_000), Err(2_000));
+    assert_eq!(from(0x1ff, now + 1_000), Ok(()));
+    assert_eq!(from(0x1fe, now + 1_000), Err(2_000));
+}
+
+/// An attempt with a wrong password: was it admitted?
+fn wrong(attempts: &Attempts, address: IpAddr, now: i64) -> bool {
+    attempts.begin(Some(address), SITE, now).is_ok()
+}
+
+/// A visitor with the right password, who tries once.
+fn right(attempts: &Attempts, address: IpAddr, now: i64) -> bool {
+    let attempt = attempts.begin(Some(address), SITE, now);
+    if let Ok(attempt) = attempt {
+        attempts.succeeded(attempt);
+    }
+    attempt.is_ok()
+}
+
+/// An address in line `line` of the /48 number `network`.
+fn in_48(network: u16, line: u8) -> IpAddr {
+    IpAddr::from([0x2001, 0xdb8, network, u16::from(line) << 8, 0, 0, 0, 1])
+}
+
+/// Eight lines, others in the next second: more than any pace lets through, and each one waits for less than it is quiet.
+fn some_of_256(second: i64) -> impl Iterator<Item = u8> {
+    let group = second.rem_euclid(32);
+    (0..=255).filter(move |line| i64::from(line / 8) == group)
+}
+
+/// The review of #520: 256 lines with four attempts a second together kept everybody else out.
+#[test]
+fn one_network_cannot_keep_others_out() {
+    let of_48: fn(u8) -> IpAddr = |line| in_48(1, line);
+    let of_24: fn(u8) -> IpAddr = |last| client(last);
+    for attacker in [of_48, of_24] {
+        let attempts = Attempts::new(CAPACITY);
+        let mut admitted = 0;
+        for second in 0..600_i64 {
+            let now = NOW + second * 1_000;
+            for line in some_of_256(second) {
+                admitted += i32::from(wrong(&attempts, attacker(line), now));
+            }
+            let visitor = elsewhere(u8::try_from(second % 256).unwrap());
+            assert!(right(&attempts, visitor, now), "second {second}");
+        }
+        // 15 at once, and one more every two seconds.
+        assert_eq!(admitted, 15 + 299);
+    }
+}
+
+/// Ten networks fill what a site has for everybody. Each of them gets three attempts out of the reserve and no more.
+#[test]
+fn a_few_networks_cannot_keep_others_out_for_long() {
+    let attempts = Attempts::new(CAPACITY);
+    let mut refused = Vec::new();
+    for second in 0..1_800_i64 {
+        let now = NOW + second * 1_000;
+        for line in some_of_256(second) {
+            for network in 0..10 {
+                let _admitted = wrong(&attempts, in_48(network, line), now);
+            }
+        }
+        let visitor = elsewhere(u8::try_from(second % 256).unwrap());
+        if !right(&attempts, visitor, now) {
+            refused.push(second);
+        }
+    }
+    assert!(refused.iter().all(|second| *second < 30), "{refused:?}");
+}
+
+/// Whoever mistyped twice still gets something of the reserve, and somebody in a network with three wrong passwords does not.
+#[test]
+fn the_reserve_is_for_networks_with_few_wrong_passwords() {
+    let attempts = Attempts::new(CAPACITY);
+    for number in 0..15 {
+        assert!(wrong(&attempts, elsewhere(number), NOW));
+    }
+    // Now the reserve is all there is.
+    for last in 0..3 {
+        assert!(wrong(&attempts, client(last), NOW), "{last}");
+    }
+    assert!(!right(&attempts, client(9), NOW));
+    // Right ones do not count, and neither do those that nobody checked.
+    for last in 0..5 {
+        assert!(right(&attempts, in_48(1, last), NOW));
+        let attempt = attempts.begin(Some(in_48(2, last)), SITE, NOW).unwrap();
+        attempts.undo(attempt);
+    }
+    // 13 of 15 are gone, and the last two are for others.
+    assert!(right(&attempts, elsewhere(40), NOW));
+    assert!(right(&attempts, elsewhere(41), NOW));
+    assert!(!right(&attempts, elsewhere(42), NOW));
+}
+
+#[test]
+fn a_network_is_remembered_for_six_hours() {
+    for (later, quiet) in [(NOW + 21_599_999, false), (NOW + 21_600_000, true)] {
+        let attempts = Attempts::new(CAPACITY);
+        for last in 0..3 {
+            assert!(wrong(&attempts, client(last), NOW));
+        }
+        for number in 0..15 {
+            assert!(wrong(&attempts, elsewhere(number), later));
+        }
+        assert_eq!(right(&attempts, client(9), later), quiet);
+    }
+}
+
+#[test]
+fn a_network_has_a_pace_at_a_site_and_one_over_all() {
+    let attempts = Attempts::new(CAPACITY);
+    let enter = |line, site: usize, now| {
+        let attempt = attempts.begin(Some(in_48(1, line)), &format!("s{site}.example.org"), now)?;
+        attempts.succeeded(attempt);
+        Ok::<(), i64>(())
+    };
+    for line in 0..15 {
+        assert_eq!(enter(line, 0, NOW), Ok(()));
+    }
+    assert_eq!(enter(15, 0, NOW), Err(2_000));
+    assert_eq!(enter(15, 0, NOW + 1_999), Err(1));
+    // The refused ones cost nothing: 45 are left for other sites.
+    for line in 0..45 {
+        assert_eq!(enter(line, usize::from(line) + 1, NOW), Ok(()), "{line}");
+    }
+    assert_eq!(enter(50, 99, NOW), Err(200));
+    assert_eq!(enter(50, 99, NOW + 200), Ok(()));
+    assert_eq!(enter(15, 0, NOW + 2_000), Ok(()));
+}
+
+/// However many networks there are: each table has its largest size, and what is over is forgotten.
+#[test]
+fn many_networks_need_no_more_memory() {
+    let attempts = Attempts::new(20);
+    for network in 0..1_000_u16 {
+        let now = NOW + i64::from(network) * 1_000;
+        assert!(wrong(&attempts, in_48(network, 0), now));
+    }
+    let sizes = || {
+        let tables = attempts.tables.lock().unwrap();
+        [
+            tables.networks_here.len(),
+            tables.network_paces.len(),
+            tables.networks.len(),
+            tables.sites.len(),
+            tables.reserves.len(),
+        ]
+    };
+    // The paces of the others are idle again already.
+    assert_eq!(sizes(), [20, 2, 1, 1, 0]);
+    let _other = attempts.begin(None, "other.example.org", NOW + 30_000_000);
+    assert_eq!(sizes(), [0, 0, 0, 1, 0]);
 }
 
 /// Whoever has a hundred sites knows a hundred right passwords.
@@ -226,7 +391,7 @@ fn clients_that_nobody_knows_share_only_the_pace_of_the_site() {
         attempts.undo(attempt);
         attempts.succeeded(attempt);
     }
-    assert_eq!(attempts.begin(None, SITE, NOW), Err(500));
+    assert_eq!(attempts.begin(None, SITE, NOW), Err(1_000));
     assert!(attempts.begin(None, "other.example.org", NOW).is_ok());
     assert_eq!(sizes(&attempts), (0, 2));
 }

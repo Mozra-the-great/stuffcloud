@@ -1811,6 +1811,7 @@ dependencies = [
  "stuffcloud-core",
  "stuffcloud-oidc",
  "stuffcloud-passkey",
+ "stuffcloud-text",
 ]
 
 [[package]]
@@ -1838,6 +1839,13 @@ dependencies = [
  "tracing",
  "url",
  "webauthn-rs-core",
+]
+
+[[package]]
+name = "stuffcloud-text"
+version = "0.0.0"
+dependencies = [
+ "stuffcloud-core",
 ]
 
 [[package]]

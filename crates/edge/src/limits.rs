@@ -8,8 +8,11 @@
 //! - **A line** ([`line_of`]: an IPv4 address, or a /56 of IPv6, which has 256 clients in it) has twenty for each site, with the same waits, and one
 //!   attempt a second over all sites, 30 at once after a quiet time. This one counts right passwords too: somebody with a
 //!   hundred sites of their own could keep all places busy with them.
-//! - **A site** takes two attempts a second from everybody together, and 30 at once after a quiet time. While somebody floods
-//!   it from many lines, others may have to try again; whoever is in already notices nothing.
+//! - **A network** ([`network_of`]: a /24 of IPv4, or a /48 of IPv6, which has 256 lines in it) has a quarter of what a site takes: one
+//!   attempt in two seconds, 15 at once after a quiet time. Over all sites it has five a second, 60 at once.
+//! - **A site** takes two attempts a second from everybody together, and 30 at once after a quiet time. **Half of that is a reserve** for
+//!   networks with fewer than three wrong passwords there, so whoever floods a site from a few networks uses up the other half only.
+//!   Each network can take three attempts of the reserve in six hours, so it takes thousands to keep others waiting; whoever is in already notices nothing.
 //! - **The process** checks a few passwords at once, because each takes the memory and time of a hash. A site has one of these
 //!   places at most, and its other attempts wait for that one. Each side has places of its own, so nobody from the internet can keep the LAN waiting.
 //!
@@ -25,7 +28,7 @@ use std::time::Duration;
 use argon2::password_hash::Error as HashError;
 use argon2::{Argon2, PasswordHash, PasswordVerifier as _};
 use stuffcloud_core::account::normalize_password;
-use stuffcloud_core::client_ip::{Bucket, line_of};
+use stuffcloud_core::client_ip::{Bucket, line_of, network_of};
 use stuffcloud_core::throttle::{Failures, Pace, Rule};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -49,10 +52,32 @@ pub const LINE_PACE: Pace = Pace {
     burst: 30,
 };
 
-/// Attempts of everybody for one site.
+/// Wrong passwords of one network for one site. Beyond the free ones it does not wait, but it gets nothing of the reserve of the site
+/// any more, for six hours after the last one. A visitor who mistypes once or twice still does. It is that long because an attacker gets
+/// these three with each network again and again: to use up the reserve all the time takes 7,200 networks, and with a quarter of an hour it
+/// would take 300.
+pub const NETWORK_RULE: Rule = Rule {
+    free: 3,
+    window_ms: 21_600_000,
+    ..CLIENT_RULE
+};
+
+/// Attempts of one network for one site, right ones included: a quarter of what the site takes.
+pub const NETWORK_PACE: Pace = Pace {
+    interval_ms: 2_000,
+    burst: 15,
+};
+
+/// Attempts of one network for all sites. Otherwise one with many lines and many sites could fill the places for the checks.
+pub const NETWORK_TOTAL_PACE: Pace = Pace {
+    interval_ms: 200,
+    burst: 60,
+};
+
+/// Attempts for one site: this much from everybody, and as much again from the reserve.
 pub const SITE_PACE: Pace = Pace {
-    interval_ms: 500,
-    burst: 30,
+    interval_ms: 1_000,
+    burst: 15,
 };
 
 /// The most entries of each kind that are remembered. Beyond that the one that was quiet longest is forgotten.
@@ -70,7 +95,7 @@ pub const MAX_WAIT: Duration = Duration::from_secs(3);
 /// Whose attempt it is, as numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Attempt {
-    /// The client and the line at this site, and the line alone.
+    /// The client, the line and the network at this site, and the last two alone.
     client: Option<Client>,
     site: u64,
 }
@@ -79,17 +104,53 @@ pub struct Attempt {
 struct Client {
     here: u64,
     line_here: u64,
+    network_here: u64,
     line: u64,
+    network: u64,
 }
 
 #[derive(Debug, Default)]
 struct Tables {
-    /// Wrong passwords of clients and of lines, for each site.
+    /// Wrong passwords of clients, of lines and of networks, for each site.
     clients: HashMap<u64, Failures>,
     lines_here: HashMap<u64, Failures>,
-    /// The paces of lines and of sites.
+    networks_here: HashMap<u64, Failures>,
+    /// The paces of lines, of networks (at one site and over all), and of sites with their reserves.
     lines: HashMap<u64, i64>,
+    network_paces: HashMap<u64, i64>,
+    networks: HashMap<u64, i64>,
     sites: HashMap<u64, i64>,
+    reserves: HashMap<u64, i64>,
+}
+
+impl Tables {
+    /// Forgets everybody who could start anew.
+    fn forget(&mut self, now: i64) {
+        forget_failures(&mut self.clients, CLIENT_RULE, now);
+        forget_failures(&mut self.lines_here, LINE_RULE, now);
+        forget_failures(&mut self.networks_here, NETWORK_RULE, now);
+        forget_idle(&mut self.lines, LINE_PACE, now);
+        forget_idle(&mut self.network_paces, NETWORK_PACE, now);
+        forget_idle(&mut self.networks, NETWORK_TOTAL_PACE, now);
+        forget_idle(&mut self.sites, SITE_PACE, now);
+        forget_idle(&mut self.reserves, SITE_PACE, now);
+    }
+
+    /// Takes an attempt from what `site` has for everybody, or else from its reserve when `quiet`.
+    fn admit(&mut self, site: u64, quiet: bool, now: i64, capacity: usize) -> Result<(), i64> {
+        let (map, spent) = match SITE_PACE.admit(state(&self.sites, site), now) {
+            Ok(spent) => (&mut self.sites, spent),
+            Err(wait) if quiet => {
+                let spent = SITE_PACE
+                    .admit(state(&self.reserves, site), now)
+                    .map_err(|other| other.min(wait))?;
+                (&mut self.reserves, spent)
+            }
+            Err(wait) => return Err(wait),
+        };
+        remember(map, site, spent, capacity, |spent| *spent);
+        Ok(())
+    }
 }
 
 /// The attempts so far.
@@ -98,6 +159,11 @@ pub struct Attempts {
     random: RandomState,
     tables: Mutex<Tables>,
     capacity: usize,
+}
+
+/// What is known of `key`; nothing at first.
+fn state<V: Copy + Default>(map: &HashMap<u64, V>, key: u64) -> V {
+    map.get(&key).copied().unwrap_or_default()
 }
 
 /// Forgets who has no failures left that count.
@@ -163,32 +229,24 @@ impl Attempts {
             client: client.map(|address| Client {
                 here: self.random.hash_one((Bucket::of(address), host)),
                 line_here: self.random.hash_one((line_of(address), host)),
+                network_here: self.random.hash_one((network_of(address), host)),
                 line: self.random.hash_one(line_of(address)),
+                network: self.random.hash_one(network_of(address)),
             }),
             site: self.random.hash_one(host),
         };
-        let mut tables = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
-        let Tables {
-            clients,
-            lines_here,
-            lines,
-            sites,
-        } = &mut *tables;
-        forget_failures(clients, CLIENT_RULE, now);
-        forget_failures(lines_here, LINE_RULE, now);
-        forget_idle(lines, LINE_PACE, now);
-        forget_idle(sites, SITE_PACE, now);
-        let spent = sites.get(&attempt.site).copied().unwrap_or_default();
+        let mut guard = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
+        // Its fields one by one, which a guard does not lend.
+        let tables = &mut *guard;
+        tables.forget(now);
+        let capacity = self.capacity;
         let Some(client) = attempt.client else {
-            let spent = SITE_PACE.admit(spent, now)?;
-            remember(sites, attempt.site, spent, self.capacity, |spent| *spent);
+            tables.admit(attempt.site, true, now, capacity)?;
             return Ok(attempt);
         };
-        let failures = clients.get(&client.here).copied().unwrap_or_default();
-        let line_failures = lines_here
-            .get(&client.line_here)
-            .copied()
-            .unwrap_or_default();
+        let failures = state(&tables.clients, client.here);
+        let line_failures = state(&tables.lines_here, client.line_here);
+        let network_failures = state(&tables.networks_here, client.network_here);
         let waits = [
             CLIENT_RULE.wait(failures, now),
             LINE_RULE.wait(line_failures, now),
@@ -196,21 +254,42 @@ impl Attempts {
         if let Some(wait) = waits.into_iter().flatten().max() {
             return Err(wait);
         }
-        let line = lines.get(&client.line).copied().unwrap_or_default();
-        let line = LINE_PACE.admit(line, now)?;
+        let line = LINE_PACE.admit(state(&tables.lines, client.line), now)?;
+        let network = NETWORK_TOTAL_PACE.admit(state(&tables.networks, client.network), now)?;
+        let here = state(&tables.network_paces, client.network_here);
+        let network_here = NETWORK_PACE.admit(here, now)?;
         // The last one that can refuse, so nothing is counted before it.
-        let spent = SITE_PACE.admit(spent, now)?;
-        remember(sites, attempt.site, spent, self.capacity, |spent| *spent);
-        remember(lines, client.line, line, self.capacity, |spent| *spent);
-        let last = |failures: &Failures| failures.last_at;
-        let failures = CLIENT_RULE.fail(failures, now);
-        remember(clients, client.here, failures, self.capacity, last);
-        let failures = LINE_RULE.fail(line_failures, now);
-        remember(lines_here, client.line_here, failures, self.capacity, last);
+        let quiet = network_failures.count < NETWORK_RULE.free;
+        tables.admit(attempt.site, quiet, now, capacity)?;
+        for (map, key, spent) in [
+            (&mut tables.lines, client.line, line),
+            (&mut tables.networks, client.network, network),
+            (&mut tables.network_paces, client.network_here, network_here),
+        ] {
+            remember(map, key, spent, capacity, |spent| *spent);
+        }
+        for (map, key, rule, failures) in [
+            (&mut tables.clients, client.here, CLIENT_RULE, failures),
+            (
+                &mut tables.lines_here,
+                client.line_here,
+                LINE_RULE,
+                line_failures,
+            ),
+            (
+                &mut tables.networks_here,
+                client.network_here,
+                NETWORK_RULE,
+                network_failures,
+            ),
+        ] {
+            let last = |failures: &Failures| failures.last_at;
+            remember(map, key, rule.fail(failures, now), capacity, last);
+        }
         Ok(attempt)
     }
 
-    /// The password was right: the client starts anew, and the attempt was no wrong one of its line. The pace stays spent.
+    /// The password was right: the client starts anew, and the attempt was no wrong one of its line and network. The pace stays spent.
     pub fn succeeded(&self, attempt: Attempt) {
         self.undo(attempt);
         let mut tables = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
@@ -225,6 +304,7 @@ impl Attempts {
         if let Some(client) = attempt.client {
             take_back(&mut tables.clients, client.here);
             take_back(&mut tables.lines_here, client.line_here);
+            take_back(&mut tables.networks_here, client.network_here);
         }
     }
 }

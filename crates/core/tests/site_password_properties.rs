@@ -1,14 +1,19 @@
-//! Property tests of what `edge` reads (H-19, ADR 0060): the address of a site, the form and the pass.
+//! Property tests of what `edge` reads (H-19, ADR 0060): the address of a site, the form and the pass; and of the password an owner
+//! may set (ADR 0063).
 
 use std::fmt::Write as _;
 
 use proptest::prelude::*;
-use stuffcloud_core::account::MAX_PASSWORD_BYTES;
-use stuffcloud_core::client_ip::{canonical, line_of, named_client};
+use stuffcloud_core::account::{MAX_PASSWORD_BYTES, normalize_password};
+use stuffcloud_core::body::parse_action;
+use stuffcloud_core::client_ip::{canonical, line_of, named_client, network_of};
 use stuffcloud_core::csrf::{Origin, Scheme};
 use stuffcloud_core::password_form::password_of;
 use stuffcloud_core::site_address::SiteAddress;
 use stuffcloud_core::site_pass::{PASS_SECONDS, PassKey, PasswordVersion, is_valid, issue};
+use stuffcloud_core::site_request::{
+    MIN_SITE_PASSWORD_CHARS, SitePasswordRequest, site_password_errors,
+};
 use stuffcloud_core::token::Token;
 
 fn host() -> impl Strategy<Value = String> {
@@ -54,6 +59,27 @@ proptest! {
         prop_assert_eq!(read, Some(password));
     }
 
+    /// Whatever an owner may set can be typed into the form of `edge`, which reads 4 KiB at most, and a bad one is never let through.
+    #[test]
+    fn a_password_that_is_accepted_opens_the_site(
+        password in prop_oneof!["\\PC{0,300}", "[\\x00-\\x7f]{0,20}", "(\u{fdfa}|a|\u{1f345}){0,300}"],
+    ) {
+        let document = serde_json::json!({ "password": &password }).to_string();
+        let accepted = parse_action::<SitePasswordRequest>(document.as_bytes()).is_ok();
+        prop_assert_eq!(accepted, site_password_errors(&password, false).is_empty());
+        let characters = normalize_password(&password).chars().count();
+        if accepted {
+            prop_assert!((MIN_SITE_PASSWORD_CHARS..=256).contains(&characters));
+            prop_assert!(!password.contains(char::is_control));
+            let mut form = "password=".to_owned();
+            for byte in password.bytes() {
+                write!(form, "%{byte:02x}").unwrap();
+            }
+            prop_assert!(form.len() <= 4096);
+            prop_assert_eq!(password_of(form.as_bytes()), Some(password));
+        }
+    }
+
     #[test]
     fn a_form_gives_a_password_of_a_possible_length(body in prop::collection::vec(any::<u8>(), 0..60)) {
         let mut form = b"password=".to_vec();
@@ -72,6 +98,10 @@ proptest! {
         let line = line_of(address);
         prop_assert_eq!(line, line_of(line));
         prop_assert_eq!(line, line_of(canonical(address)));
+        // Each step holds the one before.
+        let network = network_of(address);
+        prop_assert_eq!(network, network_of(line));
+        prop_assert_eq!(network, network_of(network));
     }
 
     #[test]

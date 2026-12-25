@@ -24,6 +24,7 @@ serde_json = "1.0.154"
 stuffcloud-core = { path = "../crates/core" }
 stuffcloud-oidc = { path = "../crates/oidc" }
 stuffcloud-passkey = { path = "../crates/passkey" }
+stuffcloud-text = { path = "../crates/text" }
 
 [workspace]
 members = ["."]
@@ -206,6 +207,20 @@ bench = false
 [[bin]]
 name = "site_pass"
 path = "fuzz_targets/site_pass.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text_page"
+path = "fuzz_targets/text_page.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text_repeat"
+path = "fuzz_targets/text_repeat.rs"
 test = false
 doc = false
 bench = false

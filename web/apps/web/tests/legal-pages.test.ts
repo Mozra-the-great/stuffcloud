@@ -116,8 +116,12 @@ describe('the privacy page', () => {
     expect(text()).toContain('delivered or given up, about 22 minutes at most');
     expect(text()).toContain('A hash of the address stays there for 24 hours');
     expect(text()).toContain('forgotten with the account, otherwise after 6 hours');
+    expect(text()).toContain(
+      'It is set when you have given the right password, and lasts 12 hours at most.',
+    );
     expect(names()).toEqual([
       ...Object.values(facts.cookies),
+      facts.siteCookie,
       ...Object.values(facts.storage),
       `${facts.cachePrefix}…`,
     ]);

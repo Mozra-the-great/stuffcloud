@@ -230,6 +230,10 @@
   <h2>{t('privacy.cookies.title')}</h2>
   <p>{t('privacy.cookies.text')}</p>
   {@render names(cookies)}
+  <p>{t('privacy.cookies.site')}</p>
+  {@render names([
+    [facts.siteCookie, ['privacy.cookies.siteText', { time: text(hours(facts.siteCookieHours)) }]],
+  ])}
 
   <h2>{t('privacy.storage.title')}</h2>
   <p>{t('privacy.storage.text')}</p>

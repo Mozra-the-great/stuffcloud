@@ -32,7 +32,7 @@ const en = {
   'privacy.short.tracking':
     'No tracking, no advertising, no statistics about you, and nothing is loaded from other servers.',
   'privacy.short.cookies':
-    'Cookies only for signing in. stuffcloud writes no IP address into its database or its log.',
+    'Cookies only for signing in, and for the password of a site if it asks for one. stuffcloud writes no IP address into its database or its log.',
 
   'privacy.who.title': 'Who is responsible',
   'privacy.who.text':
@@ -93,7 +93,7 @@ const en = {
 
   'privacy.sites.title': 'Sites on this server',
   'privacy.sites.text':
-    'If your account has sites here, stored are for each its files, its address, that it belongs to your account, whether it is internal or public, whether you picked its name, when it was made, changed and first published, whether it is online, when it ends, how much space its files take, when a new version of it was started and changed, and, if you took the name back, until when it was held for you. Kept until the site is deleted. Then its files are deleted too, normally within a few minutes, like those of a version that was replaced. While the operator has hosting switched off, they stay. The name stays until its files are gone. A copy of your data has the files too, also those of a version you have not published yet. If the operator lets only certain accounts have sites in a domain, it is stored that yours is one of them.',
+    'If your account has sites here, stored are for each its files, its address, that it belongs to your account, whether it is internal or public, whether you picked its name, when it was made, changed and first published, whether it is online, when it ends, how much space its files take, whether it has a password and a hash of it (not the password itself), when a new version of it was started and changed, and, if you took the name back, until when it was held for you. Kept until the site is deleted. Then its files are deleted too, normally within a few minutes, like those of a version that was replaced. While the operator has hosting switched off, they stay. The name stays until its files are gone. A copy of your data has the files too, also those of a version you have not published yet. If the operator lets only certain accounts have sites in a domain, it is stored that yours is one of them.',
   'privacy.sites.held':
     'A name you picked is held for {time} after its site was deleted, if the site was first published at least {after} before that, so that nobody else can take over the address. In that time only your account can use it again. An admin sees the name with the login name of your account and can release it earlier.',
   'privacy.sites.limit':
@@ -133,6 +133,11 @@ const en = {
   'privacy.cookies.provider':
     'Makes sure that a sign-in through a provider ends in the browser that began it. It is set when you begin one and deleted when you are signed in. It lasts at most {time}, and as long again if you have to pick a login name.',
 
+  'privacy.cookies.site':
+    'A site that somebody has here can ask its visitors for a password. It has an address of its own, and there is one cookie at that address:',
+  'privacy.cookies.siteText':
+    'Lets you in without asking for the password at every page. It is set when you have given the right password, and lasts {time} at most. In it are only the time it ends and a signature: not who you are, and not the password. Scripts of the site cannot read it. What else a site does in your browser is up to whoever made it.',
+
   'privacy.storage.title': 'What the app keeps in your browser',
   'privacy.storage.text':
     'These entries stay in your browser; the app does not send them to the server. Where nothing else is said, they stay until you delete the data of this site in the settings of your browser. The app works without them.',
@@ -148,7 +153,7 @@ const en = {
 
   'privacy.banner.title': 'Why there is no cookie banner',
   'privacy.banner.text':
-    'A banner asks for consent to something that is not needed for what you want to do. The cookies and entries listed above serve only the app you have opened: signing in, your settings, a quick start. None of them follows you, and nobody else can read them. That is the reasoning of the project stuffcloud, not an assurance that no law asks for more.',
+    'A banner asks for consent to something that is not needed for what you want to do. The cookies and entries listed above serve only what you have opened: signing in, the password of a site, your settings, a quick start. None of them follows you, and nobody else can read them. That is the reasoning of the project stuffcloud, not an assurance that no law asks for more.',
 
   'privacy.rights.title': 'Your data',
   'privacy.rights.text':
@@ -183,7 +188,7 @@ const de: Readonly<Record<keyof typeof en, string>> = {
   'privacy.short.tracking':
     'Kein Tracking, keine Werbung, keine Statistik über dich, und nichts wird von anderen Servern geladen.',
   'privacy.short.cookies':
-    'Cookies nur für die Anmeldung. stuffcloud schreibt keine IP-Adresse in seine Datenbank oder sein Protokoll.',
+    'Cookies nur für die Anmeldung und für das Passwort einer Seite, wenn sie nach einem fragt. stuffcloud schreibt keine IP-Adresse in seine Datenbank oder sein Protokoll.',
 
   'privacy.who.title': 'Wer verantwortlich ist',
   'privacy.who.text':
@@ -244,7 +249,7 @@ const de: Readonly<Record<keyof typeof en, string>> = {
 
   'privacy.sites.title': 'Seiten auf diesem Server',
   'privacy.sites.text':
-    'Hat dein Konto hier Seiten, wird zu jeder gespeichert: ihre Dateien, ihre Adresse, dass sie zu deinem Konto gehört, ob sie intern oder öffentlich ist, ob du ihren Namen gewählt hast, wann sie angelegt, geändert und zum ersten Mal veröffentlicht wurde, ob sie online ist, wann sie endet, wie viel Platz ihre Dateien brauchen, wann eine neue Version von ihr begonnen und geändert wurde, und, wenn du den Namen zurückgenommen hast, bis wann er für dich reserviert war. Bleibt, bis die Seite gelöscht wird. Dann werden auch ihre Dateien gelöscht, normalerweise innerhalb weniger Minuten, wie die einer ersetzten Version. Solange der Betreiber das Hosten ausgeschaltet hat, bleiben sie. Der Name bleibt, bis ihre Dateien weg sind. Eine Kopie deiner Daten enthält auch die Dateien, auch die einer Version, die du noch nicht veröffentlicht hast. Lässt der Betreiber in einer Domain nur bestimmte Konten Seiten haben, ist gespeichert, dass deines dazugehört.',
+    'Hat dein Konto hier Seiten, wird zu jeder gespeichert: ihre Dateien, ihre Adresse, dass sie zu deinem Konto gehört, ob sie intern oder öffentlich ist, ob du ihren Namen gewählt hast, wann sie angelegt, geändert und zum ersten Mal veröffentlicht wurde, ob sie online ist, wann sie endet, wie viel Platz ihre Dateien brauchen, ob sie ein Passwort hat und davon ein Hash (nicht das Passwort selbst), wann eine neue Version von ihr begonnen und geändert wurde, und, wenn du den Namen zurückgenommen hast, bis wann er für dich reserviert war. Bleibt, bis die Seite gelöscht wird. Dann werden auch ihre Dateien gelöscht, normalerweise innerhalb weniger Minuten, wie die einer ersetzten Version. Solange der Betreiber das Hosten ausgeschaltet hat, bleiben sie. Der Name bleibt, bis ihre Dateien weg sind. Eine Kopie deiner Daten enthält auch die Dateien, auch die einer Version, die du noch nicht veröffentlicht hast. Lässt der Betreiber in einer Domain nur bestimmte Konten Seiten haben, ist gespeichert, dass deines dazugehört.',
   'privacy.sites.held':
     'Ein Name, den du gewählt hast, bleibt nach dem Löschen der Seite für {time} reserviert, wenn sie mindestens {after} vorher zum ersten Mal veröffentlicht wurde, damit niemand anderes die Adresse übernimmt. In dieser Zeit kann nur dein Konto ihn wieder benutzen. Ein Admin sieht den Namen mit dem Anmeldenamen deines Kontos und kann ihn früher freigeben.',
   'privacy.sites.limit':
@@ -284,6 +289,11 @@ const de: Readonly<Record<keyof typeof en, string>> = {
   'privacy.cookies.provider':
     'Stellt sicher, dass eine Anmeldung über einen Anbieter in dem Browser endet, in dem sie begann. Wird gesetzt, wenn du so eine beginnst, und gelöscht, wenn du angemeldet bist. Gilt höchstens {time}, und noch einmal so lange, wenn du einen Anmeldenamen wählen musst.',
 
+  'privacy.cookies.site':
+    'Eine Seite, die jemand hier hat, kann Besucher nach einem Passwort fragen. Sie hat eine eigene Adresse, und an dieser Adresse gibt es ein Cookie:',
+  'privacy.cookies.siteText':
+    'Lässt dich hinein, ohne auf jeder Seite nach dem Passwort zu fragen. Wird gesetzt, wenn du das richtige Passwort eingegeben hast, und gilt höchstens {time}. Darin stehen nur die Zeit, zu der es endet, und eine Signatur: nicht, wer du bist, und nicht das Passwort. Skripte der Seite können es nicht lesen. Was eine Seite sonst in deinem Browser tut, liegt bei dem, der sie gemacht hat.',
+
   'privacy.storage.title': 'Was die App in deinem Browser ablegt',
   'privacy.storage.text':
     'Diese Einträge bleiben in deinem Browser; die App schickt sie nicht an den Server. Wo nichts anderes steht, bleiben sie, bis du die Daten dieser Seite in den Einstellungen deines Browsers löschst. Die App funktioniert auch ohne sie.',
@@ -299,7 +309,7 @@ const de: Readonly<Record<keyof typeof en, string>> = {
 
   'privacy.banner.title': 'Warum es kein Cookie-Banner gibt',
   'privacy.banner.text':
-    'Ein Banner fragt nach der Zustimmung zu etwas, das für dein Vorhaben nicht nötig ist. Die Cookies und Einträge oben dienen nur der App, die du geöffnet hast: Anmeldung, deine Einstellungen, ein schneller Start. Nichts davon verfolgt dich, und niemand sonst kann es lesen. Das ist die Überlegung des Projekts stuffcloud und keine Zusage, dass kein Gesetz mehr verlangt.',
+    'Ein Banner fragt nach der Zustimmung zu etwas, das für dein Vorhaben nicht nötig ist. Die Cookies und Einträge oben dienen nur dem, was du geöffnet hast: Anmeldung, das Passwort einer Seite, deine Einstellungen, ein schneller Start. Nichts davon verfolgt dich, und niemand sonst kann es lesen. Das ist die Überlegung des Projekts stuffcloud und keine Zusage, dass kein Gesetz mehr verlangt.',
 
   'privacy.rights.title': 'Deine Daten',
   'privacy.rights.text':

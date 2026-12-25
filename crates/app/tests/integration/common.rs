@@ -10,6 +10,7 @@ use serde_json::Value;
 use stuffcloud_app::access::{AccessPolicy, MatrixPolicy};
 use stuffcloud_app::auth::AuthSettings;
 use stuffcloud_app::config::{Limits, MapEnvironment};
+use stuffcloud_app::edge_file::EdgeFile;
 use stuffcloud_app::hosting::Hosting;
 use stuffcloud_app::mail::{Delivery, Mailer, NOTICE_INTERVAL, QUEUE_CAPACITY, Worker};
 use stuffcloud_app::secrets::{KEY_FILE_VARIABLE, Vault};
@@ -56,13 +57,16 @@ pub(crate) fn cheap_accounts() -> stuffcloud_app::accounts::Accounts {
     cheap_accounts_behind("")
 }
 
+/// The one password on the list of the operator.
+pub(crate) const LISTED_PASSWORD: &str = "on the list of this instance";
+
 /// [`cheap_accounts`] behind the trusted proxies `proxies` (`STUFFCLOUD_TRUSTED_PROXIES`).
 pub(crate) fn cheap_accounts_behind(proxies: &str) -> stuffcloud_app::accounts::Accounts {
     stuffcloud_app::accounts::Accounts::new(
         stuffcloud_app::password::Passwords::new(
             stuffcloud_app::password::Argon2Settings::CHEAPEST,
             stuffcloud_core::account::PasswordPolicy::default(),
-            stuffcloud_app::password::Blocklist::default(),
+            stuffcloud_app::password::Blocklist::from_text(LISTED_PASSWORD),
             2,
         )
         .unwrap()
@@ -445,15 +449,33 @@ impl TestApp {
         self.dir.path().join("routes")
     }
 
-    /// The same app with this hosting, which writes the routes too.
+    pub(crate) fn edge_dir(&self) -> std::path::PathBuf {
+        self.dir.path().join("edge")
+    }
+
+    /// The same app with this hosting, which writes the routes and the file of `edge` too.
     pub(crate) fn hosting(self, hosting: Hosting) -> Self {
-        let _ = std::fs::create_dir_all(self.routes_dir());
-        let routes = SiteRoutes::new(Some(self.routes_dir()), self.dir.path().join("routes.lock"));
+        for directory in [self.routes_dir(), self.edge_dir()] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let routes = SiteRoutes::new(Some(self.routes_dir()), self.dir.path().join("routes.lock"))
+            .with_edge(Some(EdgeFile::new(self.edge_dir())));
         let state = self
             .state
             .clone()
             .with_site_routes(Arc::new(routes))
             .with_hosting(Arc::new(hosting));
+        Self {
+            router: router(state.clone()),
+            state,
+            ..self
+        }
+    }
+
+    /// The same app, which has nowhere to put the file of `edge`.
+    pub(crate) fn without_edge(self) -> Self {
+        let routes = SiteRoutes::new(Some(self.routes_dir()), self.dir.path().join("routes.lock"));
+        let state = self.state.clone().with_site_routes(Arc::new(routes));
         Self {
             router: router(state.clone()),
             state,

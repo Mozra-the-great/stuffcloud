@@ -371,6 +371,8 @@ pub struct ExportedSite {
     /// Its state: `draft` (never published), `published`, `expired` or `unpublished` (taken offline).
     #[schema(example = "published")]
     pub state: String,
+    /// Whether visitors have to give a password. Which one, nobody knows but the hash of it.
+    pub has_password: bool,
     /// When it ends or ended; null: never, or not published yet.
     pub expires_at: Option<String>,
     /// What the published version uses.
@@ -545,6 +547,7 @@ fn site((site, files): (Site, SiteFiles)) -> Result<ExportedSite, Problem> {
         first_published_at: time(site.first_published_at)?,
         name_held_until: time(site.name_held_until)?,
         state: site.state.as_str().to_owned(),
+        has_password: site.password.is_some(),
         expires_at: time(site.expires_at)?,
         usage: site.usage.into(),
         files: files.published,

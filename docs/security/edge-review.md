@@ -9,6 +9,16 @@
 - [ ] No outgoing connection, no process that is started, no file that is written, except into the directories for reports and marks (from part 3 on).
 - [ ] No new column in `crates/edge-db/src/schema.sql` that says something about an account, and none that `edge` does not need. A change of the schema raises `FORMAT`.
 
+## What `app` writes for it
+
+For every pull request that touches `crates/app/src/edge_file.rs`, `site_routes.rs`, `site_passwords.rs` or `crates/db/src/site_passwords.rs` ([ADR 0063](../adr/0063-the-password-of-a-site.md)).
+
+- [ ] The lock is taken before the database is read, and one read gives the passwords and the routes.
+- [ ] The file comes before the routes. A new step has its place in `protected_sites_tests.rs`, failing alone and as the last one.
+- [ ] Whatever ends access (a new password, a site that goes, new keys) is answered with success only when the old file cannot count any more.
+- [ ] No answer, audit row, export or log line has a password, a hash, a key or a mark.
+- [ ] A write that changes whether a site has a password, or which, changes its `ETag` and its random version.
+
 ## Requests
 
 - [ ] Method and path are compared with fixed texts as they arrive. Nothing decodes, cleans or shortens them.

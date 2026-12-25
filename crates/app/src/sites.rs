@@ -20,7 +20,9 @@ use stuffcloud_core::hosting::{HostingDenial, Visibility};
 use stuffcloud_core::lifetime::{LifetimeError, Preset};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::settings::BYTES_PER_ENTRY;
-use stuffcloud_core::site_request::{LifetimeRequest, NewSiteRequest, SiteQuery, SiteSpec};
+use stuffcloud_core::site_request::{
+    LifetimeRequest, MIN_SITE_PASSWORD_CHARS, NewSiteRequest, SiteQuery, SiteSpec,
+};
 use stuffcloud_core::site_state::{Refusal, SiteState, Version};
 use stuffcloud_core::subdomain::{RANDOM_LEN, Subdomain};
 use stuffcloud_core::zone::{Domain, ReservedBy};
@@ -183,6 +185,8 @@ pub struct SiteMeta {
     pub expires_at: Option<String>,
     /// What the published version uses.
     pub usage: UsageDocument,
+    /// Whether visitors have to give a password. Nobody is shown which.
+    pub has_password: bool,
     /// The new version, if there is one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<VersionDocument>,
@@ -216,6 +220,7 @@ impl SiteDocument {
                 state: site.state,
                 expires_at: site.expires_at.map(rfc3339).transpose()?,
                 usage: site.usage.into(),
+                has_password: site.password.is_some(),
                 version: site
                     .version
                     .as_ref()
@@ -254,7 +259,7 @@ pub struct SiteWritten {
     pub result: WriteChange,
     /// Whether this was a dry run (then nothing was changed).
     pub dry_run: bool,
-    /// What changed (or would change) of the visibility, the state, the end and the new version.
+    /// What changed (or would change) of the visibility, the state, the end, the new version, and whether there is a password.
     pub diff: Vec<FieldChange>,
     /// After a deletion: until when only its owner can take the name again (RFC 3339, UTC). Absent when everybody can as soon as
     /// the files are gone.
@@ -266,11 +271,12 @@ pub struct SiteWritten {
 }
 
 /// The fields that a write of a site can change.
-const COMPARED: [&str; 4] = [
+const COMPARED: [&str; 5] = [
     "/visibility",
     "/meta/state",
     "/meta/expires_at",
     "/meta/version/id",
+    "/meta/has_password",
 ];
 
 /// What a write changed.
@@ -455,7 +461,7 @@ pub(crate) enum AdminStep {
 }
 
 /// The site `id` with the login name of its owner; `None`: it is there, and its row cannot be read.
-fn anybodys(db: &Database, id: i64) -> Result<Option<(Site, Option<String>)>, Problem> {
+pub(crate) fn anybodys(db: &Database, id: i64) -> Result<Option<(Site, Option<String>)>, Problem> {
     let query = SiteQuery {
         after: id.saturating_sub(1),
         limit: 1,
@@ -487,6 +493,29 @@ fn unreadable() -> Problem {
 pub(crate) fn admin_read(db: &Database, id: i64) -> Result<SiteDocument, Problem> {
     let (site, owner) = anybodys(db, id)?.ok_or_else(unreadable)?;
     SiteDocument::new(&site, owner)
+}
+
+/// Changes a site of anybody that can be read, on the host.
+///
+/// # Errors
+///
+/// 404, 500, and those of the step.
+pub(crate) fn change_anybodys(
+    db: &Database,
+    id: i64,
+    ctx: &WriteContext,
+    work: impl FnOnce(SiteTarget<'_>) -> Result<SiteStep, DbError>,
+) -> Result<SiteWritten, Problem> {
+    let (before, owner) = anybodys(db, id)?.ok_or_else(unreadable)?;
+    let step = work(id.into()).map_err(failed)?;
+    let (change, site) = stepped(step, || not_found(SITE, &id.to_string()))?;
+    written(
+        change.into(),
+        Some(&before),
+        Some(&site),
+        owner.as_deref(),
+        ctx,
+    )
 }
 
 /// Takes a site of anybody offline, or deletes it. One whose row cannot be read can only be deleted, and the answer does not
@@ -617,6 +646,10 @@ fn app_host(state: &AppState) -> String {
 pub struct HostingDocument {
     /// Whether this instance hosts sites. `false`: every write that needs their files is refused.
     pub enabled: bool,
+    /// Whether a site can have a password (`PUT /api/v1/sites/{domain}/{name}/password`).
+    pub site_passwords: bool,
+    /// The shortest one, in characters.
+    pub site_password_min_length: usize,
     /// The zones in which the caller may make sites.
     pub zones: Vec<HostingZoneDocument>,
     /// The lifetime of a site for which none is chosen.
@@ -664,6 +697,7 @@ pub struct HostingZoneDocument {
 pub async fn get_hosting(State(state): State<AppState>, request: Request<Body>) -> Response {
     let (parts, _body) = request.into_parts();
     let enabled = state.hosting().is_configured();
+    let site_passwords = state.site_routes().can_protect();
     let host = match Host::of(&parts) {
         Ok(host) => host,
         Err(problem) => return problem.into_response(),
@@ -682,6 +716,8 @@ pub async fn get_hosting(State(state): State<AppState>, request: Request<Body>) 
             let limits = site_limits(&options.quotas);
             axum::Json(HostingDocument {
                 enabled,
+                site_passwords,
+                site_password_min_length: MIN_SITE_PASSWORD_CHARS,
                 zones: options
                     .zones
                     .into_iter()
@@ -936,7 +972,7 @@ pub async fn put_site(
 }
 
 /// Counts a change that has a pace ([`crate::hosting::WRITE_PACE`]).
-fn admit_change(state: &AppState, parts: &Parts) -> Result<(), Problem> {
+pub(crate) fn admit_change(state: &AppState, parts: &Parts) -> Result<(), Problem> {
     state
         .hosting()
         .admit_write(Host::of(parts)?.user_id(), state.now_millis())
@@ -944,7 +980,7 @@ fn admit_change(state: &AppState, parts: &Parts) -> Result<(), Problem> {
 
 /// Lets `step` happen to a site of the caller. It has no pace here, because deleting a site and taking it offline must work at any
 /// time. Repeated, they change nothing and leave no trace in the audit log; what they undo has a pace.
-async fn act(
+pub(crate) async fn act(
     state: &AppState,
     key: SiteKeyPath,
     parts: &Parts,

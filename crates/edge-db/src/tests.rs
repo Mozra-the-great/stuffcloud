@@ -15,13 +15,24 @@ fn site(host: &str, public: bool, byte: u8) -> ProtectedSite {
     }
 }
 
+/// As it is in the file: a key made at the time that is its number.
+fn dated(byte: u8) -> DatedKey {
+    DatedKey {
+        key: key(byte),
+        made_at: i64::from(byte),
+    }
+}
+
+const MARK: Mark = Mark([5; MARK_BYTES]);
+
 fn contents() -> Contents {
     Contents {
+        mark: MARK,
         sites: vec![
             site("open.example.org", true, 1),
             site("home.example.org", false, 2),
         ],
-        keys: vec![key(7), key(8)],
+        keys: vec![dated(7), dated(8)],
     }
 }
 
@@ -81,8 +92,9 @@ fn a_new_file_replaces_the_old_one_as_a_whole() {
     // A writer was cut off.
     fs::write(dir.path().join(NEW_FILE_NAME), "half of a file").unwrap();
     let next = Contents {
+        mark: MARK,
         sites: vec![site("home.example.org", true, 3)],
-        keys: vec![key(9)],
+        keys: vec![dated(9)],
     };
     write(dir.path(), &next).unwrap();
     assert_eq!(names(dir.path()), [FILE_NAME]);
@@ -105,17 +117,20 @@ fn a_write_that_fails_leaves_the_old_file() {
     let dir = directory();
     write(dir.path(), &contents()).unwrap();
     let twice = Contents {
+        mark: MARK,
         sites: vec![
             site("a.example.org", true, 1),
             site("a.example.org", true, 2),
         ],
-        keys: vec![key(1)],
+        keys: vec![dated(1)],
     };
     assert!(matches!(
         write(dir.path(), &twice),
         Err(EdgeDbError::Sqlite(_))
     ));
+    assert_eq!(names(dir.path()), [FILE_NAME], "nothing is left behind");
     let without_key = Contents {
+        mark: MARK,
         sites: Vec::new(),
         keys: Vec::new(),
     };
@@ -129,7 +144,6 @@ fn a_write_that_fails_leaves_the_old_file() {
             .is_some()
     );
     // Something in the way that is no file.
-    fs::remove_file(dir.path().join(NEW_FILE_NAME)).unwrap();
     fs::create_dir(dir.path().join(NEW_FILE_NAME)).unwrap();
     assert!(matches!(
         write(dir.path(), &contents()),
@@ -141,6 +155,41 @@ fn a_write_that_fails_leaves_the_old_file() {
     ));
 }
 
+#[test]
+fn the_app_reads_what_it_wrote() {
+    let dir = directory();
+    write(dir.path(), &contents()).unwrap();
+    let mut by_host = contents();
+    by_host.sites.reverse();
+    assert_eq!(read(dir.path()).unwrap(), by_host);
+    remove(dir.path()).unwrap();
+    assert!(matches!(read(dir.path()), Err(EdgeDbError::Sqlite(_))));
+    remove(dir.path()).unwrap();
+    assert_eq!(names(dir.path()), Vec::<String>::new());
+}
+
+#[test]
+fn what_cannot_be_removed_or_replaced_is_an_error() {
+    let dir = directory();
+    let place = dir.path().join(FILE_NAME);
+    fs::create_dir(&place).unwrap();
+    fs::write(place.join("x"), "").unwrap();
+    assert!(remove(dir.path()).is_err());
+    assert!(matches!(
+        write(dir.path(), &contents()),
+        Err(EdgeDbError::Io(_))
+    ));
+    assert_eq!(names(dir.path()), [FILE_NAME], "nothing is left behind");
+}
+
+#[cfg(unix)]
+#[test]
+fn only_a_directory_that_is_there_can_be_settled() {
+    let dir = directory();
+    settle(dir.path()).unwrap();
+    assert!(settle(&dir.path().join("missing")).is_err());
+}
+
 /// Writes a file, changes it, and says what a reader makes of it.
 fn read_after(change: &str) -> EdgeDbError {
     let dir = directory();
@@ -148,14 +197,19 @@ fn read_after(change: &str) -> EdgeDbError {
     let conn = Connection::open(dir.path().join(FILE_NAME)).unwrap();
     conn.execute_batch(change).unwrap();
     drop(conn);
+    // Whoever writes it anew reads it with the same rules.
+    assert_eq!(
+        read(dir.path()).unwrap_err().to_string(),
+        check(dir.path()).unwrap_err().to_string()
+    );
     check(dir.path()).unwrap_err()
 }
 
 #[test]
 fn a_file_that_cannot_be_used_is_an_error() {
     assert!(matches!(
-        read_after("PRAGMA user_version = 2"),
-        EdgeDbError::Format(2)
+        read_after("PRAGMA user_version = 1"),
+        EdgeDbError::Format(1)
     ));
     assert!(matches!(
         read_after("PRAGMA user_version = 0"),
@@ -237,8 +291,10 @@ fn the_file_holds_these_columns_and_no_others() {
     assert_eq!(
         columns,
         [
+            "file_mark.mark",
             "pass_keys.id",
             "pass_keys.key",
+            "pass_keys.made_at",
             "protected_sites.host",
             "protected_sites.is_public",
             "protected_sites.password_hash",
@@ -249,13 +305,13 @@ fn the_file_holds_these_columns_and_no_others() {
 
 #[cfg(unix)]
 #[test]
-fn only_the_owner_can_read_the_file() {
+fn the_group_reads_the_file_and_nobody_else() {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = directory();
     write(dir.path(), &contents()).unwrap();
     let path: PathBuf = dir.path().join(FILE_NAME);
     let mode = fs::metadata(path).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
+    assert_eq!(mode & 0o777, 0o640);
 }
 
 /// `edge` has its directory from a mount that it cannot write to, and `app` may be down.
@@ -277,7 +333,7 @@ fn the_messages_name_no_site() {
     assert_eq!(EdgeDbError::NoKey.to_string(), "the file has no key");
     assert_eq!(
         EdgeDbError::Format(4).to_string(),
-        "the file has format 4, this build reads 1"
+        "the file has format 4, this build reads 2"
     );
     assert_eq!(
         EdgeDbError::Io(io::Error::other("full")).to_string(),
@@ -285,11 +341,12 @@ fn the_messages_name_no_site() {
     );
     let dir = directory();
     let twice = Contents {
+        mark: MARK,
         sites: vec![
             site("secret-name.example.org", true, 1),
             site("secret-name.example.org", true, 2),
         ],
-        keys: vec![key(1)],
+        keys: vec![dated(1)],
     };
     let error = write(dir.path(), &twice).unwrap_err();
     assert!(error.to_string().starts_with("sqlite: "));

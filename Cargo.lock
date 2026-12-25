@@ -2672,6 +2672,7 @@ dependencies = [
  "sha2",
  "stuffcloud-core",
  "stuffcloud-db",
+ "stuffcloud-edge-db",
  "stuffcloud-mail",
  "stuffcloud-oidc",
  "stuffcloud-passkey",
@@ -2812,6 +2813,17 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "unicode-normalization",
+]
+
+[[package]]
+name = "stuffcloud-text"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "proptest",
+ "serde_json",
+ "sha2",
+ "stuffcloud-core",
 ]
 
 [[package]]

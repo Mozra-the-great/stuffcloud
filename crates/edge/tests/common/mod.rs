@@ -10,7 +10,7 @@ use stuffcloud_core::site_pass::{PassKey, PasswordVersion};
 use stuffcloud_edge::config::Config;
 use stuffcloud_edge::server::{Limits, serve};
 use stuffcloud_edge::service::Service;
-use stuffcloud_edge_db::{Contents, ProtectedSite, Side, write};
+use stuffcloud_edge_db::{Contents, DatedKey, Mark, ProtectedSite, Side, write};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
@@ -26,13 +26,17 @@ pub(crate) const ASK: &str = "GET /authorize HTTP/1.1\r\nHost: open.example.org\
 /// Writes the file: one public site, with a hash that no password fits.
 pub(crate) fn fill(directory: &Path) {
     let contents = Contents {
+        mark: Mark([1; 16]),
         sites: vec![ProtectedSite {
             host: "open.example.org".to_owned(),
             public: true,
             password_hash: "no hash".to_owned(),
             version: PasswordVersion([1; 16]),
         }],
-        keys: vec![PassKey::new([1; 32])],
+        keys: vec![DatedKey {
+            key: PassKey::new([1; 32]),
+            made_at: 1,
+        }],
     };
     write(directory, &contents).unwrap();
 }

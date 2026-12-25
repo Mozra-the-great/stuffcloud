@@ -11,6 +11,9 @@
 //! A write therefore says "done" only when a site that it takes away is gone. A crash before that leaves the old
 //! state until the next start, and nobody was told otherwise.
 //!
+//! The file of `edge` ([`EdgeFile`], ADR 0063) follows in the same pass, from the same read of the database, before the routes. So a
+//! site with a password is never served without the question for it, whatever fails or is cut off.
+//!
 //! Processes take turns with a lock. A pass that does not get it takes files away and makes none, and it counts as
 //! not checked: whoever has the lock may have read the database before the change, and open a site again.
 //!
@@ -27,9 +30,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use stuffcloud_core::site_route::{Change, Routes, changes, is_route_file, is_site_base};
-use stuffcloud_db::{Database, DbError, Served, served};
+use stuffcloud_db::{Database, Served, Serving, served};
 use tokio::task::JoinHandle;
 
+use crate::edge_file::{EdgeFile, Left};
 use crate::sampler::LogSampler;
 use crate::state::AppState;
 
@@ -133,9 +137,9 @@ pub struct Standing {
     /// Why it is not known what is still served: the database or a directory cannot be read, or another process has the
     /// lock.
     pub unchecked: Option<String>,
-    /// Files that have to go and are still there, below the directory of the routes.
+    /// Files that have to go and are still there: below the directory of the routes, and the one of `edge` by its name.
     pub left_open: BTreeSet<PathBuf>,
-    /// Files that should be there and are not.
+    /// Files that should be there and are not, and sites with a password that `edge` does not know.
     pub missing: usize,
     /// The first thing that went wrong.
     pub error: Option<String>,
@@ -364,6 +368,8 @@ pub struct SiteRoutes {
     /// How long a pass waits for it.
     patience: Duration,
     disk: Box<dyn Disk>,
+    /// The file of `edge`; `None`: no site can get a password.
+    edge: Option<EdgeFile>,
     /// One pass at a time in this process.
     turn: Mutex<()>,
     standing: Mutex<Standing>,
@@ -412,10 +418,24 @@ impl SiteRoutes {
             lock_file,
             patience: LOCK_PATIENCE,
             disk: Box::new(RealDisk),
+            edge: None,
             turn: Mutex::new(()),
             standing: Mutex::default(),
             log: LogSampler::new(LOG_INTERVAL),
         }
+    }
+
+    /// The same with a file for `edge`.
+    #[must_use]
+    pub fn with_edge(mut self, edge: Option<EdgeFile>) -> Self {
+        self.edge = edge;
+        self
+    }
+
+    /// Whether sites can have a password: this instance writes routes, and tells `edge` about them.
+    #[must_use]
+    pub const fn can_protect(&self) -> bool {
+        self.enabled() && self.edge.is_some()
     }
 
     /// Whether this instance writes routes.
@@ -478,7 +498,15 @@ impl SiteRoutes {
         let _turn = unpoisoned(&self.turn);
         let lock = locked(&self.lock_file, self.patience);
         // Read with the lock: whoever comes last has seen every write that came before.
-        let mut standing = self.pass(root, db.routes(), lock.is_ok());
+        let mut standing = match db.serving() {
+            Ok(serving) => self.pass(db, root, serving, lock.is_ok()),
+            Err(error) => Standing {
+                unchecked: Some(format!(
+                    "the sites cannot be read from the database: {error}"
+                )),
+                ..Standing::default()
+            },
+        };
         if let Err(reason) = &lock {
             // What has to go is gone for now. Nobody can promise that it stays so, so nobody gets a success.
             let _first = standing.unchecked.get_or_insert_with(|| reason.clone());
@@ -489,22 +517,26 @@ impl SiteRoutes {
         Some((standing, worse))
     }
 
-    fn pass(&self, root: &Path, wanted: Result<Routes, DbError>, locked: bool) -> Standing {
-        match wanted {
-            Ok(wanted) => Pass {
-                disk: &*self.disk,
-                root,
-                locked,
-                standing: Standing::default(),
-            }
-            .run(&wanted),
-            Err(error) => Standing {
-                unchecked: Some(format!(
-                    "the sites cannot be read from the database: {error}"
-                )),
-                ..Standing::default()
-            },
+    fn pass(&self, db: &Database, root: &Path, serving: Serving, locked: bool) -> Standing {
+        let Serving { routes, guarded } = serving;
+        // Without the lock another process may write a newer file at this moment, so this one stays as it is.
+        let left = match &self.edge {
+            Some(edge) if locked => edge.follow(db, guarded),
+            _ => Left::default(),
+        };
+        let mut standing = Pass {
+            disk: &*self.disk,
+            root,
+            locked,
+            standing: Standing::default(),
         }
+        .run(&routes);
+        standing.left_open.extend(left.stale);
+        standing.missing = standing.missing.saturating_add(left.closed);
+        if let Some(error) = left.error {
+            standing.note(error);
+        }
+        standing
     }
 
     /// Says in the log what is wrong, again and again while it lasts, and once that it is over. Names of sites are
@@ -575,3 +607,7 @@ pub fn spawn_keeper(state: AppState, tick: Duration, every: u32) -> Option<JoinH
 #[cfg(test)]
 #[path = "site_routes_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "protected_sites_tests.rs"]
+mod protected_tests;

@@ -1,8 +1,13 @@
 //! What a client sends about its hosted sites (H-05, SPEC 8, ADR 0057): the writable shape of a site, the documents of its
 //! actions, and the query of a list of sites.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
+use crate::account::{
+    MAX_PASSWORD_BYTES, PasswordContext, PasswordPolicy, bounded, normalize_password,
+};
 use crate::api_token::parse_timestamp;
 use crate::body::{Action, Writable};
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
@@ -105,6 +110,80 @@ impl Action for LifetimeRequest {
 
     fn validate(&self) -> Vec<FieldError> {
         lifetime_errors(Some(&self.lifetime))
+    }
+}
+
+/// The shortest password of a site, in characters. Less than for an account ([`crate::account::DEFAULT_MIN_PASSWORD_CHARS`]): it
+/// is passed on to visitors, opens one site, and `edge` lets all visitors together try about two a second on each listener (ADR 0060). A phrase
+/// that somebody can say on the telephone should be possible.
+pub const MIN_SITE_PASSWORD_CHARS: usize = 8;
+
+/// `PUT /api/v1/sites/{domain}/{name}/password`.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SitePasswordRequest {
+    /// The password: 8 to 256 characters.
+    #[cfg_attr(feature = "openapi", schema(example = "tomatoes in may"))]
+    pub password: String,
+}
+
+/// Leaves the password out.
+impl fmt::Debug for SitePasswordRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SitePasswordRequest")
+            .finish_non_exhaustive()
+    }
+}
+
+/// Every rule that a password of a site breaks. `breached`: it is on the list of the operator.
+#[must_use]
+pub fn site_password_errors(password: &str, breached: bool) -> Vec<FieldError> {
+    let mut errors = Vec::new();
+    bounded(password, MAX_PASSWORD_BYTES, "password", &mut errors);
+    if !errors.is_empty() {
+        return errors;
+    }
+    let pointer = JsonPointer::root().key("password");
+    // Nobody can type one into the form of `edge`.
+    if password.chars().any(char::is_control) {
+        errors.push(FieldError::new(
+            pointer.clone(),
+            FieldErrorCode::InvalidValue,
+            "the password must not have line breaks or other control characters",
+        ));
+    }
+    // There is no account to compare it with.
+    let nobody = PasswordContext {
+        login: "",
+        email: None,
+    };
+    let policy = PasswordPolicy::new(MIN_SITE_PASSWORD_CHARS).unwrap_or_default();
+    errors.extend(policy.field_errors(password, &nobody, breached, &pointer));
+    errors
+}
+
+/// The error of a password that is the name of its site or the address `<name>.<site base>`, in any case: the first thing that somebody
+/// tries. The request does not say which site it is, so this comes once the site is known.
+#[must_use]
+pub fn site_password_names_site(password: &str, name: &str, address: &str) -> Option<FieldError> {
+    let folded = normalize_password(password).to_lowercase();
+    let is = |text: &str| folded == text.to_lowercase();
+    (is(name) || is(address)).then(|| {
+        FieldError::new(
+            JsonPointer::root().key("password"),
+            FieldErrorCode::InvalidValue,
+            "the password must not be the name or the address of the site",
+        )
+    })
+}
+
+impl Action for SitePasswordRequest {
+    const REQUIRED: &'static [&'static str] = &["password"];
+    const OPTIONAL: &'static [&'static str] = &[];
+
+    fn validate(&self) -> Vec<FieldError> {
+        site_password_errors(&self.password, false)
     }
 }
 
@@ -277,7 +356,7 @@ mod tests {
         }
     }
 
-    fn pointers<T: std::fmt::Debug>(result: Result<T, BodyError>) -> Vec<(String, String)> {
+    fn pointers<T: fmt::Debug>(result: Result<T, BodyError>) -> Vec<(String, String)> {
         match result {
             Err(BodyError::Invalid(errors)) => errors
                 .into_iter()
@@ -314,6 +393,81 @@ mod tests {
             br#"{"zone":"example.org","visibility":"internal","name":"garden"}"#,
         ));
         assert_eq!(errors[0].0, "/name");
+    }
+
+    #[test]
+    fn the_password_of_a_site_can_be_said_on_the_telephone_but_not_guessed() {
+        let details = |password: &str, breached| -> Vec<String> {
+            let errors = site_password_errors(password, breached);
+            assert!(
+                errors
+                    .iter()
+                    .all(|error| error.pointer.as_str() == "/password")
+            );
+            errors.into_iter().map(|error| error.detail).collect()
+        };
+        let none: [String; 0] = [];
+        for good in ["tomatoes", "tomatoes in may", "zwölf äp", &"ab".repeat(128)] {
+            assert_eq!(details(good, false), none, "{good}");
+            assert_eq!(details(good, true).len(), 1, "{good}");
+        }
+        for bad in ["", "tomatoe", "aaaaaaaaaaaa", &"ab".repeat(129)] {
+            assert_eq!(details(bad, false).len(), 1, "{bad}");
+        }
+        for control in ["tomatoes\n", "tom\u{0}atoes", "tomatoes\u{85}"] {
+            assert_eq!(
+                details(control, false),
+                ["the password must not have line breaks or other control characters"]
+            );
+        }
+        // So long that nothing else is looked at, not even whether it has control characters.
+        let long = "\n".repeat(MAX_PASSWORD_BYTES + 1);
+        assert_eq!(details(&long, true).len(), 1);
+    }
+
+    #[test]
+    fn the_password_of_a_site_is_not_its_name_or_address() {
+        let refused = |password: &str| {
+            site_password_names_site(password, "holiday-photos", "holiday-photos.example.org")
+        };
+        for bad in [
+            "holiday-photos",
+            "Holiday-Photos",
+            "holiday-photos.example.org",
+            "HOLIDAY-PHOTOS.EXAMPLE.ORG",
+            // The same letters in full width.
+            "\u{ff48}oliday-photos",
+        ] {
+            let error = refused(bad).unwrap();
+            assert_eq!(error.pointer.as_str(), "/password");
+            assert_eq!(error.code, FieldErrorCode::InvalidValue);
+            assert_eq!(
+                error.detail,
+                "the password must not be the name or the address of the site"
+            );
+        }
+        for good in ["holiday-photos-2026", "holiday photos", "example.org", ""] {
+            assert_eq!(refused(good), None, "{good}");
+        }
+    }
+
+    #[test]
+    fn the_document_of_a_password_is_strict_and_keeps_quiet() {
+        let request: SitePasswordRequest =
+            parse_action(br#"{"password":"tomatoes in may"}"#).unwrap();
+        assert_eq!(request.password, "tomatoes in may");
+        assert_eq!(format!("{request:?}"), "SitePasswordRequest { .. }");
+        for (body, pointer) in [
+            ("{}", "/password"),
+            (r#"{"password":"short"}"#, "/password"),
+            (r#"{"password":null}"#, "/password"),
+            (r#"{"password":"tomatoes in may","hint":"x"}"#, "/hint"),
+        ] {
+            let errors = pointers(parse_action::<SitePasswordRequest>(body.as_bytes()));
+            assert_eq!(errors.len(), 1, "{body}");
+            assert_eq!(errors[0].0, pointer, "{body}");
+            assert!(!errors[0].1.contains("tomatoes"), "{body}");
+        }
     }
 
     #[test]

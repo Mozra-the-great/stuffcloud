@@ -4,7 +4,8 @@
 
 The only process that the internet can reach: site passwords (H-19, ADR 0060). Never depends on `app` or `db`; a new
 dependency goes into `scripts/ci/check_edge_dependencies.py`. Reviews follow `docs/security/edge-review.md`. What a
-visitor sends is parsed in `crates/core`. Not in use before `app` writes its file (part 2 of #104).
+visitor sends is parsed in `crates/core`. `app` writes its file (ADR 0063). Operators:
+`docs/EDGE.md`.
 
 - `src/answer.rs`: the answers with their header sets; the only place that sets a cookie
 - `src/cli.rs`: `serve` and `healthcheck`
@@ -21,8 +22,8 @@ visitor sends is parsed in `crates/core`. Not in use before `app` writes its fil
 
 ## `crates/edge-db`
 
-The file that `app` writes for `edge` (ADR 0060): replaced as a whole, never changed. Nothing about accounts, sessions
-or files belongs in it.
+The file that `app` writes for `edge` (ADR 0060, ADR 0063): replaced as a whole, never changed. Nothing about accounts,
+sessions or files belongs in it.
 
 - `src/lib.rs`: writer and reader; an error means that nobody gets in
 - `src/schema.sql`: the schema; a change raises `FORMAT`
@@ -83,3 +84,26 @@ Files of hosted sites (ADR 0048).
 - `tests/contract/`: the suite for every backend
 - `tests/filesystem.rs`: runs both suites on the file system
 - `tests/hostile/`: planted links, pipes, races
+
+## `crates/text`
+
+The page that shows a hosted text: colours, Markdown, raw files (ADR 0064). No I/O, no clock, no regular expression.
+
+- `src/escape.rs`: text and addresses on their way into HTML; everything of a stranger goes through it
+- `src/highlight.rs`: colours, and the budget of elements that a page has
+- `src/inline.rs`: emphasis, code and links inside a paragraph
+- `src/language.rs`: the languages, by id, file name or the label of a code block
+- `src/lexer.rs`: splits a source into pieces, once from start to end
+- `src/limits.rs`: how large a text may be, and how large its page
+- `src/line.rs`: one line of Markdown: its spaces, and what can start on it
+- `src/link.rs`: addresses and definitions of links, `&amp;` and `\*`
+- `src/markdown.rs`: Markdown: its blocks, and the HTML that is written for it
+- `src/page.rs`: the page, its styles and its content security policy
+- `src/rules.rs`: what is a comment, a string or a keyword in each language
+- `src/text.rs`: a text that was checked: title, files, languages
+- `tests/attack_suite.rs`: every attack in every place; writes `tests/serving/attack_site`
+- `tests/attacks/`: the attacks
+- `tests/cost.rs`: time and memory of texts that make a parser look back
+- `tests/properties.rs`: whatever is sent, the page is what the strict reader allows
+- `tests/strict/`: a reader that knows the few elements a page may have; shared with the fuzz target `text_page`
+- `tests/text.rs`: limits, names, the page, contrast of the colours

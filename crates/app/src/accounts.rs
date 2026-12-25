@@ -174,7 +174,16 @@ pub async fn parse_body<T: Action>(
 ) -> Result<T, Problem> {
     require_json(&parts.headers)?;
     let bytes = read_body(body, state.limits().max_body_bytes).await?;
-    parse_action(&bytes).map_err(|error| match error {
+    action_of(&bytes)
+}
+
+/// The document of an action that has arrived.
+///
+/// # Errors
+///
+/// 400, 422.
+pub(crate) fn action_of<T: Action>(bytes: &[u8]) -> Result<T, Problem> {
+    parse_action(bytes).map_err(|error| match error {
         BodyError::Malformed(message) => Problem::with_detail(
             ProblemKind::MalformedBody,
             format!("the body is not valid JSON: {message}"),

@@ -89,6 +89,8 @@ pub enum ProblemKind {
     FormerAppAddress,
     /// 409: this instance hosts no sites (no `STUFFCLOUD_SITES_DIR`, H-05).
     HostingNotConfigured,
+    /// 409: this instance cannot ask for the password of a site (no `STUFFCLOUD_EDGE_DIR`, H-04).
+    SitePasswordsNotConfigured,
     /// 409: another site has the name, or had it until a short time ago (H-05).
     NameTaken,
     /// 409: nobody can have the name (H-05).
@@ -155,6 +157,7 @@ impl ProblemKind {
             | Self::StrandedSites
             | Self::FormerAppAddress
             | Self::HostingNotConfigured
+            | Self::SitePasswordsNotConfigured
             | Self::NameTaken
             | Self::NameReserved => StatusCode::CONFLICT,
             Self::LengthRequired => StatusCode::LENGTH_REQUIRED,
@@ -204,6 +207,7 @@ impl ProblemKind {
             Self::StrandedSites => Some("stranded-sites"),
             Self::FormerAppAddress => Some("former-app-address"),
             Self::HostingNotConfigured => Some("hosting-not-configured"),
+            Self::SitePasswordsNotConfigured => Some("site-passwords-not-configured"),
             Self::NameTaken => Some("name-taken"),
             Self::NameReserved => Some("name-reserved"),
             Self::LengthRequired => Some("length-required"),
@@ -265,6 +269,7 @@ impl ProblemKind {
             Self::StrandedSites => "Sites in the way",
             Self::FormerAppAddress => "Former address of the app",
             Self::HostingNotConfigured => "Hosting not configured",
+            Self::SitePasswordsNotConfigured => "Site passwords not configured",
             Self::NameTaken => "Name taken",
             Self::NameReserved => "Name reserved",
             Self::LengthRequired => "Length required",
@@ -687,6 +692,7 @@ mod tests {
         ProblemKind::StrandedSites,
         ProblemKind::FormerAppAddress,
         ProblemKind::HostingNotConfigured,
+        ProblemKind::SitePasswordsNotConfigured,
         ProblemKind::NameTaken,
         ProblemKind::NameReserved,
         ProblemKind::LengthRequired,
@@ -779,6 +785,11 @@ mod tests {
                 (409, "Sites in the way", t("stranded-sites")),
                 (409, "Former address of the app", t("former-app-address")),
                 (409, "Hosting not configured", t("hosting-not-configured")),
+                (
+                    409,
+                    "Site passwords not configured",
+                    t("site-passwords-not-configured")
+                ),
                 (409, "Name taken", t("name-taken")),
                 (409, "Name reserved", t("name-reserved")),
                 (411, "Length required", t("length-required")),

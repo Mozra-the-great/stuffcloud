@@ -3,96 +3,19 @@
     cargo build -p stuffcloud-edge
     STUFFCLOUD_CADDY=/path/to/caddy python3 -m unittest discover -s tests/serving
 
-`STUFFCLOUD_EDGE` is the program (default: target/debug/stuffcloud-edge), or `STUFFCLOUD_EDGE_IMAGE` a container image that has
-it (CI). No `app` runs here: these tests write the file that it will write, from the schema of `crates/edge-db`.
+No `app` runs here: these tests write its file themselves, from the schema of `crates/edge-db`. With the real one:
+test_site_passwords.py.
 """
 from __future__ import annotations
 
-import contextlib
-import os
-import pathlib
-import re
-import sqlite3
-import subprocess
-import tempfile
-import time
+import itertools
+import threading
 import unittest
-import urllib.parse
 
-from harness import BASE, CONNECTOR, REPO, Answer, Listener, Stack, ask, free_ports, header_set
+from edge import COOKIE, HASHED, WORD, Edge, host, unlock
+from harness import BASE, Answer, Listener, Stack, ask, header_set
 
-SCHEMA = (REPO / "crates/edge-db/src/schema.sql").read_text(encoding="utf-8")
-FORMAT = re.findall(r"pub const FORMAT: i32 = (\d+);", (REPO / "crates/edge-db/src/lib.rs").read_text(encoding="utf-8"))
-# What the visitor types, and its Argon2id hash with 8 KiB of memory. A test in crates/edge/src/limits_tests.rs compares them.
-WORD = "open sesame"
-HASHED = (REPO / "tests/serving/password-hash.txt").read_text(encoding="ascii").strip()
-
-COOKIE = "__Host-stuffcloud-site"
 PATHS = ("/", "/index.html", "/style.css", "/dir/", "/none", "/?a=b")
-
-
-def host(name: str) -> str:
-    return f"{name}.{BASE}"
-
-
-class Edge:
-    """The process, with its file."""
-
-    def __init__(self) -> None:
-        self.directory = pathlib.Path(tempfile.mkdtemp(prefix="stuffcloud-edge-"))
-        self.lan, self.tunnel = free_ports(2)
-        self.log = tempfile.TemporaryFile()  # noqa: SIM115
-
-    def write(self, sites: dict[str, bool], version: bytes = b"v" * 16) -> None:
-        """As `app` will: a whole new file, put in the place of the old one."""
-        new = self.directory / "new"
-        with contextlib.closing(sqlite3.connect(new)) as database, database:
-            database.executescript(SCHEMA)
-            database.execute(f"PRAGMA user_version = {int(FORMAT[0])}")
-            rows = [(host(name), public, HASHED, version) for name, public in sites.items()]
-            database.executemany("INSERT INTO protected_sites VALUES (?, ?, ?, ?)", rows)
-            database.execute("INSERT INTO pass_keys (key) VALUES (?)", (b"k" * 32,))
-        new.replace(self.directory / "edge.sqlite3")
-
-    def _command(self) -> tuple[list[str], dict[str, str]]:
-        environment = {
-            "STUFFCLOUD_EDGE_DIR": str(self.directory),
-            "STUFFCLOUD_EDGE_LAN_LISTEN": f"127.0.0.1:{self.lan}",
-            "STUFFCLOUD_EDGE_TUNNEL_LISTEN": f"127.0.0.1:{self.tunnel}",
-            "STUFFCLOUD_LOG_LEVEL": "debug",
-        }
-        image = os.environ.get("STUFFCLOUD_EDGE_IMAGE")
-        if image is None:
-            return [os.environ.get("STUFFCLOUD_EDGE", str(REPO / "target/debug/stuffcloud-edge")), "serve"], environment
-        options = [part for name, value in environment.items() for part in ("--env", f"{name}={value}")]
-        return [
-            "docker", "run", "--rm", "--network", "host", "--user", f"{os.getuid()}:{os.getgid()}", "--read-only", "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges:true", "--volume", f"{self.directory}:{self.directory}:ro", *options, image, "serve",
-        ], {}
-
-    def start(self) -> None:
-        command, environment = self._command()
-        self.process = subprocess.Popen(
-            command, env={**os.environ, **environment}, stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT,
-        )
-        deadline = time.monotonic() + 30
-        while True:
-            try:
-                if ask(Listener(self.lan), "localhost", "/healthz").status == 204:
-                    return
-            except OSError:
-                pass
-            if self.process.poll() is not None or time.monotonic() > deadline:
-                raise AssertionError(f"edge did not start:\n{self.said()[-3000:]}")
-            time.sleep(0.05)
-
-    def stop(self) -> None:
-        self.process.terminate()
-        self.process.wait(timeout=30)
-
-    def said(self) -> str:
-        self.log.seek(0)
-        return self.log.read().decode("utf-8", "replace")
 
 
 class EdgeTest(unittest.TestCase):
@@ -115,12 +38,7 @@ class EdgeTest(unittest.TestCase):
             cls.stack.file(name, "dir/index.html", b"<title>dir</title>")
 
     def unlock(self, listener: Listener, name: str, word: str = WORD, client: str = "192.0.2.1", **more: str) -> Answer:
-        headers = {
-            "Origin": f"https://{host(name)}", "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded",
-            "Cf-Connecting-Ip": client, **{key.replace("_", "-"): value for key, value in more.items()},
-        }
-        body = urllib.parse.urlencode({"password": word}).encode()
-        return ask(listener, host(name), "/.stuffcloud/unlock", "POST", headers, body, source=CONNECTOR)
+        return unlock(listener, name, word, client, **more)
 
     def cookie(self, listener: Listener, name: str) -> str:
         answer = self.unlock(listener, name)
@@ -150,6 +68,42 @@ class EdgeTest(unittest.TestCase):
         self.addCleanup(self.edge.write, {"open": True, "second": True, "home": False})
         self.edge.write({"open": True}, b"w" * 16)
         self.assertEqual(ask(self.stack.tunnel, host("open"), headers={"Cookie": cookie}).status, 401)
+
+    def test_one_network_does_not_keep_others_out(self) -> None:
+        # The attack of the review of #520: 256 lines of one /48, more often than the site takes. A process of its own, because
+        # what it remembers would slow the other tests down.
+        edge = Edge()
+        edge.write({"open": True})
+        edge.start()
+        self.addCleanup(edge.stop)
+        stack = Stack(edge_ports=(edge.lan, edge.tunnel))
+        self.addCleanup(stack.close)
+        stack.site("open", "public-account-protected")
+        done, count, guesses = threading.Event(), itertools.count(), []
+
+        def guess() -> None:
+            while not done.is_set():
+                client = f"2001:db8:1:{(next(count) % 256) << 8:x}::1"
+                guesses.append(self.unlock(stack.tunnel, "open", "wrong", client).status)
+
+        attackers = [threading.Thread(target=guess) for _ in range(8)]
+        for attacker in attackers:
+            attacker.start()
+        try:
+            # What the site has for everybody was used up in the first moment.
+            while guesses.count(429) < 30:
+                done.wait(0.1)
+            visitors = [f"{network}.{last}" for network in ("192.0.2", "198.51.100", "203.0.113") for last in (1, 2, 3, 4)]
+            entered = []
+            for visitor in [*visitors, "2001:db8:2::1", "2001:db8:3::1"]:
+                entered.append(self.unlock(stack.tunnel, "open", client=visitor).status)
+                done.wait(0.3)
+        finally:
+            done.set()
+            for attacker in attackers:
+                attacker.join()
+        self.assertEqual(entered, [303] * 14)
+        self.assertLessEqual(set(guesses), {403, 429})
 
     def test_what_is_not_in_the_file_is_unknown(self) -> None:
         # `ghost` still has its files and its route, and `home` is internal: from outside both look like nothing at all.

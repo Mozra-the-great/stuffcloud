@@ -20,9 +20,20 @@ use crate::crafted::{self, Entry};
 const DAY: i64 = 86_400_000;
 
 fn call(args: &[&str], env: &MapEnvironment) -> (u8, String, String) {
+    call_with(args, b"", env)
+}
+
+/// [`call`] with this on stdin.
+fn call_with(args: &[&str], input: &[u8], env: &MapEnvironment) -> (u8, String, String) {
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = opened_command(env, |open| work(open, &args), &mut out, &mut err);
+    let passwords = || crate::cli::passwords_of_sites(env);
+    let code = opened_command(
+        env,
+        |open| work(open, &passwords, &args, &mut &*input),
+        &mut out,
+        &mut err,
+    );
     (
         code,
         String::from_utf8(out).unwrap(),
@@ -165,6 +176,138 @@ fn the_operator_cleans_up_sites() {
     assert_eq!(ok(&["list"], &env), json!({"sites": []}));
 }
 
+/// The environment with a directory for the file of `edge`, and that directory.
+fn with_edge(dir: &tempfile::TempDir, env: MapEnvironment) -> (MapEnvironment, std::path::PathBuf) {
+    let edge = dir.path().join("edge");
+    std::fs::create_dir(&edge).unwrap();
+    let env = env
+        .with("STUFFCLOUD_EDGE_DIR", edge.to_str().unwrap())
+        .with("STUFFCLOUD_ARGON2_MEMORY_KIB", "19456")
+        .with("STUFFCLOUD_ARGON2_ITERATIONS", "2")
+        .with("STUFFCLOUD_ARGON2_PARALLELISM", "1");
+    (env, edge)
+}
+
+const TOMATOES: &[u8] = br#"{"password": "tomatoes in may"}"#;
+
+/// H-04: the password of a site on the host, with the same document, rule and answer as the API.
+#[test]
+fn the_operator_sets_and_removes_the_password_of_a_site() {
+    let (dir, env, db) = instance();
+    let (env, edge) = with_edge(&dir, env);
+    let told = || stuffcloud_edge_db::read(&edge).unwrap();
+    let set = |args: &[&str], input: &[u8]| {
+        let (code, out, err) = call_with(args, input, &env);
+        assert!(!out.contains("tomatoes") && !err.contains("tomatoes"));
+        assert!(!out.contains("argon2") && !err.contains("argon2"));
+        (code, out, err)
+    };
+    let (code, out, err) = set(&["set-password", "1", "--dry-run"], TOMATOES);
+    assert_eq!((code, err.as_str()), (EXIT_OK, ""));
+    let planned: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(planned["diff"][0]["pointer"], "/meta/has_password");
+    assert!(!edge.join("edge.sqlite3").exists());
+
+    let (code, out, err) = set(&["set-password", "1"], TOMATOES);
+    assert_eq!((code, err.as_str()), (EXIT_OK, ""));
+    let done: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(done["resource"]["meta"]["has_password"], true);
+    let first = told();
+    assert_eq!(first.sites.len(), 1);
+    assert_eq!(first.sites[0].host, "garden.example.org");
+    assert!(
+        first.sites[0]
+            .password_hash
+            .starts_with("$argon2id$v=19$m=19456,t=2,p=1$")
+    );
+    // The same words are another password: whoever is in has to give it again.
+    let (code, _out, _err) = set(&["set-password", "1"], TOMATOES);
+    assert_eq!(code, EXIT_OK);
+    assert_ne!(told().sites[0].version, first.sites[0].version);
+
+    let dry = ok(&["replace-keys", "--dry-run"], &env);
+    assert_eq!(dry, json!({"dry_run": true}));
+    assert_eq!(told().keys, first.keys);
+    assert_eq!(ok(&["replace-keys"], &env), json!({"dry_run": false}));
+    assert_ne!(told().keys, first.keys);
+
+    let removed = ok(&["remove-password", "1"], &env);
+    assert_eq!(removed["resource"]["meta"]["has_password"], false);
+    assert_eq!(told().sites, []);
+    assert_eq!(ok(&["remove-password", "1"], &env)["result"], "unchanged");
+    let actions: Vec<String> = db
+        .audit_log()
+        .unwrap()
+        .into_iter()
+        .map(|row| {
+            assert!(!format!("{row:?}").contains("argon2"));
+            row.action
+        })
+        .filter(|action| action.contains("password") || action.contains("keys"))
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            "site.password_set",
+            "site.password_set",
+            "pass_keys.replaced",
+            "site.password_removed"
+        ]
+    );
+}
+
+#[test]
+fn a_password_that_cannot_be_is_refused_on_the_host() {
+    let (dir, env, _db) = instance();
+    // Nowhere to tell `edge`: a new password is refused, and an old one can go.
+    let refused = "Site passwords not configured (409): this instance cannot ask for the password of a site: its operator has not set STUFFCLOUD_EDGE_DIR";
+    for args in [&["set-password", "1"][..], &["replace-keys"]] {
+        let (code, out, err) = call_with(args, TOMATOES, &env);
+        assert_eq!(
+            (code, out.as_str(), err.as_str()),
+            (EXIT_FAILURE, "", refused)
+        );
+    }
+    assert_eq!(ok(&["remove-password", "1"], &env)["result"], "unchanged");
+
+    let (configured, _edge) = with_edge(&dir, env.clone());
+    let list = dir.path().join("breached.txt");
+    std::fs::write(&list, "potatoes in may\n").unwrap();
+    let configured = configured.with("STUFFCLOUD_PASSWORD_BLOCKLIST_FILE", list.to_str().unwrap());
+    for (input, says) in [
+        (
+            &br#"{"password": "potatoes in may"}"#[..],
+            "on the list of breached or common passwords",
+        ),
+        (&b"tomatoes in may"[..], "the body is not valid JSON"),
+        (br#"{"password": "short"}"#, "/password"),
+        (b"{}", "/password"),
+        (
+            br#"{"password": "garden.example.org"}"#,
+            "the password must not be the name or the address of the site",
+        ),
+    ] {
+        let (code, out, err) = call_with(&["set-password", "1"], input, &configured);
+        assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""));
+        assert!(err.contains(says), "{err}");
+    }
+    let (code, _out, err) = call_with(&["set-password", "7"], TOMATOES, &configured);
+    assert_eq!(
+        (code, err.as_str()),
+        (EXIT_FAILURE, "Not found (404): site \"7\" does not exist")
+    );
+    let (code, _out, _err) = call_with(&["set-password", "1"], TOMATOES, &configured);
+    assert_eq!(code, EXIT_OK);
+
+    // A command without the variable changes the route, and says what is missing.
+    let (code, _out, err) = call(&["remove-password", "1"], &env);
+    assert_eq!(code, EXIT_OK);
+    assert!(
+        err.starts_with("warning: STUFFCLOUD_EDGE_DIR is not set for this command"),
+        "{err}"
+    );
+}
+
 #[test]
 fn what_is_not_possible_is_said() {
     let (_dir, env, _db) = instance();
@@ -250,6 +393,13 @@ fn wrong_arguments_print_the_usage() {
         &["check-archive", "a.zip", "b.zip"],
         &["check-archive", "a.zip", "--dry-run"],
         &["check-archive", "a.zip", "--limit", "5"],
+        &["set-password"],
+        &["set-password", "1", "tomatoes in may"],
+        &["set-password", "1", "--limit", "5"],
+        &["remove-password"],
+        &["remove-password", "1", "2"],
+        &["replace-keys", "1"],
+        &["replace-keys", "--limit", "5"],
     ];
     for args in wrong {
         let (code, out, _err) = call(args, &env);
@@ -273,6 +423,15 @@ fn every_operation_on_sites_has_a_command_or_a_reason() {
         ("getAnySite", "site get <id>"),
         ("takeAnySiteDown", "site take-down <id> [--dry-run]"),
         ("deleteAnySite", "site delete <id> [--dry-run]"),
+        (
+            "setSitePassword",
+            "site set-password <id> [--dry-run] < <document>",
+        ),
+        (
+            "removeSitePassword",
+            "site remove-password <id> [--dry-run]",
+        ),
+        ("replacePassKeys", "site replace-keys [--dry-run]"),
     ];
     // Each is sent with an API token, from the host as from anywhere.
     let of_an_owner = [

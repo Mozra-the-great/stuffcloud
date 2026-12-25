@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import sys
 
-from harness import Stack
+from harness import REPO, Stack
 
 BASE = "sites.localhost"
 APP_HOST = f"stuff.{BASE}"
@@ -25,6 +25,9 @@ SITES = {
     "leaflet": "internal-anonymous",
     "public": "public-account",
 }
+# The site of a text with every attack (crates/text/tests/attack_suite.rs). It is one that may run scripts.
+TEXT = "text"
+ATTACKS = REPO / "tests/serving/attack_site"
 
 PAGE = b"""<!DOCTYPE html>
 <html lang="en">
@@ -78,6 +81,12 @@ def main() -> None:
                 ("sw.js", WORKER),
             ):
                 stack.file(name, path, content)
+        stack.site(TEXT, "internal-account")
+        for path in ATTACKS.rglob("*"):
+            if path.is_file():
+                stack.file(TEXT, path.relative_to(ATTACKS).as_posix(), path.read_bytes())
+        # The same as a page that somebody made: here it runs.
+        stack.file("garden", "attacks.html", (ATTACKS / "raw/attacks.html.txt").read_bytes())
         (stack.web / "index.html").write_bytes(APP)
         (stack.web / "sw.js").write_bytes(WORKER)
         (stack.web / "assets/picture.svg").write_bytes(PICTURE)

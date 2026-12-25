@@ -255,6 +255,8 @@ const HOSTING: Body<'HostingDocument'> = {
   storage_bytes: 5_000_000_000,
   storage_used_bytes: 0,
   site_limits: { bytes: 200_000_000, files: 5000, folders: 5000 },
+  site_passwords: false,
+  site_password_min_length: 8,
 };
 
 export class AccountApi {

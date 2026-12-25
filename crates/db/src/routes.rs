@@ -2,6 +2,9 @@
 //! and sites, and whether a write may have changed them.
 //!
 //! The hooks of the connection notice the writes, so no write that is added later can forget to say so.
+//!
+//! The same read says which of them have a password ([`Serving`], ADR 0063): what `edge` is told and what the web server is
+//! told can never come from two states of the database.
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -11,7 +14,9 @@ use rusqlite::hooks::Action;
 use stuffcloud_core::Subdomain;
 use stuffcloud_core::hosting::{SiteClass, Visibility};
 use stuffcloud_core::site_route::{NO_INTERSTITIAL, Routes, SiteKind, is_site_base};
+use stuffcloud_core::zone::site_address;
 
+use crate::site_passwords::{GuardedSite, SitePassword, password_of};
 use crate::{Database, DbError, WriteContext};
 
 thread_local! {
@@ -52,9 +57,10 @@ pub(crate) fn answers_for_routes(ctx: &WriteContext) {
     }
 }
 
-/// Notes a committed change of an account that decides about its sites, and the answer to it. The hooks do not count
-/// it: they watch the zones and the sites, and accounts are written at every turn for other reasons.
-pub(crate) fn account_moved_sites(ctx: &WriteContext) {
+/// Notes a committed change that decides about sites without a write to them, and the answer to it: one of an account that has
+/// some, or of the keys of `edge`. The hooks do not count it: they watch the zones and the sites, and accounts are written at
+/// every turn for other reasons.
+pub(crate) fn moved_sites(ctx: &WriteContext) {
     if !ctx.dry_run {
         COMMITTED.set(COMMITTED.get().wrapping_add(1));
     }
@@ -81,30 +87,46 @@ pub(crate) fn watch(conn: &mut Connection) -> Result<(), DbError> {
     Ok(())
 }
 
+/// What is served, and what `edge` has to know for it, from one read of the database.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Serving {
+    /// The route files that should be there.
+    pub routes: Routes,
+    /// The sites among them that ask for a password, by host.
+    pub guarded: Vec<GuardedSite>,
+}
+
 /// A site of a zone that is switched on, or a zone without one.
 struct Row {
     site_base: String,
     interstitial: bool,
     public_sites: bool,
-    /// Name, visibility and whether an account owns it.
-    site: Option<(String, String, bool)>,
+    site: Option<SiteRow>,
 }
 
-/// The route file of a site. A row that this build cannot read has none: what it means is not known, so it is not
-/// served.
-fn file_of(name: &str, visibility: &str, owned: bool, public_sites: bool) -> Option<String> {
-    let name = Subdomain::parse(name).ok()?;
-    let visibility = Visibility::parse(visibility).ok()?;
+struct SiteRow {
+    name: String,
+    visibility: String,
+    /// Whether an account owns it.
+    owned: bool,
+    password: Option<SitePassword>,
+}
+
+/// The name of a site and the kind of its route. A row that this build cannot read has none: what it means is not
+/// known, so it is not served.
+fn route_of(site: &SiteRow, public_sites: bool) -> Option<(Subdomain, SiteKind)> {
+    let name = Subdomain::parse(&site.name).ok()?;
+    let visibility = Visibility::parse(&site.visibility).ok()?;
     if visibility == Visibility::Public && !public_sites {
         return None;
     }
-    let class = if owned {
+    let class = if site.owned {
         SiteClass::Account
     } else {
         SiteClass::Anonymous
     };
-    // No site has a password yet (#50).
-    Some(SiteKind::new(visibility, class, false)?.file_name(&name))
+    let kind = SiteKind::new(visibility, class, site.password.is_some())?;
+    Some((name, kind))
 }
 
 /// The one statement that says which sites are served: `?1` limits it to the sites of an account. A zone that is
@@ -115,7 +137,7 @@ fn file_of(name: &str, visibility: &str, owned: bool, public_sites: bool) -> Opt
 /// [ADR 0056]: https://github.com/Mozra-the-great/stuffcloud/blob/main/docs/adr/0056-the-life-of-a-site.md
 /// [ADR 0050]: https://github.com/Mozra-the-great/stuffcloud/blob/main/docs/adr/0050-routes-follow-the-database.md
 const SERVED: &str = "SELECT zones.site_base, zones.interstitial, zones.public_sites,
-            sites.name, sites.visibility, sites.owner_id IS NOT NULL
+            sites.name, sites.visibility, sites.owner_id IS NOT NULL, sites.password_hash, sites.password_version
      FROM zones LEFT JOIN sites ON sites.zone_id = zones.id AND sites.state = 'published'
           AND NOT EXISTS (
               SELECT 1 FROM users WHERE users.id = sites.owner_id AND users.disabled_at IS NOT NULL)
@@ -128,7 +150,12 @@ fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         interstitial: row.get(1)?,
         public_sites: row.get(2)?,
         site: match name {
-            Some(name) => Some((name, row.get(4)?, row.get(5)?)),
+            Some(name) => Some(SiteRow {
+                name,
+                visibility: row.get(4)?,
+                owned: row.get(5)?,
+                password: password_of(row.get(6)?, row.get(7)?),
+            }),
             None => None,
         },
     })
@@ -140,10 +167,8 @@ pub(crate) fn served_sites(conn: &Connection, owner_id: i64) -> Result<u64, DbEr
     let mut count: u64 = 0;
     for row in statement.query_map([owner_id], row_of)? {
         let row = row?;
-        let file = row.site.and_then(|(name, visibility, owned)| {
-            file_of(&name, &visibility, owned, row.public_sites)
-        });
-        count = count.saturating_add(u64::from(file.is_some()));
+        let route = row.site.and_then(|site| route_of(&site, row.public_sites));
+        count = count.saturating_add(u64::from(route.is_some()));
     }
     Ok(count)
 }
@@ -158,29 +183,48 @@ pub(crate) fn owns_sites(conn: &Connection, owner_id: i64) -> Result<bool, DbErr
 }
 
 impl Database {
-    /// The route files that should be there, as of now.
+    /// What should be served, as of now. The only read that hands out the hash of the password of a site.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
-    pub fn routes(&self) -> Result<Routes, DbError> {
+    pub fn serving(&self) -> Result<Serving, DbError> {
         let conn = self.lock()?;
         let mut statement = conn.prepare(SERVED)?;
         let rows = statement.query_map([None::<i64>], row_of)?;
-        let mut routes = Routes::new();
+        let mut serving = Serving::default();
         for row in rows {
             let row = row?;
             let marker = (!row.interstitial).then(|| NO_INTERSTITIAL.to_owned());
             let mut files: BTreeSet<String> = marker.into_iter().collect();
-            if let Some((name, visibility, owned)) = row.site {
-                files.extend(file_of(&name, &visibility, owned, row.public_sites));
-            }
             // The name becomes a part of a path.
-            if !files.is_empty() && is_site_base(&row.site_base) {
-                routes.entry(row.site_base).or_default().extend(files);
+            if !is_site_base(&row.site_base) {
+                continue;
+            }
+            if let Some(site) = row.site
+                && let Some((name, kind)) = route_of(&site, row.public_sites)
+            {
+                files.extend([kind.file_name(&name)]);
+                serving
+                    .guarded
+                    .extend(site.password.map(|password| GuardedSite {
+                        host: site_address(name.as_str(), &row.site_base),
+                        public: kind.visibility() == Visibility::Public,
+                        password,
+                    }));
+            }
+            if !files.is_empty() {
+                serving
+                    .routes
+                    .entry(row.site_base)
+                    .or_default()
+                    .extend(files);
             }
         }
-        Ok(routes)
+        serving
+            .guarded
+            .sort_by(|one, other| one.host.cmp(&other.host));
+        Ok(serving)
     }
 }
 

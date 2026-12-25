@@ -20,6 +20,14 @@ async fn hold(answers: &TextAnswers, user_id: i64, time: Duration, now: Instant)
     let _again = answers.held.lock().unwrap().insert(user_id, before);
 }
 
+/// What the account is told that gets no place, long before the test program would be stopped.
+async fn no_place(answers: &TextAnswers, user_id: i64) -> Problem {
+    tokio::time::timeout(Duration::from_secs(10), answers.begin(user_id))
+        .await
+        .expect("nobody waits for ever")
+        .unwrap_err()
+}
+
 #[test]
 fn the_limits_of_every_instance() {
     let limits = AnswerLimits::default();
@@ -41,7 +49,7 @@ async fn a_place_is_waited_for() {
     let answers = Arc::new(TextAnswers::new(quick()));
     let first = answers.begin(1).await.unwrap();
     let began = Instant::now();
-    let refused = answers.begin(1).await.unwrap_err();
+    let refused = no_place(&answers, 1).await;
     assert!(began.elapsed() >= quick().wait);
     let said = refused.body().detail.unwrap();
     assert!(
@@ -53,7 +61,7 @@ async fn a_place_is_waited_for() {
     for user_id in 2..=4 {
         others.push(answers.begin(user_id).await.unwrap());
     }
-    let refused = answers.begin(5).await.unwrap_err();
+    let refused = no_place(&answers, 5).await;
     let said = refused.body().detail.unwrap();
     assert!(said.starts_with("as many answers with a text"), "{said}");
 

@@ -29,6 +29,7 @@ CLASSES = {
 }
 INTERNAL = tuple(f"internal-{name}{end}" for name in CLASSES for end in ("", "-protected"))
 PUBLIC = tuple(f"public-{name}{end}" for name in CLASSES if name != "anonymous" for end in ("", "-protected"))
+PROTECTED = tuple(kind for kind in (*INTERNAL, *PUBLIC) if kind.endswith("-protected"))
 ENTRY = {"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none"}
 PASS = {"Cookie": Stub.PASS}
 # Written by `crates/text/tests/attack_suite.rs`.
@@ -548,7 +549,7 @@ class EdgeTest(ServingTest):
         return self.stack.edge_lan if port == self.stack.lan else self.stack.edge_tunnel
 
     def test_every_path_of_a_protected_site_asks_first(self) -> None:
-        for kind in (*INTERNAL[2:], PUBLIC[1]):
+        for kind in PROTECTED:
             for _, port in self.listeners(kind):
                 for target, method in itertools.product(("/", "/style.css", "/dir", "/none", "/%2e%2e/", "/a//b"), ("GET", "HEAD", "POST")):
                     with self.subTest(kind=kind, target=target, method=method):
@@ -654,7 +655,7 @@ class EdgeTest(ServingTest):
 
     def test_nobody_passes_while_edge_is_down(self) -> None:
         port = self.stack.lan_without_edge
-        for kind in (*INTERNAL[2:], PUBLIC[1]):
+        for kind in PROTECTED:
             self.assert_page(ask(port, host(kind), headers=PASS), 502, kind)
         self.assert_page(ask(port, host("internal-account"), "/.stuffcloud/report"), 502)
         self.assertEqual(ask(port, host("internal-account")).status, 200)

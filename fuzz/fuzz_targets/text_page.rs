@@ -27,7 +27,11 @@ fn read(text: &Text) -> strict::Page {
         assert!(html.len() <= bytes * 8 + 2_400_000 + 20_000);
         strict::read(&html).unwrap()
     });
-    assert!(page.sections.iter().all(|section| section.pictures.is_empty()));
+    assert!(
+        page.sections
+            .iter()
+            .all(|section| section.pictures.is_empty())
+    );
     assert_eq!(page.sections.len(), pictured.sections.len());
     page
 }

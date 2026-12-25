@@ -212,7 +212,7 @@ async fn a_dry_run_leaves_nothing() {
     assert_eq!(answer["resource"]["meta"]["text"]["title"], "Notes");
     let diff = answer["diff"].to_string();
     assert!(diff.contains("/meta/text"), "{diff}");
-    assert!(hosted.store.calls().is_empty());
+    assert_eq!(hosted.store.calls(), Vec::<&str>::new());
     assert_eq!(hosted.meta(GARDEN).await, before);
 }
 

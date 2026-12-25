@@ -124,10 +124,11 @@ A password for the site, which `edge` asks for from then on ([docs/EDGE.md](docs
 curl -X PUT -H "Authorization: Bearer $SECRET" --json '{"password":"tomatoes in may"}' $api/password
 ```
 
-Or a text instead of files: one request renders, stores and publishes it, on a site that has no files yet. `GET` on the same address returns it for editing:
+Or a text instead of files: one request renders, stores and publishes it, on a site that has no files yet. `GET` on the same address returns it for editing. With
+`"pictures":true` its page loads the pictures of Markdown files from their own servers, if the admin allows it; those servers learn the address of every reader:
 
 ```sh
-curl -X PUT -H "Authorization: Bearer $SECRET" --json '{"title":"Notes","files":[{"name":"notes.md","content":"# Tomatoes"}]}' $api/text
+curl -X PUT -H "Authorization: Bearer $SECRET" --json '{"title":"Notes","files":[{"name":"notes.md","content":"# Tomatoes"}],"pictures":false}' $api/text
 ```
 
 Every upload needs a `Content-Length`; `curl -T <file>` sends one. The app takes a site offline when its time is over and deletes it after the

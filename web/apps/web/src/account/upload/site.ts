@@ -54,17 +54,23 @@ export async function readHosting(session: SessionStore): Promise<Hosting | unde
     : undefined;
 }
 
-function targetOf({ meta }: Readonly<Record<string, unknown>>): Target | undefined {
+/** A site of the list, and whether it is a text: that one is replaced as a whole and takes no files (ADR 0067). */
+interface Listed {
+  readonly target: Target;
+  readonly text: boolean;
+}
+
+function listed({ meta }: Readonly<Record<string, unknown>>): Listed | undefined {
   if (!isRecord(meta)) {
     return undefined;
   }
-  const { zone, name, address } = meta;
+  const { zone, name, address, text } = meta;
   return isText(zone) && isText(name) && isText(address)
-    ? { domain: zone, name, address }
+    ? { target: { domain: zone, name, address }, text: isRecord(text) }
     : undefined;
 }
 
-/** All own sites. The server gives them in pages. */
+/** All own sites that take files. The server gives them in pages. */
 export async function readTargets(session: SessionStore): Promise<ListResult<Target>> {
   const all: Target[] = [];
   let after: number | undefined;
@@ -73,11 +79,11 @@ export async function readTargets(session: SessionStore): Promise<ListResult<Tar
     const query = after === undefined ? {} : { after };
     const reply = await session.ask((client) => client.GET('/api/v1/sites', { params: { query } }));
     const data: unknown = reply?.data;
-    const part = isRecord(data) ? every(data['sites'], targetOf) : undefined;
+    const part = isRecord(data) ? every(data['sites'], listed) : undefined;
     if (!isRecord(data) || part === undefined) {
       return refusalOf(reply);
     }
-    all.push(...part);
+    all.push(...part.filter(({ text }) => !text).map(({ target }) => target));
     const { next } = data;
     // A list that does not go on would never end.
     after = typeof next === 'number' && next > (after ?? 0) ? next : undefined;

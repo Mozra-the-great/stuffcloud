@@ -83,7 +83,7 @@
 
 ## Addendum: the page (2026-12-25)
 
-`/account/upload` makes a folder, files or an archive the new version of an own site. The part for one site (`src/account/upload/SiteUpload.svelte`) knows nothing of its page, so the way to a new site ([#58](https://github.com/Mozra-the-great/stuffcloud/issues/58)) can take it in.
+`/account/upload` makes a folder, files or an archive the new version of an own site. The part for one site (`src/account/upload/SiteUpload.svelte`) knows nothing of its page, so the way to a new site ([#58](https://github.com/Mozra-the-great/stuffcloud/issues/58)) can take it in. Sites that are a text are not offered: they take no files ([ADR 0067](0067-texts-as-sites.md)).
 
 1. **A folder is packed in the browser, in a worker, and always with DEFLATE.** Every file goes through as a stream and what comes out goes into blobs, so the memory of the page depends on neither its size nor that of the site: 600 MB in three files took 160 to 185 MB
    in Chromium. Pictures are packed too, although that saves nothing: nothing in the archive is then stored as it is (see the refusals above), and a file that changes on the disk while the archive is sent does no harm.

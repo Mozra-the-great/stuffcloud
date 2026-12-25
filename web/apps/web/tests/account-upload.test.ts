@@ -693,6 +693,15 @@ describe('what the API answers', () => {
     expect(server.seen.map(({ url }) => new URL(url).search)).toEqual(['', '?after=1']);
   });
 
+  it('leaves out the texts, which take no files', async () => {
+    const text = { title: 'Notes', files: 1, etag: '"t"' };
+    const [session] = store(
+      'GET /sites',
+      json({ sites: [site(undefined, { name: 'notes', text }), site()] }),
+    );
+    await expect(readTargets(session)).resolves.toEqual({ kind: 'read', items: [TARGET] });
+  });
+
   it.each([
     [json({ sites: [{ meta: null }] }), 'unreachable'],
     [json({ sites: [site(undefined, { zone: 1 })] }), 'unreachable'],

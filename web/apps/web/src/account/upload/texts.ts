@@ -25,7 +25,7 @@ function about(text: string, entry: string | undefined): string {
 }
 
 export function archiveText(reason: string | undefined, entry: string | undefined): string {
-  const [, key] = Object.entries(FAULTS).find(([name]) => name === reason) ?? [];
+  const key = Object.entries(FAULTS).find(([name]) => name === reason)?.[1];
   // A newer server can know a reason that this page does not.
   return about(t(key ?? 'upload.fault.other'), entry);
 }

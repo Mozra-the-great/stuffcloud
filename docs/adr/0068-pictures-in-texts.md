@@ -28,7 +28,8 @@
    inside the page is no longer alone. Files with scripts would not run there either.
 4. **The web server learns it from the name of the route file**, as everything else: the classes `text` and `text-pictures` stand next to `account` and `anonymous`. Which one a text gets is decided from the page
    (was it written with pictures?) *and* from the settings of the admin.
-   - **The answer to the admin comes when the route files are changed.** From then on no page loads a picture, whatever is in it. When a route cannot be changed, the answer is an error that says so (ADR 0050).
+   - **The answer to the admin comes when the route files are changed.** From then on no page that a browser asks for loads a picture, whatever is in it. A page that a browser has kept
+     is another matter, see the consequences. When a route cannot be changed, the answer is an error that says so (ADR 0050).
    - The pages follow at ten a minute. Until then a page without permission shows the words of a picture instead of a link. `meta.pictures_shown` is `false` from the answer on.
    - The other way round a page gets its pictures when it is written again.
    - With two route files for one site the stricter one counts: `text` before `text-pictures` before the others, and protection and visibility before all of it. A password, a take-down and an end work as for every site.
@@ -46,7 +47,9 @@
 - Positive: a mistake in the renderer is caught by the headers as well as by the policy in the page.
 - Negative: Caddy asks for up to 14 names instead of 6 for a site on the LAN, and for an unknown name. They are lookups in one directory.
 - Negative: **the configuration of Caddy and the app have to be updated together.** An older Caddy does not know the new kinds, so it answers "not found" for texts. No other site is affected.
-- Negative: somebody who has a page open keeps the pictures that are loaded.
+- Negative: somebody who has a page open keeps the pictures that are loaded. **The back button shows a page from the memory of the browser, with the headers that it had then**, and asks the servers of its pictures again (tried
+  in Chromium and Firefox). A normal visit and a reload ask Caddy and get the new headers. `Cache-Control: no-store` would close that, and every visit of every text would load the whole page instead of a `304`: too much for a page
+  that its reader has seen with these pictures already.
 
 ## Alternatives considered
 

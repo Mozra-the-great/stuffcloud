@@ -339,7 +339,9 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ("/api/v1/admin/users/{login}", "DELETE") => (Some("/api/v1/admin/users/bob"), None),
         ("/api/v1/admin/users/{login}/limits", "PUT") => (
             Some("/api/v1/admin/users/bob/limits"),
-            Some(json!({"sites": 5})),
+            Some(
+                json!({"sites": 5, "storage_megabytes": 6, "site_megabytes": 7, "site_files": 8, "site_folders": 9}),
+            ),
         ),
         ("/api/v1/admin/users/{login}", "PUT") => (
             Some("/api/v1/admin/users/bob"),

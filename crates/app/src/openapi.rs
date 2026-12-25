@@ -15,7 +15,8 @@ use crate::account_data::{
 };
 use crate::account_deletion::{self, AccountDeleted, DeletedData};
 use crate::account_limits::{
-    self, AccountLimitsDocument, AccountLimitsMeta, AccountLimitsWritten, LimitedAmounts, OwnLimits,
+    self, AccountLimitsDocument, AccountLimitsMeta, AccountLimitsWritten, LimitsInEffect,
+    LimitsUsed, OwnLimits,
 };
 use crate::accounts::{self, AccountProfile};
 use crate::admin_accounts::{
@@ -279,7 +280,8 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         AccountLimitsDocument,
         AccountLimitsMeta,
         AccountLimitsWritten,
-        LimitedAmounts,
+        LimitsInEffect,
+        LimitsUsed,
         OwnLimits,
         ExportedEvent,
         ExportedActor,

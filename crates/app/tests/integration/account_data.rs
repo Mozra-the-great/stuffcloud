@@ -158,7 +158,8 @@ fn fill(app: &TestApp, name: &str, n: i64) {
          VALUES ('sites.example.org', 'removed-{n}', {id}, {EPOCH});
          INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
          VALUES ('sites.example.org', 'held-{n}', {id}, {});
-         INSERT INTO account_limits (user_id, sites, updated_at) VALUES ({id}, 4711, {});",
+         INSERT INTO account_limits (user_id, sites, storage_megabytes, site_megabytes, site_files, site_folders, updated_at)
+         VALUES ({id}, 4711, 4718, 4719, 4720, 4721, {});",
         at(26),
         at(27),
         at(30),
@@ -248,6 +249,41 @@ fn found_in_copy(app: &TestApp, id: i64, text: &str) -> BTreeSet<String> {
     looked_for
 }
 
+/// The columns whose values in the copy are compared one by one: numbers, which a search of the text would find anywhere.
+const CHECKED_BY_HAND: [&str; 18] = [
+    "account_limits.sites",
+    "account_limits.storage_megabytes",
+    "account_limits.site_megabytes",
+    "account_limits.site_files",
+    "account_limits.site_folders",
+    "audit_log.actor",
+    "credentials.failed_attempts",
+    "passkeys.backed_up",
+    "site_drafts.bytes",
+    "site_drafts.files",
+    "site_drafts.folders",
+    "sites.zone_id",
+    "sites.chosen",
+    "sites.bytes",
+    "sites.files",
+    "sites.folders",
+    "users.disabled_at",
+    "zone_hosters.zone_id",
+];
+
+/// Each limit that an admin set for the account alone.
+fn has_limits(document: &Value) {
+    for (field, number) in [
+        ("sites", 4711),
+        ("storage_megabytes", 4718),
+        ("site_megabytes", 4719),
+        ("site_files", 4720),
+        ("site_folders", 4721),
+    ] {
+        assert_eq!(document["limits"][field], number, "{field}");
+    }
+}
+
 #[tokio::test]
 async fn the_copy_holds_all_that_is_stored_and_no_secret() {
     let app = TestApp::new(Policy::Production);
@@ -294,25 +330,7 @@ async fn the_copy_holds_all_that_is_stored_and_no_secret() {
         })
         .filter(|place| !looked_for.contains(place))
         .collect();
-    assert_eq!(
-        unchecked,
-        [
-            "account_limits.sites",
-            "audit_log.actor",
-            "credentials.failed_attempts",
-            "passkeys.backed_up",
-            "site_drafts.bytes",
-            "site_drafts.files",
-            "site_drafts.folders",
-            "sites.zone_id",
-            "sites.chosen",
-            "sites.bytes",
-            "sites.files",
-            "sites.folders",
-            "users.disabled_at",
-            "zone_hosters.zone_id"
-        ]
-    );
+    assert_eq!(unchecked, CHECKED_BY_HAND);
     assert_eq!(document["second_factor"]["failed_attempts"], 2);
     assert_eq!(document["passkeys"][0]["synced"], true);
     assert!(document["profile"]["disabled_at"].is_null());
@@ -335,7 +353,7 @@ async fn the_copy_holds_all_that_is_stored_and_no_secret() {
         "held-1.sites.example.org"
     );
     assert_eq!(document["hosting_zones"], json!(["sites.example.org"]));
-    assert_eq!(document["limits"]["sites"], 4711);
+    has_limits(&document);
     let events = document["audit_log"].as_array().unwrap();
     assert_eq!(events[0]["action"], "user.exported");
     assert_eq!(events[0]["by"], "account");

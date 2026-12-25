@@ -430,7 +430,15 @@ pub struct ExportedHeldName {
 pub struct ExportedLimits {
     /// How many sites it may have.
     pub sites: Option<u32>,
-    /// When that was set last.
+    /// How many megabytes all its sites may have together.
+    pub storage_megabytes: Option<u32>,
+    /// How many megabytes one site may have.
+    pub site_megabytes: Option<u32>,
+    /// How many files one site may have.
+    pub site_files: Option<u32>,
+    /// How many directories one site may have.
+    pub site_folders: Option<u32>,
+    /// When any of that was set last.
     pub updated_at: Option<String>,
 }
 
@@ -641,6 +649,10 @@ fn describe(data: AccountData, files: Files, now: i64) -> Result<AccountExport, 
             .collect::<Result<_, Problem>>()?,
         limits: ExportedLimits {
             sites: data.limits.sites,
+            storage_megabytes: data.limits.storage_megabytes,
+            site_megabytes: data.limits.site_megabytes,
+            site_files: data.limits.site_files,
+            site_folders: data.limits.site_folders,
             updated_at: time(data.limits_changed_at)?,
         },
         hosting_zones: data.hosting_zones,

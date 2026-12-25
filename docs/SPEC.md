@@ -639,11 +639,12 @@ Rules
 | Files per site | 100 | 5 000 (`site_files`) |
 | Directories per site | | 5 000 (`site_folders`) |
 | Total storage | n/a (temporary only) | 5 GB (`storage_megabytes`) |
-| Number of sites, with the names held after a deletion | rate-limited | 100 (`quotas`: `sites_per_account`; more or less for one account: `/admin/users/{login}/limits`) |
+| Number of sites, with the names held after a deletion | rate-limited | 100 (`sites_per_account`) |
 | JavaScript in site | no | yes |
 | Lifetime | temporary only | up to permanent |
 
-The limits of accounts are the settings group `quotas`; 1 MB is 1 000 000 bytes. New versions count until they are published or dropped. In the total
+The limits of accounts are the settings group `quotas`; 1 MB is 1 000 000 bytes. An admin can give one account more or less of each
+(`/admin/users/{login}/limits`, ADR 0053 and 0061). A change holds at once and deletes nothing: an account above a limit keeps what it has and adds nothing. New versions count until they are published or dropped. In the total
 storage every file and every directory counts 4 096 bytes on top of its content, so empty files are not free. The
 numbers for anonymous users come with anonymous hosting (#54); until then every write needs an account.
 

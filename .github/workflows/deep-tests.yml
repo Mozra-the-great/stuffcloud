@@ -250,7 +250,7 @@ jobs:
           - leg: mail
             targets: --test mail_properties --test api_properties
           - leg: paths
-            targets: --test properties --test policy_properties --test admin_account_properties --test audit_properties --test zone_properties --test hidden_char_properties --test site_state_properties --test zip_properties --test site_password_properties
+            targets: --test properties --test policy_properties --test admin_account_properties --test audit_properties --test zone_properties --test account_limits_properties --test hidden_char_properties --test site_state_properties --test zip_properties --test site_password_properties
           - leg: secrets
             targets: --test second_factor_properties --test secret_properties --test passkey_properties --test oidc_properties
           - leg: regression

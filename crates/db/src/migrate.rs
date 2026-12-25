@@ -168,6 +168,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "publish_actor",
         sql: include_str!("../migrations/0028_publish_actor.sql"),
     },
+    Migration {
+        version: 29,
+        name: "account_storage_limits",
+        sql: include_str!("../migrations/0029_account_storage_limits.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -580,7 +585,10 @@ mod tests {
              VALUES (1, 'garden', 1, 1, 'public', 1, 1, 5), (1, 'nobodys', 0, NULL, 'internal', 1, 1, NULL);",
         )
         .unwrap();
-        assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap().applied, [27, 28]);
+        assert_eq!(
+            migrate(&mut conn, MIGRATIONS).unwrap().applied,
+            [27, 28, 29]
+        );
         let drafts: i64 = conn
             .query_row(
                 "SELECT count(*) FROM sites WHERE state = 'draft' AND expires_at IS NULL
@@ -621,7 +629,7 @@ mod tests {
         assert_eq!(
             report.applied,
             vec![
-                9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28
+                9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29
             ]
         );
         let provenance: Option<i64> = conn
@@ -690,7 +698,7 @@ mod tests {
         assert_eq!(
             report.applied,
             vec![
-                10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28
+                10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29
             ]
         );
         let origins: Vec<(i64, String)> = {

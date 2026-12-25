@@ -36,11 +36,20 @@ fn org() -> Domain {
     Domain::parse("example.org").unwrap()
 }
 
-const fn sites(sites: u32) -> AccountLimits {
-    AccountLimits { sites: Some(sites) }
-}
+const INSTANCE: AccountLimits = AccountLimits {
+    sites: None,
+    storage_megabytes: None,
+    site_megabytes: None,
+    site_files: None,
+    site_folders: None,
+};
 
-const INSTANCE: AccountLimits = AccountLimits { sites: None };
+const fn sites(sites: u32) -> AccountLimits {
+    AccountLimits {
+        sites: Some(sites),
+        ..INSTANCE
+    }
+}
 
 impl Scene {
     fn new() -> Self {
@@ -124,21 +133,23 @@ fn without_a_value_an_account_follows_the_instance() {
     let scene = Scene::new();
     let before = scene.of("alice");
     assert_eq!((before.own, before.updated_at), (INSTANCE, None));
-    assert_eq!((before.sites, before.sites_used), (100, 0));
+    assert_eq!(
+        (&before.in_effect, before.sites_used),
+        (&Quotas::default(), 0)
+    );
+    assert_eq!(before.usage, SiteUsage::default());
     scene.quotas(2);
-    assert_eq!(scene.of("alice").sites, 2);
+    assert_eq!(scene.of("alice").in_effect.sites_per_account, 2);
     let _ = scene.put("alice", &sites(3), false);
     scene.quotas(1);
-    assert_eq!(scene.of("alice").sites, 3);
-    assert_eq!(scene.of("bob").sites, 1);
+    assert_eq!(scene.of("alice").in_effect.sites_per_account, 3);
+    assert_eq!(scene.of("bob").in_effect.sites_per_account, 1);
     // The value is taken away again, and nothing of it is left.
     let _ = scene.put("alice", &INSTANCE, false);
     scene.quotas(9);
     let after = scene.of("alice");
-    assert_eq!(
-        (after.own, after.updated_at, after.sites),
-        (INSTANCE, None, 9)
-    );
+    assert_eq!((after.own, after.updated_at), (INSTANCE, None));
+    assert_eq!(after.in_effect.sites_per_account, 9);
     let conn = scene.db.lock().unwrap();
     let rows: i64 = conn
         .query_row("SELECT count(*) FROM account_limits", [], |row| row.get(0))
@@ -159,17 +170,18 @@ fn a_write_says_what_it_did_and_is_audited() {
         panic!("not written");
     };
     assert_eq!(change, Change::Updated);
-    assert_eq!((&previous.own, previous.sites), (&INSTANCE, 100));
     assert_eq!(
-        (&current.own, current.sites, current.updated_at),
-        (&sites(5), 5, Some(NOW))
+        (&previous.own, &previous.in_effect),
+        (&INSTANCE, &Quotas::default())
     );
+    assert_eq!((&current.own, current.updated_at), (&sites(5), Some(NOW)));
+    assert_eq!(current.in_effect.sites_per_account, 5);
     // That was a dry run.
-    assert_eq!(scene.of("alice"), previous);
+    assert_eq!(scene.of("alice"), *previous);
     assert_eq!(scene.db.audit_log().unwrap().len(), skip);
 
     let _ = scene.put("alice", &sites(5), false);
-    assert_eq!(scene.of("alice"), current);
+    assert_eq!(scene.of("alice"), *current);
     assert!(matches!(
         scene.put("alice", &sites(5), false),
         LimitsWrite::Written { change: Change::Unchanged, previous, current }
@@ -193,6 +205,69 @@ fn a_write_says_what_it_did_and_is_audited() {
         })
         .collect();
     assert_eq!(rows, [("instance", "5"), ("5", "0"), ("0", "instance")]);
+}
+
+/// Each number is stored for itself, and has a row of its own in the audit log when it changes.
+#[test]
+fn each_limit_is_kept_and_audited() {
+    let scene = Scene::new();
+    let skip = scene.db.audit_log().unwrap().len();
+    let all = AccountLimits {
+        sites: Some(1),
+        storage_megabytes: Some(2),
+        site_megabytes: Some(3),
+        site_files: Some(4),
+        site_folders: Some(5),
+    };
+    let _ = scene.put("alice", &all, false);
+    let now = scene.of("alice");
+    assert_eq!(now.own, all);
+    let expected = Quotas {
+        sites_per_account: 1,
+        storage_megabytes: 2,
+        site_megabytes: 3,
+        site_files: 4,
+        site_folders: 5,
+    };
+    assert_eq!(now.in_effect, expected);
+    let owner = |name: &str| Some(scene.of(name).user_id);
+    assert_eq!(scene.db.quotas_for(owner("alice")).unwrap(), expected);
+    for other in [owner("bob"), None] {
+        assert_eq!(scene.db.quotas_for(other).unwrap(), Quotas::default());
+    }
+    // Only what changes has a row, and one that is left needs no other.
+    let two = AccountLimits {
+        storage_megabytes: Some(0),
+        site_files: Some(4),
+        ..INSTANCE
+    };
+    let _ = scene.put("alice", &two, false);
+    assert_eq!(scene.of("alice").own, two);
+    let log = scene.db.audit_log().unwrap();
+    let rows: Vec<_> = log[skip..]
+        .iter()
+        .map(|row| {
+            (
+                row.action.as_str(),
+                row.before.as_deref().unwrap(),
+                row.after.as_deref().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("user.site_limit_changed", "instance", "1"),
+            ("user.storage_limit_changed", "instance", "2"),
+            ("user.site_size_limit_changed", "instance", "3"),
+            ("user.site_files_limit_changed", "instance", "4"),
+            ("user.site_folders_limit_changed", "instance", "5"),
+            ("user.site_limit_changed", "1", "instance"),
+            ("user.storage_limit_changed", "2", "0"),
+            ("user.site_size_limit_changed", "3", "instance"),
+            ("user.site_folders_limit_changed", "5", "instance"),
+        ]
+    );
 }
 
 #[test]
@@ -240,7 +315,7 @@ fn a_limit_refuses_new_sites_and_takes_none() {
         let _ = scene.put(owner, &sites(0), false);
         scene.delete(&name(1));
         let now = scene.of(owner);
-        assert_eq!((now.sites, now.sites_used), (0, 2));
+        assert_eq!((now.in_effect.sites_per_account, now.sites_used), (0, 2));
         assert_eq!(scene.create(owner, &name(1)), SiteCreation::TooManySites(0));
         // The end of the hold frees the place.
         let later = scene.db.account_limits(&login(owner), NOW + HOLD);

@@ -3,6 +3,8 @@
 use std::sync::{Arc, Barrier};
 
 use proptest::prelude::*;
+use stuffcloud_core::account::Login;
+use stuffcloud_core::account_limits::AccountLimits;
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_core::subdomain::Subdomain;
 use stuffcloud_core::zone::{Domain, Zone};
@@ -170,6 +172,47 @@ fn bytes(bytes: i64) -> UsageChange {
     }
 }
 
+/// #50: an account with a limit of its own has that one, in both directions, and nobody else has it.
+#[test]
+fn an_account_can_have_more_or_less_room_than_the_others() {
+    let scene = Scene::new(2);
+    let site = scene.uploading("one", &scene.alice);
+    let foreign = scene.uploading("two", &scene.bob);
+    let own = |megabytes| {
+        let limits = AccountLimits {
+            storage_megabytes: megabytes,
+            ..AccountLimits::default()
+        };
+        let login = Login::parse("alice").unwrap();
+        let none = Preconditions::default();
+        let _written = scene
+            .db
+            .put_account_limits(&login, &limits, &none, &ctx(NOW))
+            .unwrap();
+        let options = scene.db.hosting_options(&scene.alice).unwrap();
+        assert_eq!(options.quotas.storage_megabytes, megabytes.unwrap_or(2));
+    };
+    own(Some(3));
+    assert!(scene.fits(site, 3 * MB));
+    assert!(!scene.fits(site, 1));
+    // Less than it has: nothing goes, and nothing comes.
+    for megabytes in [Some(1), Some(0), None] {
+        own(megabytes);
+        assert_eq!(
+            scene.reserve(site, &scene.alice, 1),
+            UploadRoom::StorageFull {
+                most: u64::from(megabytes.unwrap_or(2)) * MB,
+                used: 3 * MB
+            }
+        );
+        assert_eq!(scene.uses(&scene.alice).bytes, 3 * MB);
+    }
+    assert!(matches!(
+        scene.reserve(foreign, &scene.bob, 2 * MB),
+        UploadRoom::Reserved(_)
+    ));
+}
+
 /// #49, T4: the room is taken in the transaction that compares, with everything the account has.
 #[test]
 fn room_is_reserved_up_to_the_last_byte() {
@@ -178,7 +221,7 @@ fn room_is_reserved_up_to_the_last_byte() {
         scene.uploading("one", &scene.alice),
         scene.uploading("two", &scene.alice),
     );
-    let quotas = scene.db.quotas().unwrap();
+    let quotas = scene.db.quotas_for(None).unwrap();
     assert_eq!(
         scene.reserve(one, &scene.alice, 2 * MB),
         UploadRoom::Reserved(quotas)

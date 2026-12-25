@@ -241,40 +241,55 @@ test('the limits of one account, with the keyboard alone', async ({
   api,
   a11y,
 }, testInfo) => {
-  api.sitesUsed.set('bob', 7);
+  api.limitsUsed.set('bob', { sites: 7, storage_bytes: 1_250_000_000 });
   await page.goto('/admin/users');
   await hit(page, 'Limits of bob');
   await expect(step(page, 'Limits of bob')).toBeFocused();
   await expect(page.getByText('The account uses 7 of 100 sites.')).toBeVisible();
+  await expect(page.getByText('Its sites take 1.3 GB of 5 GB.')).toBeVisible();
   await a11y.check(page, 'people, limits');
-  await page.getByRole('radio', { name: /As many as every account/ }).focus();
-  await page.keyboard.press('ArrowDown');
-  const field = page.getByLabel('Number of sites');
-  await expect(field).toHaveValue('100');
-  await field.fill('100001');
+  await page.keyboard.press('Tab');
+  const sites = page.getByLabel('Number of sites');
+  await expect(sites).toBeFocused();
+  await expect(sites).toHaveValue('');
+  await page.keyboard.type('5');
+  await page.keyboard.press('Tab');
+  const storage = page.getByLabel('Storage in megabytes');
+  await expect(storage).toBeFocused();
+  await page.keyboard.type('100000001');
   await page.keyboard.press('Enter');
-  await expect(field).toBeFocused();
-  await expect(page.getByText('Enter a whole number from 0 to 100,000.')).toBeVisible();
+  await expect(storage).toBeFocused();
+  await expect(
+    page.getByText('Enter a whole number from 0 to 100,000,000, or nothing.'),
+  ).toBeVisible();
   await a11y.check(page, 'people, wrong limit');
   await attachScreenshot(page, testInfo, 'admin-people-limits');
   await expectNoHorizontalScroll(page);
-  await field.fill('5');
+  await storage.fill('1000');
   await page.keyboard.press('Enter');
-  await expect(status(page)).toHaveText('bob can have 5 sites.');
+  await expect(status(page)).toHaveText('The limits of bob are saved.');
   await expect(step(page, 'Accounts')).toBeFocused();
-  expect(api.siteLimits.get('bob')).toBe(5);
+  expect(api.ownLimits.get('bob')).toEqual({
+    sites: 5,
+    storage_megabytes: 1000,
+    site_megabytes: null,
+    site_files: null,
+    site_folders: null,
+  });
   await hit(page, 'Limits of bob');
   await expect(page.getByText('The account uses 7 of 5 sites.')).toBeVisible();
-  await page.getByRole('radio', { name: /As many as every account/ }).check();
+  await expect(page.getByText('Its sites take 1.3 GB of 1 GB.')).toBeVisible();
+  await sites.fill('');
+  await storage.fill('');
   await hit(page, 'Save limits');
-  await expect(status(page)).toHaveText('bob can have as many sites as every account.');
-  expect(api.siteLimits.has('bob')).toBe(false);
+  await expect(status(page)).toHaveText('The limits of bob are saved.');
+  expect(api.ownLimits.has('bob')).toBe(false);
   expect(api.unknown).toEqual([]);
 });
 
 test('the limits of a program', async ({ page, api, a11y }) => {
   api.services.set('backup-bot', { role: 'user', version: 1 });
-  api.siteLimits.set('backup-bot', 0);
+  api.ownLimits.set('backup-bot', { sites: 0 });
   await page.goto('/admin/service-accounts');
   await hit(page, 'Limits of backup-bot');
   await expect(page.getByLabel('Number of sites')).toHaveValue('0');

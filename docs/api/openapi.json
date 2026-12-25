@@ -3731,7 +3731,7 @@
         },
         "responses": {
           "200": {
-            "description": "Updated or unchanged (or a dry run). A limit below what the account has takes nothing away; it only refuses new sites",
+            "description": "Updated or unchanged (or a dry run). A limit below what the account has takes nothing away; it only refuses new sites and files, and the publish of a version that is too large now",
             "content": {
               "application/json": {
                 "schema": {
@@ -13303,6 +13303,39 @@
         "type": "object",
         "description": "The own limits of an account.",
         "properties": {
+          "site_files": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The most files of one version of a site (1 to 100000). `null`: as the group says.",
+            "example": 20000,
+            "maximum": 100000,
+            "minimum": 1
+          },
+          "site_folders": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The most directories of one version of a site (1 to 100000). `null`: as the group says.",
+            "example": 20000,
+            "maximum": 100000,
+            "minimum": 1
+          },
+          "site_megabytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The most megabytes one version of a site may have (1 to 100000). `null`: as the group says.",
+            "example": 500,
+            "maximum": 100000,
+            "minimum": 1
+          },
           "sites": {
             "type": [
               "integer",
@@ -13312,6 +13345,17 @@
             "description": "How many names of sites the account may take up, as `sites_per_account` of the settings group\n`quotas` counts them (0 to 100000). `null`: as many as that group says. 0: the account makes no\nnew site. A number below what it has takes nothing away.",
             "example": 250,
             "maximum": 100000,
+            "minimum": 0
+          },
+          "storage_megabytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The most megabytes (a million bytes each) of all its sites together, as `storage_megabytes` of the group counts\nthem (0 to 100000000). `null`: as the group says. 0: the account sends no more files. A number below what it uses\ntakes nothing away.",
+            "example": 20000,
+            "maximum": 100000000,
             "minimum": 0
           }
         },
@@ -13353,7 +13397,7 @@
             "description": "The strong entity tag, exactly as in the `ETag` header (with quotes). It changes with the limits of the\naccount, not with what is used or with the settings of the instance."
           },
           "in_effect": {
-            "$ref": "#/components/schemas/LimitedAmounts",
+            "$ref": "#/components/schemas/LimitsInEffect",
             "description": "What applies to the account now."
           },
           "login": {
@@ -13368,7 +13412,7 @@
             "description": "When the limits of the account were changed last (RFC 3339, UTC); absent while it has none of its own."
           },
           "used": {
-            "$ref": "#/components/schemas/LimitedAmounts",
+            "$ref": "#/components/schemas/LimitsUsed",
             "description": "What it uses of that. It can be more, when the limit became lower: then nothing new is possible."
           }
         }
@@ -14815,6 +14859,33 @@
         "type": "object",
         "description": "The limits an admin set for the account alone; without a value the instance decides.",
         "properties": {
+          "site_files": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many files one site may have.",
+            "minimum": 0
+          },
+          "site_folders": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many directories one site may have.",
+            "minimum": 0
+          },
+          "site_megabytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many megabytes one site may have.",
+            "minimum": 0
+          },
           "sites": {
             "type": [
               "integer",
@@ -14824,12 +14895,21 @@
             "description": "How many sites it may have.",
             "minimum": 0
           },
+          "storage_megabytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many megabytes all its sites may have together.",
+            "minimum": 0
+          },
           "updated_at": {
             "type": [
               "string",
               "null"
             ],
-            "description": "When that was set last."
+            "description": "When any of that was set last."
           }
         }
       },
@@ -15876,18 +15956,74 @@
         },
         "additionalProperties": false
       },
-      "LimitedAmounts": {
+      "LimitsInEffect": {
         "type": "object",
-        "description": "A number for each thing that is limited.",
+        "description": "What an account may have: its own limits, and those of the settings group `quotas` for the rest.",
         "required": [
-          "sites"
+          "sites",
+          "storage_bytes",
+          "site_bytes",
+          "site_files",
+          "site_folders"
         ],
         "properties": {
+          "site_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The bytes of one version of a site.",
+            "example": 200000000,
+            "minimum": 0
+          },
+          "site_files": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The files of one version of a site.",
+            "example": 5000,
+            "minimum": 0
+          },
+          "site_folders": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The directories of one version of a site.",
+            "example": 5000,
+            "minimum": 0
+          },
           "sites": {
             "type": "integer",
             "format": "int32",
             "description": "Names of sites: the sites, and the names that are held for the account after it deleted one, below the site base\nof a zone.",
             "example": 100,
+            "minimum": 0
+          },
+          "storage_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The bytes that all its sites can take together, with the versions that are not published yet. Each file and each\ndirectory counts 4096 bytes on top of its content.",
+            "example": 5000000000,
+            "minimum": 0
+          }
+        }
+      },
+      "LimitsUsed": {
+        "type": "object",
+        "description": "What an account uses of its limits. The numbers of one site are with the site.",
+        "required": [
+          "sites",
+          "storage_bytes"
+        ],
+        "properties": {
+          "sites": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Names of sites, as the limit counts them.",
+            "example": 3,
+            "minimum": 0
+          },
+          "storage_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes, as the limit counts them. A file that is being sent counts with the size it announced.",
+            "example": 1250000,
             "minimum": 0
           }
         }
@@ -16087,11 +16223,11 @@
         ],
         "properties": {
           "in_effect": {
-            "$ref": "#/components/schemas/LimitedAmounts",
+            "$ref": "#/components/schemas/LimitsInEffect",
             "description": "What applies to the account now."
           },
           "used": {
-            "$ref": "#/components/schemas/LimitedAmounts",
+            "$ref": "#/components/schemas/LimitsUsed",
             "description": "What it uses of that."
           }
         }

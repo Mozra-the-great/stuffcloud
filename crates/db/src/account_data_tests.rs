@@ -12,6 +12,15 @@ use crate::{Database, TokenHash, User, token_hash};
 
 pub(crate) const NOW: i64 = 1_800_000_000_000;
 
+/// The limits that [`fill`] gives an account.
+const LIMITS: AccountLimits = AccountLimits {
+    sites: Some(4711),
+    storage_megabytes: Some(4718),
+    site_megabytes: Some(4719),
+    site_files: Some(4720),
+    site_folders: Some(4721),
+};
+
 pub(crate) fn db() -> (tempfile::TempDir, Database) {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open(&dir.path().join("personal.sqlite3")).unwrap();
@@ -217,7 +226,8 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
         &[&format!("held{first}"), &id, &(NOW + 1_000_029)],
     );
     run(
-        "INSERT INTO account_limits (user_id, sites, updated_at) VALUES (?1, 4711, ?2)",
+        "INSERT INTO account_limits (user_id, sites, storage_megabytes, site_megabytes, site_files, site_folders, updated_at)
+         VALUES (?1, 4711, 4718, 4719, 4720, 4721, ?2)",
         &[&id, &(NOW + 30)],
     );
     user
@@ -411,7 +421,7 @@ fn an_account_is_read_with_all_that_is_stored_about_it() {
             expires_at: NOW + 1_000_016,
         })
     );
-    assert_eq!(data.limits.sites, Some(4711));
+    assert_eq!(data.limits, LIMITS);
     assert_eq!(data.limits_changed_at, Some(NOW + 30));
     let site = &data.sites[0];
     assert_eq!(data.sites.len(), 1);

@@ -179,6 +179,13 @@ there. Choose another one.
 This instance hosts no sites, because its operator has not set `STUFFCLOUD_SITES_DIR` (ADR 0057). Sites cannot be made, sent or
 published. Existing ones can be seen, taken offline and deleted. `GET /api/v1/hosting` says it before anybody tries.
 
+<a id="site-files-remain"></a>
+## site-files-remain (409)
+
+The account cannot be deleted: files of its sites are still on the server, also those of sites that are deleted already, and hosting is switched off
+(`STUFFCLOUD_SITES_DIR` is not set), so nobody would delete them (ADR 0045). Nothing was changed. The operator switches hosting on again, then the
+account can be deleted. What to do when the files are lost: [ACCOUNT-DATA.md](../ACCOUNT-DATA.md#while-hosting-is-switched-off).
+
 <a id="site-passwords-not-configured"></a>
 ## site-passwords-not-configured (409)
 

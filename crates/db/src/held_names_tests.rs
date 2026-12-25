@@ -194,9 +194,13 @@ fn a_released_name_of_a_deleted_account_leaves_the_file() {
     };
     assert_eq!(written(), 0);
     let alice = stuffcloud_core::account::Login::parse("alice").unwrap();
-    let deleted = scene
-        .db
-        .delete_person(&alice, None, &Preconditions::default(), &ctx(NOW, false));
+    let deleted = scene.db.delete_person(
+        &alice,
+        None,
+        &Preconditions::default(),
+        crate::SiteFiles::Go,
+        &ctx(NOW, false),
+    );
     let _deleted = deleted.unwrap();
     let before = written();
     assert!(before > 0);
@@ -266,7 +270,13 @@ fn the_name_of_a_deleted_account_can_be_released() {
     let login = stuffcloud_core::account::Login::parse("alice").unwrap();
     let _ = scene
         .db
-        .delete_person(&login, None, &Preconditions::default(), &ctx(NOW, false))
+        .delete_person(
+            &login,
+            None,
+            &Preconditions::default(),
+            crate::SiteFiles::Go,
+            &ctx(NOW, false),
+        )
         .unwrap();
     files_gone(&scene.db);
     assert_eq!(scene.page(None, 9, NOW).0, ["garden", "shed"]);

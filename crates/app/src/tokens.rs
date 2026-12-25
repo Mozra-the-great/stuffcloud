@@ -51,13 +51,14 @@ use stuffcloud_core::throttle::Pace;
 use stuffcloud_db::tokens::service_account_etag;
 use stuffcloud_db::{
     ActingToken, ApiToken, Change, Database, DbError, IssuedSecret, MAX_TOKENS_PER_ACCOUNT,
-    Preconditions, ServiceDelete, ServiceWrite, TokenFields, TokenHash, TokenRevoke,
+    Preconditions, ServiceDelete, ServiceWrite, SiteFiles, TokenFields, TokenHash, TokenRevoke,
     TokenRevokeAll, TokenRotate, TokenWrite, User, WriteContext, token_hash,
 };
 use tokio::sync::Mutex as AsyncMutex;
 use utoipa::ToSchema;
 
 use crate::access;
+use crate::account_deletion::files_remain;
 use crate::auth::{Authentication, new_token, token_ended};
 use crate::problem::{Problem, ProblemKind};
 use crate::resource::{FieldChange, WriteChange, diff, rfc3339};
@@ -1088,16 +1089,17 @@ pub fn put_service_account(
 ///
 /// # Errors
 ///
-/// 404, 409 for an account that still has sites, 412, 500.
+/// 404, 409 for an account that still has sites, or files of deleted ones that nobody would delete, 412, 500.
 pub fn delete_service_account(
     db: &Database,
     login: &str,
     preconditions: &Preconditions,
+    files: SiteFiles,
     ctx: &WriteContext,
 ) -> Result<ServiceAccountWritten, Problem> {
     let parsed = Login::parse(login).map_err(|_not_a_login| service_not_found(login))?;
     match db
-        .delete_service_account(&parsed, preconditions, ctx)
+        .delete_service_account(&parsed, preconditions, files, ctx)
         .map_err(|error| internal(&error))?
     {
         ServiceDelete::Deleted(account) => Ok(ServiceAccountWritten {
@@ -1113,6 +1115,7 @@ pub fn delete_service_account(
             woken_tokens: Vec::new(),
         }),
         ServiceDelete::Stranded(found) => Err(stranded(found)),
+        ServiceDelete::FilesRemain => Err(files_remain()),
         ServiceDelete::NotFound => Err(service_not_found(login)),
         ServiceDelete::PreconditionFailed => Err(precondition_failed()),
     }

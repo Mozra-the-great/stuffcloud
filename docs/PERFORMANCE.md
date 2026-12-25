@@ -109,6 +109,10 @@ Raised with the pages of the storage used ([ADR 0062](adr/0062-usage-of-the-acco
 The page itself did not change. It shares parts with the new pages, so the build cuts the common chunks a little differently: the unit-test
 build on the Linux CI measures 65647 B, 111 B over the old budget. With the 140 B of the rule that gives 64.2, rounded up to 65.
 
+Raised with the deletion that needs hosting ([ADR 0045](adr/0045-export-and-deletion-of-an-account.md), addendum), by the same rule: `/account/data` from 62 to 63 KiB. The page says in
+both languages why an account with files cannot be deleted while hosting is off, and what helps. The unit-test build on the Linux CI measures 63498 B, 10 B over the old budget. With the 140 B of the
+rule that gives 62.2, rounded up to 63.
+
 Before T-25 the manifests carried budgets in minified, uncompressed KiB that nobody checked (for example
 `qr` 160, `json-yaml-xml` 150, 50 for most tools); the gzip numbers above replace them. Most tools were
 far below their old budget, so the new ones are tight on purpose.

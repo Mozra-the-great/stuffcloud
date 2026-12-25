@@ -181,6 +181,9 @@
     }
     if (answer.kind === 'stranded') {
       await show({ kind: 'blocked', login, stranded: answer });
+    } else if (answer.kind === 'site-files-remain') {
+      desk.notice = () => t('admin.people.filesRemain', { login });
+      await show('list');
     } else if (answer.kind !== 'done') {
       await desk.stop(
         answer,

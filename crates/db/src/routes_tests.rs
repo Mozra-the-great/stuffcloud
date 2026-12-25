@@ -291,7 +291,12 @@ fn only_a_committed_write_to_zones_or_sites_counts() {
     );
     let gone = || {
         let deleted = db
-            .delete_own_account(alice, &Preconditions::default(), &ctx(false))
+            .delete_own_account(
+                alice,
+                &Preconditions::default(),
+                crate::SiteFiles::Go,
+                &ctx(false),
+            )
             .unwrap();
         assert!(matches!(deleted, PersonDeletion::Deleted(_)));
     };
@@ -468,6 +473,7 @@ fn the_deletion_of_a_service_account_is_no_answer_about_a_site() {
         db.delete_service_account(
             &Login::parse(login).unwrap(),
             &Preconditions::default(),
+            crate::SiteFiles::Go,
             &ctx(dry_run),
         )
         .unwrap()
@@ -566,6 +572,7 @@ fn an_answer_about_a_zone_or_a_site_counts_also_when_nothing_changed() {
                 &Login::parse(login).unwrap(),
                 None,
                 &Preconditions::default(),
+                crate::SiteFiles::Go,
                 &ctx(dry_run),
             )
             .unwrap();

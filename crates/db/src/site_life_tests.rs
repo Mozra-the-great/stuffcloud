@@ -409,6 +409,7 @@ fn the_files_of_a_deleted_account_stay_on_the_list() {
             &Login::parse("alice").unwrap(),
             None,
             &Preconditions::default(),
+            crate::SiteFiles::Go,
             &ctx(NOW),
         )
         .unwrap();

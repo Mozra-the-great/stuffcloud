@@ -672,7 +672,8 @@ async fn an_unreadable_list_of_names_can_be_replaced() {
 /// SF50: the names a deleted account leaves are listed without an owner, and an admin can release them too.
 #[tokio::test]
 async fn an_admin_releases_the_name_of_a_deleted_account() {
-    let scene = Scene::new();
+    let mut scene = Scene::new();
+    scene.app = scene.app.hosting_on();
     let _zone = scene.put_ok(ORG, &json!({})).await;
     scene.site("example.org", "garden", Visibility::Internal);
     scene.publish("example.org", "garden");
@@ -748,7 +749,16 @@ async fn a_service_account_with_sites_is_not_deleted() {
         );
     }
     assert_eq!(scene.get(DEPLOY).await.status, 200);
+    // #527: the site goes and leaves files. This app has no directory for them, so nobody would delete them.
+    crate::hosted::tamper(&scene.app, "UPDATE sites SET state = 'published'");
     crate::common::delete_site(db, &zone, &name, &ctx);
+    for path in [format!("{DEPLOY}?dry_run=true"), DEPLOY.to_owned()] {
+        let refused = scene.delete(&path).await;
+        refused.assert_problem(409, "site-files-remain");
+    }
+    assert_eq!(scene.get(DEPLOY).await.status, 200);
+    let removal = db.site_removals(0, 9).unwrap().remove(0);
+    assert!(db.removal_done(removal.id).unwrap());
     assert_eq!(scene.delete(DEPLOY).await.status, 200);
     scene.get(DEPLOY).await.assert_problem(404, "not-found");
 }

@@ -146,6 +146,17 @@ test('deleting an account, with the keyboard alone', async ({ page, api, a11y },
   expect(api.unknown).toEqual([]);
 });
 
+test('an account with files stays while hosting is switched off', async ({ page, api, a11y }) => {
+  api.fresh = true;
+  api.filesOf = ['bob'];
+  await page.goto('/admin/users');
+  await hit(page, 'Delete bob');
+  await expect(alert(page)).toContainText('bob was not deleted: files of its sites are still');
+  await expect(step(page, 'Accounts')).toBeFocused();
+  await expect(row(page, 'bob')).toHaveCount(1);
+  await a11y.check(page, 'people, files in the way');
+});
+
 test('a refusal, a change of somebody else and a lost answer', async ({ page, api, a11y }) => {
   api.fresh = true;
   // Alice has no password: bob is the only admin who can sign in with one.

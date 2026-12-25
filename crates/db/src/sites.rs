@@ -974,6 +974,15 @@ pub(crate) fn sites_of(conn: &Connection, user_id: i64) -> Result<(Vec<Site>, Ve
     select_readable(conn, "WHERE s.owner_id = ?1 ORDER BY s.id", [user_id])
 }
 
+/// Whether files wait to be deleted that are or were an account's: those of deleted sites, and dropped versions.
+pub(crate) fn files_wait_of(conn: &Connection, user_id: i64) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM site_removals WHERE owner_id = ?1)",
+        [user_id],
+        |row| row.get(0),
+    )?)
+}
+
 /// The names that are held for an account at `now`.
 pub(crate) fn names_held_for(
     conn: &Connection,

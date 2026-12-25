@@ -189,6 +189,7 @@ mod tests {
             .delete_own_account(
                 user,
                 &stuffcloud_db::Preconditions::default(),
+                stuffcloud_db::SiteFiles::Go,
                 &stuffcloud_db::store::WriteContext {
                     now: 1,
                     actor: None,

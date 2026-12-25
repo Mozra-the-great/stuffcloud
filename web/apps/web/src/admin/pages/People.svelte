@@ -2,7 +2,7 @@
   import { Button, Input, Select, Table } from '@mozra-the-great/kern';
   import AccountForm from '../../account/pages/AccountForm.svelte';
   import { ADMIN_PATH } from '../../account/paths.ts';
-  import type { Goes } from '../../account/data/data.ts';
+  import type { DeletionResult, Goes } from '../../account/data/data.ts';
   import Deletion from '../../account/data/Deletion.svelte';
   import StepUp from '../../account/second-factor/StepUp.svelte';
   import Ask from '../../account/desk/Ask.svelte';
@@ -212,10 +212,13 @@
 
   async function refuseDeletion(
     person: Person,
-    answer: Exclude<ChangeResult, { kind: 'done' }>,
+    answer: Exclude<ChangeResult | DeletionResult, { kind: 'done' }>,
   ): Promise<void> {
     if (answer.kind === 'step-up-needed') {
       phase = { kind: 'step-up', again: () => reviewDeletion(person) };
+    } else if (answer.kind === 'site-files-remain') {
+      desk.notice = () => t('admin.people.filesRemain', { login: person.login });
+      await show('list');
     } else {
       await refuse(person, answer, () => t('admin.people.deleteOwn'));
     }

@@ -472,6 +472,18 @@ impl TestApp {
         }
     }
 
+    /// The same app with hosting switched on, so accounts with files of sites can be deleted (#527). Nobody opens the store,
+    /// and nothing else changes.
+    pub(crate) fn hosting_on(self) -> Self {
+        let hosting = Hosting::new(Some(self.sites_dir()));
+        let state = self.state.clone().with_hosting(Arc::new(hosting));
+        Self {
+            router: router(state.clone()),
+            state,
+            ..self
+        }
+    }
+
     /// The same app, which has nowhere to put the file of `edge`.
     pub(crate) fn without_edge(self) -> Self {
         let routes = SiteRoutes::new(Some(self.routes_dir()), self.dir.path().join("routes.lock"));

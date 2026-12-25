@@ -854,7 +854,13 @@ fn an_account_that_comes_and_goes_blocks_no_names() {
     let leave = || {
         let login = Login::parse("guest").unwrap();
         match db
-            .delete_person(&login, None, &Preconditions::default(), &ctx(NOW))
+            .delete_person(
+                &login,
+                None,
+                &Preconditions::default(),
+                crate::SiteFiles::Go,
+                &ctx(NOW),
+            )
             .inspect(|_deleted| files_gone(&db))
             .unwrap()
         {
@@ -962,6 +968,60 @@ fn deploy(db: &Database) -> (Login, i64, Scopes) {
     (login, id, Scopes::parse(["sites:write"]).unwrap())
 }
 
+/// #527: the sites are deleted, their files are not, and nobody would do it. The list of sites comes first.
+#[test]
+fn a_service_account_stays_while_nobody_deletes_the_files_of_its_sites() {
+    let (_dir, db) = db();
+    put(&db, "example.org", &Zone::default());
+    let (login, id, scopes) = deploy(&db);
+    let host = SiteHost::Token {
+        user_id: id,
+        scopes: &scopes,
+    };
+    let site = created(choose(&db, "garden", &host, NOW));
+    let delete = |files, dry_run| {
+        let context = WriteContext {
+            dry_run,
+            ..ctx(NOW)
+        };
+        db.delete_service_account(&login, &Preconditions::default(), files, &context)
+            .unwrap()
+    };
+    let _rows = db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE sites SET state = 'published' WHERE id = ?1",
+            [site.id],
+        )
+        .unwrap();
+    assert!(matches!(
+        delete(crate::SiteFiles::Stay, false),
+        ServiceDelete::Stranded(_)
+    ));
+    let _ = db
+        .delete_site(site.id, Whose::Everybody, &ctx(NOW))
+        .unwrap();
+    let rows = db.audit_log().unwrap().len();
+    for dry_run in [true, false] {
+        assert_eq!(
+            delete(crate::SiteFiles::Stay, dry_run),
+            ServiceDelete::FilesRemain
+        );
+    }
+    assert!(db.service_account(&login).unwrap().is_some());
+    assert_eq!(db.audit_log().unwrap().len(), rows);
+    assert!(matches!(
+        delete(crate::SiteFiles::Go, true),
+        ServiceDelete::Deleted(_)
+    ));
+    files_gone(&db);
+    assert!(matches!(
+        delete(crate::SiteFiles::Stay, false),
+        ServiceDelete::Deleted(_)
+    ));
+}
+
 /// SF50: a service account is not deleted while it has sites; nothing of it changes, and the answer
 /// lists them.
 #[test]
@@ -982,6 +1042,7 @@ fn a_service_account_with_sites_stays() {
         db.delete_service_account(
             &login,
             &Preconditions::default(),
+            crate::SiteFiles::Go,
             &WriteContext {
                 dry_run,
                 ..ctx(NOW)
@@ -1065,7 +1126,12 @@ fn a_site_and_the_deletion_of_its_account_do_not_pass_each_other() {
             });
             let deleted = scope.spawn(|| {
                 let _ = start.wait();
-                second.delete_service_account(&login, &Preconditions::default(), &ctx(NOW))
+                second.delete_service_account(
+                    &login,
+                    &Preconditions::default(),
+                    crate::SiteFiles::Go,
+                    &ctx(NOW),
+                )
             });
             (made.join().unwrap(), deleted.join().unwrap().unwrap())
         });
@@ -1096,6 +1162,7 @@ fn the_sites_of_a_deleted_person_go() {
             &Login::parse("alice").unwrap(),
             None,
             &Preconditions::default(),
+            crate::SiteFiles::Go,
             &ctx(NOW),
         )
         .unwrap();

@@ -5,6 +5,9 @@
 //!   an account in a table refers to `users` with `ON DELETE CASCADE`, or deletes it in `erase`; what lies
 //!   outside the database (files) is written down there to be removed. [`crate::account_data::TABLES`] and
 //!   its tests see to it.
+//! - **No file is left behind** (#527): while nobody deletes files, because hosting is switched off, an account that has any
+//!   stays ([`SiteFiles`]). What the deletion writes down for removal is what is looked at, in the same transaction, so
+//!   the two cannot disagree.
 //! - **The rows of the audit log stay as they are.** They hold the number of the account and no name, and
 //!   the row that led from the number to a person is gone. A number is never given out twice.
 //! - **The last usable admin stays** (ADR 0033), whoever asks, and an admin deletes the own account as its owner,
@@ -26,7 +29,7 @@ use crate::admin_accounts::{another_usable_admin, close, live_links, read_detail
 use crate::auth::{USER_KIND, audit};
 use crate::routes::answers_for_routes;
 use crate::sign_in_changes::service_token_untold;
-use crate::sites::{delete_sites_of, names_held_for};
+use crate::sites::{delete_sites_of, files_wait_of, names_held_for};
 use crate::store::{Preconditions, WriteContext, finish};
 use crate::tokens::service_accounts_to_check;
 use crate::totp_secrets::empty_log;
@@ -48,6 +51,15 @@ const REBUILD_BEGUN: &str = "deletions_rebuild_begun";
 
 /// The shortest time from one rebuild of the file to the next.
 pub const REBUILD_PAUSE_MS: i64 = HOUR_MS;
+
+/// What becomes of the files that a deletion writes down to be removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SiteFiles {
+    /// Hosting is on: the app deletes them, at once or as soon as the storage can be used.
+    Go,
+    /// Hosting is switched off: nobody deletes them, so no account goes that would leave any.
+    Stay,
+}
 
 /// What deleted accounts have left in the database file ([`Database::remove_traces`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +130,8 @@ pub enum PersonDeletion {
     LastAdmin,
     /// It is the account that sends the request, as an admin; nothing was deleted.
     OwnAccount,
+    /// It has files of sites and nobody would delete them ([`SiteFiles::Stay`]); nothing was deleted.
+    FilesRemain,
 }
 
 fn count(conn: &Connection, sql: &str, user_id: i64) -> Result<u64, DbError> {
@@ -163,12 +177,13 @@ pub(crate) fn count_traces(tx: &Transaction<'_>) -> Result<(), DbError> {
     Ok(())
 }
 
-/// Deletes the account and all that belongs to it.
+/// Deletes the account and all that belongs to it. `None`: it would leave files behind; the transaction has to be given up.
 fn erase(
     tx: &Transaction<'_>,
     account: AccountDetails,
+    files: SiteFiles,
     ctx: &WriteContext,
-) -> Result<DeletedPerson, DbError> {
+) -> Result<Option<DeletedPerson>, DbError> {
     let user_id = account.user.id;
     let actor = ctx.actor.as_deref();
     let passkeys = count(
@@ -205,6 +220,9 @@ fn erase(
         revoke_invitations_for(tx, email, ctx)?;
     }
     delete_sites_of(tx, user_id, ctx)?;
+    if files == SiteFiles::Stay && files_wait_of(tx, user_id)? {
+        return Ok(None);
+    }
     let held_names = names_held_for(tx, user_id, ctx.now)?.len();
     let (invitations_left, reset_links_left) = live_links(tx, ctx.now)?;
     // Whatever else refers to the account goes with this row.
@@ -216,7 +234,7 @@ fn erase(
     } else {
         Vec::new()
     };
-    Ok(DeletedPerson {
+    Ok(Some(DeletedPerson {
         ended: Ended {
             sessions,
             tokens: revoked.len(),
@@ -235,13 +253,15 @@ fn erase(
         held_names,
         service_accounts_to_check,
         service_token_untold,
-    })
+    }))
 }
 
-/// Deletes the account unless it is the last usable admin.
+/// Deletes the account unless it is the last usable admin or would leave files behind. The admin comes first: that rule can be
+/// met on the page, the other one needs the operator.
 fn delete(
     tx: Transaction<'_>,
     account: AccountDetails,
+    files: SiteFiles,
     ctx: &WriteContext,
 ) -> Result<PersonDeletion, DbError> {
     if takes_the_last_admin(
@@ -251,7 +271,9 @@ fn delete(
     ) {
         return Ok(PersonDeletion::LastAdmin);
     }
-    let deleted = erase(&tx, account, ctx)?;
+    let Some(deleted) = erase(&tx, account, files, ctx)? else {
+        return Ok(PersonDeletion::FilesRemain);
+    };
     finish(tx, ctx.dry_run)?;
     if deleted.sites > 0 {
         answers_for_routes(ctx);
@@ -300,6 +322,7 @@ impl Database {
         login: &Login,
         own_id: Option<i64>,
         preconditions: &Preconditions,
+        files: SiteFiles,
         ctx: &WriteContext,
     ) -> Result<PersonDeletion, DbError> {
         let mut conn = self.lock()?;
@@ -319,7 +342,7 @@ impl Database {
         if own_id == Some(account.user.id) {
             return Ok(PersonDeletion::OwnAccount);
         }
-        delete(tx, account, ctx)
+        delete(tx, account, files, ctx)
     }
 
     /// Deletes the account of the person who asks. `preconditions` say which account they mean: a browser can have
@@ -332,6 +355,7 @@ impl Database {
         &self,
         user_id: i64,
         preconditions: &Preconditions,
+        files: SiteFiles,
         ctx: &WriteContext,
     ) -> Result<PersonDeletion, DbError> {
         let mut conn = self.lock()?;
@@ -343,7 +367,7 @@ impl Database {
         if !allowed(&account, preconditions) {
             return Ok(PersonDeletion::PreconditionFailed);
         }
-        delete(tx, account, ctx)
+        delete(tx, account, files, ctx)
     }
 
     /// Removes what deleted accounts left in the file: rebuilds the database without its free space, at most

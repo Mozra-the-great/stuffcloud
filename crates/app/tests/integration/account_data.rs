@@ -488,7 +488,7 @@ async fn an_account_gets_six_copies_and_then_waits() {
 /// is in any table or in the database files.
 #[tokio::test]
 async fn a_deleted_account_leaves_nothing() {
-    let app = TestApp::new(Policy::Production);
+    let app = TestApp::new(Policy::Production).hosting_on();
     let _admin = person(&app, "root", Role::Admin).await;
     let alice = person(&app, "zora-quill", Role::User).await;
     let browser = app.session_for(alice.id);
@@ -627,7 +627,7 @@ async fn a_deletion_hits_only_the_account_that_was_confirmed() {
 /// then others are concerned too (ADR 0045).
 #[tokio::test]
 async fn what_goes_may_change_after_the_question_but_not_the_role() {
-    let app = TestApp::new(Policy::Production);
+    let app = TestApp::new(Policy::Production).hosting_on();
     let _admin = person(&app, "root", Role::Admin).await;
     let alice = person(&app, "alice", Role::User).await;
     let browser = app.session_for(alice.id);

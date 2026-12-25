@@ -106,7 +106,8 @@
 //!                            command opens; the document says so
 //! stuffcloud-app user delete <login> [--dry-run]
 //!                            delete the account of a person with everything stored about it, for good (A-11,
-//!                            docs/ACCOUNT-DATA.md); the last admin who can log in stays. No mail is sent
+//!                            docs/ACCOUNT-DATA.md); the last admin who can log in stays. No mail is sent. Without
+//!                            STUFFCLOUD_SITES_DIR an account stays while files of its sites are there (#527)
 //! stuffcloud-app user allow-reset-links <login> [--dry-run]
 //!                            reset links of an admin and by mail work again for an account that was an
 //!                            admin (#388, ADR 0037); no route does this
@@ -139,7 +140,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use stuffcloud_db::{Database, DbError, Served, served};
+use stuffcloud_db::{Database, DbError, Served, SiteFiles, served};
 
 use stuffcloud_core::account::{Login, PasswordContext};
 use stuffcloud_core::api_token::{ApiSecret, ServiceAccountSpec, TokenSpec};
@@ -408,6 +409,8 @@ pub(crate) struct Opener<'a> {
     pub(crate) write: &'a dyn Fn() -> Result<Database, String>,
     /// The origin of the app address, for links.
     pub(crate) app: &'a dyn Fn() -> Result<Origin, String>,
+    /// What becomes of the files of a deleted account, by the variables of this command.
+    pub(crate) site_files: &'a dyn Fn() -> Result<SiteFiles, String>,
 }
 
 /// The work of a token or service-account command: the answer as text.
@@ -435,6 +438,11 @@ fn with_opener<E: Environment + ?Sized, T>(env: &E, work: impl FnOnce(&Opener<'_
         app: &|| {
             config::from_env(env)
                 .map(|config| config.app_url.origin().clone())
+                .map_err(|errors| errors.to_string())
+        },
+        site_files: &|| {
+            config::from_env(env)
+                .map(|config| Hosting::new(config.sites_dir).site_files())
                 .map_err(|errors| errors.to_string())
         },
     })
@@ -653,6 +661,7 @@ fn service_account_work(open: &Opener<'_>, args: &Arguments) -> Result<String, C
                 &(open.write)()?,
                 login,
                 &Preconditions::default(),
+                (open.site_files)()?,
                 &operator_context(args.dry_run),
             )
             .map_err(|problem| problem_text(&problem))?,

@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use stuffcloud_core::settings::Quotas;
 use stuffcloud_core::throttle::Pace;
-use stuffcloud_db::{SiteUsage, UsageChange};
+use stuffcloud_db::{SiteFiles, SiteUsage, UsageChange};
 use stuffcloud_storage::{
     Changed, DEFAULT_GRACE, Free, FsStorage, LimitKind, Limits, StorageBackend, StorageError,
     Usage, free_space,
@@ -359,6 +359,17 @@ impl Hosting {
     #[must_use]
     pub const fn is_configured(&self) -> bool {
         self.directory.is_some()
+    }
+
+    /// What becomes of the files of an account that is deleted now. A storage that is configured and cannot be used at the moment
+    /// only makes it later; without one nobody deletes them.
+    #[must_use]
+    pub const fn site_files(&self) -> SiteFiles {
+        if self.is_configured() {
+            SiteFiles::Go
+        } else {
+            SiteFiles::Stay
+        }
     }
 
     /// The directory that is still to be opened.

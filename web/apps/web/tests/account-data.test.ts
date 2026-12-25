@@ -291,6 +291,7 @@ describe('deleting the account', () => {
   it.each([
     ['a refusal', problem(409, 'last-admin'), { kind: 'last-admin' }],
     ['another one', problem(409, 'own-account'), { kind: 'own-account' }],
+    ['files', problem(409, 'site-files-remain'), { kind: 'site-files-remain' }],
     ['an old session', STEP_UP, { kind: 'step-up-needed' }],
     ['a page', json('<!doctype html>'), { kind: 'unreachable' }],
     ['no name', json({ deleted: NOTHING }), { kind: 'unreachable' }],
@@ -690,6 +691,31 @@ describe('the page', () => {
     );
     await press(user, 'Back');
     expect(document.activeElement).toBe(await heading(START));
+  });
+
+  it('says that files are in the way, before the question and after it', async () => {
+    const opened = await page((server) => {
+      server.on(
+        DELETE,
+        problem(409, 'site-files-remain'),
+        gone(),
+        // Hosting was switched off while the question was open.
+        problem(409, 'site-files-remain'),
+      );
+    });
+    const title = 'Not possible yet: hosting is switched off';
+    await press(opened.user, START);
+    expect(document.activeElement).toBe(await heading(title));
+    expect(main()).toContain('Nothing was deleted. Files of your sites are still on this server');
+    expect(main()).toContain('Ask the operator of this server to switch hosting on again');
+    await press(opened.user, 'Back');
+    expect(document.activeElement).toBe(await heading(START));
+    await ask(opened);
+    await press(opened.user, NOW);
+    expect(document.activeElement).toBe(await heading(title));
+    i18n.setLocale('de');
+    await heading('Das geht noch nicht: Das Hosten ist ausgeschaltet');
+    expect(main()).toContain('Es wurde nichts gelöscht.');
   });
 
   it('asks for the password again when the confirmation has run out, and shows anew what goes', async () => {

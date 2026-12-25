@@ -543,6 +543,8 @@ export const en = {
   'admin.people.enableDone': '{login} is enabled.',
   'admin.people.lastAdmin':
     'Not possible: {login} is the last admin who can sign in with a password, and without one nobody could manage this server. Make somebody else an admin first.',
+  'admin.people.filesRemain':
+    '{login} was not deleted: files of its sites are still on this server, and while hosting is switched off nobody would delete them. The operator has to switch hosting on again first.',
   'admin.people.ownAccount':
     'Nobody can change the role or the state of their own account here. Another admin can, or the operator on the machine of the server: stuffcloud-app user put.',
   'admin.role.user': 'User',
@@ -1132,6 +1134,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.people.enableDone': '{login} ist entsperrt.',
   'admin.people.lastAdmin':
     'Nicht möglich: {login} ist der letzte Admin, der sich mit einem Passwort anmelden kann, und ohne einen könnte niemand diesen Server verwalten. Mache zuerst jemand anderen zum Admin.',
+  'admin.people.filesRemain':
+    '{login} wurde nicht gelöscht: Dateien seiner Seiten liegen noch auf diesem Server, und solange das Hosten ausgeschaltet ist, würde sie niemand löschen. Zuerst muss der Betreiber das Hosten wieder einschalten.',
   'admin.people.ownAccount':
     'Niemand kann hier die Rolle oder den Zustand des eigenen Kontos ändern. Ein anderer Admin kann es, oder der Betreiber auf dem Rechner des Servers: stuffcloud-app user put.',
   'admin.role.user': 'Benutzer',

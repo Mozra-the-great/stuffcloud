@@ -480,7 +480,12 @@ fn a_deleted_account_leaves_the_allow_list() {
     };
     let before = written(put(&db, "example.com", &only)).current;
     let _ = db
-        .delete_service_account(&login, &Preconditions::default(), &ctx(NOW, false))
+        .delete_service_account(
+            &login,
+            &Preconditions::default(),
+            crate::SiteFiles::Go,
+            &ctx(NOW, false),
+        )
         .unwrap();
     make();
     let after = db.zone(&domain("example.com")).unwrap().unwrap();

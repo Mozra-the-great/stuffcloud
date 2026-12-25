@@ -957,7 +957,8 @@ zones:
   directory: grant it to the service account only. Keep a restored backup at 0600 too. The file for `edge` has mode 0640:
   `edge` runs as a user of its own with the group of `app`. It is no part of a backup, and after a restore of the whole server its keys are replaced ([EDGE.md](EDGE.md)). Built-in **per-user export**
   (the account data as one JSON document, or a ZIP archive with it and the files of the sites) and account deletion
-  ([ADR 0045](adr/0045-export-and-deletion-of-an-account.md), [ADR 0058](adr/0058-the-copy-of-an-account-has-the-files-of-its-sites.md)); a deletion does not reach backups. What is stored about an account and for
+  ([ADR 0045](adr/0045-export-and-deletion-of-an-account.md), [ADR 0058](adr/0058-the-copy-of-an-account-has-the-files-of-its-sites.md)); a deletion does not reach backups. While hosting is switched off, an account
+  that has files of sites is not deleted, because nobody would delete them. What is stored about an account and for
   how long: [ACCOUNT-DATA.md](ACCOUNT-DATA.md).
 - Hosting needs `STUFFCLOUD_SITES_DIR` (the files) and `STUFFCLOUD_ROUTES_DIR` (which sites are served), writable for `app` and read-only for Caddy. One
   process at a time uses the first. It must be neither `STUFFCLOUD_DATA_DIR` nor inside it nor around it (the start is refused): Caddy would get the database. The same holds for `STUFFCLOUD_ROUTES_DIR`, and between the two. Passwords for sites need `edge` and `STUFFCLOUD_EDGE_DIR`, a directory of its own apart from all of these ([EDGE.md](EDGE.md)). `STUFFCLOUD_SITES_RESERVE_MB`

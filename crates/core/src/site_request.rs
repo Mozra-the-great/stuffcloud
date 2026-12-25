@@ -216,6 +216,51 @@ impl Action for PublishRequest {
     }
 }
 
+/// The query string of `PUT /api/v1/sites/{domain}/{name}/text`. Neither says anything about the text itself, so they are not in its
+/// document.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TextQuery {
+    /// `dry_run=true`: validate and report, change nothing.
+    pub dry_run: bool,
+    /// As in a [`PublishRequest`]: the end of the site from now on.
+    pub lifetime: Option<Lifetime>,
+}
+
+/// The parameters of a [`TextQuery`].
+const TEXT_PARAMETERS: [Parameter; 2] = [
+    Parameter::new("dry_run", "true or false"),
+    Parameter::new(
+        "lifetime",
+        "1h, 1d, 7d, 30d, permanent, or a time such as 2030-01-31T12:00:00Z",
+    ),
+];
+
+impl TextQuery {
+    /// Parses the query string (`None`: the URL had no `?`), as strict as every other.
+    ///
+    /// # Errors
+    ///
+    /// See [`ListQueryError`].
+    pub fn parse(query: Option<&str>) -> Result<Self, ListQueryError> {
+        let mut parsed = Self::default();
+        read(query, &TEXT_PARAMETERS, |name, value| {
+            let known = find(&TEXT_PARAMETERS, name)?;
+            let invalid = ListQueryError::Invalid(known);
+            if known.name == "dry_run" {
+                parsed.dry_run = match value {
+                    "true" => true,
+                    "false" => false,
+                    _ => return Err(invalid),
+                };
+            } else {
+                parsed.lifetime = Some(parse_lifetime(value).ok_or(invalid)?);
+            }
+            Ok(())
+        })?;
+        Ok(parsed)
+    }
+}
+
 /// Which sites to list, by id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SiteQuery {
@@ -354,6 +399,31 @@ mod tests {
         for text in ["", "2d", "1H", " 1h", "2030-01-31", "never"] {
             assert_eq!(parse_lifetime(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn the_query_of_a_text() {
+        let parse = |query| TextQuery::parse(query).map_err(|error| error.to_string());
+        let query = |dry_run, lifetime| Ok(TextQuery { dry_run, lifetime });
+        let week = Some(Lifetime::Preset(Preset::Week));
+        assert_eq!(parse(None), query(false, None));
+        assert_eq!(parse(Some("dry_run=true")), query(true, None));
+        assert_eq!(parse(Some("dry_run=false&lifetime=7d")), query(false, week));
+        assert_eq!(
+            parse(Some("lifetime=1970-01-02T00%3A00%3A00Z")),
+            query(false, Some(Lifetime::Until(86_400_000)))
+        );
+        for (text, error) in [
+            ("dry_run=1", "parameter \"dry_run\" must be true or false"),
+            (
+                "lifetime=2d",
+                "parameter \"lifetime\" must be 1h, 1d, 7d, 30d, permanent, or a time such as 2030-01-31T12:00:00Z",
+            ),
+            ("limit=1", "unknown query parameter \"limit\""),
+        ] {
+            assert_eq!(parse(Some(text)), Err(error.to_owned()), "{text}");
+        }
+        assert!(parse(Some("dry_run=true&dry_run=true")).is_err());
     }
 
     fn pointers<T: fmt::Debug>(result: Result<T, BodyError>) -> Vec<(String, String)> {

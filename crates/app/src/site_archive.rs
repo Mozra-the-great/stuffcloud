@@ -41,7 +41,7 @@ use crate::incoming::Incoming;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::preconditions;
 use crate::site_files::{announced, broken, to_the_end};
-use crate::sites::{Host, SiteKeyPath, SiteWritten, failed, find, stepped, written};
+use crate::sites::{Host, SiteKeyPath, SiteWritten, View, failed, find, stepped, written};
 use crate::state::AppState;
 use crate::token_api::{write, write_context, written_response};
 
@@ -578,7 +578,7 @@ fn answer(
 ) -> Result<SiteArchiveWritten, Problem> {
     let change = stuffcloud_db::Change::Updated.into();
     Ok(SiteArchiveWritten {
-        written: written(change, Some(before), Some(site), None, ctx)?,
+        written: written(change, Some(before), Some(site), View::Own, ctx)?,
         archive: outcome.document,
     })
 }
@@ -657,7 +657,7 @@ async fn start_inner(
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the permission sites:write, the caller may not host there any more, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The site has a new version already, or somebody dropped this one meanwhile (conflict), the site or the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The site is a text or has a new version already, or somebody dropped this one meanwhile (conflict), the site or the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 411, description = "No Content-Length", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "The body is no ZIP archive by its Content-Type", body = ProblemBody, content_type = "application/problem+json"),

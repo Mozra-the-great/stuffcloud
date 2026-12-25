@@ -34,6 +34,7 @@ stuffcloud-mail.workspace = true
 stuffcloud-oidc.workspace = true
 stuffcloud-passkey.workspace = true
 stuffcloud-storage.workspace = true
+stuffcloud-text.workspace = true
 time.workspace = true
 # `io-util`: the copy of an account reads the files of its sites.
 tokio = { workspace = true, features = ["io-util"] }

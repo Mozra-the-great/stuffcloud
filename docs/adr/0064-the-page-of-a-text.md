@@ -54,8 +54,7 @@
 
 ## Open points
 
-- **A page that is saved is not written again when the renderer changes**, so a repaired mistake would live on in old pages. This has to be solved in part 2 of #51, before the first page is saved for somebody: the version of the renderer is kept with
-  each text, and the regular pass writes the pages with an older one again from their raw files, a few at a time.
+- **Pages of an older renderer**: solved by [ADR 0067](0067-texts-as-sites.md), decision 4. The number of the renderer is kept with each page, and the regular pass writes old pages again from their raw files.
 - **The size limits become settings of the admin** in part 2 of #51 (decided by the owner on 2026-12-25). The numbers of decision 6 are the defaults, and a fixed upper bound stays in the program, because rendering costs time and memory.
 - **Pictures become a setting too**, in part 2 (decided by the owner on 2026-12-25): the admin allows or forbids them for the instance, and each site has a switch of its own that is off at first. Off means a link, as here.
 - Who may change a text, and links for that: the next parts of #51. Anonymous creation stays closed until #54.

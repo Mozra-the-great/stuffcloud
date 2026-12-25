@@ -25,7 +25,7 @@ use crate::hosted::{
 static ZEROS: [u8; 1_000_000] = [0; 1_000_000];
 
 /// The request of `who` for a version of the site at `path` with this archive.
-fn request(who: &Browser, path: &str, archive: &[u8]) -> Request<Body> {
+pub(crate) fn request(who: &Browser, path: &str, archive: &[u8]) -> Request<Body> {
     let length = archive.len().to_string();
     let body = Body::from(archive.to_vec());
     let mut request = Hosted::upload_request(who, path, Some(&length), body);

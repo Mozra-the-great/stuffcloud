@@ -1,0 +1,61 @@
+//! What the body of a text costs in memory while it is read. A tree of everything in it takes up to ninety times its length, which one account could
+//! ask for as often as it likes. This is a test program of its own, because it reads the peak of the whole process.
+#![cfg(target_os = "linux")]
+#![expect(clippy::unwrap_used, reason = "test code: a panic is a failed test")]
+
+use stuffcloud_app::site_texts::{MAX_TEXT_BODY_BYTES, parse_text};
+
+/// What reading one may take on top of the body: a copy of it, and what the memory allocator keeps.
+const ALLOWED_KIB: usize = 3 * MAX_TEXT_BODY_BYTES / 1024;
+
+/// The most memory this process ever had, in KiB.
+fn peak() -> usize {
+    std::fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("VmHWM:"))
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[test]
+fn a_body_takes_about_its_length() {
+    let largest = |start: &str, piece: &str, end: &str| {
+        let times = (MAX_TEXT_BODY_BYTES - start.len() - end.len()) / piece.len() - 1;
+        format!(
+            "{start}{}{piece}{end}",
+            format!("{piece},").repeat(times / 2)
+        )
+    };
+    let meta = r#"{"title":"","files":[{"name":"a","content":""}],"meta":["#;
+    for (body, valid) in [
+        (largest(meta, r#"{"":0}"#, "]}"), true),
+        (largest(meta, "[0]", "]}"), true),
+        (largest(meta, "0", "]}"), true),
+        (largest(r#"{"title":"","files":["#, "0", "]}"), false),
+        (
+            largest(
+                r#"{"title":"","files":["#,
+                r#"{"name":"","content":""}"#,
+                "]}",
+            ),
+            true,
+        ),
+        (
+            format!(r#"{{"title":"","files":"{}"}}"#, "x".repeat(6_000_000)),
+            false,
+        ),
+        (
+            format!(r#"{{"title":"","files":[],"{}":0}}"#, "x".repeat(6_000_000)),
+            false,
+        ),
+    ] {
+        let start = body.get(..60).unwrap().to_owned();
+        let before = peak();
+        assert_eq!(parse_text(body.as_bytes()).is_ok(), valid, "{start}");
+        let grown = peak() - before;
+        assert!(grown < ALLOWED_KIB, "{start}: {grown} KiB more");
+    }
+}

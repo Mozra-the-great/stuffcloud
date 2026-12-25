@@ -110,6 +110,7 @@ pub mod site_archive;
 pub mod site_files;
 pub mod site_passwords;
 pub mod site_routes;
+pub mod site_texts;
 pub mod site_work;
 pub mod sites;
 pub mod state;

@@ -19,6 +19,7 @@ Domain types and validation, API building blocks. No I/O.
   sites and of files; ADR 0057
 - `site_route.rs`: the file that switches a site on, what has to change; ADR 0050
 - `site_state.rs`: the life of a site: states, versions, the grace clock; ADR 0056
+- `site_text.rs`: what the database keeps of a text besides its raw files; ADR 0067
 - `subdomain.rs`: `Subdomain`, the name of a site
 - `unzip.rs`: strict reader of ZIP archives, piece by piece while they arrive; ADR 0065
 - `unzip/inflater.rs`: DEFLATE block by block, so that the blocks can be counted; ADR 0065
@@ -32,6 +33,7 @@ Domain types and validation, API building blocks. No I/O.
 - `etag.rs`: entity tags and preconditions
 - `field.rs`: field errors
 - `hidden_char.rs`: the characters that do not show, from the Unicode data
+- `lean.rs`: a writable document from a large body, without a tree of all of it; ADR 0067
 - `list_query.rs`: what the queries of lists share: strict, percent-decoded
 - `query.rs`: the query of a write
 

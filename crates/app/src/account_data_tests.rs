@@ -139,7 +139,7 @@ async fn a_transfer_ends_well_only_after_its_last_piece() {
             assert_eq!(bytes, b"ab");
         }
     }
-    assert_eq!(BrokenOff.to_string(), "the copy of the account broke off");
+    assert_eq!(BrokenOff.to_string(), "the answer broke off");
 }
 
 #[tokio::test]

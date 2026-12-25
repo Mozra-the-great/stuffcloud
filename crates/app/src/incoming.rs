@@ -1,4 +1,4 @@
-//! The body of an upload as the store reads it: exactly as long as announced, and never endless.
+//! The body of an upload as the store reads it: exactly as long as announced, and never endless. That of a text is one too, up to a limit.
 
 use std::io;
 use std::pin::Pin;
@@ -33,6 +33,8 @@ pub(crate) struct Incoming {
     chunk: Bytes,
     /// How many bytes are still to come, those in `chunk` not among them.
     missing: u64,
+    /// It may be shorter.
+    at_most: bool,
     limits: UploadLimits,
     received: u64,
     /// How long the client has let us wait in all.
@@ -52,6 +54,7 @@ impl Incoming {
             body,
             chunk: Bytes::new(),
             missing: length,
+            at_most: false,
             limits,
             received: 0,
             waited: Duration::ZERO,
@@ -59,6 +62,14 @@ impl Incoming {
             waiting_since: None,
             end: Box::pin(sleep(limits.longest)),
             broken: None,
+        }
+    }
+
+    /// A body of `most` bytes or fewer.
+    pub(crate) fn up_to(body: Body, most: u64, limits: UploadLimits) -> Self {
+        Self {
+            at_most: true,
+            ..Self::new(body, most, limits)
         }
     }
 
@@ -94,7 +105,7 @@ impl Incoming {
                 return Poll::Ready(Err(Broken::TooSlow));
             }
             let Some(frame) = frame else {
-                let whole = self.missing == 0;
+                let whole = self.at_most || self.missing == 0;
                 return Poll::Ready(whole.then(Bytes::new).ok_or(Broken::Cut));
             };
             let Ok(data) = frame.map_err(|_cut| Broken::Cut)?.into_data() else {

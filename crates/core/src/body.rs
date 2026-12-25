@@ -27,6 +27,9 @@ pub const META_FIELD: &str = "meta";
 /// bad entries would otherwise produce an answer far larger than itself).
 pub const MAX_FIELD_ERRORS: usize = 100;
 
+/// The longest name of a member that a pointer in an answer repeats.
+const MAX_POINTER_NAME_BYTES: usize = 200;
+
 /// A resource shape that clients write in full with `PUT`.
 pub trait Writable: Serialize + DeserializeOwned + 'static {
     /// Names of the writable fields. All of them are required.
@@ -257,8 +260,12 @@ fn kind_of(value: &Value) -> &'static str {
 }
 
 /// Converts the path of a deserialisation error into a JSON Pointer.
-fn pointer_of(path: &serde_path_to_error::Path) -> JsonPointer {
+/// A member with a very long name is left out, and what follows: the pointer leads to what it is in.
+pub(crate) fn pointer_of(path: &serde_path_to_error::Path) -> JsonPointer {
     path.iter()
+        .take_while(|segment| {
+            !matches!(segment, serde_path_to_error::Segment::Map { key } if key.len() > MAX_POINTER_NAME_BYTES)
+        })
         .fold(JsonPointer::root(), |pointer, segment| match segment {
             serde_path_to_error::Segment::Seq { index } => pointer.index(*index),
             serde_path_to_error::Segment::Map { key } => pointer.key(key),

@@ -15,10 +15,11 @@ mod strict;
 use std::path::Path;
 
 use attacks::{everything, file, payloads};
+use sha2::{Digest, Sha256};
 use strict::{Page, read, shown};
 use stuffcloud_text::language::LANGUAGES;
 use stuffcloud_text::page::POLICY;
-use stuffcloud_text::{NewFile, Text};
+use stuffcloud_text::{NewFile, RENDERER, Text};
 
 fn page_of(title: &str, files: Vec<NewFile>) -> Page {
     let text = Text::new(title, files).unwrap();
@@ -154,4 +155,19 @@ fn the_site_in_the_repository_is_the_one_that_is_made() {
     }
     let raw = std::fs::read_dir(folder.join("raw")).unwrap().count();
     assert_eq!(raw, text.files().len(), "a file too many");
+}
+
+/// Pages that another renderer wrote are written again (ADR 0067), which `RENDERER` decides. When this test fails and the page looks
+/// different, raise `RENDERER` and put the new pair here. When only the attacks are others, the hash is enough.
+#[test]
+fn the_number_of_the_renderer_changes_with_its_pages() {
+    let hash = Sha256::digest(everything().page().as_bytes());
+    let hash: Vec<_> = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    assert_eq!(
+        (RENDERER, hash.concat().as_str()),
+        (
+            1,
+            "9b3d3f04f76161c4371d82a34f88f48539f88cb46e01e05186914948b717801a"
+        )
+    );
 }

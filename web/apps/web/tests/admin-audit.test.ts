@@ -414,7 +414,9 @@ describe('every action and kind the server writes', () => {
     'app.example.com',
     'example.org',
     'garden.example.org',
+    'index.html',
     'localhost.invalid',
+    'notes.md',
     'web.example.org',
   ];
   const sources = serverSources();
@@ -447,8 +449,8 @@ describe('every action and kind the server writes', () => {
     const kinds = [...all.matchAll(/const \w*KIND: &str = "([a-z_-]+)"/g)].map(
       ([, name = '']) => name,
     );
-    // These two are only part of an entity tag, never of a row.
-    const tags = ['account', 'service-account'];
+    // These are only part of an entity tag, never of a row.
+    const tags = ['account', 'service-account', 'site-text'];
     expect(kinds.length).toBeGreaterThan(7);
     expect(
       kinds.filter((name) => !tags.includes(name) && !Object.hasOwn(KIND_TEXTS, name)),

@@ -28,7 +28,7 @@ use stuffcloud_storage::{
     Changed, DEFAULT_GRACE, Free, FsStorage, LimitKind, Limits, StorageBackend, StorageError,
     Usage, free_space,
 };
-use tokio::sync::Notify;
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
 use crate::problem::{Problem, ProblemKind};
 use crate::sampler::LogSampler;
@@ -139,6 +139,21 @@ pub const MAX_CALLS: usize = 16;
 
 /// How many of them for one account.
 pub const MAX_CALLS_PER_ACCOUNT: usize = 4;
+
+/// How many texts are rendered at once. One of the largest takes about 150 ms of one core and 70 MB
+/// (ADR 0064); the others wait.
+pub const MAX_RENDERINGS: usize = 2;
+
+/// How many bodies with a text are in memory at once, on their way in or waiting for their turn, and how many of one account. They have
+/// places of their own: a client that sends slowly must not keep others from the store.
+pub const MAX_TEXT_BODIES: usize = 8;
+/// See [`MAX_TEXT_BODIES`].
+pub const MAX_TEXT_BODIES_PER_ACCOUNT: usize = 2;
+
+/// How many answers with a text are in memory at once, until the client has taken them, and how many of one account.
+pub const MAX_TEXT_ANSWERS: usize = 8;
+/// See [`MAX_TEXT_ANSWERS`].
+pub const MAX_TEXT_ANSWERS_PER_ACCOUNT: usize = 2;
 
 /// What copies of accounts with the files of their sites may take while they are sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,6 +281,9 @@ pub struct Hosting {
     copy_memory: Arc<AtomicUsize>,
     /// The sites a task is publishing at this moment.
     publishing: Mutex<BTreeSet<i64>>,
+    rendering: Arc<Semaphore>,
+    text_bodies: Arc<Places>,
+    text_answers: Arc<Places>,
     creations: TokenPaces,
     writes: TokenPaces,
     file_writes: TokenPaces,
@@ -307,6 +325,9 @@ impl Hosting {
             copying: Arc::default(),
             copy_memory: Arc::default(),
             publishing: Mutex::default(),
+            rendering: Arc::new(Semaphore::new(MAX_RENDERINGS)),
+            text_bodies: Arc::default(),
+            text_answers: Arc::default(),
             creations: TokenPaces::new(CREATION_PACE),
             writes: TokenPaces::new(WRITE_PACE),
             file_writes: TokenPaces::new(FILE_PACE),
@@ -596,6 +617,50 @@ impl Hosting {
             hosting: Arc::clone(self),
             site,
         })
+    }
+
+    /// The right to render a text and to keep its page in memory, as soon as one of the [`MAX_RENDERINGS`] is free. Whoever waits
+    /// for it has a place already ([`Hosting::begin_call`]), so not many do.
+    ///
+    /// # Errors
+    ///
+    /// None: nobody closes it.
+    pub(crate) async fn begin_rendering(&self) -> Result<OwnedSemaphorePermit, Problem> {
+        Arc::clone(&self.rendering)
+            .acquire_owned()
+            .await
+            .map_err(|error| Problem::internal(&error))
+    }
+
+    /// As [`Hosting::begin_rendering`], for work that nobody waits for: `None` when others render.
+    pub(crate) fn try_rendering(&self) -> Option<OwnedSemaphorePermit> {
+        Arc::clone(&self.rendering).try_acquire_owned().ok()
+    }
+
+    /// A place for the body of a request with a text, until the text is read out of it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Hosting::begin_upload`].
+    pub(crate) fn begin_text_body(&self, user_id: i64) -> Result<Place, Problem> {
+        self.text_bodies.take(
+            user_id,
+            (MAX_TEXT_BODIES, MAX_TEXT_BODIES_PER_ACCOUNT),
+            "requests with a text",
+        )
+    }
+
+    /// A place for an answer with a text. Whoever sends it keeps it to the end.
+    ///
+    /// # Errors
+    ///
+    /// As [`Hosting::begin_upload`].
+    pub(crate) fn begin_text_answer(&self, user_id: i64) -> Result<Place, Problem> {
+        self.text_answers.take(
+            user_id,
+            (MAX_TEXT_ANSWERS, MAX_TEXT_ANSWERS_PER_ACCOUNT),
+            "answers with a text",
+        )
     }
 
     /// Says that files wait to be deleted.

@@ -74,7 +74,7 @@ impl std::error::Error for QueryError {}
 
 /// The longest prefix of `text` that is at most `max` bytes and ends on a character
 /// boundary, so an echoed parameter cannot make a message arbitrarily long.
-fn clip(text: &str, max: usize) -> String {
+pub(crate) fn clip(text: &str, max: usize) -> String {
     text.get(..text.floor_char_boundary(max))
         .unwrap_or_default()
         .to_owned()

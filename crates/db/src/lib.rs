@@ -33,6 +33,7 @@
 //! - [`sites`] holds the sites: who has which name with which visibility, and the names that stay with their last
 //!   owner after a deletion. [`site_life`] is their life (H-05): drafts, publishing, the end, the files that have to go.
 //! - [`site_passwords`] holds the passwords of sites (H-04), and which file `edge` got from this database (ADR 0060).
+//! - [`site_texts`] holds which sites are a text (H-07): their titles and files, and whose page has to be written again.
 //! - [`routes`] says which sites the web server has to serve and how, and notices writes that may change it
 //!   (ADR 0050).
 //!
@@ -63,6 +64,7 @@ pub mod sign_in_changes;
 pub mod site_files;
 pub mod site_life;
 pub mod site_passwords;
+pub mod site_texts;
 pub mod sites;
 pub mod store;
 pub mod tokens;
@@ -132,6 +134,7 @@ pub use site_passwords::{
     EDGE_MARK_BYTES, EdgeMarks, GuardedSite, PASS_KEYS_KIND, PASS_KEYS_REPLACED,
     SITE_PASSWORD_REMOVED, SITE_PASSWORD_SET, SitePassword,
 };
+pub use site_texts::{NewText, TextStart};
 pub use sites::{
     AffectedSite, HeldName, ListedSite, MAX_LISTED_SITES, NewSite, SITE_KIND, Site, SiteCreation,
     SiteHost, SiteName, SiteOwner, SiteTarget, SiteUsage, SiteVersion, StrandedSites, Stranding,
@@ -139,7 +142,7 @@ pub use sites::{
 };
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Document, Preconditions, PutOutcome,
-    REPAIRED, Stored, WriteContext, Written,
+    REPAIRED, Stored, WriteContext, Written, etag_for,
 };
 pub use tokens::{
     ActingToken, ApiToken, BootstrapToken, IssuedSecret, MAX_TOKENS_PER_ACCOUNT, ServiceDelete,
@@ -572,14 +575,14 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 30
+                expected: 31
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30
+                24, 25, 26, 27, 28, 29, 30, 31
             ]
         );
         db.check_schema().unwrap();

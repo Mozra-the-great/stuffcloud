@@ -285,13 +285,21 @@ fn without_the_lock_a_site_that_got_a_password_is_closed() {
     let held = locked(&instance.dir.path().join("lock"), Duration::ZERO).unwrap();
     instance.set(garden, 1);
     instance.set(shed, 2);
-    let (standing, _steps) = pass(&instance, Fault::None);
+    // Bounded: a lock that is waited for without an end has to fail here, not to keep the test going (#467).
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let in_time = std::thread::scope(|scope| {
+        let _pass = scope.spawn(|| sender.send(pass(&instance, Fault::None).0));
+        let in_time = receiver.recv_timeout(Duration::from_secs(10));
+        // A pass that still waits gets the lock now, and the scope ends.
+        drop(held);
+        in_time
+    });
+    let standing = in_time.expect("the pass did not wait without an end");
     assert_eq!(standing.unchecked.as_deref(), Some(LOCK_HELD));
     let now = seen(&instance);
     assert_eq!(now.get("garden"), None);
     // The old password still counts, and nobody was told anything else.
     assert_eq!(now["shed"], Seen::Asked(password(1)));
-    drop(held);
     assert!(is_clean(&pass(&instance, Fault::None).0));
     let now = seen(&instance);
     assert_eq!(now["garden"], Seen::Asked(password(1)));

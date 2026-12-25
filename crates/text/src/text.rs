@@ -108,6 +108,12 @@ fn named(name: &str) -> Result<(SafeRelPath, SafeRelPath), String> {
     Ok((parsed, raw))
 }
 
+/// [`TextFile::raw_path`] of the file with this name; `None`: no file of a text can have it.
+#[must_use]
+pub fn raw_path_of(name: &str) -> Option<SafeRelPath> {
+    named(name).ok().map(|(_name, raw)| raw)
+}
+
 impl Text {
     /// Checks a text.
     ///

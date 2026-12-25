@@ -1,0 +1,92 @@
+# ADR 0067: A text is a site whose version is stored and published in one request, and its raw files are the text
+
+- Status: Accepted
+- Date: 2026-12-25
+- Decided in: issue [#51](https://github.com/Mozra-the-great/stuffcloud/issues/51), part 2 (SPEC 8.1)
+- Uses the page of [ADR 0064](0064-the-page-of-a-text.md), the versions of [ADR 0056](0056-states-and-lifetimes-of-sites.md) and the store of
+  [ADR 0057](0057-hosting-in-the-running-app.md)
+
+## Context
+
+- ADR 0064 makes the page of a text and its raw files. Somebody has to be able to save one, read it for editing, and replace it.
+- A site has an owner, an end, a password, a place in the limits of its owner and a way to be taken down. A text needs all of that.
+- A saved page is as old as the renderer that wrote it. A mistake in the renderer that was repaired must not live on in old pages.
+- Rendering costs up to 150 ms of a core and 70 MB for the largest text, and its page is up to eight times as large as the text.
+- "Burn after reading" (#53) will be for texts only, so a text has to be recognisable.
+
+## Decision
+
+1. **A text is a site like any other**, made with the same requests, below the same rules. What its *published version* says is what it is: the table `site_texts` has a row
+   for the sites that show a text, and only for them. The row changes in the transaction that finishes the publish. There is no second field that could say something else.
+   - While nothing was published, the next version decides. After that a site stays what it is: a text refuses versions with files and archives (ADR 0065), and a site with files refuses a text. While an archive is being unpacked no text is stored, and the other way round: a site has one new version at a time. A way from one to the
+     other would lose files that somebody sent, or a text that somebody can still edit, without a question.
+2. **`PUT /api/v1/sites/{domain}/{name}/text` is the whole version.** It has the title and all files, and it checks, renders, stores and publishes them through the
+   draft, the reservation and the atomic publish that every version has. A client sends one request, and there is never half a text. `GET` returns the same document with `meta`.
+   - **The entity tag is that of the text**, not of the site: it is made from the site and the document. Whoever extends the site meanwhile does not stop an edit, and two people who edit do not
+     overwrite each other. The same text again changes nothing, and nothing is written.
+   - The end of the site is no part of the text. `?lifetime=` sets it with the publish, as the body of `publish` does for files. Without it the site keeps its end; one that was never
+     published, or is over, gets the default of the instance.
+   - A site that somebody took offline stays offline. Correcting a text is not a decision to show it.
+3. **The raw files are the text; the database does not have it a second time.** It keeps the title, the names, the chosen languages, their order and the entity tag. `GET` reads the
+   files and compares them with the tag: a text that was replaced in this moment is read again, and files that somebody changed outside the app are said to be wrong (`503`) instead of being shown as the
+   text. So deletion, the storage limits and the copy of an account hold for texts without a rule of their own.
+4. **The number of the renderer is kept with each page** (`RENDERER` in `crates/text`). A test fails when the page of its sample changes and the number does not.
+   - The pass of the store keeper writes the pages with another number again, ten in a minute, from the raw files and through the normal publish. "Another", not "an older": after a step back to
+     an older version of the app its pages are its own again.
+   - That is no write of the owner. It changes neither the end nor the state, needs no free storage of the account and no right in the zone, and leaves no row in the audit log.
+   - **When it fails, the old page stays**, the log has a line with the number of the site, and `meta.text.rewrite_failed_at` of the site says since when. It is tried again a day later, so one broken site does not
+     use up every pass. **The try is noted before the work**: a text that ends the whole process does not do it again at every start.
+   - Each site is read again when its turn has come, and a failure is noted only for the text it was about, so one that is replaced or deleted meanwhile has not failed.
+   - A disk without room, and others who render at this moment, are no failure of a text: the pass stops, and the next one goes on. The store keeper never waits for a rendering.
+   - Sites that are over are left out. They are written again when their owner extends them.
+5. **What texts take in memory is bounded, for one account and for all**, and what one client holds is never what others need for the store:
+
+   | What | At once, in all | For one account | Memory of one, at most |
+   |---|---|---|---|
+   | Bodies, on their way in or waiting (`MAX_TEXT_BODIES`) | 8 | 2 | 6.25 MB, 9 MB with the reserve of the buffer |
+   | Renderings, from reading the body until the page is stored (`MAX_RENDERINGS`) | 2 | 2 | about 100 MB: the text twice, 70 MB for the work, the page |
+   | Answers of `GET`, until the client has all of it (`MAX_TEXT_ANSWERS`) | 8 | 2 | 17 MB (12 MB of JSON and the reserve of the buffer), for a moment 30 MB while one is made |
+
+   Together that is **about 500 MB when everything is taken by the worst texts there can be**: 2 MB of control characters, which JSON writes with six characters each. Usual texts are read with a few MB.
+   - A body has at most 6.25 MB: a client that escapes every character that is not ASCII sends three times the text. It is read **straight into the document** (`core::lean`). A tree of all its JSON, as the other
+     routes make one of their small bodies, took up to ninety times its length (measured: 571 MB for `"meta":[{"":0},...`). A test of its own measures the peak.
+   - A client that sends or takes too slowly is cut off, by the limits for uploads and for copies of an account. The request takes one of the 16 places for calls of the store only when its body is there, and an
+     answer gives its place back when the files are read.
+   - Rendering runs on the threads for blocking work. **A thread cannot be stopped**, so a rendering that hangs would keep its place until the app starts again. The parsers are made so that this cannot
+     happen (ADR 0064); should it happen, the log says so after ten seconds.
+6. **Two texts for the same site come one after the other.** The second one waits for up to five seconds, which is longer than a rewrite takes, so an owner does not notice that. Then it is `409`.
+7. **What is left when something breaks**: the version of a text is of no use to anybody without the request that sent it, so it is dropped when the request fails before the publish, when the store
+   refuses the publish, and at the start of the app. When the database fails in that moment, the next pass of the store keeper drops it: whoever makes a version has the site for itself, so one of a site that is
+   free belongs to nobody. A publish that has begun is finished by the server, as with every version.
+8. **Admins see that a site is a text, and how many files it has, not its title or its entity tag.** The title is content, and with the tag somebody could check a guess. This holds for the routes
+   below `/api/v1/admin/sites` and for the command line.
+9. **The command line of the server does not send texts**, as it sends no files: it does not open the store of a running app (ADR 0057). `stuffcloud-app site get` and `list` show what is a text. A program
+   sends one with an API token and `sites:write`.
+
+## Consequences
+
+- Positive: password, take-down, limits, end, export and deletion apply to texts without code for them.
+- Positive: `edge` can later ask one table whether a site can be burned after reading, and its page is one answer.
+- Negative: to change one word a client sends the whole text again. It is 2 MB at most.
+- Negative: after an update that changes the renderer an instance with many texts needs a while: 1000 pages take less than two hours.
+- Negative: a site cannot turn from a text into files. Whoever wants that deletes it and takes its name again.
+
+## Open points
+
+- **The size limits as settings of the admin, and pictures** (allowed by the admin, switched on for a site): the next pull request of #51. A switch for pictures is a further field of the text, and its change
+  uses the same way to write a page again.
+- **Who else may change a text** (a link for editing) comes after that. Until then only the owner can, also with an API token.
+- **Texts without an account** come with [#54](https://github.com/Mozra-the-great/stuffcloud/issues/54), and the web pages with [#58](https://github.com/Mozra-the-great/stuffcloud/issues/58).
+
+## Alternatives considered
+
+- **The text in the database**, and only the page in the store: every text would exist twice, count twice in the backup and need rules of its own for the storage, the copy and the deletion.
+- **Upload the files as a version and publish it "as a text"**: several requests for one small thing, versions that are half a text, and a page that cannot be shown before the publish.
+- **A field `kind` that is set when a site is made**: it has to be chosen before there is anything, and it could contradict what is published.
+- **Render on every request**: Caddy sends sites without asking the app (ADR 0049), and a parser of hostile input would run for every visitor.
+- **Write all old pages at the start of the app**: a start would take as long as there are texts, and one that fails could stop it.
+- **A queue for renderings**: a client would have to ask when its text is ready, for work that takes less than a second.
+
+## Links
+
+- SPEC sections 8.1, 8.3, 8.4 and 10; ADR 0045 (copy and deletion of an account), ADR 0049, ADR 0056, ADR 0057, ADR 0064.

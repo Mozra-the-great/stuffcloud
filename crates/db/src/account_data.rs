@@ -336,6 +336,8 @@ pub const TABLES: &[StoredTable] = &[
             ("updated_at", Shown),
             // The number of the account itself, for the audit row that follows in a moment.
             ("publish_actor", Internal),
+            // What `site_texts` has in a moment, when this version is in its place.
+            ("text", Internal),
         ],
         rows: Some("site_id IN (SELECT id FROM sites WHERE owner_id = ?1)"),
     },
@@ -362,6 +364,18 @@ pub const TABLES: &[StoredTable] = &[
             ("requested_at", Internal),
         ],
         rows: Some("owner_id = ?1"),
+    },
+    // The content of a text is in its raw files, which the copy has with the files of the site.
+    StoredTable {
+        name: "site_texts",
+        columns: &[
+            ("site_id", Internal),
+            ("record", Shown),
+            // Which version of the app wrote the page, and when it failed to write it again.
+            ("renderer", Internal),
+            ("rewrite_failed_at", Internal),
+        ],
+        rows: Some("site_id IN (SELECT id FROM sites WHERE owner_id = ?1)"),
     },
     // The zone is shown as its domain.
     StoredTable {

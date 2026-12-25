@@ -68,12 +68,14 @@ class App:
             self.close()
             raise
 
-    def _command(self, *arguments: str) -> list[str]:
+    def _command(self, *arguments: str, name: str = "") -> list[str]:
         image = os.environ.get("STUFFCLOUD_APP_IMAGE")
         if image is None:
             return [os.environ.get("STUFFCLOUD_APP", str(REPO / "target/debug/stuffcloud-app")), *arguments]
         options = [part for path in self.directories for part in ("--volume", f"{path}:{path}")]
-        options += [part for name, value in self.environment.items() for part in ("--env", f"{name}={value}")]
+        options += [part for key, value in self.environment.items() for part in ("--env", f"{key}={value}")]
+        if name:
+            options += ["--name", name]
         return [
             "docker", "run", "--rm", "--interactive", "--network", "host", "--user", f"{os.getuid()}:{os.getgid()}", "--read-only",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", *options, image, *arguments,
@@ -90,8 +92,10 @@ class App:
         return json.loads(done.stdout)
 
     def start(self) -> None:
+        # A name of its own for each start, because the one before may still be on its way out.
+        self.container = f"stuffcloud-serving-{secrets.token_hex(6)}"
         self.process = subprocess.Popen(
-            self._command("serve"), env={**os.environ, **self.environment}, stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT,
+            self._command("serve", name=self.container), env={**os.environ, **self.environment}, stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT,
         )
 
         def ready() -> bool:
@@ -108,8 +112,14 @@ class App:
 
     def kill(self) -> None:
         """Ends the process as a crash does."""
-        self.process.kill()
+        if "STUFFCLOUD_APP_IMAGE" in os.environ:
+            # `self.process` is only the client of Docker: without it the container goes on.
+            subprocess.run(["docker", "kill", self.container], check=True, capture_output=True, timeout=60)
+        else:
+            self.process.kill()
         self.process.wait(timeout=60)
+        # Otherwise the next start would find the old process and take it for the new one.
+        until("the app is gone", lambda: ask(self.stack.lan, APP_HOST, "/api/v1/features").status == 502, 30)
 
     def close(self) -> None:
         if self.process.poll() is None:

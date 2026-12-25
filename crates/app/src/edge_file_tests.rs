@@ -578,6 +578,15 @@ fn new_keys_that_are_asked_for_during_a_pass_are_not_lost() {
     assert!(!keys.contains(&instance.contents().keys[0]));
 }
 
+/// The tests of the passes have steps of their own. The real one brings the directory to the disk, so it needs one.
+#[test]
+fn settling_really_looks_at_the_directory() {
+    let instance = Instance::new();
+    let _left = instance.follow(&EdgeFile::new(instance.edge()));
+    RealFiles.settle(&instance.edge()).unwrap();
+    assert!(RealFiles.settle(&instance.dir.path().join("gone")).is_err());
+}
+
 #[test]
 fn edge_is_missed_as_soon_as_a_site_has_a_password_or_there_was_a_file() {
     let instance = Instance::new();

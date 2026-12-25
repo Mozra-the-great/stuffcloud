@@ -169,6 +169,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "usage_query"
+path = "fuzz_targets/usage_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "oidc"
 path = "fuzz_targets/oidc.rs"
 test = false

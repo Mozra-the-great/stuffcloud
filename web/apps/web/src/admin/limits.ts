@@ -62,7 +62,8 @@ export interface LimitsRead {
 /** The limits are said in megabytes, what is used in bytes. */
 export const MEGABYTE = 1_000_000;
 
-function limitsOf(document: unknown): AccountLimits | undefined {
+/** The limits in the document of one account; `undefined` when it is something else. */
+export function limitsOf(document: unknown): AccountLimits | undefined {
   if (!isRecord(document) || !isRecord(document['meta'])) {
     return undefined;
   }

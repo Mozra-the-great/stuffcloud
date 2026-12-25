@@ -854,8 +854,8 @@ pub(crate) async fn a_store_keeps_its_id(backend: Backend) {
     backend.sweep().await.unwrap();
     assert_eq!(backend.id().await.unwrap(), Some(id));
     // It is neither a site nor a draft.
-    assert!(backend.sites().await.unwrap().is_empty());
-    assert!(backend.drafts().await.unwrap().is_empty());
+    assert_eq!(backend.sites().await.unwrap(), []);
+    assert_eq!(backend.drafts().await.unwrap(), []);
 }
 
 pub(crate) async fn a_sweep_takes_nothing_that_is_used(backend: Backend) {

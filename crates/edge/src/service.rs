@@ -224,7 +224,7 @@ impl Service {
                     }
                     Err(answer) => {
                         discard(body).await;
-                        answer
+                        *answer
                     }
                 }
             }
@@ -257,21 +257,21 @@ impl Service {
     }
 
     /// The site of the request and its protection, or the answer when there is none.
-    async fn site(&self, headers: &HeaderMap) -> Result<(SiteAddress, Protection), Answer> {
+    async fn site(&self, headers: &HeaderMap) -> Result<(SiteAddress, Protection), Box<Answer>> {
         let address = SiteAddress::parse(&values(headers, &HOST));
         // What cannot be a site is looked up too: every unknown name takes the same steps.
         let host = address.as_ref().map(SiteAddress::host).unwrap_or_default();
         match (self.find(host.to_owned()).await, address) {
-            (Err(()), _) => Err(answer::unavailable()),
+            (Err(()), _) => Err(answer::unavailable().into()),
             (Ok(Some(protection)), Some(address)) => Ok((address, protection)),
-            _ => Err(answer::unknown()),
+            _ => Err(answer::unknown().into()),
         }
     }
 
     async fn authorize(&self, headers: &HeaderMap, now: i64) -> Answer {
         let (address, protection) = match self.site(headers).await {
             Ok(found) => found,
-            Err(answer) => return answer,
+            Err(answer) => return *answer,
         };
         // Two of them: one was planted, and nobody can say which.
         let Lookup::Found(cookie) = lookup(values(headers, &COOKIE), PASS_COOKIE.name()) else {
@@ -296,21 +296,21 @@ impl Service {
         &self,
         headers: &HeaderMap,
         bytes: u64,
-    ) -> Result<(SiteAddress, Protection), Answer> {
+    ) -> Result<(SiteAddress, Protection), Box<Answer>> {
         let (address, protection) = self.site(headers).await?;
         let origins = values(headers, &ORIGIN);
         let fetch_sites = values(headers, &SEC_FETCH_SITE);
         let own = |origin: &_| address.is_origin(self.scheme, origin);
         if check_origin(&origins, &fetch_sites, own).is_err() {
-            return Err(answer::refused(StatusCode::FORBIDDEN));
+            return Err(answer::refused(StatusCode::FORBIDDEN).into());
         }
         if !is_form(&values(headers, &CONTENT_TYPE)) {
-            return Err(answer::refused(StatusCode::BAD_REQUEST));
+            return Err(answer::refused(StatusCode::BAD_REQUEST).into());
         }
         if usize::try_from(bytes).is_ok_and(|bytes| bytes <= MAX_BODY_BYTES) {
             Ok((address, protection))
         } else {
-            Err(answer::refused(StatusCode::PAYLOAD_TOO_LARGE))
+            Err(answer::refused(StatusCode::PAYLOAD_TOO_LARGE).into())
         }
     }
 

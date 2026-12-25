@@ -467,6 +467,9 @@ Authentication
   stays (log, backups, remains in the file), and the login name is typed. The deletion names the account of that answer (`If-Match`), so it
   never hits the one that somebody signed in to in another tab meanwhile (#453). The last usable admin gets the reason and the way to the
   people. After a lost answer the session says what became of the account. The page of the people in the admin area deletes with the same step.
+- Web page of the storage of the own sites (#50, ADR 0062): `/account/usage`, linked from the account page. It shows the storage and the number of
+  sites with their limits, and for each site the size and the files of the published and of the new version. `/admin/usage` lists all accounts, the most
+  storage first, with the way to the limits of each, and says how much room the disk has (`/admin/usage`, `/admin/usage/disk` below `/api/v1`).
 - Admin area, part 1 (#39, #152): `/admin` leads to a page per settings group (`/admin/sign-up`, `/admin/mail`,
   `/admin/reserved-names`, `/admin/token-limits`, `/admin/season`) and to the stored secrets (`/admin/secrets`). Every write
   names the version the visitor has seen (`If-Match`, or `If-None-Match: *` for a group that was never written). When
@@ -1080,7 +1083,7 @@ On every PR and push (`ci.yml`):
 | `test` | unit, property (proptest, 4096 cases, 48 to 256 for the ones that open a database), regression and doc tests, in debug and release (six legs side by side: per profile the crate `db` in two halves and all others); `--locked` everywhere |
 | `docs` | rustdoc without warnings or broken links |
 | `coverage` | `cargo-llvm-cov`, fails below 95 % of lines and of regions |
-| `mutants` | `cargo-mutants` on the lines the PR changes (all mutants on `main`), built with the profile `mutants`; a surviving mutant fails |
+| `mutants` | `cargo-mutants` on the lines the PR changes (a push to `main` tests none; all mutants run nightly in `deep-tests.yml`), built with the profile `mutants`; a surviving mutant fails |
 | `mutation-python` | `mutmut` over every `scripts/ci/*.py` (when a PR touches them, and on `main`), with line and branch coverage of the helpers first; `scripts/ci/mutation_gate.py` fails on a surviving mutant (ADR 0007, addendum) |
 | `web-mutants` | StrykerJS over the scoped `.ts` files of `web/apps/web` (`src/tools`, `src/pdf`, `src/images`, `src/account`) and `web/packages/tools` that the PR changes, in four legs for `apps/web` (split by size) and one for `packages/tools`, without the results of an earlier run; any surviving mutant fails; never skips itself (ADR 0007, addendum) |
 | `fuzz` | every cargo-fuzz target for 2 minutes with AddressSanitizer, starting from the committed seeds and the nightly corpus |

@@ -725,6 +725,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/account/provider',
       '/account/tokens',
       '/account/data',
+      '/account/usage',
       '/admin',
       '/admin/users',
       '/admin/sign-up',
@@ -736,6 +737,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/admin/reserved-names',
       '/admin/zones',
       '/admin/quotas',
+      '/admin/usage',
       '/admin/lifetimes',
       '/admin/service-accounts',
       '/admin/tokens',
@@ -960,6 +962,25 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
     expect(search(dry)).toEqual(['path']);
     expect(search(`${list}?dry_run=true`, { method: 'PUT' })).toEqual(['method', 'path']);
     expect(search(`${list}/bob/x?dry_run=true`, { method: 'PUT' })).toEqual(['method', 'path']);
+  });
+
+  it('lets the pages of the usage turn their lists, and nothing wider', () => {
+    const own = `${ORIGIN}/account/usage`;
+    const all = `${ORIGIN}/admin/usage`;
+    const sites = `${ORIGIN}/api/v1/sites`;
+    const accounts = `${ORIGIN}/api/v1/admin/usage`;
+    const turn = (page: string, url: string, method = 'GET'): Rule[] =>
+      check(call({ page, url, method, body: null }));
+    expect(turn(own, `${sites}?after=12`)).toEqual([]);
+    expect(turn(all, `${accounts}?after=4096-backup-bot.2`)).toEqual([]);
+    for (const query of ['?after=', '?after=x', '?after=1&after=2', '?limit=1', '?after=1&x=1']) {
+      expect(turn(own, `${sites}${query}`), query).toEqual(['path']);
+      expect(turn(all, `${accounts}${query}`), query).toEqual(['path']);
+    }
+    expect(turn(all, `${sites}?after=12`)).toEqual(['path']);
+    expect(turn(own, `${accounts}?after=1-bob`)).toEqual(['path']);
+    expect(turn(own, `${sites}/x?after=12`)).toEqual(['path']);
+    expect(turn(own, `${sites}?after=12`, 'PUT')).toEqual(['method', 'path']);
   });
 
   it('lets the page of the audit log filter it, and nothing wider', () => {

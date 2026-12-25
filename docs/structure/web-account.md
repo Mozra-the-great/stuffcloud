@@ -49,6 +49,7 @@ checks it), and a tool never imports anything from here. The `.ts` files are mut
 - `tokens/token-form.ts`: rights in words, which a role can give
 - `tokens/TokenDesk.svelte`: the list of tokens with its steps
 - `tokens/tokens.ts`: `TokenApi`: whose tokens
+- `usage/`: the page `/account/usage`, what the own sites use, #50
 
 ## `web/apps/web/src/admin`
 
@@ -78,4 +79,5 @@ added to `ACCOUNT_PAGES` of the e2e privacy check. Mutated like `src/tools`, nev
 - `smtp.ts`: describes the group `smtp`
 - `tokens.ts`: the tokens of one or of all accounts
 - `tools.ts`: the tool switches
+- `usage.ts`: what all accounts use, and the disk
 - `zones.ts`, `zones/`: the zones (#46)

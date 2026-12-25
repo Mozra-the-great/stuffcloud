@@ -39,6 +39,7 @@ German and English, typed keys, checked in CI.
 - `pages/provider.ts`: of the way back from a provider and of the linked account
 - `pages/second-factor.ts`: of the pages of the second factor
 - `pages/tokens.ts`: of the own API tokens and of every page with a list
+- `pages/usage.ts`: of the storage of the own sites
 - `pages/zones.ts`: of the zones
 - `scope.ts`: `defineMessages`
 - `shared/pdf.ts`: what the PDF tools share

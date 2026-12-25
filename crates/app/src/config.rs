@@ -757,7 +757,6 @@ fn token_secret(contents: std::io::Result<String>) -> Result<ApiSecret, TokenFil
     }
 }
 
-/// The settings of local accounts.
 /// Where `path` is without links and `..`. What is not there yet is taken as it is written.
 fn resolved(path: &Path) -> PathBuf {
     let path = std::path::absolute(path).unwrap_or_else(|_unknown| path.to_owned());
@@ -775,6 +774,7 @@ fn share_files(one: &Path, other: &Path) -> bool {
     one.starts_with(&other) || other.starts_with(&one)
 }
 
+/// The settings of local accounts.
 fn account_settings<E: Environment + ?Sized>(reader: &mut Reader<'_, E>) -> AccountSettings {
     let argon2 = argon2_settings(reader);
     let policy = PasswordPolicy::new(reader.number(

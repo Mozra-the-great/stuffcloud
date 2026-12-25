@@ -218,3 +218,81 @@ test('a site that is not public is not there through the tunnel', async ({ page,
   expect((await page.goto(`${serving.tunnel('stuff')}/`))?.status()).toBe(404);
   await expect(page.getByRole('heading', { name: 'Nothing here' })).toBeVisible();
 });
+
+test('nothing in a text runs, loads or sends', async ({ page, serving }) => {
+  // The site of an account: its headers would let a script run. Every payload sets the title.
+  const site = `${serving.lan('text')}/`;
+  await page.goto(`${serving.lan('garden')}/attacks.html`);
+  await expect(page).toHaveTitle('attacked');
+  const title = "</title></h1><script>document.title='attacked'</script>";
+  const asked: string[] = [];
+  const refused: string[] = [];
+  page.on('request', (request) => asked.push(request.url()));
+  page.on('dialog', (dialog) => {
+    asked.push(`dialog ${dialog.message()}`);
+    void dialog.dismiss();
+  });
+  page.on('console', (message) => refused.push(message.text()));
+  page.on('pageerror', (error) => refused.push(error.message));
+  await page.goto(site);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(title);
+  await expect(page.locator('section')).toHaveCount(15);
+
+  const found = await page.evaluate(() => {
+    const all = [...document.querySelectorAll('*')];
+    return {
+      elements: [...new Set(all.map((element) => element.localName))],
+      foreign: all.filter((element) => element.namespaceURI !== 'http://www.w3.org/1999/xhtml')
+        .length,
+      attributes: [...new Set(all.flatMap((element) => element.getAttributeNames()))].sort(),
+      protocols: [...new Set([...document.links].map((link) => link.protocol))],
+    };
+  });
+  for (const element of ['script', 'img', 'iframe', 'object', 'form', 'input', 'base', 'link']) {
+    expect(found.elements).not.toContain(element);
+  }
+  expect(found.foreign).toBe(0);
+  expect(found.attributes).toEqual(
+    // prettier-ignore
+    ['aria-label', 'aria-labelledby', 'charset', 'class', 'content', 'dir', 'href', 'http-equiv', 'id', 'lang', 'name', 'rel', 'start'],
+  );
+  expect(found.protocols).toEqual(['https:']);
+
+  // With the mouse over everything and every link in focus.
+  for (const link of await page.locator('main a').all()) {
+    await link.hover();
+    await link.focus();
+  }
+  await expect(page).toHaveTitle(title);
+  // The styles of the page count, although its policy allows no others.
+  const colour = (selector: string): Promise<string> =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((element) => getComputedStyle(element).color);
+  expect(await colour('pre .s')).not.toBe(await colour('pre'));
+  // The policies had nothing of the text to refuse, so nothing depends on them. What the browsers say by themselves: Chromium does
+  // not know one name in the headers of every site, Firefox asks for the icon of a page that has none.
+  const known = /Unrecognized feature: 'bluetooth'|\(img-src\) at https:\/\/[^/]+\/favicon\.ico /;
+  expect(refused.filter((message) => !known.test(message))).toEqual([]);
+  expect(asked.filter((address) => address !== site && !address.endsWith('/favicon.ico'))).toEqual(
+    [],
+  );
+});
+
+test('the raw files of a text are shown as text, whatever they are called', async ({
+  page,
+  serving,
+}) => {
+  await page.goto(`${serving.lan('text')}/`);
+  const links = await page
+    .getByRole('link', { name: 'Raw text' })
+    .evaluateAll((found) => found.map((link) => (link as HTMLAnchorElement).href));
+  expect(links).toHaveLength(15);
+  for (const link of links) {
+    await page.goto(link);
+    expect(await page.evaluate(() => document.contentType), link).toBe('text/plain');
+    await expect(page).not.toHaveTitle('attacked');
+    await expect(page.locator('body')).toContainText('<script>');
+  }
+});

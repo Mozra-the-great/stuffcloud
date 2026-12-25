@@ -442,6 +442,7 @@ Rules next to the table:
 - **Refused files that are there after all** (planted, or from before a change of the table) are answered like missing ones.
 - **Service workers:** any request with `Service-Worker: script` (Caddy looks at the name of the header only) gets `403` with the set `page`, on every site address.
 - **Raw links of pastes** (#51) are always `text/plain; charset=utf-8`, whatever the file is called. The refusals do not apply to pastes.
+  Their files end in `.txt`, so the table above says it and Caddy needs no rule for them ([ADR 0064](../adr/0064-the-page-of-a-text.md)).
 - Caddy must not fall back to its own type list. A missing `Content-Type` is a bug: browsers then
   [still guess](https://mimesniff.spec.whatwg.org/#mime-type-sniffing-algorithm) some types in spite of `nosniff`.
 - Text files in another encoding than UTF-8 show wrong characters. That is the price of the forced charset.
@@ -457,7 +458,7 @@ The SPEC lines and ADR 0018 (#378) are corrected too.
 | #47, #104 against SPEC 4 | "Only the report route is proxied to `edge`." But `forward_auth` always sends a [`GET` without the body](https://caddyserver.com/docs/caddyfile/directives/forward_auth), so a typed password never arrives. | Proxy the three routes of section 6.4; SPEC 4 allows it |
 | SPEC 8.5 against 16.7 | No cookie except the site password, yet the interstitial must know who has seen it. | No cookie needed (section 6.4, D2) |
 | SPEC 8.6 | "Report button on every hosted site", yet Caddy serves files unchanged. | Path and platform pages instead of injected HTML (D3) |
-| #51 | A client-side highlighter cannot run on anonymous pastes (no scripts), nor may it run on the app origin with foreign HTML. | Highlight when the paste is saved; the page is static HTML |
+| #51 | A client-side highlighter cannot run on anonymous pastes (no scripts), nor may it run on the app origin with foreign HTML. | Highlight when the paste is saved; the page is static HTML (`crates/text`, ADR 0064) |
 | #111 | Asks for `no-referrer` on the reveal page. | Fine as long as the consume call is a `fetch`; a form would send `Origin: null` |
 | SPEC 8.1, 8.4, #50 | A file-count limit is required but has no number. | D8 |
 | SPEC 8.3 | Burn is "mainly for text"; a site with many files cannot be burnt in one view. | D9 |

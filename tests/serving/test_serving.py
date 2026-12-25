@@ -8,6 +8,7 @@ generated from `stuffcloud-core`, which has its own test against the same docume
 from __future__ import annotations
 
 import contextlib
+import html.parser
 import itertools
 import os
 import shutil
@@ -16,7 +17,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from harness import (
     APP_HOST, APP_ORIGIN, BASE, CONNECTOR, REPO, TUNNEL_NAME, Answer, Listener, Row, Stack, Stub, adapted, ask, content_types, header_set,
@@ -27,6 +28,8 @@ INTERNAL = ("internal-anonymous", "internal-account", "internal-anonymous-protec
 PUBLIC = ("public-account", "public-account-protected")
 ENTRY = {"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none"}
 PASS = {"Cookie": Stub.PASS}
+# Written by `crates/text/tests/attack_suite.rs`.
+ATTACKS = REPO / "tests/serving/attack_site"
 # Headers that pretend to be a proxy, a tunnel or another request.
 FORGED = {
     "X-Forwarded-For": "192.0.2.66",
@@ -224,6 +227,65 @@ class ContentTypeTest(ServingTest):
         self.assertEqual(self.lan("internal-account", f"/{quote('50% {x} #')}/").body, b"odd folder")
         moved = self.lan("internal-account", f"/{quote('50% {x} #')}?a=b")
         self.assertEqual((moved.status, moved.get("Location")), (308, f"/{quote('50% {x} #')}/?a=b"))
+
+
+class Elements(html.parser.HTMLParser):
+    """Every element of a page with its attributes, as a reader sees them that is not ours."""
+
+    def __init__(self, page: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.found: list[tuple[str, dict[str, str | None]]] = []
+        self.feed(page)
+        self.close()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.found.append((tag, dict(attrs)))
+
+
+class TextTest(ServingTest):
+    """The site of a text that is full of attacks (#51, ADR 0064), as `crates/text` makes it. It is served by the rules of every other
+    site; that a text cannot do harm must not depend on the class of its site, so both are tried."""
+
+    SITES = ("internal-anonymous", "internal-account")
+    ELEMENTS = frozenset(
+        "a blockquote body br code del div em h1 h2 h3 h4 h5 h6 head hr html li main meta nav ol p pre section span strong style "
+        "table tbody td th thead title tr ul".split()
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        for path in ATTACKS.rglob("*"):
+            if path.is_file():
+                for site in cls.SITES:
+                    cls.stack.file(site, path.relative_to(ATTACKS).as_posix(), path.read_bytes())
+
+    def test_the_page_has_harmless_elements_only(self) -> None:
+        for site in self.SITES:
+            answer = self.lan(site)
+            self.assertEqual((answer.status, answer.get("Content-Type")), (200, "text/html; charset=utf-8"))
+            self.assertEqual(answer.body, (ATTACKS / "index.html").read_bytes())
+            found = Elements(answer.body.decode("utf-8")).found
+            self.assertGreater(len(found), 200)
+            for tag, attributes in found:
+                with self.subTest(tag=tag, attributes=attributes):
+                    self.assertIn(tag, self.ELEMENTS)
+                    self.assertFalse([name for name in attributes if name.startswith("on") or name in ("style", "src", "srcdoc", "action")])
+                    self.assertRegex(attributes.get("href") or "#", r"\A(#|raw/|https://evil\.example/)")
+
+    def test_every_raw_file_is_plain_text(self) -> None:
+        page = Elements((ATTACKS / "index.html").read_text(encoding="utf-8")).found
+        links = [href for tag, attributes in page if tag == "a" and (href := attributes["href"] or "").startswith("raw/")]
+        files = {path.name: path.read_bytes() for path in (ATTACKS / "raw").iterdir()}
+        self.assertEqual({unquote(link.removeprefix("raw/")) for link in links}, set(files))
+        self.assertEqual(len(links), len(files))
+        for site, link in itertools.product(self.SITES, links):
+            with self.subTest(site=site, link=link):
+                answer = self.lan(site, f"/{link}")
+                self.assertEqual((answer.status, answer.get("Content-Type")), (200, "text/plain; charset=utf-8"))
+                self.assertEqual(answer.get("X-Content-Type-Options"), "nosniff")
+                self.assertIsNone(answer.get("Content-Disposition"))
+                self.assertEqual(answer.body, files[unquote(link.removeprefix("raw/"))])
 
 
 class ListenerTest(ServingTest):

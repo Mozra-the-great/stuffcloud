@@ -2799,6 +2799,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "stuffcloud-text"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "proptest",
+ "serde_json",
+ "sha2",
+ "stuffcloud-core",
+]
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

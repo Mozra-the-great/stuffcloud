@@ -71,6 +71,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0061](0061-storage-limits-of-one-account.md) | One account can have its own limits for storage and for the size of its sites; one function decides what applies, also for a publish that the app finishes by itself | Accepted | 2026-12-25 |
 | [0062](0062-usage-of-the-accounts.md) | Everybody sees what their sites use, and an admin sees it for all accounts, the most storage first, with the room on the disk | Accepted | 2026-12-25 |
 | [0063](0063-the-password-of-a-site.md) | The password of a site, and how `app` writes the file for `edge`: write-only, hashed one at a time in the queue of the logins, first the file and then the routes, an old file is deleted when it says something that is over | Accepted | 2026-12-25 |
+| [0064](0064-the-page-of-a-text.md) | The server writes the page of a hosted text when it is saved: a lexer and a Markdown parser of our own, whose cost grows with the length of the text only, raw files that end in `.txt` | Accepted | 2026-12-25 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

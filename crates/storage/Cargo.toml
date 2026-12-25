@@ -14,7 +14,6 @@ cap-std.workspace = true
 stuffcloud-core.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "rt"] }
-unicode-normalization.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
@@ -23,6 +22,7 @@ rustix.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt", "rt-multi-thread", "sync", "time"] }
+unicode-normalization.workspace = true
 
 [lints]
 workspace = true

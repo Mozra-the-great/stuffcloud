@@ -209,3 +209,10 @@ path = "fuzz_targets/text_page.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "text_repeat"
+path = "fuzz_targets/text_repeat.rs"
+test = false
+doc = false
+bench = false

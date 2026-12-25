@@ -1201,7 +1201,7 @@ Test layers and what each must cover:
   targets `site_address`, `password_form` and `site_pass`, and `forwarded_for` for the address of the client.
 - **Text tests** (hosted texts, ADR 0064): one corpus of attacks goes into every place where a text of a stranger gets into a page (code in
   every language, Markdown, raw files, names, titles). A strict reader, which knows the few elements that a page may have, reads every page of
-  the tests and of the fuzz target `text_page`. The same site is served by the real Caddy and opened in both browsers, on a site whose headers
+  the tests and of the fuzz target `text_page`. A test and the fuzz target `text_repeat` repeat short pieces up to the largest size: time and memory have to grow with the length only. The same site is served by the real Caddy and opened in both browsers, on a site whose headers
   would let a script run: nothing runs, loads or is refused by a policy.
 - **Archive tests**: crafted ZIP/TAR files (zip slip, symlinks, hard links,
   duplicate and case-colliding names, absolute names, zip bombs, nested

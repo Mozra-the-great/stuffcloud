@@ -108,6 +108,56 @@ fn file(name: &str, language: &str, content: String) -> NewFile {
     }
 }
 
+/// Pieces of Markdown without what it hides: where a link leads, its title, a definition, the language of a block of code.
+fn visible() -> impl Strategy<Value = Vec<&'static str>> {
+    let marks = vec![
+        "<",
+        ">",
+        "&",
+        "\"",
+        "'",
+        "` ",
+        "\n```\n",
+        "\n",
+        "\n\n",
+        "\t",
+        " ",
+        "  \n",
+        "    ",
+        "/",
+        "\\",
+        "*",
+        "**",
+        "_",
+        "~~",
+        "[",
+        "]",
+        "(",
+        ")",
+        "![",
+        "<!--",
+        "-->",
+        "\n<div>",
+        "</p>",
+        "|",
+        "\n|-|\n",
+        "\na|b\n-|-\n",
+        "\n- ",
+        "\n1. ",
+        "\n> ",
+        "\n# ",
+        "\n---\n",
+        "\n===\n",
+        "- [ ] ",
+        "&lt;",
+        "&#0;",
+        "<https://a.example/",
+        "ä",
+        "\0",
+    ];
+    prop::collection::vec(prop::sample::select(marks), 0..80)
+}
+
 proptest! {
     #[test]
     fn code_is_shown_whole_in_every_language(content in content(), language in language()) {
@@ -138,5 +188,26 @@ proptest! {
         prop_assert_ne!(&page.sections[0].raw, &page.sections[1].raw);
         prop_assert_ne!(text.files()[0].raw_path(), text.files()[1].raw_path());
         prop_assert_eq!(&page.sections[0].name, text.files()[0].name());
+    }
+
+    /// A parser can drop a cell, a line or what stands behind a mark, and nobody would see it. Every word has to be on the page, in the order in which it was written.
+    #[test]
+    fn markdown_loses_no_word(pieces in visible()) {
+        let mut content = String::new();
+        for (number, piece) in pieces.iter().enumerate() {
+            content.push_str(piece);
+            let word = format!("w{number}x");
+            content.push_str(&word);
+        }
+        let text = Text::new("", vec![file("a.md", "markdown", content.clone())]).unwrap();
+        let page = read(&text.page()).map_err(TestCaseError::fail)?;
+        let mut rest = page.sections[0].text.as_str();
+        for number in 0..pieces.len() {
+            let word = format!("w{number}x");
+            let Some((_, after)) = rest.split_once(&word) else {
+                return Err(TestCaseError::fail(format!("{word} is missing: {content:?}")));
+            };
+            rest = after;
+        }
     }
 }

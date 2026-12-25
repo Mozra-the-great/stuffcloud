@@ -114,6 +114,7 @@ Every upload needs a `Content-Length`; `curl -T <file>` sends one. The app takes
 grace, both within a minute. It drops a new version that nobody has touched for 7 days. `stuffcloud-app site list|get|take-down|delete` is for the
 operator: it changes the database and what is served, and the running app deletes the files. Watch `stuffcloud_site_storage_closed`,
 `stuffcloud_site_storage_unsettled` and `stuffcloud_site_removals_oldest_seconds` in `/metrics`: all three should be 0 or small.
+`/metrics` needs no login and is not behind Caddy: a scraper reaches it on the port of the app, inside the container network. Do not publish that port.
 
 **The API.** `app` (`crates/app`, image from `docker/app/Dockerfile`) serves `/api/v1` behind
 Caddy; it is not published on the host. On its first start it applies

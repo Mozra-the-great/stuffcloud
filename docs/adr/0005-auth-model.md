@@ -813,3 +813,35 @@ comparison, what a passkey proves and what happens to it are in [ADR 0031](0031-
 ## Addendum: login through an OpenID provider (2026-12-23, #36)
 
 The open point about the OIDC implementation is decided in [ADR 0043](0043-oidc-login.md).
+
+## Addendum: what begins in the future is over, and a password that stops halfway (2026-12-25, #43)
+
+**A session that begins in the future ends.** A session that was started while the clock ran ahead kept its
+beginning after the clock was corrected, and with it an absolute timeout that was longer by the whole error. The last use and the
+proofs were put right already (#331, #357), the beginning was not. The absolute timeout is the only limit of a stolen
+session in constant use, so its age must be known.
+
+- One rule, `starts_ahead` in `crates/core/src/session.rs`: a beginning **more than 60 seconds** ahead of the clock is over. Small
+  corrections of a time service end nothing.
+- It holds at every lookup and write (`Timeouts::evaluate`) and in the purge. The purge is needed: a session nobody uses would otherwise
+  be valid again when the clock reaches its time.
+- The same rule ends **invitations, reset links, challenges of a login and open set-ups of an authenticator app**. A reset link or an audit row from the future
+  no longer holds the next reset mail back.
+- **API tokens** are not affected: they have an end that somebody chose, or none, and no lifetime from their beginning.
+
+**The side effect.** A clock that is far *behind* makes everything real look like the future. A host without a battery for its
+clock may start in 1970: the purge at the start then ends **every session**, and deletes every open invitation, reset link,
+challenge and set-up. Everybody logs in again, and invitations and links have to be made anew. No account, password, passkey or token is touched.
+That is accepted: it costs a login, and the other way round a wrong clock would give time to a thief. A host without such a battery
+should start the app after its clock is set.
+
+*Rejected: setting the beginning to now.* It would give whoever holds the session a full new timeout. *Rejected: only refusing it
+at the lookup*, because an unused session would come back.
+
+This replaces "one that jumps back extends them until it catches up" in the accepted risks above.
+
+**A right password that stops at the second step leaves a trace.** Whoever has the password of an account with a second factor, and stops when
+asked for it, left nothing behind, although this is the best sign that a password is known. Now the
+step writes `login.second_step_started` in its own transaction, with the account as actor. It is written for every right password, also when the
+login is completed a moment later, because nobody knows yet; an admin looks for rows that no `session.created` follows. At
+most one a minute per account, so nobody can fill the log with it. The answer of the login is the same as before.

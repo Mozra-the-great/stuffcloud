@@ -801,3 +801,17 @@ It stays so. The same person can write a password hash and delete the credential
 the old text nor the old app. Ids that never return would need the table rebuilt with `AUTOINCREMENT`, or a
 new form of the associated data for every stored secret. A new key with a new name, a rewrap and the removal of the old key from the key file make
 every old text useless. The test is `an_old_text_opens_again_when_the_number_of_its_credential_does`.
+
+## Addendum: the reason for plain hashes of recovery codes, set-ups from the future, two events (2026-12-25, #43)
+
+- **Section 9 of #284, the second reason is out of date.** It said that whoever reads the database finds the TOTP secrets in plain text next to
+  the recovery codes. Since #350 they are encrypted when a secrets key is set, so with one the hash does protect something. The
+  first reason carries the decision alone, as the addendum for #350 says: a code is 80 random bits with a salt of its own, and 2^80
+  hashes for each code are out of reach. The format stays. ASVS 5.0.0 (6.5.2) asks for a password hash below 112 bits; this is an
+  accepted deviation, listed in [auth.md](../security/auth.md).
+- **A set-up from the future is over** (completes section 2 of #284). An authenticator app that was started more than 60 seconds ahead of the clock can
+  no longer be confirmed and is purged; before, it waited for as long as the clock had been wrong. The same holds for the challenge of a login. The rule
+  and its reasons are in [ADR 0005](0005-auth-model.md), addendum of the same day.
+- **`totp.confirmation_failed`**: a wrong code at the set-up has a row in the audit log, at most one a minute per account. It counted in the
+  metric and the throttle only.
+- **`login.second_step_started`**: see the addendum of ADR 0005.

@@ -85,7 +85,8 @@ the application.
   says so and does not leave for the provider; the login works, with one click more.
 - The address is kept only when the provider says `"email_verified": true` and nobody else has it. authentik says `false`
   by default since 2025.10; a scope mapping of your own changes that, if you do check addresses.
-- No second factor is asked for here after a login through the provider: demand it there.
+- No second factor is asked for here after a login through the provider: demand it there. That holds for everybody who has a link, also
+  when they turn on a second factor here, and the app does not check how the provider let somebody in (`acr`, `amr`).
 - Deleting an account does not lock the person out: with `create`, the next login through the provider makes a new, empty
   account. To keep somebody out, take them out of the application at the provider, or disable the account instead.
 - `stuffcloud-app identity list <login>` and `identity unlink <login> <id>` show and remove links. **A new password removes no link**:
@@ -103,12 +104,38 @@ claim is a list of texts or one text; authentik sends `groups` with the scope `p
 - When no entry of `roles` gives `admin`, every admin loses the role at the next login through the provider, except the last one who
   can log in with a password. The settings page says so while you fill it in.
 - Whoever leaves a group keeps the role **until the next login through the provider**. To act at once, change the role or
-  disable the account here.
+  disable the account here, see [below](#when-somebody-leaves).
 - A login that lowers an admin does what a demotion by an admin does: sessions and tokens end. **Service accounts
   stay**: the log has a warning, look at them and their tokens.
 - It never takes the last admin who can log in with a password: that login is refused, and the audit log says
   `login.refused_last_admin`.
 - Roles changed by hand are overwritten at the next login.
+
+## When somebody leaves
+
+**Removing or locking somebody at the provider does not lock them out here.** The provider tells the app nothing between two logins, so
+only the login through the provider ends. All of this goes on, with the role the account had, an admin's too:
+
+| What | How long |
+|---|---|
+| Sessions that are open | until they time out: 8 hours without use, 7 days at most (the defaults) |
+| Passkeys, and the password if there is one | without limit |
+| API tokens | until their own end, or without limit |
+| Links to another provider login | they count again when that issuer is configured again |
+
+What to do, in this order:
+
+1. **Disable the account here**: in the admin area under the accounts, or on the host with
+   `stuffcloud-app user put <login> user disabled`. Nothing of the above works from then on: sessions and
+   tokens are gone, passkeys, password and links let nobody in. Open invitations and reset links end too, and its sites go offline.
+2. If the person was an admin, look at the **service accounts**: `stuffcloud-app service-account list` and `stuffcloud-app token list`.
+   They belong to nobody and stay. Replace every secret that the person may have seen (`token rotate`), and do the same with the
+   secrets of the instance, such as the client secret.
+3. Read what the account did last: `stuffcloud-app audit list --actor user:<id>`; `user get <login>` shows the id.
+4. Delete the account when nobody needs its sites any more. As long as the provider lets the person in, a deleted account comes back as a
+   new, empty one; a disabled account stays out.
+
+Whoever only **leaves a group** keeps the role until their next login through the provider. Set the role here to act at once.
 
 ## When the provider is down
 

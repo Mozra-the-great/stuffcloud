@@ -41,7 +41,7 @@ Domain types and validation, API building blocks. No I/O.
 - `csrf.rs`: Origin + CSRF check
 - `policy.rs`: the permission matrix + `decide`
 - `scope.rs`: permission names + token scopes
-- `session.rs`: timeouts, roles
+- `session.rs`: timeouts, the rule for what begins ahead of the clock, roles
 - `throttle.rs`: backoff rule; `throttle::Pace`: per-token rate
 - `token.rs`: opaque secret tokens (session IDs, CSRF tokens)
 

@@ -62,10 +62,10 @@
 
 ## Alternatives considered
 
-- **`pulldown-cmark`** (first version of this part): a complete CommonMark, without its HTML writer. The security review found that its time and memory have no linear bound, and our limits only see what it hands out afterwards. Ways to keep it:
-  - *A filter before it and a small limit for Markdown*: a filter knows the patterns that somebody has found. What is left could not be stated, only measured for the inputs at hand.
+- **A library for all of CommonMark, with limits around it**: we need a bound for time and memory that we can state and test ourselves, and limits outside of a parser only see what it hands out. The ways to set them:
+  - *A filter before it and a small limit for Markdown*: a filter only knows the patterns that somebody thought of. The worst case could not be stated, only measured for the inputs at hand.
   - *Block by block*: one block, or one quote with everything in it, can be the whole text. It would need the same filter inside.
-  - *A process of its own with limits of the operating system*: a true bound, but a second program, its protocol and its rights in every container, to end work after seconds that takes milliseconds here.
+  - *A process of its own with limits of the operating system*: a true bound, but a second program, its protocol and its rights in every container, for work that takes milliseconds here.
 - **`syntect`**: better colours, but its grammars are regular expressions that go back, on lines that a stranger writes. 500 KB in one hostile line took up to 1.7 s and became up to 21 MB of HTML. Two of its
   dependencies are unmaintained (RUSTSEC-2025-0141, RUSTSEC-2024-0320), so `cargo deny` refuses it.
 - **`tree-sitter`**: grammars in C.

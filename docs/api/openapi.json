@@ -14996,6 +14996,22 @@
           }
         }
       },
+      "ArchiveFault": {
+        "type": "string",
+        "description": "What is wrong with an archive, in as many kinds as there are things to do about it: a client has a text for each, in the\nlanguage of the person who sent it.",
+        "enum": [
+          "unreadable",
+          "ambiguous",
+          "encrypted",
+          "link",
+          "hidden-name",
+          "name",
+          "duplicate",
+          "type",
+          "too-much",
+          "no-index"
+        ]
+      },
       "AssertionAnswer": {
         "type": "object",
         "description": "The answer of an authenticator that signed (`AuthenticatorAssertionResponseJSON`).",
@@ -17989,6 +18005,17 @@
               "$ref": "#/components/schemas/FieldError"
             },
             "description": "Every invalid field (validation problems only)."
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveFault",
+                "description": "What is wrong with an archive (`archive-refused` only), for a text in another language than `detail`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "type": "integer",

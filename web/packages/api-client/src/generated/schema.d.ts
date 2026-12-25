@@ -1930,6 +1930,12 @@ export interface components {
             /** @description What its files use on the site. */
             readonly usage: components["schemas"]["UsageDocument"];
         };
+        /**
+         * @description What is wrong with an archive, in as many kinds as there are things to do about it: a client has a text for each, in the
+         *     language of the person who sent it.
+         * @enum {string}
+         */
+        readonly ArchiveFault: "unreadable" | "ambiguous" | "encrypted" | "link" | "hidden-name" | "name" | "duplicate" | "type" | "too-much" | "no-index";
         /** @description The answer of an authenticator that signed (`AuthenticatorAssertionResponseJSON`). */
         readonly AssertionAnswer: {
             /** @description The authenticator data, base64url. */
@@ -3375,6 +3381,7 @@ export interface components {
             readonly entry?: string | null;
             /** @description Every invalid field (validation problems only). */
             readonly errors?: readonly components["schemas"]["FieldError"][];
+            readonly reason?: components["schemas"]["ArchiveFault"] | null;
             /**
              * Format: int32
              * @description The HTTP status code.

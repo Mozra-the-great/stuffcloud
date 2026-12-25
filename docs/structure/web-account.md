@@ -49,6 +49,16 @@ checks it), and a tool never imports anything from here. The `.ts` files are mut
 - `tokens/token-form.ts`: rights in words, which a role can give
 - `tokens/TokenDesk.svelte`: the list of tokens with its steps
 - `tokens/tokens.ts`: `TokenApi`: whose tokens
+- `upload/`: the page `/account/upload`, a folder or an archive as the new version of an own site, #52, ADR 0065
+- `upload/bundle.ts`, `upload/bundle-worker.ts`, `upload/runner.ts`: the files as one ZIP archive, made in a worker
+- `upload/carry.ts`: the way of a large body to the server, with its progress
+- `upload/check.ts`: what is wrong before anything is sent
+- `upload/picked.ts`: what was picked or dropped, as files with their paths
+- `upload/site-upload.svelte.ts`: the state of an upload: lost answers, cancelling, publishing
+- `upload/site.ts`: what it asks the API
+- `upload/SiteUpload.svelte`: the part for one site, for #58 too
+- `upload/texts.ts`: what it says about files that the server does not take
+- `upload/Upload.svelte`: the page
 - `usage/`: the page `/account/usage`, what the own sites use, #50
 
 ## `web/apps/web/src/admin`

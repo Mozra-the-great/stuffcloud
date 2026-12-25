@@ -495,7 +495,7 @@ describe('buildZip: the bytes of the archive', () => {
     expect([...bytes]).toEqual(expected);
   });
 
-  it('takes 65 535 entries and refuses one more', () => {
+  it('takes 65 534 entries and refuses one more', () => {
     // The archive itself is not looked at here (a Blob of 131 000 parts is slow to make in jsdom).
     vi.stubGlobal(
       'Blob',
@@ -505,13 +505,32 @@ describe('buildZip: the bytes of the archive', () => {
     );
     try {
       const one: ZipEntry = { name: 'f', data: new Uint8Array(0), size: 0, crc32: 0 };
-      expect(() => buildZip(Array.from({ length: 0xffff }, () => one))).not.toThrow();
-      expect(() => buildZip(Array.from({ length: 0x10000 }, () => one))).toThrow(
-        new ZipLimitError('a ZIP archive holds at most 65535 files'),
+      expect(() => buildZip(Array.from({ length: 0xfffe }, () => one))).not.toThrow();
+      expect(() => buildZip(Array.from({ length: 0xffff }, () => one))).toThrow(
+        new ZipLimitError('a ZIP archive holds at most 65534 files'),
       );
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('says how large packed content is, and with which method', async () => {
+    const data = new Uint8Array([1, 2]);
+    const both = buildZip([
+      { name: 'a', data, size: 2, crc32: 7, unpacked: 9 },
+      { name: 'b', data, size: 2, crc32: 7 },
+    ]);
+    const view = new DataView(await both.arrayBuffer());
+    const directory = 2 * (30 + 1 + 2);
+    const said = [0, 33].map((at) => [8, 18, 22].map((field) => view.getUint8(at + field)));
+    const again = [0, 47].map((at) =>
+      [10, 20, 24].map((field) => view.getUint8(directory + at + field)),
+    );
+    expect(said).toEqual([
+      [8, 2, 9],
+      [0, 2, 2],
+    ]);
+    expect(again).toEqual(said);
   });
 
   it('names its error, and refuses an archive of 4 GiB or more with a sentence', () => {

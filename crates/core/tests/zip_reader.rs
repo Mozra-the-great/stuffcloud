@@ -21,14 +21,20 @@ use drive::{Unpacked, WIDE, blame, read, read_in};
 use stuffcloud_core::hosting::SiteClass;
 use stuffcloud_core::path::{MAX_PATH_BYTES, PathError, SafeRelPath};
 use stuffcloud_core::unzip::{
-    BYTES_PER_BLOCK, Event, FREE_BLOCKS, FREE_BYTES, LeftOut, MAX_LEFT_OUT_NAMES, MAX_NAME_BYTES,
-    Reason, Refused, ZipLimits, ZipReader,
+    ArchiveFault, BYTES_PER_BLOCK, Event, FREE_BLOCKS, FREE_BYTES, LeftOut, MAX_LEFT_OUT_NAMES,
+    MAX_NAME_BYTES, Reason, Refused, ZipLimits, ZipReader,
 };
+
+/// The sizes of the pieces that an archive is read in after it was read at once. Miri needs seconds for each time, and there is no other code to see
+/// for it with the others: the first cuts what comes in and what goes out.
+fn few_under_miri(sizes: &[(usize, usize)]) -> &[(usize, usize)] {
+    if cfg!(miri) { &sizes[..1] } else { sizes }
+}
 
 /// The entry and the reason of a refusal, whatever the size of the pieces.
 fn refused(archive: &[u8]) -> (Option<String>, Reason) {
     let refusal = read(archive).unwrap_err();
-    for sizes in [(1, 1), (7, 3), (1, 65_536)] {
+    for &sizes in few_under_miri(&[(7, 3), (1, 1), (1, 65_536)]) {
         assert_eq!(
             read_in(archive, sizes, WIDE).unwrap_err(),
             refusal,
@@ -48,7 +54,7 @@ fn at_fault(entry: Entry) -> Reason {
 
 fn good(archive: &[u8]) -> Unpacked {
     let unpacked = read(archive).unwrap();
-    for sizes in [(1, 1), (5, 2), (1, 65_536), (65_536, 1)] {
+    for &sizes in few_under_miri(&[(5, 2), (1, 1), (1, 65_536), (65_536, 1)]) {
         assert_eq!(
             read_in(archive, sizes, WIDE).unwrap(),
             unpacked,
@@ -1298,6 +1304,66 @@ fn a_refusal_says_which_entry_and_why() {
         refusal(None, Reason::Ratio(FREE_BYTES, 100)),
         "far more comes out of the archive than went in: after the first 16000000 bytes it can be 100 times its size"
     );
+}
+
+#[test]
+fn each_reason_is_of_a_kind() {
+    let kinds = [
+        (
+            "unreadable",
+            vec![
+                Reason::NoRecord,
+                Reason::Malformed,
+                Reason::Truncated,
+                Reason::AfterTheEnd,
+                Reason::Directory,
+                Reason::SecondName,
+                Reason::FileOrDirectory,
+                Reason::DirectoryWithContent,
+                Reason::Method(12),
+                Reason::Patch,
+                Reason::NoSize,
+                Reason::Content,
+                Reason::Size,
+                Reason::Checksum,
+            ],
+        ),
+        ("ambiguous", vec![Reason::SecondEnd]),
+        ("encrypted", vec![Reason::Encrypted]),
+        ("link", vec![Reason::Link, Reason::Special]),
+        (
+            "hidden-name",
+            vec![Reason::Path(PathError::HiddenComponent)],
+        ),
+        (
+            "name",
+            vec![
+                Reason::NotUtf8,
+                Reason::Path(PathError::Absolute),
+                Reason::Path(PathError::DotComponent),
+            ],
+        ),
+        ("type", vec![Reason::Type]),
+        (
+            "too-much",
+            vec![
+                Reason::Entries,
+                Reason::Names,
+                Reason::Ratio(1, 2),
+                Reason::Blocks(1),
+                Reason::LeftOut,
+            ],
+        ),
+        ("no-index", vec![Reason::NoIndex]),
+    ];
+    for (name, reasons) in kinds {
+        for reason in reasons {
+            let kind = serde_json::to_value(reason.fault()).unwrap();
+            assert_eq!(kind, name, "{reason:?}");
+        }
+    }
+    let duplicate = serde_json::to_value(ArchiveFault::Duplicate).unwrap();
+    assert_eq!(duplicate, "duplicate");
 }
 
 /// The page that another program shows when it reads the directory that begins behind the entry here: all places count from the

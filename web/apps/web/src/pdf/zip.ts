@@ -1,8 +1,8 @@
 /**
- * A ZIP archive without compression ("stored"), built from blobs so that no file is copied into
- * memory twice. PDFs are already compressed, so storing them costs nothing and keeps the writer
- * small enough to test completely. The checksums come with the entries: they are computed where the
- * bytes are made (in the worker), not on the page.
+ * A ZIP archive built from blobs, so that no file is copied into memory twice. The writer does not compress: PDFs
+ * are compressed already and are stored as they are, and who wants DEFLATE hands over the packed bytes (the upload of
+ * a site, `src/account/upload/bundle.ts`). The checksums come with the entries: they are computed where the bytes are
+ * made (in the worker), not on the page.
  */
 
 export interface ZipEntry {
@@ -11,8 +11,10 @@ export interface ZipEntry {
   readonly data: Blob | Uint8Array<ArrayBuffer>;
   /** Length of `data` in bytes. */
   readonly size: number;
-  /** CRC-32 of `data`. */
+  /** CRC-32 of the content. */
   readonly crc32: number;
+  /** `data` is packed with DEFLATE, and this many bytes come out of it. Absent: `data` is the content. */
+  readonly unpacked?: number;
 }
 
 export class ZipLimitError extends Error {
@@ -29,7 +31,10 @@ const END_OF_CENTRAL_DIRECTORY = 0x06054b50;
 const VERSION = 20;
 /** General purpose bit 11: the name is UTF-8. */
 const UTF8_FLAG = 0x0800;
-const MAX_ENTRIES = 0xffff;
+/** No ZIP64: 0xffff entries would mean "the number is in the ZIP64 end", which there is none of. */
+const MAX_ENTRIES = 0xfffe;
+/** The method DEFLATE; the zero that a buffer starts with is "stored". */
+const DEFLATE = 8;
 /** No ZIP64: offsets, sizes and the archive stay below 4 GiB. */
 const MAX_BYTES = 0xffffffff;
 
@@ -63,12 +68,14 @@ export function buildZip(entries: readonly ZipEntry[], now: Date = new Date()): 
     local.view.setUint32(0, LOCAL_HEADER, true);
     local.view.setUint16(4, VERSION, true);
     local.view.setUint16(6, UTF8_FLAG, true);
-    // Method 0 (stored) is the zero the buffer starts with.
+    const method = entry.unpacked === undefined ? 0 : DEFLATE;
+    const unpacked = entry.unpacked ?? entry.size;
+    local.view.setUint16(8, method, true);
     local.view.setUint16(10, time, true);
     local.view.setUint16(12, date, true);
     local.view.setUint32(14, entry.crc32, true);
     local.view.setUint32(18, entry.size, true);
-    local.view.setUint32(22, entry.size, true);
+    local.view.setUint32(22, unpacked, true);
     local.view.setUint16(26, name.length, true);
     local.bytes.set(name, 30);
 
@@ -77,11 +84,12 @@ export function buildZip(entries: readonly ZipEntry[], now: Date = new Date()): 
     header.view.setUint16(4, VERSION, true);
     header.view.setUint16(6, VERSION, true);
     header.view.setUint16(8, UTF8_FLAG, true);
+    header.view.setUint16(10, method, true);
     header.view.setUint16(12, time, true);
     header.view.setUint16(14, date, true);
     header.view.setUint32(16, entry.crc32, true);
     header.view.setUint32(20, entry.size, true);
-    header.view.setUint32(24, entry.size, true);
+    header.view.setUint32(24, unpacked, true);
     header.view.setUint16(28, name.length, true);
     header.view.setUint32(42, offset, true);
     header.bytes.set(name, 46);

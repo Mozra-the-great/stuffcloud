@@ -249,7 +249,11 @@ async fn a_dry_run_reads_and_stores_nothing() {
     // It says the same as the real one about what is wrong.
     let bad = site([Entry::stored("a/../b", b"")]);
     let refused = hosted.app.send(request(&hosted.alice, &path, &bad)).await;
-    assert_eq!(refused.problem(422, "archive-refused")["entry"], "a/../b");
+    let problem = refused.problem(422, "archive-refused");
+    assert_eq!(
+        (&problem["entry"], &problem["reason"]),
+        (&json!("a/../b"), &json!("name"))
+    );
     // Also about the room of the account: a site has a megabyte, and all together two.
     let large: Vec<u8> = vec![0; 990_000];
     let large = site([Entry::packed("large.bin", &large)]);

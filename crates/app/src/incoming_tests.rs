@@ -58,7 +58,49 @@ fn incoming(
         pause: None,
     });
     let time = Duration::from_millis;
-    Incoming::new(body, length, time(idle), time(longest))
+    let limits = UploadLimits {
+        idle: time(idle),
+        longest: time(longest),
+        ..UploadLimits::default()
+    };
+    Incoming::new(body, length, limits)
+}
+
+/// #503: a client that sends a few bytes now and then held its place for an hour.
+#[tokio::test]
+async fn a_body_has_a_least_speed() {
+    let crawl = |pieces: Vec<Piece>, length, grace, bytes_per_second| async move {
+        let body = Body::new(Script {
+            pieces: pieces.into(),
+            pause: None,
+        });
+        let limits = UploadLimits {
+            grace: Duration::from_millis(grace),
+            bytes_per_second,
+            ..UploadLimits::default()
+        };
+        let mut incoming = Incoming::new(body, length, limits);
+        let mut content = Vec::new();
+        let _result = incoming.read_to_end(&mut content).await;
+        (content.len(), incoming.broken())
+    };
+    let slow = |count| {
+        let pieces = (0..count).flat_map(|_| [Piece::Pause(60), Piece::Data(b"abcde")]);
+        pieces.collect::<Vec<_>>()
+    };
+    let crawling = Some(Broken::Crawling);
+    // Nobody is this fast, so the first wait is too long; and the waits count together.
+    assert_eq!(crawl(slow(2), 100, 0, u64::MAX).await, (0, crawling));
+    let (length, broken) = crawl(slow(10), 100, 400, u64::MAX).await;
+    assert!(length < 50 && broken == crawling, "{length} {broken:?}");
+    // Five bytes pay for the time in which they come, and what is there pays for later waits.
+    assert_eq!(crawl(slow(2), 10, 0, 5).await, (10, None));
+    assert_eq!(crawl(slow(2), 11, 0, 5).await, (10, Some(Broken::Cut)));
+    // The last bytes are welcome however late they come.
+    assert_eq!(crawl(slow(1), 5, 0, u64::MAX).await, (5, None));
+    // Whoever does not let us wait is not slow.
+    let ready = vec![Piece::Data(b"abcde"), Piece::Data(b"abcde")];
+    assert_eq!(crawl(ready, 11, 0, u64::MAX).await, (10, Some(Broken::Cut)));
 }
 
 /// What arrives of `pieces`, and why it ended.

@@ -11,8 +11,9 @@
 //! |---|---|---|
 //! | `STUFFCLOUD_APP_URL` | required | the app address (`http(s)://host[:port]`); passkeys are bound to its host, so another host makes them unusable (ADR 0031) |
 //! | `STUFFCLOUD_DATA_DIR` | required | directory of the database (must exist) |
-//! | `STUFFCLOUD_ROUTES_DIR` | unset | directory of the files that tell the web server which sites there are (must exist, writable for the app and read-only for the web server; [`crate::site_routes`], ADR 0050). Unset, no site is served, and a host command that changes a zone or a site warns; unsetting it later leaves the files as they are, so empty the directory then |
-//! | `STUFFCLOUD_SITES_DIR` | unset | directory of the files of hosted sites (must exist, writable for the app alone and readable for the web server, nothing else belongs there, neither the data directory nor a directory inside or around it; [`crate::hosting`], ADR 0057). One app process at a time uses it. Unset, nobody can host; existing sites can still be taken offline and deleted |
+//! | `STUFFCLOUD_ROUTES_DIR` | unset | directory of the files that tell the web server which sites there are (must exist, writable for the app and read-only for the web server, neither the data directory nor a directory inside or around it; [`crate::site_routes`], ADR 0050). Unset, no site is served, and a host command that changes a zone or a site warns; unsetting it later leaves the files as they are, so empty the directory then |
+//! | `STUFFCLOUD_SITES_DIR` | unset | directory of the files of hosted sites (must exist, writable for the app alone and readable for the web server, nothing else belongs there, neither the data directory nor that of the routes nor a directory inside or around one of them; [`crate::hosting`], ADR 0057). One app process at a time uses it. Unset, nobody can host; existing sites can still be taken offline and deleted |
+//! | `STUFFCLOUD_SITES_RESERVE_MB` | `1000` | megabytes (a million bytes each) that stay free on the disk of `STUFFCLOUD_SITES_DIR` (0 to 1000000): with less, uploads are answered with 503, while publishing and deleting go on. The database is often on the same disk and cannot write when it is full. `0`: nobody looks |
 //! | `STUFFCLOUD_LISTEN` | `127.0.0.1:8000` | address the API listens on; with port 0 the system chooses a free port, and the log line `listening` names it |
 //! | `STUFFCLOUD_LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
 //! | `STUFFCLOUD_LOG_FORMAT` | `json` | `json` or `text` |
@@ -71,6 +72,10 @@ pub const DEFAULT_MAX_BODY_BYTES: usize = 1024 * 1024;
 pub const MIN_BODY_BYTES: usize = 1024;
 /// Largest accepted body limit (uploads get their own streaming path, H-04).
 pub const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
+/// Default of `STUFFCLOUD_SITES_RESERVE_MB`.
+pub const DEFAULT_RESERVE_MEGABYTES: u64 = 1000;
+/// Largest value of `STUFFCLOUD_SITES_RESERVE_MB`: a terabyte.
+pub const MAX_RESERVE_MEGABYTES: u64 = 1_000_000;
 /// Default request time limit in seconds.
 pub const DEFAULT_TIMEOUT_SECS: u64 = 30;
 /// Largest accepted request time limit in seconds.
@@ -310,6 +315,8 @@ pub struct Config {
     pub routes_dir: Option<PathBuf>,
     /// Directory of the files of the sites; `None`: nobody hosts here.
     pub sites_dir: Option<PathBuf>,
+    /// The free space on the disk of the sites that uploads leave alone, in bytes; 0: none.
+    pub sites_reserve_bytes: u64,
     /// The app address.
     pub app_url: AppUrl,
     /// Log verbosity.
@@ -814,6 +821,60 @@ fn account_settings<E: Environment + ?Sized>(reader: &mut Reader<'_, E>) -> Acco
     }
 }
 
+/// Where the sites are, see [`Config`].
+struct SiteDirectories {
+    routes: Option<PathBuf>,
+    sites: Option<PathBuf>,
+    reserve_bytes: u64,
+}
+
+fn site_directories<E: Environment + ?Sized>(
+    reader: &mut Reader<'_, E>,
+    data_dir: Option<&Path>,
+) -> SiteDirectories {
+    // Not checked here: a directory that is missing is no reason to refuse the start, but one not to be ready
+    // (ADR 0050).
+    let routes_dir = reader.var("STUFFCLOUD_ROUTES_DIR").map(PathBuf::from);
+    if let (Some(routes), Some(data)) = (&routes_dir, data_dir)
+        && share_files(routes, data)
+    {
+        reader.fail(
+            "STUFFCLOUD_ROUTES_DIR",
+            "must be neither STUFFCLOUD_DATA_DIR nor inside it nor around it: the web server reads the route files, and would have the database",
+        );
+    }
+    // Nor here: the app tries again until it can be opened (ADR 0057). But the web server gets this directory to read, so
+    // the database must not be in it.
+    let sites_dir = reader.var("STUFFCLOUD_SITES_DIR").map(PathBuf::from);
+    if let (Some(sites), Some(data)) = (&sites_dir, data_dir)
+        && share_files(sites, data)
+    {
+        reader.fail(
+            "STUFFCLOUD_SITES_DIR",
+            "must be neither STUFFCLOUD_DATA_DIR nor inside it nor around it: the web server reads the files of the sites, and would have the database",
+        );
+    }
+    if let (Some(sites), Some(routes)) = (&sites_dir, &routes_dir)
+        && share_files(sites, routes)
+    {
+        reader.fail(
+            "STUFFCLOUD_SITES_DIR",
+            "must be neither STUFFCLOUD_ROUTES_DIR nor inside it nor around it: a file that somebody uploads could decide what is served",
+        );
+    }
+    let sites_reserve_megabytes = reader.number(
+        "STUFFCLOUD_SITES_RESERVE_MB",
+        DEFAULT_RESERVE_MEGABYTES,
+        0,
+        MAX_RESERVE_MEGABYTES,
+    );
+    SiteDirectories {
+        routes: routes_dir,
+        sites: sites_dir,
+        reserve_bytes: sites_reserve_megabytes.saturating_mul(1_000_000),
+    }
+}
+
 /// Reads and validates the whole configuration.
 ///
 /// # Errors
@@ -843,20 +904,11 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
         );
     }
 
-    // Not checked here: a directory that is missing is no reason to refuse the start, but one not to be ready
-    // (ADR 0050).
-    let routes_dir = reader.var("STUFFCLOUD_ROUTES_DIR").map(PathBuf::from);
-    // Nor here: the app tries again until it can be opened (ADR 0057). But the web server gets this directory to read, so
-    // the database must not be in it.
-    let sites_dir = reader.var("STUFFCLOUD_SITES_DIR").map(PathBuf::from);
-    if let (Some(sites), Some(data)) = (&sites_dir, &data_dir)
-        && share_files(sites, data)
-    {
-        reader.fail(
-            "STUFFCLOUD_SITES_DIR",
-            "must be neither STUFFCLOUD_DATA_DIR nor inside it nor around it: the web server reads the files of the sites, and would have the database",
-        );
-    }
+    let SiteDirectories {
+        routes: routes_dir,
+        sites: sites_dir,
+        reserve_bytes: sites_reserve_bytes,
+    } = site_directories(&mut reader, data_dir.as_deref());
 
     let log_level = match reader.var("STUFFCLOUD_LOG_LEVEL").as_deref() {
         None | Some("info") => LogLevel::Info,
@@ -918,6 +970,7 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
             data_dir,
             routes_dir,
             sites_dir,
+            sites_reserve_bytes,
             app_url,
             log_level,
             log_format,
@@ -1112,6 +1165,57 @@ mod tests {
         }
     }
 
+    /// #503: the web server reads the route files too, and what somebody uploads must not become one.
+    #[test]
+    fn the_routes_have_a_directory_of_their_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let with = |routes: &Path, sites: &Path| {
+            let env = base(&data)
+                .with("STUFFCLOUD_ROUTES_DIR", routes.to_str().unwrap())
+                .with("STUFFCLOUD_SITES_DIR", sites.to_str().unwrap());
+            from_env(&env).map_err(|error| error.to_string())
+        };
+        let (routes, sites) = (dir.path().join("routes"), dir.path().join("sites"));
+        assert!(with(&routes, &sites).is_ok());
+        assert!(with(&dir.path().join("data-routes"), &sites).is_ok());
+        for wrong in [&data, &data.join("routes"), dir.path()] {
+            let refused = with(wrong, &sites).unwrap_err();
+            let said = "STUFFCLOUD_ROUTES_DIR: must be neither STUFFCLOUD_DATA_DIR";
+            assert!(refused.contains(said), "{wrong:?}: {refused}");
+        }
+        for (routes, sites) in [
+            (&sites, &sites),
+            (&sites.join("x"), &sites),
+            (&routes, &routes.join("x")),
+        ] {
+            let refused = with(routes, sites).unwrap_err();
+            let said = "STUFFCLOUD_SITES_DIR: must be neither STUFFCLOUD_ROUTES_DIR";
+            assert!(refused.contains(said), "{routes:?} {sites:?}: {refused}");
+        }
+    }
+
+    #[test]
+    fn the_reserve_is_in_megabytes() {
+        const NAME: &str = "STUFFCLOUD_SITES_RESERVE_MB";
+        let dir = tempfile::tempdir().unwrap();
+        let reserve = |value: Option<&str>| {
+            let env = base(dir.path());
+            let env = match value {
+                Some(value) => env.with(NAME, value),
+                None => env,
+            };
+            from_env(&env).ok().map(|config| config.sites_reserve_bytes)
+        };
+        assert_eq!(reserve(None), Some(1_000_000_000));
+        assert_eq!(reserve(Some("0")), Some(0));
+        assert_eq!(reserve(Some("3")), Some(3_000_000));
+        assert_eq!(reserve(Some("1000000")), Some(1_000_000_000_000));
+        assert_eq!(reserve(Some("1000001")), None);
+        assert_eq!(reserve(Some("-1")), None);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_link_does_not_hide_that_the_directories_are_the_same() {
@@ -1129,11 +1233,13 @@ mod tests {
     #[test]
     fn a_missing_routes_directory_does_not_stop_the_start() {
         let dir = tempfile::tempdir().unwrap();
-        let config = from_env(&base(dir.path())).unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let config = from_env(&base(&data)).unwrap();
         assert_eq!(config.routes_dir, None);
         assert!(!config.site_routes().enabled());
         let missing = dir.path().join("missing");
-        let env = base(dir.path()).with("STUFFCLOUD_ROUTES_DIR", missing.to_str().unwrap());
+        let env = base(&data).with("STUFFCLOUD_ROUTES_DIR", missing.to_str().unwrap());
         let config = from_env(&env).unwrap();
         assert_eq!(config.routes_dir, Some(missing));
         assert!(config.site_routes().enabled());

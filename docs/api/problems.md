@@ -199,7 +199,8 @@ A limit of the instance is reached, for example 1000 pending invitations or 100 
 one account. Revoke or wait for some to expire, then retry. An account has at most 20 passkeys;
 remove one first. Sites have the limits of the settings group `quotas`: how many an account has, the size, files and directories of
 one version, and the size of everything it has. The `detail` says which one and how much is left. Versions that are not published count, and a file
-that is replaced needs room for both until the new one is there.
+that is replaced needs room for both until the new one is there. So does a version, also a smaller one: the one that is online counts until the new one is published. To make
+room, drop a version that is not published or delete a site, or ask an admin for a higher limit.
 
 <a id="last-login-method"></a>
 ## last-login-method (409)
@@ -370,9 +371,11 @@ more than 20 API tokens that are unknown, revoked or expired waits too, 1 second
 minute: the detail is "too many requests with unknown, revoked or expired API tokens from this
 address". A valid token from the same address is not held back; only one made less than a second ago
 may have to try again.
-Hosting has limits of its own (ADR 0057): an account that made too many sites in a short time waits until it can make the next one, and
-no more uploads, or other requests for files (list, remove, start or publish a version), run at once than an account or the server has
-places for. Then `Retry-After` is five seconds, and the request can be sent again as it was.
+Hosting has limits of its own (ADR 0057): an account makes 20 sites at once, then one a minute. Its other changes of sites
+have a pace too: 300 at once, then 2 a minute; and files that are sent or removed have one: 90 000 at once, then 10 a second. Taking a site offline, deleting it and dropping
+a version have none. Refused requests and dry runs count
+too. `Retry-After` says when the next one passes. And no more uploads, or other requests for files (list, remove, start or publish a version), run at once than an
+account or the server has places for. Then `Retry-After` is five seconds. In all these cases the request can be sent again as it was.
 
 <a id="unreadable-document"></a>
 ## unreadable-document (500)
@@ -428,11 +431,13 @@ answer. The operator finds the reason in the log and with
 ## timeout (503)
 
 The request took longer than `STUFFCLOUD_REQUEST_TIMEOUT_SECS`. An upload of a file of a site has a time of its own: it ends when
-nothing arrives for 30 seconds, or after an hour. Nothing of the file stays; send it again.
+nothing arrives for 30 seconds, when less than 8 KiB a second arrive after the first minute, or after an hour. Nothing of the file stays; send it again, on a
+slow line with fewer files at once.
 
 <a id="storage-unavailable"></a>
 ## storage-unavailable (503)
 
-The storage of the sites cannot be used at the moment: the app has just started and still looks through it, it could not be opened, it is full, or it failed (ADR 0057). The
+The storage of the sites cannot be used at the moment: the app has just started and still looks through it, it could not be opened, it is full, or it failed (ADR 0057). Uploads and new
+versions get it too when less than `STUFFCLOUD_SITES_RESERVE_MB` would stay free on its disk; publishing and deleting go on. The
 operator finds the reason in the log. The app tries to open it again every minute. A publish that failed this way is repeated by the app; `GET` of the site says when it is
 online. Sites can still be taken offline and deleted.

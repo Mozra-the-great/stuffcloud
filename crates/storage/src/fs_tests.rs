@@ -440,9 +440,6 @@ async fn a_failure_of_any_step_leaves_all_or_nothing() {
                 });
                 let result = action.run(&world.storage).await;
                 world.script.clear();
-                if let Err(error) = &result {
-                    assert!(matches!(error, StorageError::Full), "{what}: {error:?}");
-                }
                 let mut found = state(&world.storage).await;
                 if way == Way::Two && matches!(action, Action::Publish) && found.site.is_none() {
                     // Moving the old version back failed as well; the next change of a site does it.
@@ -451,7 +448,19 @@ async fn a_failure_of_any_step_leaves_all_or_nothing() {
                 }
                 let done = found == action.state(true);
                 assert!(done || found == action.state(false), "{what}: {found:?}");
-                assert!(done || result.is_err(), "{what}: not done, and no error");
+                match (&result, action) {
+                    (Ok(()), _) => assert!(done, "{what}: not done, and no error"),
+                    // #503: who gets "full" counts nothing, so then the file must not be there.
+                    (Err(StorageError::Full), Action::PutNew | Action::PutOver) => {
+                        assert!(!done, "{what}: done, and said to be full");
+                    }
+                    (Err(StorageError::Io { source, .. }), Action::PutNew | Action::PutOver) => {
+                        assert!(done, "{what}: not done, and it may be");
+                        assert_eq!(source.kind(), io::ErrorKind::StorageFull, "{what}");
+                    }
+                    (Err(StorageError::Full), _) => {}
+                    (Err(error), _) => panic!("{what}: {error:?}"),
+                }
                 if !done {
                     action.run(&world.storage).await.unwrap();
                     assert_eq!(state(&world.storage).await, action.state(true), "{what}");
@@ -2451,6 +2460,46 @@ async fn a_full_disk_is_reported_and_leaves_nothing() {
         assert_clean(&world.storage, world.dir.path()).await;
         let _size = write(&world.storage, &id(2), "x/y", "x").await.unwrap();
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_free_space_is_that_of_the_file_system() {
+    let world = world(ways()[0]).await;
+    let mut found = rustix::fs::statvfs(world.dir.path()).unwrap();
+    let free = world.storage.free().await.unwrap();
+    // Others write to this disk too, so only the size of the numbers is known.
+    let bytes = free.bytes.unwrap();
+    assert!(bytes <= found.f_blocks * found.f_frsize, "{bytes}");
+    assert!(bytes > found.f_bavail, "bytes, not blocks: {bytes}");
+    assert_eq!(free.entries.is_some(), found.f_files > 0);
+
+    found.f_blocks = 1;
+    found.f_bavail = 7;
+    found.f_bfree = 9;
+    found.f_frsize = 512;
+    found.f_bsize = 4096;
+    found.f_files = 1;
+    found.f_favail = 5;
+    found.f_ffree = 6;
+    let expected = Free {
+        bytes: Some(3584),
+        entries: Some(5),
+    };
+    assert_eq!(folder::free(&found), expected);
+    found.f_favail = 0;
+    assert_eq!(folder::free(&found).entries, Some(0));
+    found.f_files = 0;
+    assert_eq!(folder::free(&found).entries, None);
+    found.f_bavail = 0;
+    assert_eq!(folder::free(&found).bytes, Some(0));
+    // It says nothing at all.
+    found.f_blocks = 0;
+    let unknown = Free {
+        bytes: None,
+        entries: None,
+    };
+    assert_eq!(folder::free(&found), unknown);
 }
 
 /// Between the look at a name and its use somebody puts a link there.

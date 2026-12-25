@@ -18,6 +18,7 @@ use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 
 use crate::error::{During as _, StorageError};
+use crate::usage::Free;
 
 /// Mode of every directory below a site base: the owner writes, the group reads, others have nothing.
 /// The web server runs with the group of the app.
@@ -319,17 +320,42 @@ impl Folder {
             .during("deleting a directory")
     }
 
-    /// The names in this directory with what they are, in no order.
-    pub(crate) fn names(&self) -> Result<Vec<(OsString, Kind)>, StorageError> {
-        let mut names = Vec::new();
-        for entry in self.dir.entries().during("reading a directory")? {
-            let name = entry.during("reading a directory")?.file_name();
+    /// The names in this directory with what they are, in no order, read while the caller goes through them: a directory can
+    /// have very many.
+    pub(crate) fn entries(
+        &self,
+    ) -> Result<impl Iterator<Item = Result<(OsString, Kind), StorageError>> + '_, StorageError>
+    {
+        let entries = self.dir.entries().during("reading a directory")?;
+        Ok(entries.filter_map(|entry| {
+            let name = match entry.during("reading a directory") {
+                Ok(entry) => entry.file_name(),
+                Err(error) => return Some(Err(error)),
+            };
             // Gone in the meantime: not there.
-            if let Some(kind) = self.kind(&name)? {
-                names.push((name, kind));
-            }
+            let kind = self.kind(&name).transpose()?;
+            Some(kind.map(|kind| (name, kind)))
+        }))
+    }
+
+    /// The same as a list, for whoever changes the directory meanwhile.
+    pub(crate) fn names(&self) -> Result<Vec<(OsString, Kind)>, StorageError> {
+        self.entries()?.collect()
+    }
+
+    /// What the file system of this directory has left for a process without privileges.
+    pub(crate) fn free(&self) -> Result<Free, StorageError> {
+        #[cfg(unix)]
+        {
+            let found = rustix::fs::fstatvfs(&self.dir).map_err(io::Error::from);
+            Ok(free(&found.during("asking for the free space")?))
         }
-        Ok(names)
+        // `std` cannot ask, and Windows is for development only.
+        #[cfg(not(unix))]
+        Ok(Free {
+            bytes: None,
+            entries: None,
+        })
     }
 
     /// A handle that can be synced and changed; the one of [`Dir`] only looks names up.
@@ -413,6 +439,16 @@ impl Folder {
         #[cfg(not(unix))]
         let _ = (file, name, mode);
         Ok(())
+    }
+}
+
+/// A file system without a fixed number of inodes (Btrfs) says that it has none at all, and one that knows no numbers (some
+/// with FUSE) says the same of its blocks. That is unknown and not full.
+#[cfg(unix)]
+pub(crate) fn free(found: &rustix::fs::StatVfs) -> Free {
+    Free {
+        bytes: (found.f_blocks != 0).then(|| found.f_bavail.saturating_mul(found.f_frsize)),
+        entries: (found.f_files != 0).then_some(found.f_favail),
     }
 }
 

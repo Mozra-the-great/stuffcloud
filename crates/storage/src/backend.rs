@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::future::Future;
+use std::num::NonZeroUsize;
 use std::pin::Pin;
 
 use stuffcloud_core::path::SafeRelPath;
@@ -9,7 +10,7 @@ use tokio::io::AsyncRead;
 
 use crate::error::StorageError;
 use crate::key::{DraftId, SiteKey};
-use crate::usage::{Changed, Limits, Usage};
+use crate::usage::{Changed, Free, Limits, Usage};
 
 /// The future of a storage operation. A type of its own keeps [`StorageBackend`] usable as `dyn`, so a
 /// handler can be tested with a backend that fails on demand.
@@ -34,6 +35,15 @@ pub struct FileEntry {
     pub path: SafeRelPath,
     /// Its size in bytes.
     pub size: u64,
+}
+
+/// Some files of a tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilePage {
+    /// The files, sorted by path.
+    pub files: Vec<FileEntry>,
+    /// Whether the tree has files after the last one of them.
+    pub more: bool,
 }
 
 /// An opened file.
@@ -100,7 +110,9 @@ pub trait StorageBackend: Send + Sync {
     /// against them. Several puts into one draft may run at once and respect the limits together.
     ///
     /// Errors: [`StorageError::DraftNotFound`], [`StorageError::Collision`], [`StorageError::Limit`],
-    /// [`StorageError::Source`], [`StorageError::Full`].
+    /// [`StorageError::Source`], [`StorageError::Full`]. After each of them the draft is as it was. After
+    /// [`StorageError::Io`] nobody knows whether the file is there: a storage that gets full in the moment the file is put in
+    /// its place is reported as such an error.
     fn put<'a>(
         &'a self,
         draft: &'a DraftId,
@@ -153,10 +165,22 @@ pub trait StorageBackend: Send + Sync {
     /// Errors: as [`get`](Self::get).
     fn stat<'a>(&'a self, tree: &'a Tree, path: &'a SafeRelPath) -> BoxFuture<'a, FileEntry>;
 
-    /// All files of a tree, sorted by path.
+    /// All files of a tree, sorted by path. For a client that is [`page`](Self::page): a tree can have so many that the
+    /// lists of a few requests fill the memory.
     ///
     /// Errors: as [`usage`](Self::usage).
     fn list<'a>(&'a self, tree: &'a Tree) -> BoxFuture<'a, Vec<FileEntry>>;
+
+    /// The first `limit` files of a tree whose path is greater than `after`, by path. It looks at all files, and keeps no
+    /// more in memory than it returns.
+    ///
+    /// Errors: as [`usage`](Self::usage).
+    fn page<'a>(
+        &'a self,
+        tree: &'a Tree,
+        after: Option<&'a str>,
+        limit: NonZeroUsize,
+    ) -> BoxFuture<'a, FilePage>;
 
     /// What a tree uses, counted from the files that are there: it is right after every failure.
     ///
@@ -180,6 +204,10 @@ pub trait StorageBackend: Send + Sync {
     /// All published sites, sorted, to find leftovers: sites the database does not know. The rules of
     /// [`drafts`](Self::drafts) hold here all the more, because a removed site does not come back.
     fn sites(&self) -> BoxFuture<'_, Vec<SiteKey>>;
+
+    /// What there is room for at this moment. Whoever stores something asks first and leaves a reserve: the database may be on
+    /// the same disk, and deleting needs room too.
+    fn free(&self) -> BoxFuture<'_, Free>;
 
     /// Deletes what replaced and removed sites and interrupted operations left behind, all that it can, and
     /// returns the first error after that. Safe at any time; has to run regularly, because the files of a replaced site stay for a

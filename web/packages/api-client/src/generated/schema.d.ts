@@ -2115,7 +2115,8 @@ export interface components {
             /**
              * Format: int32
              * @description The most megabytes of all sites of an account together, with the versions that are being uploaded (1 to
-             *     100000000, default 5000). A lower number only refuses the next upload.
+             *     100000000, default 5000). Each file and each directory counts 4096 bytes on top of its content, because an empty one
+             *     takes space on the disk too. A lower number only refuses the next upload.
              * @example 5000
              */
             readonly storage_megabytes: number;
@@ -2559,6 +2560,11 @@ export interface components {
             /** @description Whether this instance hosts sites. `false`: every write that needs their files is refused. */
             readonly enabled: boolean;
             /**
+             * Format: int64
+             * @description What a file or a directory counts on top of its content, also an empty one.
+             */
+            readonly entry_bytes: number;
+            /**
              * Format: int32
              * @description How many days a site is kept after its end.
              */
@@ -2572,9 +2578,15 @@ export interface components {
             readonly site_limits: components["schemas"]["UsageDocument"];
             /**
              * Format: int64
-             * @description The bytes that all sites of the account can have together.
+             * @description The bytes that all sites of the account can take together, with the versions that are not published yet. Each file and each
+             *     directory counts `entry_bytes` on top of its content.
              */
             readonly storage_bytes: number;
+            /**
+             * Format: int64
+             * @description How many of them they take now.
+             */
+            readonly storage_used_bytes: number;
             /** @description The zones in which the caller may make sites. */
             readonly zones: readonly components["schemas"]["HostingZoneDocument"][];
         };
@@ -3163,7 +3175,8 @@ export interface components {
             /**
              * Format: int32
              * @description The most megabytes of all sites of an account together, with the versions that are being uploaded (1 to
-             *     100000000, default 5000). A lower number only refuses the next upload.
+             *     100000000, default 5000). Each file and each directory counts 4096 bytes on top of its content, because an empty one
+             *     takes space on the disk too. A lower number only refuses the next upload.
              * @example 5000
              */
             readonly storage_megabytes: number;
@@ -11543,7 +11556,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many new sites in a short time; see Retry-After */
+            /** @description Too many new sites or too many changes in a short time; see Retry-After */
             readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -11755,7 +11768,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many new sites in a short time; see Retry-After */
+            /** @description Too many new sites or too many changes in a short time; see Retry-After */
             readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -12085,6 +12098,15 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Too many changes to the sites of the account in a short time; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readonly putSiteUp: {
@@ -12173,6 +12195,15 @@ export interface operations {
             };
             /** @description If-Match / If-None-Match failed */
             readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many changes to the sites of the account in a short time; see Retry-After */
+            readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -12379,7 +12410,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many requests for files at once, of the account or in all; see Retry-After */
+            /** @description Too many requests for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After */
             readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -12388,7 +12419,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The storage of the sites cannot be used */
+            /** @description The storage of the sites cannot be used, or has no room to spare */
             readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -12715,7 +12746,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many uploads at once, of the account or in all; see Retry-After */
+            /** @description Too many uploads at once, of the account or in all, or too many files in a short time; see Retry-After */
             readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -12724,7 +12755,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The storage of the sites cannot be used (storage-unavailable), or the file came too slowly (timeout) */
+            /** @description The storage of the sites cannot be used or has no room to spare (storage-unavailable), or the file came too slowly (timeout) */
             readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -12822,7 +12853,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many requests for files at once, of the account or in all; see Retry-After */
+            /** @description Too many requests for files at once, of the account or in all, or too many files in a short time; see Retry-After */
             readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -12972,7 +13003,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many requests for files at once, of the account or in all; see Retry-After */
+            /** @description Too many requests for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After */
             readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;

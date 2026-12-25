@@ -61,7 +61,7 @@ const fn by_itself(now: i64) -> WriteContext {
 /// What the database says, or `still-served` when a site that is over may still be served. The next pass goes on.
 pub async fn keep_time(state: &AppState) -> Result<(), Problem> {
     let now = state.now_millis();
-    state.hosting().sweep_creations(now);
+    state.hosting().sweep_paces(now);
     for _pass in 0..MAX_PASSES {
         let settled = state.db(move |db| db.settle_sites(now, BATCH)).await?;
         report(&settled);
@@ -265,12 +265,14 @@ async fn remove(files: &dyn StorageBackend, removal: &SiteRemoval) -> Result<(),
     Ok(())
 }
 
-/// Deletes the files of every entry it can.
+/// Deletes the files of every entry that was there when it began. The next pass has the others: whoever keeps deleting sites
+/// must not hold up what the store keeper does besides.
 async fn remove_files(state: &AppState, files: &dyn StorageBackend) -> Result<(), Problem> {
+    let newest = state.db(Database::last_site_removal).await?;
     let mut after = 0;
     loop {
         let removals = state
-            .db(move |db| db.site_removals(after, BATCH.get()))
+            .db(move |db| db.site_removals_up_to(after, newest, BATCH.get()))
             .await?;
         let Some(last) = removals.last().filter(|last| moves_on(after, last.id)) else {
             return Ok(());

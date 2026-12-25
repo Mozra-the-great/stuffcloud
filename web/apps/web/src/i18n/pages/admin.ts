@@ -90,7 +90,7 @@ export const en = {
     'From 1 to {max}. The kept names of deleted sites count too. It applies to every account without a limit of its own, also to admins. Nothing is deleted when an account is above the number.',
   'admin.quotas.storage': 'Storage per account in megabytes',
   'admin.quotas.storageHint':
-    'From 1 to {max}. All sites of an account together, with the new versions that are not published yet.',
+    'From 1 to {max}. All sites of an account together, with the new versions that are not published yet. Every file and every folder counts 4,096 bytes on top of its content.',
   'admin.quotas.siteSize': 'Size of a site in megabytes',
   'admin.quotas.siteSizeHint':
     'From 1 to {max}. A megabyte is a million bytes. Sites that are published stay, whatever you enter here.',
@@ -648,7 +648,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Von 1 bis {max}. Die aufgehobenen Namen gelöschter Seiten zählen mit. Es gilt für jedes Konto ohne eigene Grenze, auch für Admins. Liegt ein Konto über der Zahl, wird nichts gelöscht.',
   'admin.quotas.storage': 'Speicher je Konto in Megabyte',
   'admin.quotas.storageHint':
-    'Von 1 bis {max}. Alle Seiten eines Kontos zusammen, mit den neuen Versionen, die noch nicht veröffentlicht sind.',
+    'Von 1 bis {max}. Alle Seiten eines Kontos zusammen, mit den neuen Versionen, die noch nicht veröffentlicht sind. Jede Datei und jeder Ordner zählt 4.096 Byte zusätzlich zum Inhalt.',
   'admin.quotas.siteSize': 'Größe einer Seite in Megabyte',
   'admin.quotas.siteSizeHint':
     'Von 1 bis {max}. Ein Megabyte sind eine Million Byte. Veröffentlichte Seiten bleiben, was immer hier steht.',

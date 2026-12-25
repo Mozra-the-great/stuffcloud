@@ -42,11 +42,13 @@ fn instance() -> (tempfile::TempDir, MapEnvironment, Database) {
     // Without one, every change comes with a warning (its test is in `cli.rs`).
     let served = dir.path().join("served");
     std::fs::create_dir(&served).unwrap();
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).unwrap();
     let env = MapEnvironment::default()
         .with("STUFFCLOUD_APP_URL", "https://stuff.example.org")
-        .with("STUFFCLOUD_DATA_DIR", dir.path().to_str().unwrap())
+        .with("STUFFCLOUD_DATA_DIR", data.to_str().unwrap())
         .with("STUFFCLOUD_ROUTES_DIR", served.to_str().unwrap());
-    let db = Database::open(&dir.path().join("stuffcloud.sqlite3")).unwrap();
+    let db = Database::open(&data.join("stuffcloud.sqlite3")).unwrap();
     let _ = db.migrate().unwrap();
     let _ = db.bootstrap(&[], None, 1000).unwrap();
     (dir, env, db)

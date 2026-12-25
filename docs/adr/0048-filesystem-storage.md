@@ -169,3 +169,12 @@ No decision changes. Again about a site that is replaced in two steps (decision 
 - **The root is noted before an old version goes back**, as before a publish.
 - **Nothing else belongs in the root of the store.** After a swap whose end failed every site base is written to the disk, and a
   directory that cannot be read there stops that. Skipping it would be wrong: it may be the base that matters.
+
+## Addendum: room, pages and what `Full` says (2026-12-25, #503)
+
+No decision changes. The trait gets what [ADR 0057](0057-hosting-in-the-running-app.md) needs:
+
+- **`free()`** says how many bytes and files still fit, as far as the backend can tell. The file system is asked with `fstatvfs`, for what a program without special rights gets.
+- **`page()`** gives the files of a version after a path, at most as many as asked for, and says whether there are more. It holds no more than that in memory; `list()` stays for the copy of an account.
+- **`put` answers `Full` only when nothing has changed.** The last sync comes after the rename. When the disk is full there, the file may be in its place, so the answer is `Io` like for every
+  other error after a change. Whoever counts takes only `Io` for "nobody knows".

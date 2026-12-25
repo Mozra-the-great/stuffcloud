@@ -25,7 +25,7 @@ use stuffcloud_core::hosting::{HostingDenial, HostingGrant, Visibility, may_host
 use stuffcloud_core::lifetime::{End, Lifetimes};
 use stuffcloud_core::policy::{Account, Subject};
 use stuffcloud_core::scope::Scopes;
-use stuffcloud_core::settings::{Quotas, ReservedNames};
+use stuffcloud_core::settings::{Quotas, ReservedNames, storage_of};
 use stuffcloud_core::site_state::{Life, SiteState, Version};
 use stuffcloud_core::subdomain::{RANDOM_LEN, Subdomain};
 use stuffcloud_core::zone::{
@@ -96,6 +96,14 @@ pub struct SiteUsage {
     pub files: u64,
     /// The number of directories.
     pub folders: u64,
+}
+
+impl SiteUsage {
+    /// What it counts in the storage of an account ([`storage_of`]).
+    #[must_use]
+    pub const fn storage(&self) -> u64 {
+        storage_of(self.bytes, self.files, self.folders)
+    }
 }
 
 /// The version of a site that is on its way in.

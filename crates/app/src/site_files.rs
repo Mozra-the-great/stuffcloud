@@ -11,6 +11,7 @@
 //!   [`crate::hosting::UploadLimits`]; the limit of other requests does not hold for it ([`crate::middleware::timeout`]).
 //! - Names of files are in the answers to their owner, and in no log line and no metric.
 
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -25,18 +26,19 @@ use stuffcloud_core::content_type::{ContentRule, Delivery};
 use stuffcloud_core::hosting::SiteClass;
 use stuffcloud_core::lifetime::Lifetime;
 use stuffcloud_core::path::SafeRelPath;
+use stuffcloud_core::settings::BYTES_PER_ENTRY;
 use stuffcloud_core::site_request::{FileQuery, PublishRequest};
 use stuffcloud_core::site_state::{Refusal, SiteState, Version};
 use stuffcloud_db::{
-    Change, Database, Preconditions, Site, SiteStep, SiteTarget, UploadRequest, UploadRoom,
-    UsageChange, Whose, WriteContext,
+    Change, Database, Preconditions, Site, SiteStep, SiteTarget, SiteUsage, UploadRequest,
+    UploadRoom, UsageChange, Whose, WriteContext,
 };
-use stuffcloud_storage::{DraftId, FileEntry, SiteKey, StorageError, Tree};
+use stuffcloud_storage::{DraftId, FilePage, LimitKind, SiteKey, StorageError, Tree};
 use utoipa::ToSchema;
 
 use crate::accounts::parse_body;
 use crate::auth::Authentication;
-use crate::hosting::{Place, difference, noted, site_limits, storage_problem};
+use crate::hosting::{Place, UploadLimits, difference, noted, site_limits, storage_problem};
 use crate::incoming::{Broken, Incoming};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{WriteChange, preconditions};
@@ -149,16 +151,11 @@ pub struct FileList {
     pub next: Option<String>,
 }
 
-impl FileList {
-    /// The page of `files`, which are sorted by path.
-    fn page(files: impl IntoIterator<Item = FileEntry>, query: &FileQuery) -> Self {
-        let mut rest = files.into_iter().filter(|file| {
-            let after = query.after.as_deref();
-            after.is_none_or(|after| file.path.as_str() > after)
-        });
-        let files: Vec<FileDocument> = rest
-            .by_ref()
-            .take(usize::from(query.limit))
+impl From<FilePage> for FileList {
+    fn from(page: FilePage) -> Self {
+        let files: Vec<FileDocument> = page
+            .files
+            .into_iter()
             .map(|file| FileDocument {
                 path: file.path.as_str().to_owned(),
                 size: file.size,
@@ -166,10 +163,18 @@ impl FileList {
             .collect();
         let last = files.last().map(|file| file.path.clone());
         Self {
-            next: rest.next().and(last),
+            next: last.filter(|_last| page.more),
             files,
         }
     }
+}
+
+impl FileList {
+    /// No files.
+    const NONE: Self = Self {
+        files: Vec::new(),
+        next: None,
+    };
 }
 
 /// The answer to an upload or the removal of a file.
@@ -262,7 +267,7 @@ struct Upload {
 }
 
 /// The answer to an upload whose body did not arrive.
-fn broken(broken: Broken) -> Problem {
+fn broken(broken: Broken, limits: &UploadLimits) -> Problem {
     let refused = |detail: &str| Problem::with_detail(ProblemKind::BadRequest, detail);
     let slow = |detail: &str| Problem::with_detail(ProblemKind::Timeout, detail);
     match broken {
@@ -270,7 +275,34 @@ fn broken(broken: Broken) -> Problem {
         Broken::TooLong => refused("the file is larger than Content-Length says"),
         Broken::Stalled => slow("nothing of the file arrived for a while"),
         Broken::TooSlow => slow("the file took too long"),
+        Broken::Crawling => slow(&format!(
+            "the file came too slowly: {} bytes a second are the least. With a slow connection send fewer files at once",
+            limits.bytes_per_second
+        )),
     }
+}
+
+/// The most that a file can add to its site: itself with this size, and all directories of its path.
+fn needs(path: &SafeRelPath, length: u64) -> SiteUsage {
+    let folders = path.as_str().matches('/').count();
+    SiteUsage {
+        bytes: length,
+        files: 1,
+        folders: u64::try_from(folders).unwrap_or(u64::MAX),
+    }
+}
+
+/// Replaces the reservation of an upload by what the file did.
+async fn settle(
+    state: &AppState,
+    version: &str,
+    reserved: SiteUsage,
+    change: UsageChange,
+) -> Result<(), Problem> {
+    let (version, now) = (version.to_owned(), state.now_millis());
+    state
+        .db(move |db| db.settle_upload(&version, &reserved, &change, now))
+        .await
 }
 
 /// Reserves room, stores the file, and replaces the reservation by what the store counted.
@@ -279,12 +311,13 @@ async fn store(state: AppState, upload: Upload) -> Result<FileWritten, Problem> 
     let files = hosting.files()?;
     let (site, length, now) = (upload.site, upload.length, state.now_millis());
     let (host, version) = (upload.host, upload.version.clone());
+    let needs = needs(&upload.path, length);
     let room = state
         .db_as(&upload.caller, move |db| {
             let request = UploadRequest {
                 site,
                 draft: &version,
-                bytes: length,
+                needs,
                 now,
             };
             db.reserve_upload(&request, &host.owner())
@@ -299,18 +332,33 @@ async fn store(state: AppState, upload: Upload) -> Result<FileWritten, Problem> 
                 refusal.to_string(),
             ));
         }
-        UploadRoom::StorageFull(most) => {
+        UploadRoom::StorageFull { most, used } => {
+            let needed = needs.storage();
             return Err(Problem::with_detail(
                 ProblemKind::LimitReached,
                 format!(
-                    "all sites of this account can have {most} bytes together, with the versions that are not published yet"
+                    "all sites of this account can take {most} bytes together, with the versions that are not published yet. They take {used}, and this file can take up to {needed} more: each file and each directory counts {BYTES_PER_ENTRY} bytes on top of its content. The version that is online counts until the new one replaces it, also when the new one is smaller. To make room, drop a version that is not published, or delete a site"
                 ),
             ));
         }
     };
     let limits = site_limits(&quotas);
-    let time = hosting.upload_limits();
-    let mut incoming = Incoming::new(upload.body, length, time.idle, time.longest);
+    // A file that fits into no site must not take the room of others while it arrives.
+    if length > limits.bytes {
+        settle(&state, &upload.version, needs, UsageChange::default()).await?;
+        return Err(storage_problem(
+            &StorageError::Limit(LimitKind::Bytes),
+            &limits,
+        ));
+    }
+    let _room = match hosting.begin_room(needs).await {
+        Ok(room) => room,
+        Err(problem) => {
+            settle(&state, &upload.version, needs, UsageChange::default()).await?;
+            return Err(problem);
+        }
+    };
+    let mut incoming = Incoming::new(upload.body, length, hosting.upload_limits());
     let stored = files
         .put(&upload.draft, &upload.path, limits, &mut incoming)
         .await;
@@ -321,14 +369,11 @@ async fn store(state: AppState, upload: Upload) -> Result<FileWritten, Problem> 
         Err(_nothing_changed) => Some(UsageChange::default()),
     };
     if let Some(change) = change {
-        let (version, now) = (upload.version, state.now_millis());
-        state
-            .db(move |db| db.settle_upload(&version, length, &change, now))
-            .await?;
+        settle(&state, &upload.version, needs, change).await?;
     }
     let stored = stored.map_err(|error| {
         if let (StorageError::Source(_), Some(reason)) = (&error, incoming.broken()) {
-            return broken(reason);
+            return broken(reason, &hosting.upload_limits());
         }
         if storage_problem(&error, &limits).kind() == ProblemKind::StorageUnavailable {
             hosting.note_failure("storing a file", &error);
@@ -357,6 +402,9 @@ async fn put_file_inner(
 ) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let host = Host::of(&parts)?;
+    state
+        .hosting()
+        .admit_file(host.user_id(), state.now_millis())?;
     plain(&parts)?;
     let (site, version, path) = key.split()?;
     if ContentRule::of(&path).delivery(SiteClass::Account) == Delivery::Refuse {
@@ -411,8 +459,8 @@ async fn put_file_inner(
         (status = 404, description = "The caller has no such site, or it has no such version", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The site or the account would have too much (limit-reached; a file that is replaced counts until the new one is there), the name collides with one that is there or the version is being published (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 411, description = "No Content-Length", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many uploads at once, of the account or in all; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 503, description = "The storage of the sites cannot be used (storage-unavailable), or the file came too slowly (timeout)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many uploads at once, of the account or in all, or too many files in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The storage of the sites cannot be used or has no room to spare (storage-unavailable), or the file came too slowly (timeout)", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn put_site_file(
@@ -434,6 +482,9 @@ async fn delete_file_inner(
 ) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
     let host = Host::of(&parts)?;
+    state
+        .hosting()
+        .admit_file(host.user_id(), state.now_millis())?;
     plain(&parts)?;
     let (site, version, path) = key.split()?;
     let _files = state.hosting().files()?;
@@ -468,10 +519,8 @@ async fn delete_file_inner(
                 hosting.note_failure("deleting a file", &error);
                 storage_problem(&error, &stuffcloud_storage::Limits::NONE)
             })?;
-        let (change, now) = (difference(changed), state.now_millis());
-        state
-            .db(move |db| db.settle_upload(&version, 0, &change, now))
-            .await?;
+        let change = difference(changed);
+        settle(&state, &version, SiteUsage::default(), change).await?;
         if change == UsageChange::default() {
             return Err(Problem::with_detail(
                 ProblemKind::NotFound,
@@ -508,7 +557,7 @@ async fn delete_file_inner(
         (status = 403, description = "The token lacks the permission sites:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site, it has no such version, or that has no such file", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The version is being published (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many requests for files at once, of the account or in all; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests for files at once, of the account or in all, or too many files in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -540,10 +589,15 @@ async fn list_tree(
     let place = hosting.begin_call(user_id)?;
     let page = to_the_end(async move {
         let _place = place;
-        match hosting.files()?.list(&tree).await {
-            Ok(files) => Ok(FileList::page(files, &query)),
+        let limit = NonZeroUsize::new(query.limit.into()).unwrap_or(NonZeroUsize::MIN);
+        let page = hosting
+            .files()?
+            .page(&tree, query.after.as_deref(), limit)
+            .await;
+        match page {
+            Ok(page) => Ok(page.into()),
             // Deleted meanwhile, or somebody took the files away.
-            Err(StorageError::SiteNotFound) => Ok(FileList::page([], &query)),
+            Err(StorageError::SiteNotFound) => Ok(FileList::NONE),
             Err(error) => {
                 hosting.note_failure("listing files", &error);
                 Err(storage_problem(&error, &stuffcloud_storage::Limits::NONE))
@@ -612,7 +666,7 @@ async fn site_files(
     // What the store has under the name of a site that was never published is not of this site: maybe an older copy of the
     // database was brought back, and somebody else has the name now.
     if site.state == SiteState::Draft {
-        return Ok(axum::Json(FileList::page([], &query)).into_response());
+        return Ok(axum::Json(FileList::NONE).into_response());
     }
     let place =
         SiteKey::new(site.site_base(), &site.name).map_err(|error| Problem::internal(&error))?;
@@ -692,6 +746,9 @@ async fn start_inner(
 ) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
     let host = Host::of(&parts)?;
+    state
+        .hosting()
+        .admit_write(host.user_id(), state.now_millis())?;
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     let _files = state.hosting().files()?;
@@ -702,6 +759,12 @@ async fn start_inner(
     let state = state.clone();
     let started = to_the_end(async move {
         let _place = place;
+        // Its directory.
+        let folder = SiteUsage {
+            folders: 1,
+            ..SiteUsage::default()
+        };
+        let _room = state.hosting().begin_room(folder).await?;
         let version = draft.as_str().to_owned();
         let (site, started) = write(&state, &parts, move |db| {
             let before = find(db, &key, host.whose())?;
@@ -755,8 +818,8 @@ async fn start_inner(
         (status = 404, description = "The caller has no such site", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The site has a new version already (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many requests for files at once, of the account or in all; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 503, description = "The storage of the sites cannot be used", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The storage of the sites cannot be used, or has no room to spare", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn start_site_version(
@@ -914,6 +977,9 @@ async fn publish_inner(
 ) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let host = Host::of(&parts)?;
+    state
+        .hosting()
+        .admit_write(host.user_id(), state.now_millis())?;
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     let request: PublishRequest = parse_body(state, &parts, body).await?;
@@ -962,7 +1028,7 @@ async fn publish_inner(
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "No such lifetime, or one the site cannot have", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many requests for files at once, of the account or in all; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites failed. When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]

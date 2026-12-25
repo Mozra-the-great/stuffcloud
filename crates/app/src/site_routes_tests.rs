@@ -886,7 +886,11 @@ async fn without_the_lock_a_site_goes_and_nobody_is_told_that_it_is_done() {
         make_visible(db, alice, "shed", Visibility::Public);
         Ok(())
     };
-    let problem = state.db(swap).await.unwrap_err();
+    // Bounded: a lock that is waited for without an end has to fail here, not to keep the test going (#372).
+    let problem = tokio::time::timeout(Duration::from_secs(10), state.db(swap))
+        .await
+        .unwrap()
+        .unwrap_err();
     assert_eq!(problem.kind(), ProblemKind::StillServed);
     assert_eq!(problem.body().detail.as_deref(), Some(STILL_SERVED));
     assert_eq!(scene.files(), files(&[(ZONE, &[])]));

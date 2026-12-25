@@ -223,9 +223,14 @@ async fn miss_audit_rows(state: &AppState) {
     // Every run sweeps the idle paces first: when the second one has, the first one is over.
     for _run in 0..2 {
         assert!(state.token_paces().admit(9, 0).is_ok());
-        while !state.token_paces().is_empty() {
-            tokio::time::sleep(period).await;
-        }
+        // Bounded: a purger that sweeps nothing has to fail here, not to keep the test going (#372).
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while !state.token_paces().is_empty() {
+                tokio::time::sleep(period).await;
+            }
+        })
+        .await
+        .unwrap();
     }
     purger.abort();
 }

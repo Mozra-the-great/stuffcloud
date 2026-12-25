@@ -204,7 +204,7 @@ async fn a_link_instead_of_a_site_or_a_site_base_leads_nowhere() {
     is_foreign(backend.usage(&Tree::Site(key.clone())).await, "example.com");
     is_foreign(backend.remove(&key).await, "example.com");
     is_foreign(backend.unpublish(&key, &draft()).await, "example.com");
-    assert!(backend.sites().await.unwrap().is_empty());
+    assert_eq!(backend.sites().await.unwrap(), []);
     fs::remove_file(world.store.join("example.com")).unwrap();
 
     fs::create_dir(world.store.join("example.com")).unwrap();
@@ -213,7 +213,7 @@ async fn a_link_instead_of_a_site_or_a_site_base_leads_nowhere() {
     is_foreign(backend.publish(&id, &key, Limits::NONE).await, place);
     is_foreign(backend.usage(&Tree::Site(key.clone())).await, place);
     is_foreign(backend.unpublish(&key, &draft()).await, place);
-    assert!(backend.sites().await.unwrap().is_empty());
+    assert_eq!(backend.sites().await.unwrap(), []);
     // Removing it takes the link away.
     backend.remove(&key).await.unwrap();
     backend.sweep().await.unwrap();
@@ -243,7 +243,7 @@ async fn a_link_instead_of_a_draft_is_no_draft() {
         Err(StorageError::DraftExists)
     ));
     backend.discard(&id).await.unwrap();
-    assert!(backend.drafts().await.unwrap().is_empty());
+    assert_eq!(backend.drafts().await.unwrap(), []);
     world.assert_outside_is_untouched();
 }
 
@@ -358,8 +358,8 @@ async fn other_things_in_the_root_are_left_alone() {
     fs::write(world.store.join("example.org"), "a file").unwrap();
     fs::write(world.store.join("example.com/file"), "a file").unwrap();
     fs::create_dir(world.store.join(".work/drafts/notes")).unwrap();
-    assert!(backend.sites().await.unwrap().is_empty());
-    assert!(backend.drafts().await.unwrap().is_empty());
+    assert_eq!(backend.sites().await.unwrap(), []);
+    assert_eq!(backend.drafts().await.unwrap(), []);
     let id = filled(backend, &[("a", b"x")]).await;
     let _done = backend
         .publish(&id, &site("site"), Limits::NONE)

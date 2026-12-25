@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { Locator, Page } from '@playwright/test';
-import { ACCOUNT_COPY, ALICE, BOB, problem } from '../support/account-api.ts';
+import { accountCopy, ALICE, BOB, COPY_CANARY, problem } from '../support/account-api.ts';
 import { attachScreenshot, expect, test } from '../support/fixtures.ts';
 import { expectKeyboardOnly } from '../support/keyboard.ts';
 import { expectNoHorizontalScroll } from '../support/reflow.ts';
@@ -71,18 +71,31 @@ test('the copy is a file, and nothing of it stays, with the keyboard alone', asy
   const started = page.waitForEvent('download');
   await confirm(page);
   const file = await started;
-  expect(file.suggestedFilename()).toMatch(/^stuffcloud-account-\d{4}-\d\d-\d\d\.json$/);
-  expect(JSON.parse(await readFile(await file.path(), 'utf8'))).toEqual(ACCOUNT_COPY);
+  expect(file.suggestedFilename()).toMatch(/^stuffcloud-account-\d{4}-\d\d-\d\d\.zip$/);
+  expect((await readFile(await file.path())).equals(accountCopy())).toBe(true);
   await expect(status(page)).toContainText('The copy is complete.');
   await a11y.check(page, 'own data, copied');
-  const [{ action: canary }] = ACCOUNT_COPY.audit_log;
-  expect(await page.content()).not.toContain(canary);
+  expect(await page.content()).not.toContain(COPY_CANARY);
   expect(
     await page.evaluate(() =>
       JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]),
     ),
-  ).not.toContain(canary);
+  ).not.toContain(COPY_CANARY);
   expect(api.unknown).toEqual([]);
+});
+
+test('a copy without the files of the sites says so', async ({ page, api, a11y }) => {
+  api.fresh = true;
+  api.plan('POST /account/export', { status: 200, body: accountCopy('The files are NOT in it.') });
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto('/account/data');
+  const started = page.waitForEvent('download');
+  await hit(page, 'Download the copy');
+  expect((await started).suggestedFilename()).toMatch(/\.zip$/);
+  await expect(alert(page)).toContainText('Files of your sites are missing in the copy');
+  await expect(button(page, 'Download the copy')).toBeFocused();
+  await expectNoHorizontalScroll(page);
+  await a11y.check(page, 'own data, copied without files');
 });
 
 test('why there is no copy', async ({ page, api, a11y }) => {
@@ -95,7 +108,7 @@ test('why there is no copy', async ({ page, api, a11y }) => {
   );
   await page.goto('/account/data');
   for (const text of [
-    'You have asked for several copies lately.',
+    'You have asked for several copies lately, or one is still being made.',
     'The copy broke off on the way',
     'The server does not answer.',
   ]) {

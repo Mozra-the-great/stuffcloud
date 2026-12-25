@@ -176,6 +176,9 @@ const OWN_TOKENS_PAGE = '/account/tokens';
 const OWN_ACCOUNT = `${API_PREFIX}account`;
 const DATA_PAGE = '/account/data';
 const DRY_RUN = '?dry_run=true';
+/** The copy of the own account, and the one question about it: with the files of the sites (#49). */
+const COPY = `${OWN_ACCOUNT}/export`;
+const WITH_FILES = '?files=true';
 
 /** The list of the accounts of people, and one of them. */
 const PEOPLE = `${API_PREFIX}admin/users`;
@@ -228,6 +231,16 @@ function isDryRun(request: RecordedRequest, { pathname, search }: URL, page: URL
         TOKEN_CALL.test(pathname)
     : (page.pathname === OWN_TOKENS_PAGE && OWN_TOKENS.test(pathname)) ||
         (page.pathname === DATA_PAGE && pathname === OWN_ACCOUNT && request.method === 'DELETE');
+}
+
+/** Whether `url` is the copy of the own account with the files of its sites, asked for by the page of the own data. */
+function isCopyWithFiles(request: RecordedRequest, { pathname, search }: URL, page: URL): boolean {
+  return (
+    request.method === 'POST' &&
+    search === WITH_FILES &&
+    page.pathname === DATA_PAGE &&
+    pathname === COPY
+  );
 }
 
 /** Whether `url` is the release of a former address of the server, with the confirmation it needs (SF53). */
@@ -373,8 +386,9 @@ function exempt(request: RecordedRequest, url: URL, navigations: Navigations): b
  * `ACCOUNT_PAGES`, to `/api/v1/…` of the same origin, without a query string (an admin page may add
  * exactly `?dry_run=true` to a write of a settings group, of the stored secrets, of one account or of its API
  * tokens or of a zone, the page of the own tokens the same to a write of those, `isDryRun`, the pages of the accounts
- * and of the audit log may filter their list, `isListSearch`, and the page of the zones confirms the release of a former
- * address of the server, `isFormerAppRelease`). It may
+ * and of the audit log may filter their list, `isListSearch`, the page of the zones confirms the release of a former
+ * address of the server, `isFormerAppRelease`, and the page of the own data asks for its copy with the files of the
+ * sites, `isCopyWithFiles`). It may
  * be a write with a body. A tool page, a frame inside one, the service worker, another origin, another path and a query
  * string stay violations, and a watched file must not be in such a request either.
  */
@@ -391,6 +405,7 @@ function isAccountCall(request: RecordedRequest, url: URL, appOrigin: string): b
     (url.search === '' ||
       isListSearch(request, url, page) ||
       isDryRun(request, url, page) ||
+      isCopyWithFiles(request, url, page) ||
       isFormerAppRelease(request, url, page))
   );
 }

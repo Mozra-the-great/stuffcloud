@@ -2,6 +2,7 @@
 //! bodies that arrive as a test wants.
 
 use std::collections::VecDeque;
+use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,7 +15,7 @@ use axum::http::{Method, Request};
 use hyper::body::Frame;
 use serde_json::{Value, json};
 use stuffcloud_app::config::{LogFormat, LogLevel};
-use stuffcloud_app::hosting::{Hosting, Store, UploadLimits};
+use stuffcloud_app::hosting::{CopyLimits, Hosting, Store, UploadLimits};
 use stuffcloud_app::site_work::{keep_store, take_into_use};
 use stuffcloud_app::telemetry;
 use stuffcloud_core::path::SafeRelPath;
@@ -26,6 +27,7 @@ use stuffcloud_storage::{
     StorageBackend, StorageError, Stored, Tree, Usage,
 };
 use tokio::sync::Semaphore;
+use tower::ServiceExt;
 use tracing::subscriber::DefaultGuard;
 use tracing_subscriber::fmt::MakeWriter;
 
@@ -36,6 +38,8 @@ pub(crate) const DAY: i64 = 24 * HOUR;
 
 /// The site most tests use.
 pub(crate) const GARDEN: &str = "/api/v1/sites/example.org/garden";
+/// Another one.
+pub(crate) const MEADOW: &str = "/api/v1/sites/example.org/meadow";
 
 /// Whether a fault comes before the store does its work, or after it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -420,11 +424,13 @@ pub(crate) fn open_zone() -> Zone {
     }
 }
 
-async fn opened(app: TestApp, uploads: UploadLimits) -> (TestApp, Flaky) {
+async fn opened(app: TestApp, (uploads, copies): (UploadLimits, CopyLimits)) -> (TestApp, Flaky) {
     let _ = std::fs::create_dir_all(app.sites_dir());
     let store = Flaky::open(app.sites_dir()).await;
     let lines = Arc::clone(&store.unsettled);
-    let hosting = Hosting::new(Some(app.sites_dir())).with_upload_limits(uploads);
+    let hosting = Hosting::new(Some(app.sites_dir()))
+        .with_upload_limits(uploads)
+        .with_copy_limits(copies);
     let app = app.hosting(hosting);
     let open = Store::new(Arc::new(store.clone()), move || {
         lines.lock().unwrap().clone()
@@ -435,12 +441,20 @@ async fn opened(app: TestApp, uploads: UploadLimits) -> (TestApp, Flaky) {
 
 impl Hosted {
     pub(crate) async fn new() -> Self {
-        Self::with_uploads(UploadLimits::default()).await
+        Self::with_limits((UploadLimits::default(), CopyLimits::default())).await
     }
 
     pub(crate) async fn with_uploads(uploads: UploadLimits) -> Self {
+        Self::with_limits((uploads, CopyLimits::default())).await
+    }
+
+    pub(crate) async fn with_copies(copies: CopyLimits) -> Self {
+        Self::with_limits((UploadLimits::default(), copies)).await
+    }
+
+    async fn with_limits(limits: (UploadLimits, CopyLimits)) -> Self {
         let (log, capture) = Log::captured();
-        let (app, store) = opened(TestApp::frozen(Policy::Production), uploads).await;
+        let (app, store) = opened(TestApp::frozen(Policy::Production), limits).await;
         put_zone(&app, "example.org", &open_zone());
         Self {
             log,
@@ -465,7 +479,11 @@ impl Hosted {
             capture,
         } = self;
         drop(store);
-        let (app, store) = opened(app.started_again(), UploadLimits::default()).await;
+        let (app, store) = opened(
+            app.started_again(),
+            (UploadLimits::default(), CopyLimits::default()),
+        )
+        .await;
         Self {
             app,
             store,
@@ -664,4 +682,36 @@ fn below(root: &std::path::Path) -> Vec<String> {
     }
     files.sort();
     files
+}
+
+pub(crate) fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// Runs `until` and then kills the process: every task of it stops where it is.
+pub(crate) fn killed<T>(until: impl Future<Output = T>) -> T {
+    runtime().block_on(until)
+}
+
+/// Sends a request in a task of its own.
+pub(crate) fn send(
+    hosted: &Hosted,
+    request: Request<Body>,
+) -> tokio::task::JoinHandle<axum::response::Response> {
+    let router = hosted.app.router.clone();
+    tokio::spawn(async move { router.oneshot(request).await.unwrap() })
+}
+
+/// Waits until `condition` holds.
+pub(crate) async fn eventually(condition: impl Fn() -> bool) {
+    for _ in 0..1000 {
+        if condition() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("it never came true");
 }

@@ -1,7 +1,6 @@
 //! What becomes of a hosted site when something goes wrong halfway (H-05, ADR 0057): the process dies, the client goes
 //! away, the disk fails, or two things happen at once. The store is the real one, with a fault where a test wants it.
 
-use std::future::Future;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
@@ -13,35 +12,12 @@ use stuffcloud_app::site_work::{keep_store, keep_time, open_store, take_into_use
 use stuffcloud_db::Database;
 use stuffcloud_storage::{DraftId, FsStorage, StorageBackend, StorageError};
 use tokio::io::AsyncWriteExt;
-use tower::ServiceExt;
 
 use crate::common::{Policy, Reply, TestApp};
 use crate::hosted::{
-    DAY, Fault, Flaky, GARDEN, HOUR, Hosted, Log, Piece, Script, When, open_zone, put_zone,
+    DAY, Fault, Flaky, GARDEN, HOUR, Hosted, Log, MEADOW, Piece, Script, When, eventually, killed,
+    open_zone, put_zone, runtime, send,
 };
-
-const MEADOW: &str = "/api/v1/sites/example.org/meadow";
-
-fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-}
-
-/// Runs `until` and then kills the process: every task of it stops where it is.
-fn killed<T>(until: impl Future<Output = T>) -> T {
-    runtime().block_on(until)
-}
-
-/// Sends a request in a task of its own.
-fn send(
-    hosted: &Hosted,
-    request: axum::http::Request<Body>,
-) -> tokio::task::JoinHandle<axum::response::Response> {
-    let router = hosted.app.router.clone();
-    tokio::spawn(async move { router.oneshot(request).await.unwrap() })
-}
 
 fn publish_request(hosted: &Hosted, version: &str) -> axum::http::Request<Body> {
     let mut request = axum::http::Request::post(format!("{version}/publish"));
@@ -62,17 +38,6 @@ async fn publish(hosted: &Hosted, version: &str) -> Reply {
 
 async fn meta(hosted: &Hosted, site: &str) -> Value {
     hosted.get(site).await.json()["meta"].clone()
-}
-
-/// Waits until `condition` holds.
-async fn eventually(condition: impl Fn() -> bool) {
-    for _ in 0..1000 {
-        if condition() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    panic!("it never came true");
 }
 
 /// ADR 0056: killed at every step, a publish has happened or not; the next start finishes one that had begun, and what was

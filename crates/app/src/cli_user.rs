@@ -102,7 +102,8 @@ pub(crate) fn work(open: &Opener<'_>, args: &[String]) -> Result<String, Command
     }
 }
 
-/// `user export <login>`: the copy of the account, written while it is read.
+/// `user export <login>`: the copy of the account, written while it is read. The document says that the files of its sites are
+/// not in it.
 pub(crate) fn export(
     open: &Opener<'_>,
     login: &str,

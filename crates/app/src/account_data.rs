@@ -10,13 +10,17 @@
 //!   [`STALLED`], the answer breaks off as a broken transfer ([`BrokenOff`]), never as a shorter document.
 //! - It is `Requirement::StepUp(account:write)`: a copied session, or a token, must not carry the whole account
 //!   away. How often is limited per account ([`crate::throttle::EXPORT_RULE`]).
+//! - **The files of the sites** come along when the client asks for them (`?files=true`): then the answer is an archive with this
+//!   document in it (`crate::account_archive`). Every document says whether the files are with it, and if not, why
+//!   ([`FilesLeftOut`]).
 
 use std::fmt;
+use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderValue, Request};
@@ -25,6 +29,7 @@ use futures_core::Stream;
 use serde::Serialize;
 use stuffcloud_core::account::Login;
 use stuffcloud_core::hosting::Visibility;
+use stuffcloud_core::query::ExportQuery;
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_db::auth::{USER_KIND, actor, session_actor};
 use stuffcloud_db::{
@@ -33,13 +38,15 @@ use stuffcloud_db::{
 use tokio::sync::mpsc;
 use utoipa::ToSchema;
 
+use crate::account_archive::{self, Copy, is_published};
 use crate::accounts::throttled;
+use crate::auth::Authentication;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::rfc3339;
 use crate::second_factor::{SecondFactorState, describe_state};
 use crate::sign_in_changes::{SignInChangeEntry, document as describe_changes};
 use crate::state::AppState;
-use crate::token_api::{caller, write, write_context};
+use crate::token_api::{caller, write, write_context_with};
 use crate::tokens::{TokenDocument, cascaded};
 
 /// Route of the copy below `/api/v1`.
@@ -130,6 +137,155 @@ pub struct ExportedLink {
     pub expires_at: String,
 }
 
+/// Why the files of a version are not with the copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FilesLeftOut {
+    /// The copy was asked for without `files=true`.
+    NotRequested,
+    /// The instance hosts no sites any more.
+    HostingOff,
+    /// The storage of the sites was not open.
+    StorageUnavailable,
+    /// The operator made the copy with the command on the host, which does not open the storage.
+    HostCommand,
+    /// The storage does not have them any more.
+    Lost,
+    /// The account has so many files that the directory of the archive would be too large.
+    TooMany,
+}
+
+impl FilesLeftOut {
+    /// What to tell the reader when all files are left out for this reason.
+    const fn note(self) -> &'static str {
+        match self {
+            Self::NotRequested => {
+                "The files of the sites are NOT in this copy. Ask for a copy with files=true to get them too."
+            }
+            Self::HostingOff => {
+                "The files of the sites are NOT in this copy, because this instance has switched hosting off. Ask its operator for them."
+            }
+            Self::StorageUnavailable => {
+                "The files of the sites are NOT in this copy, because their storage was not available. Ask for another copy later."
+            }
+            Self::HostCommand => {
+                "The files of the sites are NOT in this copy, because the command on the host does not read them. The operator finds them in the directory of the sites."
+            }
+            Self::Lost | Self::TooMany => {
+                "Some files of the sites are NOT in this copy. left_out says at each site which ones and why."
+            }
+        }
+    }
+}
+
+/// Where the files of a version are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ExportedTree {
+    /// Their folder in the archive; null: they are not in it.
+    #[schema(example = "sites/garden.example.org/published")]
+    pub folder: Option<String>,
+    /// Why they are not in it.
+    pub left_out: Option<FilesLeftOut>,
+}
+
+impl ExportedTree {
+    pub(crate) fn in_folder(folder: &str) -> Self {
+        Self {
+            folder: Some(folder.to_owned()),
+            left_out: None,
+        }
+    }
+
+    pub(crate) const fn left_out(reason: FilesLeftOut) -> Self {
+        Self {
+            folder: None,
+            left_out: Some(reason),
+        }
+    }
+}
+
+/// Whether the files of the sites are with the copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ExportedFiles {
+    /// Whether nothing is missing.
+    pub complete: bool,
+    /// The same as a sentence.
+    pub note: String,
+}
+
+/// The files of a site: those of its published version and those of the one that was not published yet. `None`: there is no such
+/// version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteFiles {
+    pub(crate) published: Option<ExportedTree>,
+    pub(crate) draft: Option<ExportedTree>,
+}
+
+impl SiteFiles {
+    fn left_out(site: &Site, reason: FilesLeftOut) -> Self {
+        Self {
+            published: is_published(site).then(|| ExportedTree::left_out(reason)),
+            draft: site
+                .version
+                .as_ref()
+                .map(|_version| ExportedTree::left_out(reason)),
+        }
+    }
+
+    /// Why any of them are left out.
+    fn missing(&self) -> Option<FilesLeftOut> {
+        let trees = [&self.published, &self.draft];
+        trees.into_iter().flatten().find_map(|tree| tree.left_out)
+    }
+}
+
+/// What became of the files of the sites.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Files {
+    /// They are all left out.
+    LeftOut(FilesLeftOut),
+    /// The sites whose files were sent, as they were then.
+    Sent(Vec<(Site, SiteFiles)>),
+}
+
+impl Files {
+    /// The sites of the document.
+    fn sites(self, sites: Vec<Site>) -> Vec<(Site, SiteFiles)> {
+        match self {
+            Self::LeftOut(reason) => sites
+                .into_iter()
+                .map(|site| {
+                    let files = SiteFiles::left_out(&site, reason);
+                    (site, files)
+                })
+                .collect(),
+            Self::Sent(sites) => sites,
+        }
+    }
+
+    /// What to tell the reader about files that are missing; `None`: none are.
+    pub(crate) fn missing(&self, data: &AccountData) -> Option<&'static str> {
+        match self {
+            Self::LeftOut(reason) => data
+                .sites
+                .iter()
+                .find_map(|site| SiteFiles::left_out(site, *reason).missing()),
+            Self::Sent(sites) => sites.iter().find_map(|(_site, files)| files.missing()),
+        }
+        .map(FilesLeftOut::note)
+    }
+
+    fn describe(&self, data: &AccountData) -> ExportedFiles {
+        let missing = self.missing(data);
+        ExportedFiles {
+            complete: missing.is_none(),
+            note: missing
+                .unwrap_or("No files of sites are missing: they are all in this archive, or there are none.")
+                .to_owned(),
+        }
+    }
+}
+
 /// A site of the account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ExportedSite {
@@ -158,6 +314,8 @@ pub struct ExportedSite {
     pub expires_at: Option<String>,
     /// What the published version uses.
     pub usage: ExportedUsage,
+    /// Where its files are; null: there is no published version.
+    pub files: Option<ExportedTree>,
     /// The version that was not published yet.
     pub draft: Option<ExportedDraft>,
 }
@@ -192,6 +350,8 @@ pub struct ExportedDraft {
     pub updated_at: String,
     /// What it uses.
     pub usage: ExportedUsage,
+    /// Where its files are.
+    pub files: Option<ExportedTree>,
 }
 
 /// The name of a deleted site that only the account can take until then.
@@ -278,6 +438,8 @@ pub struct AccountExport {
     pub password_reset: Option<ExportedLink>,
     /// The sites.
     pub sites: Vec<ExportedSite>,
+    /// Whether their files are with this copy.
+    pub site_files: ExportedFiles,
     /// The names of deleted sites that are held for the account.
     pub held_site_names: Vec<ExportedHeldName>,
     /// The limits an admin set for the account alone.
@@ -300,7 +462,7 @@ fn link(valid: Validity) -> Result<ExportedLink, Problem> {
 }
 
 /// A site as its owner knows it.
-fn site(site: Site) -> Result<ExportedSite, Problem> {
+fn site((site, files): (Site, SiteFiles)) -> Result<ExportedSite, Problem> {
     Ok(ExportedSite {
         address: site.address,
         zone: site.zone,
@@ -313,6 +475,7 @@ fn site(site: Site) -> Result<ExportedSite, Problem> {
         state: site.state.as_str().to_owned(),
         expires_at: time(site.expires_at)?,
         usage: site.usage.into(),
+        files: files.published,
         draft: site
             .version
             .map(|version| {
@@ -320,6 +483,7 @@ fn site(site: Site) -> Result<ExportedSite, Problem> {
                     created_at: rfc3339(version.created_at)?,
                     updated_at: rfc3339(version.updated_at)?,
                     usage: version.usage.into(),
+                    files: files.draft,
                 })
             })
             .transpose()?,
@@ -327,7 +491,8 @@ fn site(site: Site) -> Result<ExportedSite, Problem> {
 }
 
 /// The document without its audit rows.
-fn describe(data: AccountData, now: i64) -> Result<AccountExport, Problem> {
+fn describe(data: AccountData, files: Files, now: i64) -> Result<AccountExport, Problem> {
+    let site_files = files.describe(&data);
     let user = data.account.user;
     Ok(AccountExport {
         format: EXPORT_FORMAT,
@@ -393,11 +558,12 @@ fn describe(data: AccountData, now: i64) -> Result<AccountExport, Problem> {
             .map(link)
             .collect::<Result<_, Problem>>()?,
         password_reset: data.reset_link.map(link).transpose()?,
-        sites: data
-            .sites
+        sites: files
+            .sites(data.sites)
             .into_iter()
             .map(site)
             .collect::<Result<_, Problem>>()?,
+        site_files,
         held_site_names: data
             .held_names
             .into_iter()
@@ -471,9 +637,9 @@ impl Pieces {
     /// # Errors
     ///
     /// 500 for a stored time that is none.
-    pub fn new(data: AccountData, now: i64) -> Result<Self, Problem> {
+    pub fn new(data: AccountData, files: Files, now: i64) -> Result<Self, Problem> {
         let (user_id, before) = (data.account.user.id, data.audit_before);
-        let mut head = serde_json::to_string(&describe(data, now)?)
+        let mut head = serde_json::to_string(&describe(data, files, now)?)
             .map_err(|error| Problem::internal(&error))?;
         // `audit_log` is the last field, and empty: the rows go between its brackets.
         head.truncate(head.len().saturating_sub(END.len()));
@@ -517,18 +683,29 @@ impl Pieces {
         self.before = page.next;
         Ok(Piece::Text(text))
     }
+
+    /// [`Pieces::next_piece`] on the pool of the database. `None`: it failed, which is in the log already.
+    pub(crate) async fn read(mut self, state: &AppState) -> Option<(Self, Piece)> {
+        let read = state
+            .db(move |db| {
+                let piece = self.next_piece(db);
+                Ok((self, piece))
+            })
+            .await;
+        let (rest, piece) = read.ok()?;
+        Some((rest, piece.ok()?))
+    }
 }
 
 /// Starts the copy of an account and writes down that it was asked for.
-fn begin(db: &Database, user_id: i64, ctx: &WriteContext) -> Result<Pieces, Problem> {
-    let data = db
-        .export_account(user_id, ctx)
+fn begin(db: &Database, user_id: i64, ctx: &WriteContext) -> Result<AccountData, Problem> {
+    db.export_account(user_id, ctx)
         .map_err(|error| Problem::database(&error))?
-        .ok_or_else(|| Problem::with_detail(ProblemKind::NotFound, "the account does not exist"))?;
-    Pieces::new(data, ctx.now)
+        .ok_or_else(|| Problem::with_detail(ProblemKind::NotFound, "the account does not exist"))
 }
 
-/// The copy of the account of a person, for the operator.
+/// The copy of the account of a person, for the operator. The files of its sites are not in it: a command on the host never opens
+/// their storage (ADR 0057).
 ///
 /// # Errors
 ///
@@ -545,7 +722,8 @@ pub fn begin_for(db: &Database, login: &str, ctx: &WriteContext) -> Result<Piece
         .person(&parsed)
         .map_err(|error| Problem::database(&error))?
         .ok_or_else(unknown)?;
-    begin(db, account.user.id, ctx)
+    let data = begin(db, account.user.id, ctx)?;
+    Pieces::new(data, Files::LeftOut(FilesLeftOut::HostCommand), ctx.now)
 }
 
 /// Why a copy broke off, for the connection: the client sees a transfer that never ended.
@@ -560,24 +738,33 @@ impl fmt::Display for BrokenOff {
 
 impl std::error::Error for BrokenOff {}
 
-/// The receiving end: the pieces as a body. It ends well only after [`Piece::End`]; a sender that is gone
+/// What a sender hands over.
+#[derive(Debug)]
+pub(crate) enum Sent {
+    /// More of the copy.
+    Data(Bytes),
+    /// The copy is whole.
+    End,
+}
+
+/// The receiving end: the copy as a body. It ends well only after [`Sent::End`]; a sender that is gone
 /// before that is an error.
 #[derive(Debug)]
 struct Transfer {
-    pieces: mpsc::Receiver<Piece>,
+    pieces: mpsc::Receiver<Sent>,
     over: bool,
 }
 
 impl Stream for Transfer {
-    type Item = Result<String, BrokenOff>;
+    type Item = Result<Bytes, BrokenOff>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         if self.over {
             return Poll::Ready(None);
         }
         self.pieces.poll_recv(cx).map(|sent| match sent {
-            Some(Piece::Text(text)) => Some(Ok(text)),
-            Some(Piece::End) => {
+            Some(Sent::Data(data)) => Some(Ok(data)),
+            Some(Sent::End) => {
                 self.over = true;
                 None
             }
@@ -590,35 +777,26 @@ impl Stream for Transfer {
 }
 
 /// Reads one piece after the other and hands it over, each when the client took the one before.
-async fn send(state: AppState, mut pieces: Pieces, client: mpsc::Sender<Piece>, stalled: Duration) {
-    loop {
-        let read = state
-            .db(move |db| {
-                let piece = pieces.next_piece(db);
-                Ok((pieces, piece))
-            })
-            .await;
-        // A failure of the database is in the log already.
-        let Ok((rest, Ok(piece))) = read else {
-            return;
-        };
+async fn send(state: AppState, mut pieces: Pieces, client: mpsc::Sender<Sent>, stalled: Duration) {
+    while let Some((rest, piece)) = pieces.read(&state).await {
         pieces = rest;
-        let Piece::Text(_) = piece else {
-            // Whether a client is still there to read it makes no difference any more.
-            let _taken = tokio::time::timeout(stalled, client.send(Piece::End)).await;
-            return;
+        let (word, over) = match piece {
+            Piece::Text(text) => (Sent::Data(text.into()), false),
+            Piece::End => (Sent::End, true),
         };
-        let taken = tokio::time::timeout(stalled, client.send(piece)).await;
-        if !matches!(taken, Ok(Ok(()))) {
+        let taken = tokio::time::timeout(stalled, client.send(word)).await;
+        if over || !matches!(taken, Ok(Ok(()))) {
             return;
         }
     }
 }
 
-/// The copy as a body that is read while it is sent.
-fn body(state: &AppState, pieces: Pieces, stalled: Duration) -> Body {
+/// A body that `sender` writes while it is read.
+fn body<F: Future<Output = ()> + Send + 'static>(
+    sender: impl FnOnce(mpsc::Sender<Sent>) -> F,
+) -> Body {
     let (client, receiver) = mpsc::channel(1);
-    let _task = tokio::spawn(send(state.clone(), pieces, client, stalled));
+    let _task = tokio::spawn(sender(client));
     Body::from_stream(Transfer {
         pieces: receiver,
         over: false,
@@ -628,8 +806,15 @@ fn body(state: &AppState, pieces: Pieces, stalled: Duration) -> Body {
 async fn export_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
     let user_id = caller(&parts)?.id;
+    let query = ExportQuery::parse(parts.uri.query())
+        .map_err(|error| Problem::with_detail(ProblemKind::BadRequest, error.to_string()))?;
     // `export_account` writes its audit row in a dry run too: a copy is never without a trace.
-    let ctx = write_context(state, &parts)?;
+    let ctx = write_context_with(state, &parts, query.dry_run)?;
+    // Before the attempt is counted: whoever has to wait for a place got nothing.
+    let place = query
+        .files
+        .then(|| state.hosting().begin_copy(user_id))
+        .transpose()?;
     if let Some(wait) = state
         .accounts()
         .throttles()
@@ -637,14 +822,33 @@ async fn export_inner(state: &AppState, request: Request<Body>) -> Result<Respon
     {
         return Err(throttled(state, wait, parts.method.as_str()));
     }
-    let pieces = write(state, &parts, move |db| begin(db, user_id, &ctx)).await?;
-    let mut response = body(state, pieces, STALLED).into_response();
+    let now = ctx.now;
+    let data = write(state, &parts, move |db| begin(db, user_id, &ctx)).await?;
+    let (body, kind, attachment) = if let Some(place) = place {
+        let copy = Copy {
+            state: state.clone(),
+            caller: Authentication::of(&parts),
+            data,
+            now,
+            place,
+        };
+        (
+            body(|client| account_archive::send(copy, client)),
+            "application/zip",
+            "attachment; filename=\"stuffcloud-account.zip\"",
+        )
+    } else {
+        let pieces = Pieces::new(data, Files::LeftOut(FilesLeftOut::NotRequested), now)?;
+        (
+            body(|client| send(state.clone(), pieces, client, STALLED)),
+            "application/json",
+            "attachment; filename=\"stuffcloud-account.json\"",
+        )
+    };
+    let mut response = body.into_response();
     let headers = response.headers_mut();
-    let _none = headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    let _none = headers.insert(
-        CONTENT_DISPOSITION,
-        HeaderValue::from_static("attachment; filename=\"stuffcloud-account.json\""),
-    );
+    let _none = headers.insert(CONTENT_TYPE, HeaderValue::from_static(kind));
+    let _none = headers.insert(CONTENT_DISPOSITION, HeaderValue::from_static(attachment));
     Ok(response)
 }
 
@@ -655,15 +859,17 @@ async fn export_inner(state: &AppState, request: Request<Body>) -> Result<Respon
     tag = "account",
     operation_id = "exportAccount",
     params(
+        ("files" = Option<bool>, Query, description = "With the files of the sites: the answer is then a ZIP archive with the document and the files in it"),
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
     ),
     responses(
-        (status = 200, description = "Everything that is stored about the account, as a file to save: no password, secret or hash, and nothing about others. It is sent while it is read, so a document that does not end is an incomplete copy: ask again. The audit log records the request", body = AccountExport,
+        (status = 200, description = "Everything that is stored about the account, as a file to save: no password, secret or hash, and nothing about others. It is sent while it is read, so a document that does not end is an incomplete copy: ask again. site_files says whether the files of the sites are with it. The audit log records the request. With files=true an archive (application/zip): the files of every site, published and not published yet, and last the document as account.json. When the instance hosts no sites or their storage is not available, the archive has the document alone, which says so, as does the comment of the archive. It breaks off, and has no end then, when a site changes while its files are sent",
+            content((AccountExport = "application/json"), (Vec<u8> = "application/zip")),
             headers(("Content-Disposition" = String, description = "attachment, with a file name"))),
         (status = 400, description = "Malformed query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many copies of this account; see Retry-After", body = ProblemBody, content_type = "application/problem+json",
+        (status = 429, description = "Too many copies of this account, or as many with files as the server sends at once; see Retry-After", body = ProblemBody, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds until the next one"))),
     ),
 )]

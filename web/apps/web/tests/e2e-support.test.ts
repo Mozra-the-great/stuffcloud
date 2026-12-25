@@ -866,6 +866,26 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
     }
   });
 
+  it('lets the page of the own data ask for the copy with the files, and nothing wider', () => {
+    const strict = ['method', 'body', 'path'];
+    const page = `${ORIGIN}/account/data`;
+    const copy = `${ORIGIN}/api/v1/account/export`;
+    expect(check(call({ page, url: `${copy}?files=true` }))).toEqual([]);
+    expect(check(call({ page, url: `${copy}?files=true` }), false)).toEqual(strict);
+    expect(check(call({ page: `${ORIGIN}/account`, url: `${copy}?files=true` }))).toEqual(strict);
+    expect(check(call({ page, url: `${copy}?files=true`, method: 'GET', body: null }))).toEqual([
+      'path',
+    ]);
+    for (const other of [
+      `${copy}?files=false`,
+      `${copy}?files=true&x=1`,
+      `${copy}/x?files=true`,
+      `${ORIGIN}/api/v1/account?files=true`,
+    ]) {
+      expect(check(call({ page, url: other })), other).toEqual(strict);
+    }
+  });
+
   it('lets the page of the own tokens ask for a dry run of those, and nothing wider', () => {
     const strict = ['method', 'body', 'path'];
     const page = `${ORIGIN}/account/tokens`;

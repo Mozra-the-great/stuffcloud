@@ -93,7 +93,8 @@
 //!                            those in `service_accounts_to_check` of the answer
 //! stuffcloud-app user export <login>
 //!                            everything stored about the account of a person, as one JSON document (A-11),
-//!                            for somebody who asks the operator for it
+//!                            for somebody who asks the operator for it. Without the files of its sites, which no
+//!                            command opens; the document says so
 //! stuffcloud-app user delete <login> [--dry-run]
 //!                            delete the account of a person with everything stored about it, for good (A-11,
 //!                            docs/ACCOUNT-DATA.md); the last admin who can log in stays. No mail is sent

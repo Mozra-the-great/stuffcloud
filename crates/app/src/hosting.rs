@@ -6,7 +6,7 @@
 //! - The store is opened by [`crate::site_work`], and nothing waits for it: a start with many files would take long. Until it
 //!   is open, and when that fails, what needs it is answered with 503. It is tried again every minute, so a disk that is
 //!   mounted late needs no restart.
-//! - **What one account can hold is bounded** ([`UploadLimits`], [`MAX_CALLS`]). A place belongs to the work and not to the
+//! - **What one account can hold is bounded** ([`UploadLimits`], [`MAX_CALLS`], [`CopyLimits`]). A place belongs to the work and not to the
 //!   request, because a call of the store goes on when nobody waits for it any more.
 //! - Only this process touches the store, and only [`crate::site_work`] deletes sites in it, one after the other.
 //! - An error of the store may have the name of a file in it. The log gets its sentence ([`StorageError`]'s `Display`), which
@@ -70,6 +70,46 @@ pub const MAX_CALLS: usize = 16;
 
 /// How many of them for one account.
 pub const MAX_CALLS_PER_ACCOUNT: usize = 4;
+
+/// What copies of accounts with the files of their sites may take while they are sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CopyLimits {
+    /// How many are sent at once.
+    pub total: usize,
+    /// How many of them for one account.
+    pub per_account: usize,
+    /// How long the client may take nothing.
+    pub stalled: Duration,
+    /// How long a client may be slower than [`CopyLimits::bytes_per_second`].
+    pub grace: Duration,
+    /// How much a client has to take in a second, on average since the start.
+    pub bytes_per_second: u64,
+    /// How large the directory of the archive may become. It is in memory until the end, so an account with many long names
+    /// could take all of it.
+    pub directory_bytes: usize,
+}
+
+impl Default for CopyLimits {
+    fn default() -> Self {
+        Self {
+            total: 4,
+            per_account: 1,
+            stalled: Duration::from_secs(30),
+            grace: Duration::from_mins(5),
+            bytes_per_second: 64 * 1024,
+            directory_bytes: 64 * 1024 * 1024,
+        }
+    }
+}
+
+impl CopyLimits {
+    /// Whether a client that took `bytes` in this time holds its place for too long.
+    #[must_use]
+    pub fn too_slow(&self, elapsed: Duration, bytes: u64) -> bool {
+        let fair = bytes.checked_div(self.bytes_per_second).unwrap_or(u64::MAX);
+        elapsed > self.grace.saturating_add(Duration::from_secs(fair))
+    }
+}
 
 /// The open store.
 pub struct Store {
@@ -142,6 +182,9 @@ pub struct Hosting {
     uploading: Arc<Places>,
     /// The other calls of the store that run.
     calling: Arc<Places>,
+    copies: CopyLimits,
+    /// The copies with files that are being sent.
+    copying: Arc<Places>,
     /// The sites a task is publishing at this moment.
     publishing: Mutex<BTreeSet<i64>>,
     creations: TokenPaces,
@@ -170,6 +213,8 @@ impl Hosting {
             uploads: UploadLimits::default(),
             uploading: Arc::default(),
             calling: Arc::default(),
+            copies: CopyLimits::default(),
+            copying: Arc::default(),
             publishing: Mutex::default(),
             creations: TokenPaces::new(CREATION_PACE),
             files_to_remove: Notify::new(),
@@ -188,6 +233,19 @@ impl Hosting {
     #[must_use]
     pub const fn upload_limits(&self) -> UploadLimits {
         self.uploads
+    }
+
+    /// The same with other limits for copies of accounts.
+    #[must_use]
+    pub const fn with_copy_limits(mut self, copies: CopyLimits) -> Self {
+        self.copies = copies;
+        self
+    }
+
+    /// The limits for copies of accounts.
+    #[must_use]
+    pub const fn copy_limits(&self) -> CopyLimits {
+        self.copies
     }
 
     /// Whether the operator wants hosting.
@@ -276,6 +334,19 @@ impl Hosting {
         )
     }
 
+    /// A place for a copy of the account with the files of its sites. Whoever sends it keeps it to the end.
+    ///
+    /// # Errors
+    ///
+    /// As [`Hosting::begin_upload`].
+    pub(crate) fn begin_copy(&self, user_id: i64) -> Result<Place, Problem> {
+        let CopyLimits {
+            total, per_account, ..
+        } = self.copies;
+        self.copying
+            .take(user_id, (total, per_account), "copies with files")
+    }
+
     /// The right to publish the site, for one task at a time. `None`: another one is at it.
     pub(crate) fn begin_publish(self: &Arc<Self>, site: i64) -> Option<PublishPlace> {
         lock(&self.publishing).insert(site).then(|| PublishPlace {
@@ -352,7 +423,7 @@ impl Places {
     }
 }
 
-/// See [`Hosting::begin_upload`] and [`Hosting::begin_call`].
+/// See [`Hosting::begin_upload`], [`Hosting::begin_call`] and [`Hosting::begin_copy`].
 #[derive(Debug)]
 pub(crate) struct Place {
     places: Arc<Places>,

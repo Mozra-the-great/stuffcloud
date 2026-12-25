@@ -50,15 +50,16 @@ export const NAME_TICKET = '6b'.repeat(32);
 export const API_SECRET = `sct_${'ef'.repeat(32)}`;
 export const NEXT_API_SECRET = `sct_${'9a'.repeat(32)}`;
 
-/** The copy of the account, as far as the page looks at it, with something to search for (#41). */
-export const ACCOUNT_COPY = {
-  format: 1,
-  exported_at: '2026-12-22T12:00:00Z',
-  profile: { login: 'alice', email: 'alice@example.com' },
-  audit_log: [
-    { at: '2026-12-22T09:30:00Z', action: 'copy.canary', kind: 'session', by: 'account' },
-  ],
-} as const;
+/** Something to search for in the copy of the account (#41). */
+export const COPY_CANARY = 'copy.canary';
+
+/** The copy of the account, as far as the page looks at it: something, and the end of an archive (#49). */
+export function accountCopy(comment = ''): Buffer {
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(comment.length, 20);
+  return Buffer.concat([Buffer.from(COPY_CANARY), end, Buffer.from(comment)]);
+}
 
 /** An API token of the mock. */
 export interface MockToken {
@@ -420,6 +421,10 @@ export class AccountApi {
             contentType: answer.status < 400 ? 'application/json' : 'application/problem+json',
             body: JSON.stringify(answer.body),
           }),
+      // An answer that is no document.
+      ...(answer.body instanceof Buffer
+        ? { contentType: 'application/zip', body: answer.body }
+        : {}),
     });
   }
 
@@ -527,7 +532,8 @@ export class AccountApi {
       return problem(403, 'step-up-required');
     }
     if (operation === 'POST /account/export') {
-      return { status: 200, body: ACCOUNT_COPY };
+      const files = new URL(request.url()).searchParams.get('files');
+      return files === 'true' ? { status: 200, body: accountCopy() } : problem(400, 'bad-request');
     }
     const { login: owner, email } = this.who;
     const others = this.people.filter(({ login }) => login !== owner);

@@ -1546,6 +1546,8 @@ export interface components {
             readonly sessions: readonly components["schemas"]["ExportedSession"][];
             /** @description The last changes to the ways to log in. */
             readonly sign_in_changes: readonly components["schemas"]["SignInChangeEntry"][];
+            /** @description Whether their files are with this copy. */
+            readonly site_files: components["schemas"]["ExportedFiles"];
             /** @description The sites. */
             readonly sites: readonly components["schemas"]["ExportedSite"][];
         };
@@ -2215,6 +2217,7 @@ export interface components {
         readonly ExportedDraft: {
             /** @description When it was started. */
             readonly created_at: string;
+            readonly files?: components["schemas"]["ExportedTree"] | null;
             /** @description When it changed last. */
             readonly updated_at: string;
             /** @description What it uses. */
@@ -2234,6 +2237,13 @@ export interface components {
             readonly by: components["schemas"]["ExportedActor"];
             /** @description The kind of thing it happened to, such as `session`. */
             readonly kind: string;
+        };
+        /** @description Whether the files of the sites are with the copy. */
+        readonly ExportedFiles: {
+            /** @description Whether nothing is missing. */
+            readonly complete: boolean;
+            /** @description The same as a sentence. */
+            readonly note: string;
         };
         /** @description The name of a deleted site that only the account can take until then. */
         readonly ExportedHeldName: {
@@ -2341,6 +2351,7 @@ export interface components {
             readonly draft?: components["schemas"]["ExportedDraft"] | null;
             /** @description When it ends or ended; null: never, or not published yet. */
             readonly expires_at?: string | null;
+            readonly files?: components["schemas"]["ExportedTree"] | null;
             /** @description When it was published for the first time. */
             readonly first_published_at?: string | null;
             /** @description Until when the name was held for the account when it took it back for this site. */
@@ -2361,6 +2372,15 @@ export interface components {
              * @example example.org
              */
             readonly zone: string;
+        };
+        /** @description Where the files of a version are. */
+        readonly ExportedTree: {
+            /**
+             * @description Their folder in the archive; null: they are not in it.
+             * @example sites/garden.example.org/published
+             */
+            readonly folder?: string | null;
+            readonly left_out?: components["schemas"]["FilesLeftOut"] | null;
         };
         /** @description How much is stored of a site. */
         readonly ExportedUsage: {
@@ -2460,6 +2480,11 @@ export interface components {
             /** @description The `after` of the next page; absent on the last one. */
             readonly next?: string | null;
         };
+        /**
+         * @description Why the files of a version are not with the copy.
+         * @enum {string}
+         */
+        readonly FilesLeftOut: "not_requested" | "hosting_off" | "storage_unavailable" | "host_command" | "lost" | "too_many";
         /** @description The answer to an upload or the removal of a file. */
         readonly FileWritten: {
             /** @description The file. */
@@ -4510,7 +4535,10 @@ export interface operations {
     };
     readonly exportAccount: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                /** @description With the files of the sites: the answer is then a ZIP archive with the document and the files in it */
+                readonly files?: boolean;
+            };
             readonly header?: {
                 /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
                 readonly "X-CSRF-Token"?: string | null;
@@ -4520,7 +4548,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description Everything that is stored about the account, as a file to save: no password, secret or hash, and nothing about others. It is sent while it is read, so a document that does not end is an incomplete copy: ask again. The audit log records the request */
+            /** @description Everything that is stored about the account, as a file to save: no password, secret or hash, and nothing about others. It is sent while it is read, so a document that does not end is an incomplete copy: ask again. site_files says whether the files of the sites are with it. The audit log records the request. With files=true an archive (application/zip): the files of every site, published and not published yet, and last the document as account.json. When the instance hosts no sites or their storage is not available, the archive has the document alone, which says so, as does the comment of the archive. It breaks off, and has no end then, when a site changes while its files are sent */
             readonly 200: {
                 headers: {
                     /** @description attachment, with a file name */
@@ -4529,6 +4557,7 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["AccountExport"];
+                    readonly "application/zip": readonly number[];
                 };
             };
             /** @description Malformed query */
@@ -4558,7 +4587,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many copies of this account; see Retry-After */
+            /** @description Too many copies of this account, or as many with files as the server sends at once; see Retry-After */
             readonly 429: {
                 headers: {
                     /** @description Seconds until the next one */

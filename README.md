@@ -111,6 +111,13 @@ curl -T index.html -H "Authorization: Bearer $SECRET" $api/versions/$VERSION/fil
 curl -X POST -H "Authorization: Bearer $SECRET" --json '{"lifetime":"1d"}' $api/versions/$VERSION/publish
 ```
 
+A whole folder goes up as one ZIP archive with `index.html` at its top. It becomes a new version (or none, and the answer says which entry is wrong), which is published
+like the other:
+
+```sh
+curl -X POST -H "Authorization: Bearer $SECRET" -H "Content-Type: application/zip" --data-binary @site.zip $api/archive
+```
+
 Every upload needs a `Content-Length`; `curl -T <file>` sends one. The app takes a site offline when its time is over and deletes it after the
 grace, both within a minute. It drops a new version that nobody has touched for 7 days. `stuffcloud-app site list|get|take-down|delete` is for the
 operator: it changes the database and what is served, and the running app deletes the files. Watch `stuffcloud_site_storage_closed`,

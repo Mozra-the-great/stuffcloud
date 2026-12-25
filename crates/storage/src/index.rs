@@ -90,6 +90,41 @@ impl Index {
         Err(StorageError::FileNotFound)
     }
 
+    /// What the tree would use if the directory `folder` at its top were the whole tree.
+    ///
+    /// Errors: [`StorageError::FileNotFound`] when there is no such directory, [`StorageError::Collision`] with the first other name when
+    /// it is not everything there is.
+    pub(crate) fn only_folder(&self, folder: &SafeRelPath) -> Result<Usage, StorageError> {
+        let inside = self.root.0.get(&folded(folder.as_str()));
+        if !inside.is_some_and(|named| {
+            named.name == folder.as_str() && matches!(named.node, Node::Folder(_))
+        }) {
+            return Err(StorageError::FileNotFound);
+        }
+        let others = self.root.0.values().map(|named| &named.name);
+        if let Some(existing) = others.filter(|name| *name != folder.as_str()).min() {
+            return Err(StorageError::Collision {
+                existing: existing.clone(),
+            });
+        }
+        Ok(Usage {
+            folders: self.usage.folders.saturating_sub(1),
+            ..self.usage
+        })
+    }
+
+    /// Makes the directory `folder` the whole tree. The caller has asked [`only_folder`](Self::only_folder).
+    pub(crate) fn lift(&mut self, folder: &SafeRelPath) {
+        if let Some(Named {
+            node: Node::Folder(inside),
+            ..
+        }) = self.root.0.remove(&folded(folder.as_str()))
+        {
+            self.root = inside;
+            self.usage.folders = self.usage.folders.saturating_sub(1);
+        }
+    }
+
     /// The size of the file at `path`; `None` when there is none.
     pub(crate) fn size(&self, path: &SafeRelPath) -> Option<u64> {
         self.place(path).ok().and_then(|place| place.old)

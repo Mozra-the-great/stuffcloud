@@ -93,6 +93,9 @@ sha2 = "0.11.1"
 cap-std = "4.0.2"
 cap-fs-ext = "4.0.2"
 rustix = { version = "1.1.6", default-features = false, features = ["fs", "std"] }
+# DEFLATE for the archives that people send (#52, ADR 0065): pure Rust that forbids `unsafe`, one small dependency (adler2). The
+# format around it is read by core itself. Used only by crates/core.
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting"] }

@@ -171,6 +171,24 @@ fn a_place_is_given_back() {
     assert_eq!(lock(&hosting.uploading.running).len(), 0);
 }
 
+/// #52: one for an account, so nobody keeps the threads busy alone.
+#[test]
+fn archives_have_places_of_their_own() {
+    let hosting = Hosting::new(None);
+    let mut all: Vec<Place> = (1..=8)
+        .map(|user| hosting.begin_archive(user).unwrap())
+        .collect();
+    let said = |refused: Result<Place, Problem>| refused.unwrap_err().body().detail.unwrap();
+    let full = said(hosting.begin_archive(9));
+    assert!(full.starts_with("as many archives"), "{full}");
+    drop(all.pop());
+    let own = said(hosting.begin_archive(1));
+    assert!(own.starts_with("1 archives of this account"), "{own}");
+    assert!(hosting.begin_archive(9).is_ok());
+    // Uploads of single files go on.
+    assert!(hosting.begin_upload(1).is_ok());
+}
+
 /// Review of #500: with those of the uploads they leave most of the 512 threads of the pool to the database.
 #[test]
 fn other_calls_of_the_store_have_places_of_their_own() {

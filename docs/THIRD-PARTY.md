@@ -11,10 +11,11 @@ same gates but not listed. WASM modules, ML models, fonts and data files that
 come from neither package manager are in
 [`THIRD-PARTY-ASSETS.md`](THIRD-PARTY-ASSETS.md).
 
-## Rust (329)
+## Rust (331)
 
 | Name | Version | License | Source |
 |---|---|---|---|
+| adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/adler2/2.0.1) |
 | aead | 0.6.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/aead/0.6.1) |
 | aes | 0.9.4 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/aes/0.9.4) |
 | aes-gcm | 0.11.1 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/aes-gcm/0.11.1) |
@@ -166,6 +167,7 @@ come from neither package manager are in
 | memchr | 2.8.3 | Unlicense OR MIT | [crates.io](https://crates.io/crates/memchr/2.8.3) |
 | mime | 0.3.18 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/mime/0.3.18) |
 | minimal-lexical | 0.2.1 | MIT/Apache-2.0 | [crates.io](https://crates.io/crates/minimal-lexical/0.2.1) |
+| miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | [crates.io](https://crates.io/crates/miniz_oxide/0.9.1) |
 | mio | 1.2.5 | MIT | [crates.io](https://crates.io/crates/mio/1.2.5) |
 | nom | 7.1.3 | MIT | [crates.io](https://crates.io/crates/nom/7.1.3) |
 | nom | 8.0.0 | MIT | [crates.io](https://crates.io/crates/nom/8.0.0) |

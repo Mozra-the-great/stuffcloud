@@ -1,0 +1,85 @@
+//! Reads an archive with `stuffcloud_core::unzip` as `app` does, in pieces of any size.
+
+use stuffcloud_core::hosting::SiteClass;
+use stuffcloud_core::unzip::{
+    Event, FREE_BYTES, LeftOut, MAX_NAME_BYTES, Refused, ZipLimits, ZipReader,
+};
+
+/// Limits that no small archive reaches.
+pub(crate) const WIDE: ZipLimits = ZipLimits {
+    entries: 1_000,
+    left_out_bytes: 1_000_000,
+    free_bytes: FREE_BYTES,
+    name_bytes: MAX_NAME_BYTES,
+    class: SiteClass::Account,
+};
+
+/// What came out of an archive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Unpacked {
+    /// The files in their order.
+    pub(crate) files: Vec<(String, Vec<u8>)>,
+    pub(crate) left_out: LeftOut,
+    /// [`ZipReader::site_folder`]; `Err`: there is no page.
+    pub(crate) folder: Result<Option<String>, Refused>,
+}
+
+/// Gives the reader `input` bytes at a time and room for `output` bytes.
+pub(crate) fn read_in(
+    archive: &[u8],
+    (input, output): (usize, usize),
+    limits: ZipLimits,
+) -> Result<Unpacked, Refused> {
+    let mut reader = ZipReader::new(limits);
+    let mut out = vec![0; output];
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut open = false;
+    for piece in archive.chunks(input) {
+        let mut rest = piece;
+        loop {
+            let step = reader.step(rest, &mut out)?;
+            rest = &rest[step.taken..];
+            match step.event {
+                Event::Hungry => {
+                    assert!(rest.is_empty(), "it is hungry and leaves something");
+                    break;
+                }
+                Event::File(path) => {
+                    assert!(!open);
+                    open = true;
+                    files.push((path.as_str().to_owned(), Vec::new()));
+                }
+                Event::Data(given) => {
+                    assert!(open && given > 0);
+                    files.last_mut().unwrap().1.extend(&out[..given]);
+                }
+                Event::FileEnd => {
+                    assert!(open);
+                    open = false;
+                }
+                Event::End => {
+                    assert!(rest.is_empty() && !open);
+                    break;
+                }
+            }
+        }
+    }
+    reader.finish()?;
+    let folder = reader.site_folder().map(|folder| folder.map(str::to_owned));
+    Ok(Unpacked {
+        files,
+        left_out: reader.left_out().clone(),
+        folder,
+    })
+}
+
+/// The same in pieces of the size that `app` uses.
+pub(crate) fn read(archive: &[u8]) -> Result<Unpacked, Refused> {
+    read_in(archive, (65_536, 65_536), WIDE)
+}
+
+/// What does not depend on the size of the pieces: what came out, or which entry is at fault. An entry with two faults has them found in
+/// another order when more of it comes at once.
+pub(crate) fn blame(result: Result<Unpacked, Refused>) -> Result<Unpacked, Option<String>> {
+    result.map_err(|refused| refused.entry)
+}

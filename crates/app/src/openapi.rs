@@ -52,6 +52,7 @@ use crate::secrets_api;
 use crate::sessions::{self, EndedSessions, SessionState, SessionTimes, SessionUser};
 use crate::settings;
 use crate::sign_in_changes::{self, SignInChangeEntry, SignInChanges};
+use crate::site_archive;
 use crate::site_files::{self, FileDocument, FileList, FileWritten};
 use crate::sites::{
     self, HostingDocument, HostingZoneDocument, SiteDocument, SiteList, SiteMeta, SiteWritten,
@@ -216,6 +217,7 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         sites::put_site_up,
         site_files::list_site_files,
         site_files::start_site_version,
+        site_archive::start_site_version_from_archive,
         site_files::drop_site_version,
         site_files::publish_site_version,
         site_files::list_version_files,

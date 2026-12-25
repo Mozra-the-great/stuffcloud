@@ -57,6 +57,7 @@ pub mod account_limits;
 pub mod account_usage;
 pub mod accounts;
 pub mod admin_accounts;
+mod archive_trial;
 pub mod audit_api;
 pub mod auth;
 pub mod bootstrap;
@@ -103,6 +104,7 @@ pub mod sessions;
 pub mod settings;
 pub mod sign_in_changes;
 pub mod single_sign_on;
+pub mod site_archive;
 pub mod site_files;
 pub mod site_routes;
 pub mod site_work;
@@ -115,3 +117,8 @@ mod tls_provider;
 pub mod token_api;
 pub mod tokens;
 pub mod zones;
+
+#[cfg(test)]
+#[path = "../../core/tests/crafted/mod.rs"]
+#[expect(dead_code, reason = "the tests of the reader use the rest of it")]
+mod crafted;

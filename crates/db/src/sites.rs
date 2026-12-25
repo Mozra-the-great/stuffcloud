@@ -445,7 +445,8 @@ const SELECT_SITE: &str =
             s.created_at, s.updated_at, s.first_published_at, s.name_held_until, s.state, s.expires_at,
             s.grace_from, s.bytes, s.files, s.folders, d.draft, d.state = 'publishing', d.goes_online,
             d.bytes, d.files, d.folders, d.created_at, d.updated_at,
-            d.sets_end, d.ends_at
+            d.sets_end, d.ends_at,
+            EXISTS (SELECT 1 FROM instance_state i WHERE i.name = 'site_archive:' || d.draft)
      FROM sites s JOIN zones z ON z.id = s.zone_id LEFT JOIN site_drafts d ON d.site_id = s.id";
 
 struct RawSite {
@@ -498,6 +499,8 @@ fn version(row: &Row<'_>) -> rusqlite::Result<Option<SiteVersion>> {
                     })
                     .transpose()?,
             }
+        } else if row.get(27)? {
+            Version::Filling
         } else {
             Version::Draft
         },
@@ -867,7 +870,33 @@ pub(crate) fn remove_files(
             ],
         )?;
     }
+    if let Some(draft) = draft {
+        unmark_filling(tx, draft)?;
+    }
     let _rows = tx.execute("DELETE FROM site_drafts WHERE site_id = ?1", [site.id])?;
+    Ok(())
+}
+
+/// The names in `instance_state` that say of a draft that an archive is unpacked into it ([`Version::Filling`]) begin like this; its
+/// id follows. A mark is written in the transaction that makes the version, and goes with it or with the end of the archive. So one that is there
+/// when the app starts is of an archive that was cut off.
+pub(crate) const FILLING_MARK: &str = "site_archive:";
+
+/// Notes that an archive is unpacked into a draft.
+pub(crate) fn mark_filling(tx: &Transaction<'_>, draft: &str) -> Result<(), DbError> {
+    let _rows = tx.execute(
+        "INSERT INTO instance_state (name, value) VALUES (?1 || ?2, '1')",
+        [FILLING_MARK, draft],
+    )?;
+    Ok(())
+}
+
+/// Notes that no archive is unpacked into a draft any more.
+pub(crate) fn unmark_filling(tx: &Transaction<'_>, draft: &str) -> Result<(), DbError> {
+    let _rows = tx.execute(
+        "DELETE FROM instance_state WHERE name = ?1 || ?2",
+        [FILLING_MARK, draft],
+    )?;
     Ok(())
 }
 

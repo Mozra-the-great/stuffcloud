@@ -599,15 +599,18 @@ Rules
    logged-in creator*. Anonymous pastes use a secret edit token shown once.
 2. **Code upload**: individual files or folders by drag and drop (the browser
    bundles them); CLI/API deploy (`stuffcloud deploy ./dist`). `index.html`
-   required. Server-side hardening: path normalisation, no symlinks, size and
+   required at the top of every version that is published. A whole folder comes as one ZIP archive
+   (`POST /api/v1/sites/{domain}/{name}/archive`, [ADR 0065](adr/0065-a-site-from-an-archive.md)): it is unpacked while it
+   arrives, and becomes a whole new version or none. TAR is not read. Server-side hardening: path normalisation, no symlinks, size and
    file-count limits, MIME allow/deny list. Every file name passes `SafeRelPath`
    (`crates/core/src/path.rs`) before anything touches the disk: relative,
    `/`-separated, NFC-normalised; no `.`/`..`/empty components, no hidden
    components (this also keeps `.well-known/` and thus ACME HTTP-01 out of user
    sites), no backslashes or Windows-reserved characters, no control, invisible or
    bidirectional characters, no Windows device names, at most 1024 bytes, 255 per
-   component and 32 levels. Archive entries that are links, devices or duplicates
-   are refused by the unpacker.
+   component and 32 levels. An archive with an entry that breaks one of these rules, or is a
+   link, a device, a duplicate or encrypted, is refused as a whole, and the answer names the entry. What systems add by
+   themselves (`__MACOSX/`, `.DS_Store`, `Thumbs.db`, ...) is left out, and the answer says so.
 3. **Drag-and-drop builder**: GrapesJS (BSD-3), **multi-page** sites; the project
    is saved per account and re-editable; publishing exports a static site.
 4. **Templates**: link-in-bio / business card, invitation / event page,
@@ -1108,7 +1111,7 @@ Test layers and what each must cover:
   Every bug and every fuzz finding becomes an entry here and a seed in
   `fuzz/seeds/`.
 - **Fuzzing**: one target per parser of untrusted input (paths, subdomains, and
-  later archive entries, multipart headers, Markdown, cookies, tokens, OpenAPI
+  archive entries (`zip_reader`), later multipart headers, Markdown, cookies, tokens, OpenAPI
   request bodies), each asserting invariants, not only "does not panic".
 - **Mutation testing**: proves the tests check behaviour rather than just
   execute lines.
@@ -1200,7 +1203,7 @@ Test layers and what each must cover:
   header combinations; the response headers (CSP, `nosniff`, COOP, `noindex`)
   asserted for every kind of hosted content. `tests/serving/test_edge.py` runs the real `edge` behind the real Caddy; fuzz
   targets `site_address`, `password_form` and `site_pass`, and `forwarded_for` for the address of the client.
-- **Archive tests**: crafted ZIP/TAR files (zip slip, symlinks, hard links,
+- **Archive tests**: crafted ZIP files (`crates/core/tests/crafted`; zip slip, symlinks, hard links,
   duplicate and case-colliding names, absolute names, zip bombs, nested
   archives, files that exceed quota in the middle of extraction).
 - **Frontend** (from phase 1): typecheck, unit tests, Playwright e2e for every

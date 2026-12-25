@@ -202,6 +202,16 @@ one version, and the size of everything it has. The `detail` says which one and 
 that is replaced needs room for both until the new one is there. So does a version, also a smaller one: the one that is online counts until the new one is published. To make
 room, drop a version that is not published or delete a site, or ask an admin for a higher limit.
 
+<a id="archive-refused"></a>
+## archive-refused (422)
+
+A site cannot have what is in the archive, or it is no ZIP archive that this server reads (ADR 0065). The `detail` says why, and `entry` is the
+path of the entry at fault, when it is one: a name that no site can have, two entries with one path, a link, an encrypted entry, a size
+or a checksum that is not so, a type that is refused, or far more content than the size of the archive allows. Without `entry` it is about the archive as a whole; the
+most frequent reason is that `index.html` is missing. It has to be at the top, or directly in the one folder that everything else lies in.
+Nothing of the archive is kept, and what is published is as it was. Try an archive with `?dry_run=true`, or on the host with
+`stuffcloud-app site check-archive`.
+
 <a id="last-login-method"></a>
 ## last-login-method (409)
 

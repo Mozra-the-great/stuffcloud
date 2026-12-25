@@ -124,6 +124,7 @@ impl Scene {
         let request = UploadRequest {
             site,
             draft: &draft(site),
+            filling: false,
             needs,
             now: NOW + 5,
         };
@@ -344,6 +345,7 @@ fn room_is_only_for_the_own_version_that_is_being_filled() {
     let other = UploadRequest {
         site: id,
         draft: &draft(77),
+        filling: false,
         needs: content(1),
         now: NOW,
     };
@@ -798,4 +800,40 @@ fn a_site_that_cannot_be_read_can_be_deleted() {
         let place = files.then(|| ("example.org".to_owned(), "one".to_owned()));
         assert_eq!(removals[0].site, place);
     }
+}
+
+#[test]
+fn while_an_archive_is_unpacked_only_it_gets_room() {
+    let scene = Scene::new(3);
+    let id = scene.site("one", &scene.alice, NOW);
+    done(
+        scene
+            .db
+            .start_filling(id, &draft(id), &scene.alice, &ctx(NOW)),
+    );
+    let room = |filling| {
+        let request = UploadRequest {
+            site: id,
+            draft: &draft(id),
+            filling,
+            needs: content(10),
+            now: NOW,
+        };
+        scene.db.reserve_upload(&request, &scene.alice).unwrap()
+    };
+    assert_eq!(room(false), UploadRoom::Refused(Refusal::Filling));
+    assert!(matches!(room(true), UploadRoom::Reserved(_)));
+    assert_eq!(scene.uses(&scene.alice).bytes, 10);
+    done(scene.db.finish_filling(id, &draft(id), &ctx(NOW)));
+    assert_eq!(room(true), UploadRoom::Refused(Refusal::NoVersion));
+    assert!(matches!(room(false), UploadRoom::Reserved(_)));
+    let end = Some(stuffcloud_core::lifetime::Lifetime::Preset(
+        stuffcloud_core::lifetime::Preset::Hour,
+    ));
+    done(
+        scene
+            .db
+            .begin_publish(id, &draft(id), end, &scene.alice, &ctx(NOW)),
+    );
+    assert_eq!(room(true), UploadRoom::Refused(Refusal::Publishing));
 }

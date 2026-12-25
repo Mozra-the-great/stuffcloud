@@ -114,6 +114,13 @@ impl Default for UploadLimits {
     }
 }
 
+/// How many archives are unpacked at once. Each is one of the uploads ([`UploadLimits::total`]) too, and keeps the names of its files in
+/// memory.
+pub const MAX_ARCHIVES: usize = 8;
+
+/// How many of them for one account. One archive is a whole version, and unpacking keeps a thread busy.
+pub const MAX_ARCHIVES_PER_ACCOUNT: usize = 1;
+
 /// How many requests use the store at once for something else than an upload: to list files, to remove one, to start a
 /// version, to publish one. Each can go through a whole site and has a thread of the pool that the database needs too, so
 /// with those of the uploads they have to stay far below what the pool has (512).
@@ -237,6 +244,8 @@ pub struct Hosting {
     uploads: UploadLimits,
     /// The uploads that run.
     uploading: Arc<Places>,
+    /// The archives that are being unpacked.
+    unpacking: Arc<Places>,
     /// The other calls of the store that run.
     calling: Arc<Places>,
     copies: CopyLimits,
@@ -281,6 +290,7 @@ impl Hosting {
             store: OnceLock::new(),
             uploads: UploadLimits::default(),
             uploading: Arc::default(),
+            unpacking: Arc::default(),
             calling: Arc::default(),
             copies: CopyLimits::default(),
             copying: Arc::default(),
@@ -502,6 +512,19 @@ impl Hosting {
         } = self.uploads;
         self.uploading
             .take(user_id, (total, per_account), "uploads")
+    }
+
+    /// A place for an archive of the account that is unpacked, on top of the one for an upload.
+    ///
+    /// # Errors
+    ///
+    /// As [`Hosting::begin_upload`].
+    pub(crate) fn begin_archive(&self, user_id: i64) -> Result<Place, Problem> {
+        self.unpacking.take(
+            user_id,
+            (MAX_ARCHIVES, MAX_ARCHIVES_PER_ACCOUNT),
+            "archives",
+        )
     }
 
     /// A place for a request of the account that uses the store and is no upload. It has to be dropped by whoever waits for the

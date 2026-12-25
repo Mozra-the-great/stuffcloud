@@ -2,13 +2,18 @@
 //! routes for admins ([`crate::sites`]), and what the web server serves follows at once.
 //!
 //! The files are not here: the storage belongs to the running app, which deletes those of a deleted site within a minute.
-//! For the same reason nobody uploads from the host. The API does it with a token, from the host as from anywhere.
+//! For the same reason nobody uploads from the host. The API does it with a token, from the host as from anywhere. What `check-archive`
+//! says about an archive is what the API would say, with the limits that every account has.
+
+use std::fs::File;
 
 use stuffcloud_core::site_request::{PARAMETERS, SiteQuery};
 use stuffcloud_db::{Preconditions, Whose};
 
+use crate::archive_trial;
 use crate::cli::{CommandError, Opener, json, operator_context, problem_text};
 use crate::cli_user::arguments;
+use crate::hosting::site_limits;
 use crate::problem::Problem;
 use crate::sites::{self, AdminStep, site_id};
 
@@ -30,6 +35,13 @@ pub(crate) fn work(open: &Opener<'_>, args: &[String]) -> Result<String, Command
         (["get", id], true, false) => {
             let id = site_id(id).map_err(failed)?;
             return json(&sites::admin_read(&(open.read)()?, id).map_err(failed)?);
+        }
+        (["check-archive", file], true, false) => {
+            let quotas = (open.read)()?.quotas_for(None);
+            let limits = site_limits(&quotas.map_err(|error| failed(Problem::database(&error)))?);
+            let mut archive = File::open(file)
+                .map_err(|error| CommandError::Failed(format!("{file}: {error}")))?;
+            return json(&archive_trial::check(&mut archive, limits).map_err(failed)?);
         }
         (["take-down", id], true, _) => (id, AdminStep::TakeDown),
         (["delete", id], true, _) => (id, AdminStep::Delete),

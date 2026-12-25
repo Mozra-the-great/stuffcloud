@@ -313,7 +313,7 @@ async fn a_publish_goes_on_without_its_request() {
         publish(&hosted, &version)
             .await
             .assert_problem(409, "conflict");
-        assert_eq!(hosted.store.calls(), ["usage", "publish"]);
+        assert_eq!(hosted.store.calls(), ["usage", "stat", "publish"]);
         if logs_out {
             hosted.app.sql("DELETE FROM sessions");
             gate.open();
@@ -1195,6 +1195,7 @@ async fn the_log_and_the_metrics_name_no_site_and_no_file() {
         .await
         .assert_problem(503, "storage-unavailable");
     assert_eq!(hosted.logged("storing a file"), 1);
+    assert_eq!(send("index.html", None).await.status, 201);
     hosted.store.fail("publish", Fault::Broken(When::Before));
     publish(&hosted, &version)
         .await

@@ -29,6 +29,7 @@ use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::settings::BYTES_PER_ENTRY;
 use stuffcloud_core::site_request::{FileQuery, PublishRequest};
 use stuffcloud_core::site_state::{Refusal, SiteState, Version};
+use stuffcloud_core::unzip::INDEX;
 use stuffcloud_db::{
     Change, Database, Preconditions, Site, SiteStep, SiteTarget, SiteUsage, UploadRequest,
     UploadRoom, UsageChange, Whose, WriteContext,
@@ -38,7 +39,9 @@ use utoipa::ToSchema;
 
 use crate::accounts::parse_body;
 use crate::auth::Authentication;
-use crate::hosting::{Place, UploadLimits, difference, noted, site_limits, storage_problem};
+use crate::hosting::{
+    Hosting, Place, UploadLimits, difference, noted, site_limits, storage_problem,
+};
 use crate::incoming::{Broken, Incoming};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{WriteChange, preconditions};
@@ -211,13 +214,26 @@ fn find_version(
     }
 }
 
+/// Whether its new version waits for files: 409 while it is being published or an archive is unpacked into it.
+fn free_to_change(site: &Site) -> Result<(), Problem> {
+    let refusal = match site.version.as_ref().map(|version| version.stage) {
+        Some(Version::Publishing { .. }) => Refusal::Publishing,
+        Some(Version::Filling) => Refusal::Filling,
+        Some(Version::Draft) | None => return Ok(()),
+    };
+    Err(Problem::with_detail(
+        ProblemKind::Conflict,
+        refusal.to_string(),
+    ))
+}
+
 /// The id of a version that the database knows.
 fn draft_id(version: &str) -> Result<DraftId, Problem> {
     DraftId::parse(version).map_err(|_no_id| no_version())
 }
 
 /// Runs `work` in a task of its own and waits for it. When the request goes away the task goes on.
-async fn to_the_end<T: Send + 'static>(
+pub(crate) async fn to_the_end<T: Send + 'static>(
     work: impl Future<Output = Result<T, Problem>> + Send + 'static,
 ) -> Result<T, Problem> {
     tokio::spawn(work)
@@ -238,7 +254,7 @@ fn plain(parts: &Parts) -> Result<(), Problem> {
 }
 
 /// The size an upload announces.
-fn announced(parts: &Parts) -> Result<u64, Problem> {
+pub(crate) fn announced(parts: &Parts) -> Result<u64, Problem> {
     let Some(value) = parts.headers.get(CONTENT_LENGTH) else {
         return Err(Problem::with_detail(
             ProblemKind::LengthRequired,
@@ -267,7 +283,7 @@ struct Upload {
 }
 
 /// The answer to an upload whose body did not arrive.
-fn broken(broken: Broken, limits: &UploadLimits) -> Problem {
+pub(crate) fn broken(broken: Broken, limits: &UploadLimits) -> Problem {
     let refused = |detail: &str| Problem::with_detail(ProblemKind::BadRequest, detail);
     let slow = |detail: &str| Problem::with_detail(ProblemKind::Timeout, detail);
     match broken {
@@ -317,6 +333,7 @@ async fn store(state: AppState, upload: Upload) -> Result<FileWritten, Problem> 
             let request = UploadRequest {
                 site,
                 draft: &version,
+                filling: false,
                 needs,
                 now,
             };
@@ -497,15 +514,7 @@ async fn delete_file_inner(
         find_version(db, &site, &wanted, &host)
     })
     .await?;
-    if site
-        .version
-        .is_some_and(|version| version.stage != Version::Draft)
-    {
-        return Err(Problem::with_detail(
-            ProblemKind::Conflict,
-            Refusal::Publishing.to_string(),
-        ));
-    }
+    free_to_change(&site)?;
     let place = state.hosting().begin_call(user_id)?;
     let state = state.clone();
     let written = to_the_end(async move {
@@ -927,6 +936,27 @@ fn begin(db: &Database, wanted: &Publish) -> Result<(Site, Change, Site), Proble
     Ok((before, change, site))
 }
 
+/// Whether a version has the page that a visitor of the site gets first. Without it the web server has nothing to show there, and it lists no
+/// directory.
+async fn has_index(hosting: &Hosting, draft: &DraftId) -> Result<(), Problem> {
+    let index = SafeRelPath::parse(INDEX).map_err(|error| Problem::internal(&error))?;
+    match hosting
+        .files()?
+        .stat(&Tree::Draft(draft.clone()), &index)
+        .await
+    {
+        Ok(_size) => Ok(()),
+        Err(StorageError::FileNotFound) => Err(Problem::with_detail(
+            ProblemKind::Conflict,
+            "the version has no index.html at the top, so a visitor of the site would see nothing",
+        )),
+        Err(error) => {
+            hosting.note_failure("publishing a site", &error);
+            Err(storage_problem(&error, &stuffcloud_storage::Limits::NONE))
+        }
+    }
+}
+
 /// The whole publish, in the task that goes on when the request goes away.
 async fn publish(state: AppState, wanted: Publish) -> Result<SiteWritten, Problem> {
     let hosting = Arc::clone(state.hosting());
@@ -937,6 +967,13 @@ async fn publish(state: AppState, wanted: Publish) -> Result<SiteWritten, Proble
         wanted.host.clone(),
     );
     let site = run(&state, move |db| find_version(db, &key, &version, &host)).await?;
+    if site
+        .version
+        .as_ref()
+        .is_some_and(|version| version.stage == Version::Filling)
+    {
+        free_to_change(&site)?;
+    }
     let Some(_place) = hosting.begin_publish(site.id) else {
         return Err(Problem::with_detail(
             ProblemKind::Conflict,
@@ -957,6 +994,7 @@ async fn publish(state: AppState, wanted: Publish) -> Result<SiteWritten, Proble
             "the version has no files",
         ));
     }
+    has_index(&hosting, &wanted.draft).await?;
     let (ctx, version, unknown) = (
         wanted.ctx.clone(),
         wanted.version.clone(),

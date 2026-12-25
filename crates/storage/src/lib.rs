@@ -21,6 +21,7 @@ mod error;
 mod fs;
 mod index;
 mod key;
+mod rehearsal;
 mod usage;
 
 pub use backend::{
@@ -29,4 +30,5 @@ pub use backend::{
 pub use error::StorageError;
 pub use fs::{DEFAULT_GRACE, FsStorage, Unsettled, free_space};
 pub use key::{DraftId, KeyError, MAX_SITE_BASE_BYTES, SiteKey, StoreId};
+pub use rehearsal::Rehearsal;
 pub use usage::{Changed, Free, LimitKind, Limits, Usage};

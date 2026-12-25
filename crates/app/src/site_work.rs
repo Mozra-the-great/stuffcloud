@@ -271,7 +271,7 @@ async fn finish_publishes(state: &AppState, files: &dyn StorageBackend) -> Resul
                 .await?;
             if let Some(site) = site
                 && let Some(version) = &site.version
-                && version.stage != Version::Draft
+                && matches!(version.stage, Version::Publishing { .. })
             {
                 // What went wrong is in the log; the others are finished all the same.
                 let _said = carry_out(state, files, &site, &version.draft).await;
@@ -517,8 +517,34 @@ async fn compare(state: &AppState, files: &dyn StorageBackend) -> Result<(), Pro
         return Err(Problem::new(ProblemKind::StorageUnavailable));
     }
     let recognised = recognise(state, files, &sites).await?;
+    drop_cut_off(state).await?;
     count_versions(state, files).await?;
     drop_leftovers(state, files, recognised).await
+}
+
+/// Drops the versions whose archive was being unpacked when the server ended (#52). They are whole or not at all, and nobody unpacks yet. What
+/// a write that fails leaves is still marked: nobody can publish it, and its owner can drop it.
+async fn drop_cut_off(state: &AppState) -> Result<(), Problem> {
+    let mut after = 0;
+    loop {
+        let batch = state
+            .db(move |db| db.sites_being_filled(after, BATCH))
+            .await?;
+        let Some(last) = batch.last().filter(|last| moves_on(after, *last)) else {
+            return Ok(());
+        };
+        after = last;
+        note_unreadable("dropping cut off archives", &batch.unreadable);
+        for site in batch.sites {
+            let Some(version) = site.version else {
+                continue;
+            };
+            let ctx = by_itself(state.now_millis());
+            let _said = state
+                .db(move |db| db.fail_filling(site.id, &version.draft, &ctx))
+                .await;
+        }
+    }
 }
 
 /// Counts the files of the versions that are not online yet, and drops the versions whose files are gone. It writes only what is

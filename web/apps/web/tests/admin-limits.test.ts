@@ -373,6 +373,33 @@ describe.each([
     ]);
   });
 
+  it('has a field with its label for each number, in the order of the form', async () => {
+    const opened = await start((server) => {
+      server.on(GET, json(document_()));
+      server.on(PUT, written());
+    });
+    const { user } = opened;
+    await press(user, 'Limits of bob');
+    await screen.findByRole('heading', { level: 2, name: 'Limits of bob' });
+    const labels = [
+      'Number of sites',
+      'Storage in megabytes',
+      'Size of a site in megabytes',
+      'Files per site',
+      'Folders per site',
+    ];
+    const fields = labels.map((name) => screen.getByRole<HTMLInputElement>('textbox', { name }));
+    expect(screen.getAllByRole('textbox')).toEqual(fields);
+    for (const [index, field] of fields.entries()) {
+      await user.type(field, String(index + 1));
+    }
+    await press(user, 'Save limits');
+    await backAtTheList();
+    expect(bodies(opened).map((body) => JSON.parse(body) as unknown)).toEqual([
+      { sites: 1, storage_megabytes: 2, site_megabytes: 3, site_files: 4, site_folders: 5 },
+    ]);
+  });
+
   it('can be left without a change', async () => {
     const opened = await start((server) => {
       server.on(GET, json(document_()));

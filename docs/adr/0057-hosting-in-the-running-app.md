@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-24
 - Decided in: issue [#49](https://github.com/Mozra-the-great/stuffcloud/issues/49), part 2, with the limits of an upload from
-  [#50](https://github.com/Mozra-the-great/stuffcloud/issues/50). The owner has not confirmed the numbers yet; those of decision 6 are settings
+  [#50](https://github.com/Mozra-the-great/stuffcloud/issues/50). The owner has not confirmed the numbers of decision 6 yet
 - Fills open points of [ADR 0048](0048-filesystem-storage.md) (a limit for directories) and [ADR 0056](0056-the-life-of-a-site.md) (part 2)
 
 ## Context
@@ -16,17 +16,20 @@
 ## Decision
 
 1. **Hosting is on when `STUFFCLOUD_SITES_DIR` is set.** Without it nobody can make a site or send files, and the answer says so
-   (`hosting-not-configured`). What takes a site away works without it. A store that cannot be opened stops neither the start nor the rest of the app:
-   writes that need it get `503`, the log and a metric say so, and the app tries again every minute.
+   (`hosting-not-configured`). What takes a site away works without it. The start does not wait for the store, because it counts every new version file by file (decision 10).
+   Until it is open, and when it cannot be opened, what needs it gets `503`, a metric and the log say so, and the app tries again every minute. The rest of the app is
+   there. The directory must be neither the one of the data nor inside it nor around it, or the start is refused: Caddy reads it, and would have the database.
 2. **One task deletes sites in the store, one after the other.** It is the only place that calls `remove`. Requests write down what has to go and wake it. No
    time limit is around its calls, because one that is given up may go on. The commands of the host never open the store: they change the
    database and what is served, and the running app does the rest within a minute.
 3. **A second task does what the clock demands**, in the database only: it ends sites, deletes them after the grace, drops new versions that nobody has touched for
-   24 hours, and deletes sites that were never published and have no version for 7 days. Every step is one transaction that looks again, so a second process doing the same
+   7 days (decided by the owner), and deletes sites that were never published and have no version for 7 days. Until then a new version counts for the storage of
+   its account, so its owner sees it with the site and can drop it at any time, also in a zone where the account may not host any more. Every step is one transaction that looks again, so a second process doing the same
    changes nothing twice.
 4. **What has been begun does not depend on the request.** Starting a version, sending a file and publishing each run in a task of their own. A publish goes: the
    store has the version, the database notes the intention, the store publishes, the database notes the result. It is given up only when the version itself is at fault
-   (too large, a planted link, a name that collides). After an error of the disk it stays begun and is repeated each minute and at the start. When
+   (too large, a planted link, a name that collides). After an error of the disk it stays begun and is repeated each minute and at the start. The database keeps who began a publish, a session or a token, until it is finished,
+   so the audit log names them also when the app finishes it after a restart. When
    only the route could not be written, the publish has happened, and the routes follow by themselves (ADR 0050).
 5. **A file finds its room before its first byte.** An upload says its size (`Content-Length`, otherwise `411`). One transaction compares the size with what the site and the
    account have left and reserves it, so two uploads at once cannot both take the last megabyte. The store counts again while it writes, and has the last word. Afterwards the
@@ -42,7 +45,9 @@
    | `storage_megabytes`: everything of an account | 5 000 | 1 to 100 000 000 |
 
    Not settings: 32 uploads at once, 4 for one account; 30 seconds without a byte or one hour in all end an upload; an account makes 20 sites at once, then one a minute.
-   A lower limit deletes nothing.
+   16 other requests that use the store run at once, 4 for one account: to list files, to remove one, to start or to publish a version. More get `429`. Each of them can go through a whole site
+   and has a thread of the pool that the database needs too, so with the uploads they stay far below the 512 of the pool. The place belongs to the work: it is given back when the store is done, not
+   when the client goes away. Lists of files come in pages of 200 at most. A lower limit deletes nothing.
 7. **The writable state of a site is its visibility.** Its end, offline and online, and new versions are actions: they depend on the time or on what the site is right now. A site
    of somebody else is answered like one that does not exist. Only whoever takes a name learns that it is taken.
 8. **Every write needs an account** (`Requirement::Account` in the table of routes), whatever the zone says about anonymous hosting. The permission `sites:write` of the
@@ -50,6 +55,7 @@
 9. **Admins act on sites by id, with `admin:zones`**: list, look, take offline, delete. They cannot publish, extend or read the names of files.
 10. **The database and the store are compared before anybody can send files.** Versions that only the database knows are dropped, except one that was being published, which is done.
     Up to 10 versions that only the store knows are deleted; more than that means that an older copy of the database was brought back, so they stay and the log says so.
+    The store is not asked for the files of a site that was never published: what lies there under its name is of somebody who had it before.
     When the store has no site at all and the database knows sites with files, the store is not used: probably a disk is not mounted. A *site* that only the
     store knows is never deleted.
 11. **No name of a site or a file is in the log or in a metric**; the log has the numbers of rows. The one exception is the line for a publish that needs the operator, who has to

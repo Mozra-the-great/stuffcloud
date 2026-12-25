@@ -1,7 +1,7 @@
 //! What the app does with sites by itself (H-05, ADR 0057). Two tasks, each doing one pass after the other:
 //!
 //! - **The time keeper** changes the database only, so it also runs where hosting is off: it takes sites offline whose end
-//!   has come and deletes them after the grace, drops versions nobody has touched for a day, and deletes sites that were
+//!   has come and deletes them after the grace, drops versions nobody has touched for 7 days, and deletes sites that were
 //!   never more than a name. A second process that does the same at the same time changes nothing twice: every pass
 //!   is one transaction of the database.
 //! - **The store keeper** is the only one that deletes sites in the store ([`StorageBackend::remove`] goes by the name, so two at once
@@ -30,7 +30,7 @@ use crate::state::AppState;
 pub const INTERVAL: Duration = Duration::from_mins(1);
 
 /// How long a version may lie there untouched before it is dropped.
-pub const IDLE_VERSION_MS: i64 = DAY_MS;
+pub const IDLE_VERSION_MS: i64 = 7 * DAY_MS;
 
 /// How long a site may be nothing but a name before it is deleted.
 pub const EMPTY_SITE_MS: i64 = 7 * DAY_MS;
@@ -95,7 +95,7 @@ fn report(settled: &Settled) {
         tracing::error!(target: "stuffcloud::hosting", "the settings group lifetimes cannot be read, so no site is deleted after its end");
     }
     if !settled.unreadable.is_empty() {
-        tracing::error!(target: "stuffcloud::hosting", ids = ?settled.unreadable, "these sites are over and their rows cannot be read");
+        tracing::error!(target: "stuffcloud::hosting", ids = ?settled.unreadable, "these sites are over, and their rows or that of their zone cannot be read");
     }
 }
 

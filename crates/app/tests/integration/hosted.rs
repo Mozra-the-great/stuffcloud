@@ -4,7 +4,8 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -50,6 +51,8 @@ pub(crate) enum Fault {
     Broken(When),
     /// It waits until the test lets it go on.
     Wait(When, Gate),
+    /// It hangs in a thread of the pool, as on a slow disk, until the test lets it go on.
+    Hang(Arc<Hung>),
     /// It fails with this instead of doing its work.
     Instead(fn() -> StorageError),
 }
@@ -62,9 +65,13 @@ pub(crate) struct Gate {
 }
 
 impl Gate {
-    /// Waits until the call is there.
+    /// Waits until the call is there. One that never comes fails the test instead of holding it up.
     pub(crate) async fn arrived(&self) {
-        self.arrived.acquire().await.unwrap().forget();
+        let arrived = tokio::time::timeout(Duration::from_secs(20), self.arrived.acquire());
+        let Ok(permit) = arrived.await else {
+            panic!("the call never came");
+        };
+        permit.unwrap().forget();
     }
 
     /// Lets it go on.
@@ -75,6 +82,39 @@ impl Gate {
     async fn wait(&self) {
         self.arrived.add_permits(1);
         self.open.acquire().await.unwrap().forget();
+    }
+}
+
+/// Calls that hang, each in a thread.
+#[derive(Default)]
+pub(crate) struct Hung {
+    count: AtomicUsize,
+    over: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl Hung {
+    fn hang(&self) {
+        let _before = self.count.fetch_add(1, Ordering::SeqCst);
+        let over = self.over.lock().unwrap();
+        let _over = self.changed.wait_while(over, |over| !*over).unwrap();
+    }
+}
+
+/// Lets the calls go on when it is dropped, also when the test fails: the runtime waits for its threads.
+pub(crate) struct Release(Arc<Hung>);
+
+impl Release {
+    /// How many calls hung so far.
+    pub(crate) fn count(&self) -> usize {
+        self.0.count.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        *self.0.over.lock().unwrap() = true;
+        self.0.changed.notify_all();
     }
 }
 
@@ -128,6 +168,15 @@ impl Flaky {
         gate
     }
 
+    /// The next `calls` calls of `operation` hang until the answer is dropped.
+    pub(crate) fn hang(&self, operation: &'static str, calls: usize) -> Release {
+        let hung = Arc::new(Hung::default());
+        for _ in 0..calls {
+            self.fail(operation, Fault::Hang(Arc::clone(&hung)));
+        }
+        Release(hung)
+    }
+
     /// The calls since the last time, in their order.
     pub(crate) fn calls(&self) -> Vec<&'static str> {
         std::mem::take(&mut self.plan.lock().unwrap().calls)
@@ -155,6 +204,12 @@ impl Flaky {
                     Err(broken())
                 }
                 Some(Fault::Instead(error)) => Err(error()),
+                Some(Fault::Hang(hung)) => {
+                    tokio::task::spawn_blocking(move || hung.hang())
+                        .await
+                        .unwrap();
+                    work.await
+                }
                 Some(Fault::Wait(When::Before, gate)) => {
                     gate.wait().await;
                     work.await
@@ -334,7 +389,7 @@ pub(crate) struct Hosted {
     pub(crate) bob: Browser,
     pub(crate) root: Browser,
     pub(crate) log: Log,
-    capture: DefaultGuard,
+    pub(crate) capture: DefaultGuard,
 }
 
 /// Gives the zone `domain` its settings.
@@ -531,6 +586,11 @@ impl Hosted {
             .collect()
     }
 
+    /// How often the log has `line`.
+    pub(crate) fn logged(&self, line: &str) -> usize {
+        self.log.text().matches(line).count()
+    }
+
     /// The files of versions that are not published, and what is being received.
     pub(crate) fn unserved(&self) -> Vec<String> {
         below(&self.app.sites_dir())
@@ -547,6 +607,14 @@ impl Hosted {
             .collect()
     }
 
+    /// Who did the action `action`, for each row of the audit log that has it, the oldest first.
+    pub(crate) fn actors(&self, action: &str) -> Vec<String> {
+        let rows = self.app.db.audit_log().unwrap().into_iter();
+        rows.filter(|row| row.action == action)
+            .map(|row| row.actor.unwrap_or_default())
+            .collect()
+    }
+
     /// Whether the database has any site.
     pub(crate) fn db_has_site(&self) -> bool {
         self.number("SELECT count(*) FROM sites") > 0
@@ -557,6 +625,16 @@ impl Hosted {
         self.number(
             "SELECT (SELECT coalesce(sum(bytes), 0) FROM sites) + (SELECT coalesce(sum(bytes), 0) FROM site_drafts)",
         )
+    }
+
+    /// Changes the database behind the back of the app, as a newer version of it could.
+    pub(crate) fn tamper(&self, statements: &str) {
+        rusqlite::Connection::open(self.app.dir.path().join("test.sqlite3"))
+            .unwrap()
+            .execute_batch(&format!(
+                "PRAGMA ignore_check_constraints = ON; {statements}"
+            ))
+            .unwrap();
     }
 
     /// The number that a query gives.

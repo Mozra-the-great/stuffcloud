@@ -370,6 +370,9 @@ more than 20 API tokens that are unknown, revoked or expired waits too, 1 second
 minute: the detail is "too many requests with unknown, revoked or expired API tokens from this
 address". A valid token from the same address is not held back; only one made less than a second ago
 may have to try again.
+Hosting has limits of its own (ADR 0057): an account that made too many sites in a short time waits until it can make the next one, and
+no more uploads, or other requests for files (list, remove, start or publish a version), run at once than an account or the server has
+places for. Then `Retry-After` is five seconds, and the request can be sent again as it was.
 
 <a id="unreadable-document"></a>
 ## unreadable-document (500)
@@ -430,6 +433,6 @@ nothing arrives for 30 seconds, or after an hour. Nothing of the file stays; sen
 <a id="storage-unavailable"></a>
 ## storage-unavailable (503)
 
-The storage of the sites cannot be used at the moment: it could not be opened, it is full, or it failed (ADR 0057). The operator finds the reason in
-the log. The app tries to open it again every minute. A publish that failed this way is repeated by the app; `GET` of the site says when it is
+The storage of the sites cannot be used at the moment: the app has just started and still looks through it, it could not be opened, it is full, or it failed (ADR 0057). The
+operator finds the reason in the log. The app tries to open it again every minute. A publish that failed this way is repeated by the app; `GET` of the site says when it is
 online. Sites can still be taken offline and deleted.

@@ -607,8 +607,8 @@ Rules
 - Presets: 1 hour, 1 day, 7 days, 30 days. Custom date up to a configurable maximum (365 days). Settings group `lifetimes`:
   `default_lifetime`, `max_days`, `grace_days`.
 - **Permanent**: accounts only.
-- The app looks for what is over once a minute. A new version that nobody has touched for 24 hours is dropped, and a site that was never published and has no
-  version goes after 7 days ([ADR 0057](adr/0057-hosting-in-the-running-app.md)).
+- The app looks for what is over once a minute. A new version that nobody has touched for 7 days is dropped, and so is a site that was never published and has
+  no version. Until then a new version counts for the storage of its account; the owner sees it with the site and can drop it at any time ([ADR 0057](adr/0057-hosting-in-the-running-app.md)).
 - Extendable; with SMTP, a reminder is sent before expiry.
 - Expired sites are unpublished immediately and deleted after a short grace period (7 days). Until then a new end brings them back.
 - States: `draft`, `published`, `expired`, `unpublished` (taken offline by somebody). Only a published site is served, and it stays
@@ -639,7 +639,8 @@ The limits of accounts are the settings group `quotas`; 1 MB is 1 000 000 bytes.
 numbers for anonymous users come with anonymous hosting (#54); until then every write needs an account.
 
 Rate limits per IP (in memory, not persisted) and per account. An account makes 20 sites at once, then one a minute. 32 uploads run at once, 4 for
-one account; one that sends nothing for 30 seconds or takes longer than an hour ends (ADR 0057).
+one account; one that sends nothing for 30 seconds or takes longer than an hour ends. 16 other requests that use the store (list files, remove one, start or publish a version)
+run at once, 4 for one account; lists of files come in pages (ADR 0057).
 
 ### 8.5 Sandbox and isolation (static-only)
 - No server-side execution of user content. Files are served as static by Caddy.
@@ -939,7 +940,7 @@ zones:
   ([ADR 0045](adr/0045-export-and-deletion-of-an-account.md)); a deletion does not reach backups. What is stored about an account and for
   how long: [ACCOUNT-DATA.md](ACCOUNT-DATA.md).
 - Hosting needs `STUFFCLOUD_SITES_DIR` (the files) and `STUFFCLOUD_ROUTES_DIR` (which sites are served), writable for `app` and read-only for Caddy. One
-  process at a time uses the first. A copy of it and of the database belong together: with an older database the app deletes no more than 10 unknown versions, and no
+  process at a time uses the first. It must be neither `STUFFCLOUD_DATA_DIR` nor inside it nor around it (the start is refused): Caddy would get the database. A copy of it and of the database belong together: with an older database the app deletes no more than 10 unknown versions, and no
   unknown site. When the directory has no site although the database knows sites with files, the app does not use it and says so: probably a disk is not mounted. Do not back
   it up with hard links inside the store: the store refuses files that have two names (ADR 0057).
 - Files of the sites ([ADR 0048](adr/0048-filesystem-storage.md)): only `app` writes below the root of the store, and nothing else

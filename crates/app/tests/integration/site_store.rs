@@ -8,16 +8,16 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::Method;
 use serde_json::{Value, json};
-use stuffcloud_app::hosting::{Hosting, UploadLimits};
-use stuffcloud_app::site_work::{keep_store, keep_time, open_store};
+use stuffcloud_app::hosting::{Hosting, Store, UploadLimits};
+use stuffcloud_app::site_work::{keep_store, keep_time, open_store, take_into_use};
 use stuffcloud_db::Database;
-use stuffcloud_storage::{DraftId, StorageBackend, StorageError};
+use stuffcloud_storage::{DraftId, FsStorage, StorageBackend, StorageError};
 use tokio::io::AsyncWriteExt;
 use tower::ServiceExt;
 
 use crate::common::{Policy, Reply, TestApp};
 use crate::hosted::{
-    DAY, Fault, Flaky, GARDEN, Hosted, Log, Piece, Script, When, open_zone, put_zone,
+    DAY, Fault, Flaky, GARDEN, HOUR, Hosted, Log, Piece, Script, When, open_zone, put_zone,
 };
 
 const MEADOW: &str = "/api/v1/sites/example.org/meadow";
@@ -106,6 +106,13 @@ fn a_publish_survives_a_kill_at_every_step() {
             }
             let meta = meta(&hosted, GARDEN).await;
             assert_eq!(meta["state"], "published", "{step}");
+            // Whoever asked for it did it, also when the app finishes it after a restart.
+            let alice = format!("user:{}/session", hosted.alice.session.user.id);
+            assert_eq!(
+                hosted.actors("site.published"),
+                [&*alice, &*alice],
+                "{step}"
+            );
             assert_eq!(meta["usage"]["bytes"], 6, "{step}");
             assert_eq!(meta.get("version"), None, "{step}");
             assert_eq!(hosted.unserved(), Vec::<String>::new(), "{step}");
@@ -650,6 +657,211 @@ async fn only_so_many_uploads_run_at_once() {
     assert_eq!(status, 201);
 }
 
+/// Review of #500: a call of the store has a thread of the pool that the database needs too, and keeps it when the request is
+/// given up. So one account, or all together, get only some of them.
+#[test]
+fn lists_that_hang_leave_threads_to_the_database() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(16)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let hosted = Hosted::new().await;
+        let mut lists = Vec::new();
+        for (browser, name) in [
+            (&hosted.alice, "one"),
+            (&hosted.bob, "two"),
+            (&hosted.root, "three"),
+        ] {
+            let site = format!("/api/v1/sites/example.org/{name}");
+            let body = json!({"visibility": "internal"});
+            let made = hosted.ask(browser, Method::PUT, &site, Some(body)).await;
+            assert_eq!(made.status, 201, "{}", made.text());
+            let versions = format!("{site}/versions");
+            let started = hosted.ask(browser, Method::POST, &versions, None).await;
+            let id = started.json()["resource"]["meta"]["version"]["id"].clone();
+            lists.push((
+                browser,
+                format!("{versions}/{}/files", id.as_str().unwrap()),
+            ));
+        }
+        let request = |index: usize| {
+            let (browser, path) = &lists[index];
+            let mut request = axum::http::Request::get(path);
+            for (name, value) in browser.read_headers() {
+                request = request.header(name, value);
+            }
+            request.body(Body::empty()).unwrap()
+        };
+        let hung = hosted.store.hang("list", 100);
+        let running: Vec<_> = (0..60)
+            .map(|number| send(&hosted, request(number % 3)))
+            .collect();
+        let answered = || running.iter().filter(|task| task.is_finished()).count();
+        for _ in 0..600 {
+            if answered() == 48 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // A route that needs nothing but the database.
+        let sites = tokio::time::timeout(Duration::from_secs(5), hosted.get("/api/v1/sites"));
+        assert_eq!(sites.await.expect("no thread is left").status, 200);
+        assert_eq!((answered(), hung.count()), (48, 12));
+        for task in running {
+            if task.is_finished() {
+                assert_eq!(task.await.unwrap().status(), 429);
+            } else {
+                task.abort();
+            }
+        }
+        // Nobody waits for the lists any more, and their threads are as busy as before.
+        let refused = hosted.app.send(request(0)).await;
+        refused.assert_problem(429, "too-many-requests");
+        assert!(refused.header("retry-after").is_some());
+        assert!(
+            refused
+                .text()
+                .contains("4 requests for files of this account"),
+            "{}",
+            refused.text()
+        );
+        assert_eq!(hung.count(), 12);
+        drop(hung);
+        let mut status = 429;
+        for _ in 0..1000 {
+            if status != 429 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            status = hosted.app.send(request(0)).await.status.as_u16();
+        }
+        assert_eq!(status, 200);
+    });
+}
+
+/// The same places are for everything else that uses the store and is no upload, and a request that goes away does not give
+/// its place back.
+#[tokio::test]
+async fn every_call_of_the_store_has_a_place() {
+    for operation in ["create", "delete", "publish"] {
+        let hosted = Hosted::new().await;
+        hosted.create(GARDEN).await;
+        let version = hosted.version(GARDEN, b"one").await;
+        hosted.create(MEADOW).await;
+        let (method, path) = match operation {
+            "create" => (Method::POST, format!("{MEADOW}/versions")),
+            "delete" => (Method::DELETE, format!("{version}/files/index.html")),
+            _ => (Method::POST, format!("{version}/publish")),
+        };
+        let request = || {
+            let mut request = Hosted::upload_request(&hosted.alice, &path, None, Body::from("{}"));
+            *request.method_mut() = method.clone();
+            let json = "application/json".parse().unwrap();
+            let _none = request.headers_mut().insert("content-type", json);
+            request
+        };
+        let files = format!("{version}/files");
+        let list = || {
+            let mut request = Hosted::upload_request(&hosted.alice, &files, None, Body::empty());
+            *request.method_mut() = Method::GET;
+            request
+        };
+        // All places are taken.
+        let hung = hosted.store.hang("list", 4);
+        let running: Vec<_> = (0..4).map(|_| send(&hosted, list())).collect();
+        eventually(|| hung.count() == 4).await;
+        let refused = hosted.app.send(request()).await;
+        refused.assert_problem(429, "too-many-requests");
+        assert!(meta(&hosted, MEADOW).await.get("version").is_none());
+        assert_eq!(meta(&hosted, GARDEN).await["version"]["state"], "draft");
+        // Uploads have their own.
+        assert_eq!(hosted.upload(&version, "b.html", b"x").await.status, 201);
+        drop(hung);
+        for list in running {
+            assert_eq!(list.await.unwrap().status(), 200);
+        }
+        // It has one of them until the store is done.
+        let gate = hosted.store.hold(operation, When::Before);
+        let given_up = send(&hosted, request());
+        gate.arrived().await;
+        given_up.abort();
+        let hung = hosted.store.hang("list", 4);
+        let running: Vec<_> = (0..3).map(|_| send(&hosted, list())).collect();
+        eventually(|| hung.count() == 3).await;
+        let fourth = hosted.app.send(list()).await;
+        fourth.assert_problem(429, "too-many-requests");
+        gate.open();
+        drop(hung);
+        for list in running {
+            let _answered = list.await.unwrap();
+        }
+    }
+}
+
+/// Review of #500: an older copy of the database was brought back, and the name of a site that only the store knows is free
+/// again. Whoever takes it sees nothing of the files that were there.
+#[tokio::test]
+async fn the_next_owner_of_a_name_sees_no_file_of_the_former_one() {
+    let hosted = Hosted::new().await;
+    let files = format!("{GARDEN}/files");
+    hosted.publish(GARDEN, b"one").await;
+    hosted.tamper("DELETE FROM sites");
+    let hosted = hosted.restarted().await;
+    assert_eq!(hosted.served(), ["example.org/garden/index.html"]);
+    let body = json!({"visibility": "internal"});
+    let taken = hosted
+        .ask(&hosted.bob, Method::PUT, GARDEN, Some(body))
+        .await;
+    assert_eq!(taken.status, 201, "{}", taken.text());
+    let _before = hosted.store.calls();
+    let seen = hosted.ask(&hosted.bob, Method::GET, &files, None).await;
+    assert_eq!(seen.json(), json!({"files": []}));
+    assert_eq!(hosted.store.calls(), Vec::<&str>::new());
+    // One that was published and has lost its files has none either.
+    hosted.publish(MEADOW, b"two").await;
+    std::fs::remove_dir_all(hosted.app.sites_dir().join("example.org/meadow")).unwrap();
+    assert_eq!(
+        hosted.get(&format!("{MEADOW}/files")).await.json(),
+        json!({"files": []})
+    );
+}
+
+/// Review of #500: with many versions the comparison at the start takes long. Until it is done sites answer 503, and the rest of
+/// the app answers.
+#[tokio::test]
+async fn the_app_answers_while_the_store_is_compared() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let version = hosted.version(GARDEN, b"one").await;
+    let Hosted {
+        app,
+        store,
+        alice,
+        log: _log,
+        capture: _capture,
+        ..
+    } = hosted;
+    let app = app
+        .started_again()
+        .hosting(Hosting::new(Some(std::path::PathBuf::from("sites"))));
+    let gate = store.hold("usage", When::Before);
+    let state = app.state.clone();
+    let again = Store::new(std::sync::Arc::new(store), Vec::new);
+    let opening = tokio::spawn(async move { take_into_use(&state, again).await });
+    gate.arrived().await;
+    let headers = alice.read_headers();
+    let get = async |path: &str| app.call(Method::GET, path, &headers, None).await;
+    let refused = get(&format!("{version}/files")).await;
+    refused.assert_problem(503, "storage-unavailable");
+    assert_eq!(get(GARDEN).await.status, 200);
+    assert_eq!(get("/readyz").await.status, 200);
+    gate.open();
+    assert!(opening.await.unwrap());
+    assert_eq!(get(&format!("{version}/files")).await.status, 200);
+}
+
 /// T6: the store makes the version after it was dropped. It would be there for ever.
 #[tokio::test]
 async fn a_version_that_was_dropped_before_it_was_made_is_not_left() {
@@ -736,13 +948,14 @@ async fn an_untouched_version_and_an_unused_name_go() {
     let mut hosted = Hosted::new().await;
     hosted.publish(GARDEN, b"one").await;
     let old = hosted.version(GARDEN, b"two").await;
-    hosted.create(MEADOW).await;
-    hosted.app.clock.advance(DAY - 1);
+    let said = |hosted: &Hosted| hosted.logged("unused versions dropped");
+    hosted.app.clock.advance(7 * DAY - 1);
     hosted.logins_again();
     keep_time(&hosted.app.state).await.unwrap();
+    assert_eq!(said(&hosted), 0);
     // Whoever sends a file still works on it.
     assert_eq!(hosted.upload(&old, "a.html", b"x").await.status, 201);
-    hosted.app.clock.advance(DAY - 1);
+    hosted.app.clock.advance(7 * DAY - 1);
     hosted.logins_again();
     keep_time(&hosted.app.state).await.unwrap();
     assert!(meta(&hosted, GARDEN).await.get("version").is_some());
@@ -753,15 +966,18 @@ async fn an_untouched_version_and_an_unused_name_go() {
         (&garden["state"], garden.get("version")),
         (&json!("published"), None)
     );
+    assert_eq!(said(&hosted), 1);
     hosted.keep_store().await;
     assert_eq!(hosted.unserved(), Vec::<String>::new());
-    // T5: a site that was never more than a name has a week.
-    hosted.app.clock.advance(5 * DAY);
+    // T5: a site that was never more than a name has a week as well.
+    hosted.create(MEADOW).await;
+    hosted.app.clock.advance(7 * DAY - 1);
     hosted.logins_again();
     keep_time(&hosted.app.state).await.unwrap();
     assert_eq!(hosted.get(MEADOW).await.status, 200);
     hosted.app.clock.advance(1);
     keep_time(&hosted.app.state).await.unwrap();
+    assert_eq!(said(&hosted), 2);
     hosted.get(MEADOW).await.assert_problem(404, "not-found");
     assert_eq!(hosted.get(GARDEN).await.status, 200);
 }
@@ -832,7 +1048,7 @@ async fn a_store_without_its_sites_is_not_used() {
 /// A directory that is not there at the start is opened as soon as it is, and only one process has it.
 #[tokio::test]
 async fn a_store_that_comes_later_is_opened_later() {
-    let _log = Log::captured();
+    let (log, _capture) = Log::captured();
     let app = TestApp::frozen(Policy::Production);
     put_zone(&app, "example.org", &open_zone());
     let dir = app.sites_dir();
@@ -841,6 +1057,14 @@ async fn a_store_that_comes_later_is_opened_later() {
     std::fs::create_dir(&dir).unwrap();
     assert!(open_store(&app.state).await);
     assert!(open_store(&app.state).await);
+    // The operator is told when a file system cannot replace a site in one step, and only then.
+    let probe = tempfile::tempdir().unwrap();
+    let one_step = FsStorage::open(probe.path(), Duration::ZERO)
+        .await
+        .unwrap()
+        .replaces_in_one_step();
+    let warned = log.text().contains("cannot swap two directories");
+    assert_eq!(warned, !one_step);
     let other = TestApp::frozen(Policy::Production).hosting(Hosting::new(Some(dir)));
     assert!(!open_store(&other.state).await);
 }
@@ -863,9 +1087,12 @@ async fn the_log_and_the_metrics_name_no_site_and_no_file() {
     send("Private-diary.html", None)
         .await
         .assert_problem(409, "conflict");
+    // What a client can bring about is no failure of the storage.
+    assert_eq!(hosted.logged("storing a file"), 0);
     send("private-photo.png", Some(Fault::Broken(When::Before)))
         .await
         .assert_problem(503, "storage-unavailable");
+    assert_eq!(hosted.logged("storing a file"), 1);
     hosted.store.fail("publish", Fault::Broken(When::Before));
     publish(&hosted, &version)
         .await
@@ -889,9 +1116,9 @@ async fn the_log_and_the_metrics_name_no_site_and_no_file() {
     let metrics = hosted.app.get("/metrics").await.text();
     let log = hosted.log.text();
     assert!(log.contains("the storage of the sites failed"), "{log}");
-    for secret in ["quiet-corner", "private-", "Private-", "/secret/path"] {
-        assert!(!log.contains(secret), "{secret}: {log}");
-        assert!(!metrics.contains(secret), "{secret}: {metrics}");
+    for name in ["quiet-corner", "private-", "Private-", "/secret/path"] {
+        assert!(!log.contains(name), "in the log: {name}");
+        assert!(!metrics.contains(name), "in the metrics: {name}");
     }
 }
 
@@ -978,6 +1205,89 @@ async fn the_keepers_work_by_themselves() {
     store.abort();
     let off = TestApp::frozen(Policy::Production);
     assert!(stuffcloud_app::site_work::spawn_store_keeper(off.state.clone(), quick).is_none());
+}
+
+/// Whoever makes files useless wakes the store keeper, which else comes once a minute.
+#[tokio::test]
+async fn the_store_keeper_is_woken() {
+    let mut hosted = Hosted::new().await;
+    let keeper = stuffcloud_app::site_work::spawn_store_keeper(
+        hosted.app.state.clone(),
+        Duration::from_hours(1),
+    )
+    .unwrap();
+    eventually(|| hosted.store.calls().contains(&"sweep")).await;
+    // An admin deletes a site.
+    hosted.publish(GARDEN, b"one").await;
+    let id = hosted.number("SELECT id FROM sites");
+    let site = format!("/api/v1/admin/sites/{id}");
+    let deleted = hosted.ask(&hosted.root, Method::DELETE, &site, None).await;
+    assert_eq!(deleted.status, 200, "{}", deleted.text());
+    eventually(|| hosted.served().is_empty()).await;
+    // Once for each time: what fails waits for the next pass.
+    hosted
+        .publish("/api/v1/sites/example.org/stays", b"one")
+        .await;
+    let _before = hosted.store.calls();
+    hosted.store.fail("remove", Fault::Broken(When::Before));
+    let deleted = hosted.ask(
+        &hosted.alice,
+        Method::DELETE,
+        "/api/v1/sites/example.org/stays",
+        None,
+    );
+    assert_eq!(deleted.await.status, 200);
+    eventually(|| hosted.logged("deleting files") == 1).await;
+    // Nor does the time keeper wake it when it has done nothing.
+    keep_time(&hosted.app.state).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(hosted.store.calls(), ["remove"]);
+    assert_eq!(hosted.served(), ["example.org/stays/index.html"]);
+    // Its owner drops a version.
+    hosted.create(MEADOW).await;
+    let version = hosted.version(MEADOW, b"one").await;
+    let dropped = hosted.ask(&hosted.alice, Method::DELETE, &version, None);
+    assert_eq!(dropped.await.status, 200);
+    eventually(|| hosted.unserved().is_empty() && hosted.served().is_empty()).await;
+    // Nobody touched a version for long.
+    let _old = hosted.version(MEADOW, b"two").await;
+    hosted.app.clock.advance(7 * DAY);
+    keep_time(&hosted.app.state).await.unwrap();
+    eventually(|| hosted.unserved().is_empty()).await;
+    // A site is over.
+    hosted.logins_again();
+    let over = "/api/v1/sites/example.org/over";
+    hosted.publish(over, b"three").await;
+    hosted.app.clock.advance(30 * DAY);
+    for _ in 0..1000 {
+        if !hosted.db_has_site() {
+            break;
+        }
+        keep_time(&hosted.app.state).await.unwrap();
+        hosted.app.clock.advance(HOUR);
+    }
+    eventually(|| hosted.served().is_empty()).await;
+    keeper.abort();
+}
+
+/// A row that cannot be read is said with its id, and nothing is said without one.
+#[tokio::test]
+async fn a_site_that_cannot_be_read_is_reported() {
+    let mut hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    let said = |hosted: &Hosted| hosted.logged("cannot be read");
+    hosted.app.clock.advance(30 * DAY - 1);
+    keep_time(&hosted.app.state).await.unwrap();
+    assert_eq!(said(&hosted), 0);
+    hosted.app.clock.advance(1);
+    hosted.tamper("UPDATE sites SET state = 'later'");
+    keep_time(&hosted.app.state).await.unwrap();
+    assert_eq!(said(&hosted), 1);
+    // For its owner it is no site that is free, nor one that somebody else has.
+    hosted.logins_again();
+    let body = json!({"visibility": "public"});
+    let put = hosted.ask(&hosted.alice, Method::PUT, GARDEN, Some(body));
+    assert_eq!(put.await.status, 500);
 }
 
 /// Two processes on one database: what one of them has ended the other one does not end again.

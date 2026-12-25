@@ -324,6 +324,8 @@ pub const TABLES: &[StoredTable] = &[
             ("folders", Shown),
             ("created_at", Shown),
             ("updated_at", Shown),
+            // The number of the account itself, for the audit row that follows in a moment.
+            ("publish_actor", Internal),
         ],
         rows: Some("site_id IN (SELECT id FROM sites WHERE owner_id = ?1)"),
     },

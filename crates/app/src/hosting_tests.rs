@@ -160,7 +160,30 @@ fn a_place_is_given_back() {
     assert!(hosting.begin_upload(2).is_err());
     drop((second, third, fourth));
     // Nobody is remembered who sends nothing.
-    assert_eq!(lock(&hosting.running).len(), 0);
+    assert_eq!(lock(&hosting.uploading.running).len(), 0);
+}
+
+/// Review of #500: with those of the uploads they leave most of the 512 threads of the pool to the database.
+#[test]
+fn other_calls_of_the_store_have_places_of_their_own() {
+    let hosting = Hosting::new(None);
+    let uploads: Vec<Place> = (0..4).map(|_| hosting.begin_upload(1).unwrap()).collect();
+    let mut calls = Vec::new();
+    for user in 1..=4 {
+        calls.extend((0..4).map(|_| hosting.begin_call(user).unwrap()));
+    }
+    let said = |refused: Result<Place, Problem>| refused.unwrap_err().body().detail.unwrap();
+    let own = said(hosting.begin_call(1));
+    assert!(
+        own.starts_with("4 requests for files of this account"),
+        "{own}"
+    );
+    let all = said(hosting.begin_call(5));
+    assert!(all.starts_with("as many requests for files"), "{all}");
+    drop(uploads);
+    assert!(hosting.begin_call(5).is_err());
+    drop(calls.pop());
+    assert!(hosting.begin_call(5).is_ok());
 }
 
 #[test]

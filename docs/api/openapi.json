@@ -10101,15 +10101,45 @@
               "type": "string"
             },
             "example": "garden"
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Continue after the file with this path (`next` of the page before)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Files per page, 1 to 200; default 50",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Every file of the published version, by path; none while there is no such version",
+            "description": "A page of the files of the published version, by path; none while there is no such version",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FileList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -10146,6 +10176,16 @@
           },
           "409": {
             "description": "This instance hosts no sites (hosting-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests for files at once, of the account or in all; see Retry-After",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10807,6 +10847,16 @@
               }
             }
           },
+          "429": {
+            "description": "Too many requests for files at once, of the account or in all; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "503": {
             "description": "The storage of the sites cannot be used",
             "content": {
@@ -11015,15 +11065,45 @@
               "type": "string"
             },
             "example": "9f86d081884c7d659a2feaa0c55ad015"
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Continue after the file with this path (`next` of the page before)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Files per page, 1 to 200; default 50",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Every file of the version, by path",
+            "description": "A page of the files of the version, by path",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FileList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -11060,6 +11140,16 @@
           },
           "409": {
             "description": "The version is gone from the storage, as while it is being published (conflict), or this instance hosts no sites (hosting-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests for files at once, of the account or in all; see Retry-After",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11393,6 +11483,16 @@
               }
             }
           },
+          "429": {
+            "description": "Too many requests for files at once, of the account or in all; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "503": {
             "description": "The storage of the sites cannot be used",
             "content": {
@@ -11594,6 +11694,16 @@
           },
           "422": {
             "description": "No such lifetime, or one the site cannot have",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests for files at once, of the account or in all; see Retry-After",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15011,7 +15121,7 @@
       },
       "FileList": {
         "type": "object",
-        "description": "The files of a version or of a site.",
+        "description": "A page of the files of a version or of a site.",
         "required": [
           "files"
         ],
@@ -15021,7 +15131,14 @@
             "items": {
               "$ref": "#/components/schemas/FileDocument"
             },
-            "description": "Every file, by path."
+            "description": "The files, by path in the order of the bytes."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `after` of the next page; absent on the last one."
           }
         }
       },
@@ -18198,7 +18315,7 @@
           },
           "updated_at": {
             "type": "string",
-            "description": "Its last change (RFC 3339, UTC). A day after it an untouched version is dropped."
+            "description": "Its last change (RFC 3339, UTC). Seven days after it an untouched version is dropped. Until then it counts for\nthe storage of the account."
           },
           "usage": {
             "$ref": "#/components/schemas/UsageDocument",

@@ -154,7 +154,7 @@ use crate::password::{Blocklist, Passwords};
 use crate::problem::Problem;
 use crate::secrets::{KEY_FILE_VARIABLE, Stored, Vault, log_problems, protect_totp};
 use crate::site_routes::{CHECK_EVERY, SiteRoutes, TICK, spawn_keeper};
-use crate::site_work::{self, open_store, spawn_store_keeper, spawn_time_keeper};
+use crate::site_work::{self, spawn_store_keeper, spawn_time_keeper};
 use crate::state::{AppState, Clock, SystemClock};
 use crate::stranded::{AffectedSites, check_app_address, report_site_settings};
 use crate::tokens::issued;
@@ -1155,9 +1155,8 @@ pub fn start(config: &Config) -> Result<(), String> {
             .db(move |db| db.hold_app_address(&app_host, now))
             .await
             .map_err(|_logged| "cannot note the address of the app".to_owned())?;
-        // Before the first request: until then nobody sends files that would have to be counted.
-        let _open = open_store(&state).await;
         tracing::info!(target: "stuffcloud::server", listen = %address, "listening");
+        // One of them opens the storage of the sites, which can take long; only what needs it waits for that.
         let _keepers = spawn_keepers(&state);
         let _mailer = mail_worker.spawn(
             state.clone(),

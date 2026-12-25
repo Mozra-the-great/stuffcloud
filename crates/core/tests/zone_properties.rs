@@ -1,12 +1,16 @@
 //! Property tests of zones (H-02): domains, site bases, derived names and the stored form.
 
+use std::fmt::Write as _;
+
 use proptest::prelude::*;
 use stuffcloud_core::Subdomain;
 use stuffcloud_core::body::{Writable, canonical, parse_writable};
 use stuffcloud_core::held_name::{HeldNameQuery, MAX_AFTER_LEN};
 use stuffcloud_core::list_query::MAX_PAGE;
+use stuffcloud_core::path::MAX_PATH_BYTES;
 use stuffcloud_core::session::Role;
 use stuffcloud_core::settings::ReservedNames;
+use stuffcloud_core::site_request::FileQuery;
 use stuffcloud_core::zone::{
     Domain, MAX_DOMAIN_LEN, MAX_SITE_BASE_LEN, ReservedBy, Zone, derived_names, held_until,
     label_towards, name_hold, reserved_by, site_address, site_base,
@@ -151,6 +155,28 @@ proptest! {
         prop_assert_eq!(
             HeldNameQuery::parse(Some(&written)),
             Ok(HeldNameQuery { after: Some(after), limit })
+        );
+    }
+
+    /// The query of a list of files is bounded whatever is sent, and every path a site can have reads back.
+    #[test]
+    fn a_file_query_reads_back(
+        text in any::<String>(),
+        after in proptest::collection::vec("[a-zä€ .-]{1,60}", 1..=5),
+        limit in 1..=MAX_PAGE,
+    ) {
+        if let Ok(query) = FileQuery::parse(Some(&text)) {
+            prop_assert!((1..=MAX_PAGE).contains(&query.limit));
+            prop_assert!(query.after.is_none_or(|after| after.len() <= MAX_PATH_BYTES));
+        }
+        let after = after.join("/");
+        let mut escaped = String::new();
+        for byte in after.bytes() {
+            write!(escaped, "%{byte:02X}").unwrap();
+        }
+        prop_assert_eq!(
+            FileQuery::parse(Some(&format!("after={escaped}&limit={limit}"))),
+            Ok(FileQuery { after: Some(after), limit })
         );
     }
 

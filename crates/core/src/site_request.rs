@@ -8,7 +8,10 @@ use crate::body::{Action, Writable};
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
 use crate::hosting::Visibility;
 use crate::lifetime::{Lifetime, Preset};
-use crate::list_query::{DEFAULT_PAGE, ListQueryError, PAGE_RULE, Parameter, find, page, read};
+use crate::list_query::{
+    DEFAULT_PAGE, ListQueryError, PAGE_RULE, Parameter, find, page, read, read_up_to, text,
+};
+use crate::path::MAX_PATH_BYTES;
 use crate::zone::Domain;
 
 /// `PUT /api/v1/sites/{domain}/{name}`: everything about a site that its owner sets as a state. The rest are actions:
@@ -195,6 +198,60 @@ impl SiteQuery {
     }
 }
 
+/// Longest query string of a list of files, in bytes: a path as long as any, each byte of it as `%XX`, and the rest.
+pub const MAX_FILE_QUERY_LEN: usize = 3 * MAX_PATH_BYTES + 64;
+
+/// Which files of a version or of a site to list, by path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileQuery {
+    /// Continue after this path, which need not be there any more. In the order of the bytes, as the list is.
+    pub after: Option<String>,
+    /// Most files to return, 1 to [`crate::list_query::MAX_PAGE`].
+    pub limit: u16,
+}
+
+impl Default for FileQuery {
+    fn default() -> Self {
+        Self {
+            after: None,
+            limit: DEFAULT_PAGE,
+        }
+    }
+}
+
+/// The parameters of a list of files.
+const FILE_PARAMETERS: [Parameter; 2] = [
+    Parameter::new("after", "the path a page continues after"),
+    Parameter::new("limit", PAGE_RULE),
+];
+
+impl FileQuery {
+    /// Parses the query string (`None`: the URL had no `?`).
+    ///
+    /// # Errors
+    ///
+    /// See [`ListQueryError`].
+    pub fn parse(query: Option<&str>) -> Result<Self, ListQueryError> {
+        let mut parsed = Self::default();
+        read_up_to(
+            MAX_FILE_QUERY_LEN,
+            query,
+            &FILE_PARAMETERS,
+            |name, value| {
+                let known = find(&FILE_PARAMETERS, name)?;
+                let invalid = ListQueryError::Invalid(known);
+                if known.name == "after" {
+                    parsed.after = Some(text(value, MAX_PATH_BYTES).ok_or(invalid)?);
+                } else {
+                    parsed.limit = page(value).ok_or(invalid)?;
+                }
+                Ok(())
+            },
+        )?;
+        Ok(parsed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,6 +346,46 @@ mod tests {
             pointers(parse_action::<LifetimeRequest>(b"{}"))[0].0,
             "/lifetime"
         );
+    }
+
+    #[test]
+    fn a_page_of_files() {
+        let parse = |query: &str| FileQuery::parse(Some(query));
+        let first = FileQuery {
+            after: None,
+            limit: 50,
+        };
+        assert_eq!(FileQuery::parse(None), Ok(first));
+        assert_eq!(
+            parse("limit=200&after=img%2Flogo.svg"),
+            Ok(FileQuery {
+                after: Some("img/logo.svg".to_owned()),
+                limit: 200,
+            })
+        );
+        // The longest path there can be, written as long as possible.
+        let path = "a".repeat(1024);
+        let written = "%61".repeat(1024);
+        assert_eq!(
+            parse(&format!("after={written}")).unwrap().after,
+            Some(path)
+        );
+        let after = "parameter \"after\" must be the path a page continues after";
+        for refused in [
+            format!("after={}", "a".repeat(1025)),
+            "after=%0a".to_owned(),
+        ] {
+            assert_eq!(parse(&refused).unwrap_err().to_string(), after);
+        }
+        let padded = |len: usize| parse(&"&".repeat(len));
+        assert!(padded(3136).is_ok());
+        assert_eq!(
+            padded(3137).unwrap_err().to_string(),
+            "query string is longer than 3136 bytes"
+        );
+        for limit in ["0", "201", "x"] {
+            assert!(parse(&format!("limit={limit}")).is_err(), "{limit}");
+        }
     }
 
     #[test]

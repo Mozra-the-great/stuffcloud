@@ -4,6 +4,9 @@
 //!   while it writes and refuses the byte that is too many.
 //! - **A request that goes away leaves nothing behind.** Starting, sending and publishing each run in a task of their own that
 //!   does what the database has noted, whatever becomes of the request.
+//! - **Nobody can take all threads.** Every call of the store that a request causes has a place
+//!   ([`crate::hosting::UploadLimits`], [`crate::hosting::MAX_CALLS`]) and runs in such a task, which keeps the place until
+//!   the store is done: a call that nobody waits for any more still has its thread.
 //! - A file is sent as the body of a `PUT`, with its size in `Content-Length`. It has the time of
 //!   [`crate::hosting::UploadLimits`]; the limit of other requests does not hold for it ([`crate::middleware::timeout`]).
 //! - Names of files are in the answers to their owner, and in no log line and no metric.
@@ -22,18 +25,18 @@ use stuffcloud_core::content_type::{ContentRule, Delivery};
 use stuffcloud_core::hosting::SiteClass;
 use stuffcloud_core::lifetime::Lifetime;
 use stuffcloud_core::path::SafeRelPath;
-use stuffcloud_core::site_request::PublishRequest;
-use stuffcloud_core::site_state::{Refusal, Version};
+use stuffcloud_core::site_request::{FileQuery, PublishRequest};
+use stuffcloud_core::site_state::{Refusal, SiteState, Version};
 use stuffcloud_db::{
     Change, Database, Preconditions, Site, SiteStep, SiteTarget, UploadRequest, UploadRoom,
     UsageChange, Whose, WriteContext,
 };
-use stuffcloud_storage::{DraftId, SiteKey, StorageError, Tree};
+use stuffcloud_storage::{DraftId, FileEntry, SiteKey, StorageError, Tree};
 use utoipa::ToSchema;
 
 use crate::accounts::parse_body;
 use crate::auth::Authentication;
-use crate::hosting::{UploadPlace, difference, noted, site_limits, storage_problem};
+use crate::hosting::{Place, difference, noted, site_limits, storage_problem};
 use crate::incoming::{Broken, Incoming};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{WriteChange, preconditions};
@@ -136,11 +139,37 @@ pub struct FileDocument {
     pub size: u64,
 }
 
-/// The files of a version or of a site.
+/// A page of the files of a version or of a site.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct FileList {
-    /// Every file, by path.
+    /// The files, by path in the order of the bytes.
     pub files: Vec<FileDocument>,
+    /// The `after` of the next page; absent on the last one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+impl FileList {
+    /// The page of `files`, which are sorted by path.
+    fn page(files: impl IntoIterator<Item = FileEntry>, query: &FileQuery) -> Self {
+        let mut rest = files.into_iter().filter(|file| {
+            let after = query.after.as_deref();
+            after.is_none_or(|after| file.path.as_str() > after)
+        });
+        let files: Vec<FileDocument> = rest
+            .by_ref()
+            .take(usize::from(query.limit))
+            .map(|file| FileDocument {
+                path: file.path.as_str().to_owned(),
+                size: file.size,
+            })
+            .collect();
+        let last = files.last().map(|file| file.path.clone());
+        Self {
+            next: rest.next().and(last),
+            files,
+        }
+    }
 }
 
 /// The answer to an upload or the removal of a file.
@@ -229,7 +258,7 @@ struct Upload {
     length: u64,
     body: Body,
     /// Given back when the task is over, not when the request is.
-    _place: UploadPlace,
+    _place: Place,
 }
 
 /// The answer to an upload whose body did not arrive.
@@ -410,6 +439,7 @@ async fn delete_file_inner(
     let _files = state.hosting().files()?;
     let draft = draft_id(&version)?;
     let wanted = version.clone();
+    let user_id = host.user_id();
     // As a write: the session or token has to be there still.
     let site = write(state, &parts, move |db| {
         db.check_caller().map_err(failed)?;
@@ -425,8 +455,10 @@ async fn delete_file_inner(
             Refusal::Publishing.to_string(),
         ));
     }
+    let place = state.hosting().begin_call(user_id)?;
     let state = state.clone();
     let written = to_the_end(async move {
+        let _place = place;
         let hosting = Arc::clone(state.hosting());
         let changed = hosting
             .files()?
@@ -476,6 +508,7 @@ async fn delete_file_inner(
         (status = 403, description = "The token lacks the permission sites:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site, it has no such version, or that has no such file", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The version is being published (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests for files at once, of the account or in all; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -491,26 +524,34 @@ pub async fn delete_site_file(
     written.unwrap_or_else(IntoResponse::into_response)
 }
 
-async fn list_tree(state: &AppState, tree: Tree) -> Result<Response, Problem> {
-    let files = match state.hosting().files()?.list(&tree).await {
-        Ok(files) => files,
-        // Never published, so it has none.
-        Err(StorageError::SiteNotFound) => Vec::new(),
-        Err(error) => {
-            state.hosting().note_failure("listing files", &error);
-            return Err(storage_problem(&error, &stuffcloud_storage::Limits::NONE));
+/// The query of a list of files.
+fn file_query(parts: &Parts) -> Result<FileQuery, Problem> {
+    FileQuery::parse(parts.uri.query())
+        .map_err(|error| Problem::with_detail(ProblemKind::BadRequest, error.to_string()))
+}
+
+async fn list_tree(
+    state: &AppState,
+    user_id: i64,
+    tree: Tree,
+    query: FileQuery,
+) -> Result<Response, Problem> {
+    let hosting = Arc::clone(state.hosting());
+    let place = hosting.begin_call(user_id)?;
+    let page = to_the_end(async move {
+        let _place = place;
+        match hosting.files()?.list(&tree).await {
+            Ok(files) => Ok(FileList::page(files, &query)),
+            // Deleted meanwhile, or somebody took the files away.
+            Err(StorageError::SiteNotFound) => Ok(FileList::page([], &query)),
+            Err(error) => {
+                hosting.note_failure("listing files", &error);
+                Err(storage_problem(&error, &stuffcloud_storage::Limits::NONE))
+            }
         }
-    };
-    Ok(axum::Json(FileList {
-        files: files
-            .into_iter()
-            .map(|file| FileDocument {
-                path: file.path.as_str().to_owned(),
-                size: file.size,
-            })
-            .collect(),
     })
-    .into_response())
+    .await?;
+    Ok(axum::Json(page).into_response())
 }
 
 async fn version_files(
@@ -521,8 +562,9 @@ async fn version_files(
     let host = Host::of(parts)?;
     let (site, version) = key.split();
     let draft = draft_id(&version)?;
+    let (query, user_id) = (file_query(parts)?, host.user_id());
     let _site = run(state, move |db| find_version(db, &site, &version, &host)).await?;
-    list_tree(state, Tree::Draft(draft)).await
+    list_tree(state, user_id, Tree::Draft(draft), query).await
 }
 
 /// `GET /api/v1/sites/{domain}/{name}/versions/{version}/files`.
@@ -531,13 +573,19 @@ async fn version_files(
     path = "/api/v1/sites/{domain}/{name}/versions/{version}/files",
     tag = "sites",
     operation_id = "listVersionFiles",
-    params(VersionKey),
+    params(
+        VersionKey,
+        ("after" = Option<String>, Query, description = "Continue after the file with this path (`next` of the page before)"),
+        ("limit" = Option<u16>, Query, description = "Files per page, 1 to 200; default 50"),
+    ),
     responses(
-        (status = 200, description = "Every file of the version, by path", body = FileList),
+        (status = 200, description = "A page of the files of the version, by path", body = FileList),
+        (status = 400, description = "Malformed query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the permission sites:read", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site, or it has no such version", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The version is gone from the storage, as while it is being published (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests for files at once, of the account or in all; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -558,10 +606,17 @@ async fn site_files(
     parts: &Parts,
 ) -> Result<Response, Problem> {
     let host = Host::of(parts)?;
+    let (query, user_id) = (file_query(parts)?, host.user_id());
     let site = run(state, move |db| find(db, &key, host.whose())).await?;
+    let _files = state.hosting().files()?;
+    // What the store has under the name of a site that was never published is not of this site: maybe an older copy of the
+    // database was brought back, and somebody else has the name now.
+    if site.state == SiteState::Draft {
+        return Ok(axum::Json(FileList::page([], &query)).into_response());
+    }
     let place =
         SiteKey::new(site.site_base(), &site.name).map_err(|error| Problem::internal(&error))?;
-    list_tree(state, Tree::Site(place)).await
+    list_tree(state, user_id, Tree::Site(place), query).await
 }
 
 /// `GET /api/v1/sites/{domain}/{name}/files`.
@@ -570,13 +625,19 @@ async fn site_files(
     path = "/api/v1/sites/{domain}/{name}/files",
     tag = "sites",
     operation_id = "listSiteFiles",
-    params(SiteKeyPath),
+    params(
+        SiteKeyPath,
+        ("after" = Option<String>, Query, description = "Continue after the file with this path (`next` of the page before)"),
+        ("limit" = Option<u16>, Query, description = "Files per page, 1 to 200; default 50"),
+    ),
     responses(
-        (status = 200, description = "Every file of the published version, by path; none while there is no such version", body = FileList),
+        (status = 200, description = "A page of the files of the published version, by path; none while there is no such version", body = FileList),
+        (status = 400, description = "Malformed query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the permission sites:read", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "This instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests for files at once, of the account or in all; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -637,8 +698,10 @@ async fn start_inner(
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|error| Problem::internal(&error))?;
     let draft = DraftId::from_bytes(bytes);
+    let place = state.hosting().begin_call(host.user_id())?;
     let state = state.clone();
     let started = to_the_end(async move {
+        let _place = place;
         let version = draft.as_str().to_owned();
         let (site, started) = write(&state, &parts, move |db| {
             let before = find(db, &key, host.whose())?;
@@ -692,6 +755,7 @@ async fn start_inner(
         (status = 404, description = "The caller has no such site", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The site has a new version already (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests for files at once, of the account or in all; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -864,7 +928,13 @@ async fn publish_inner(
         preconditions,
         ctx,
     };
-    Ok(response(to_the_end(publish(state.clone(), wanted)).await?))
+    let place = state.hosting().begin_call(wanted.host.user_id())?;
+    let state = state.clone();
+    let published = to_the_end(async move {
+        let _place = place;
+        publish(state, wanted).await
+    });
+    Ok(response(published.await?))
 }
 
 /// `POST /api/v1/sites/{domain}/{name}/versions/{version}/publish`.
@@ -892,6 +962,7 @@ async fn publish_inner(
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "No such lifetime, or one the site cannot have", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests for files at once, of the account or in all; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites failed. When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]

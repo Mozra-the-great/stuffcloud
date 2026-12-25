@@ -91,7 +91,8 @@ for Caddy ([ADR 0050](docs/adr/0050-routes-follow-the-database.md)). The databas
 disappear. Host commands (`stuffcloud-app zone ...`) need the same variable, and warn without it.
 
 **Hosting a site.** Sites need three things: a zone, `STUFFCLOUD_ROUTES_DIR`, and `STUFFCLOUD_SITES_DIR`, a directory that exists,
-writable for `app` alone and read-only for Caddy, which runs with the group of `app` ([ADR 0057](docs/adr/0057-hosting-in-the-running-app.md)). Without it nobody can host, and
+writable for `app` alone and read-only for Caddy, which runs with the group of `app` ([ADR 0057](docs/adr/0057-hosting-in-the-running-app.md)).
+It cannot be the data directory, nor inside or around it, because Caddy would get the database. Without it nobody can host, and
 the answer of the API says so. In the dev stack both are set, and Caddy serves the zone `hosted.localhost`. There is no page for it yet
 (#58), so this is the way with the API; a token works from anywhere, and the secret is shown once:
 
@@ -108,7 +109,7 @@ curl -X POST -H "Authorization: Bearer $SECRET" --json '{"lifetime":"1d"}' $api/
 ```
 
 Every upload needs a `Content-Length`; `curl -T <file>` sends one. The app takes a site offline when its time is over and deletes it after the
-grace, both within a minute. It drops a new version that nobody has touched for a day. `stuffcloud-app site list|get|take-down|delete` is for the
+grace, both within a minute. It drops a new version that nobody has touched for 7 days. `stuffcloud-app site list|get|take-down|delete` is for the
 operator: it changes the database and what is served, and the running app deletes the files. Watch `stuffcloud_site_storage_closed`,
 `stuffcloud_site_storage_unsettled` and `stuffcloud_site_removals_oldest_seconds` in `/metrics`: all three should be 0 or small.
 

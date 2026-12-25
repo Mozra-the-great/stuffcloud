@@ -2453,10 +2453,12 @@ export interface components {
              */
             readonly size: number;
         };
-        /** @description The files of a version or of a site. */
+        /** @description A page of the files of a version or of a site. */
         readonly FileList: {
-            /** @description Every file, by path. */
+            /** @description The files, by path in the order of the bytes. */
             readonly files: readonly components["schemas"]["FileDocument"][];
+            /** @description The `after` of the next page; absent on the last one. */
+            readonly next?: string | null;
         };
         /** @description The answer to an upload or the removal of a file. */
         readonly FileWritten: {
@@ -4062,7 +4064,10 @@ export interface components {
             readonly id: string;
             /** @description How far it is. */
             readonly state: components["schemas"]["VersionState"];
-            /** @description Its last change (RFC 3339, UTC). A day after it an untouched version is dropped. */
+            /**
+             * @description Its last change (RFC 3339, UTC). Seven days after it an untouched version is dropped. Until then it counts for
+             *     the storage of the account.
+             */
             readonly updated_at: string;
             /** @description What its files use, with those that are being sent. */
             readonly usage: components["schemas"]["UsageDocument"];
@@ -11829,7 +11834,12 @@ export interface operations {
     };
     readonly listSiteFiles: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                /** @description Continue after the file with this path (`next` of the page before) */
+                readonly after?: string;
+                /** @description Files per page, 1 to 200; default 50 */
+                readonly limit?: number;
+            };
             readonly header?: never;
             readonly path: {
                 /**
@@ -11847,13 +11857,22 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description Every file of the published version, by path; none while there is no such version */
+            /** @description A page of the files of the published version, by path; none while there is no such version */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
                 content: {
                     readonly "application/json": components["schemas"]["FileList"];
+                };
+            };
+            /** @description Malformed query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Not authenticated */
@@ -11885,6 +11904,15 @@ export interface operations {
             };
             /** @description This instance hosts no sites (hosting-not-configured) */
             readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests for files at once, of the account or in all; see Retry-After */
+            readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -12322,6 +12350,15 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Too many requests for files at once, of the account or in all; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The storage of the sites cannot be used */
             readonly 503: {
                 headers: {
@@ -12435,7 +12472,12 @@ export interface operations {
     };
     readonly listVersionFiles: {
         readonly parameters: {
-            readonly query?: never;
+            readonly query?: {
+                /** @description Continue after the file with this path (`next` of the page before) */
+                readonly after?: string;
+                /** @description Files per page, 1 to 200; default 50 */
+                readonly limit?: number;
+            };
             readonly header?: never;
             readonly path: {
                 /**
@@ -12458,13 +12500,22 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description Every file of the version, by path */
+            /** @description A page of the files of the version, by path */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
                 content: {
                     readonly "application/json": components["schemas"]["FileList"];
+                };
+            };
+            /** @description Malformed query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description Not authenticated */
@@ -12496,6 +12547,15 @@ export interface operations {
             };
             /** @description The version is gone from the storage, as while it is being published (conflict), or this instance hosts no sites (hosting-not-configured) */
             readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests for files at once, of the account or in all; see Retry-After */
+            readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -12733,6 +12793,15 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Too many requests for files at once, of the account or in all; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The storage of the sites cannot be used */
             readonly 503: {
                 headers: {
@@ -12867,6 +12936,15 @@ export interface operations {
             };
             /** @description No such lifetime, or one the site cannot have */
             readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests for files at once, of the account or in all; see Retry-After */
+            readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

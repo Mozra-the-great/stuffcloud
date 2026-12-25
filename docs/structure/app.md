@@ -71,7 +71,7 @@ Operator guide: `docs/OIDC.md`.
 ## Hosting (`src/`)
 
 - `held_names.rs`: the names held after a deletion, shared with `cli_zones.rs`
-- `hosting.rs`: the open store, places for uploads, pace of new sites, what an error of the store means; ADR 0057
+- `hosting.rs`: the open store, places for uploads and for other calls, pace of new sites, what an error of the store means; ADR 0057
 - `incoming.rs`: the body of an upload: exactly as long as announced, never endless
 - `site_files.rs`: the routes of versions and files, the publish that outlives its request
 - `site_routes.rs`: keeps the route files as the database says; ADR 0050

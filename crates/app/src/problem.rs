@@ -467,10 +467,10 @@ impl Problem {
         Self::retry_later(wait_ms, "this account made too many sites in a short time")
     }
 
-    /// No upload can begin before another one ends (H-05): the same 429, and a guess at when.
+    /// No upload and no request for files can begin before another one ends (H-05): the same 429, and a guess at when.
     #[must_use]
-    pub fn upload_places(reason: &str) -> Self {
-        Self::retry_later(UPLOAD_PLACE_WAIT_MS, reason)
+    pub fn places(reason: &str) -> Self {
+        Self::retry_later(PLACE_WAIT_MS, reason)
     }
 
     fn retry_later(wait_ms: i64, reason: &str) -> Self {
@@ -582,8 +582,8 @@ impl Problem {
     }
 }
 
-/// When to ask again for a place for an upload: they have no end that is known before.
-const UPLOAD_PLACE_WAIT_MS: i64 = 5000;
+/// When to ask again for a place for an upload or a request for files: they have no end that is known before.
+const PLACE_WAIT_MS: i64 = 5000;
 
 /// A wait as `Retry-After` has it: rounded up, at least 1.
 fn whole_seconds(wait_ms: i64) -> u64 {

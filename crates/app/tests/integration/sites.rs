@@ -137,6 +137,9 @@ async fn a_site_from_its_first_file_to_its_end() {
     );
     assert_eq!(hosted.routes().len(), 1);
     hosted.app.clock.advance(DAY);
+    // Its first end, its second one, and its deletion are in the log.
+    let said = |hosted: &Hosted| hosted.logged("sites whose time was over");
+    assert_eq!(said(&hosted), 1);
     let mut hours = 0;
     while hosted.db_has_site() {
         keep_time(&hosted.app.state).await.unwrap();
@@ -145,11 +148,102 @@ async fn a_site_from_its_first_file_to_its_end() {
         assert!(hours < 1000, "the site stays for ever");
     }
     assert!(hours > 24, "{hours}");
+    assert_eq!(said(&hosted), 3);
     assert_eq!(hosted.served(), on_disk);
     hosted.keep_store().await;
     assert_eq!(hosted.served(), Vec::<String>::new());
     assert_eq!(hosted.unserved(), Vec::<String>::new());
     assert_eq!(hosted.counted(), 0);
+}
+
+/// What a write changed: here the state, the end and the version, not the visibility.
+#[tokio::test]
+async fn a_write_says_what_it_changed() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let version = hosted.version(GARDEN, b"one").await;
+    let publish = format!("{version}/publish");
+    let diff = hosted.post(&publish, Some(json!({}))).await.json()["diff"].clone();
+    assert_eq!(
+        diff[0],
+        json!({"pointer": "/meta/state", "before": "draft", "after": "published"})
+    );
+    assert_eq!(diff[1]["pointer"], "/meta/expires_at");
+    assert_eq!(diff[2]["pointer"], "/meta/version/id");
+    assert_eq!(diff.as_array().unwrap().len(), 3);
+}
+
+/// Review of #500: a list of files is as bounded as every other one, however many there are.
+#[tokio::test]
+async fn files_are_listed_in_pages() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let version = hosted.start(GARDEN).await;
+    for name in ["b/a.txt", "a.txt", "b.txt", "Z.txt"] {
+        assert_eq!(hosted.upload(&version, name, b"x").await.status, 201);
+    }
+    let file = |path: &str| json!({"path": path, "size": 1});
+    let all = ["Z.txt", "a.txt", "b.txt", "b/a.txt"].map(file);
+    let trees = [format!("{version}/files"), format!("{GARDEN}/files")];
+    for (index, files) in trees.iter().enumerate() {
+        if index == 1 {
+            let publish = format!("{version}/publish");
+            let done = hosted.post(&publish, Some(json!({}))).await;
+            assert_eq!(done.status, 200);
+        }
+        let page = async |query: &str| hosted.get(&format!("{files}?{query}")).await.json();
+        assert_eq!(
+            page("limit=2").await,
+            json!({"files": all[..2], "next": "a.txt"})
+        );
+        // The last page says so, also when it is full, and the file it continues after may be gone.
+        assert_eq!(
+            page("limit=2&after=a.txt").await,
+            json!({"files": all[2..]})
+        );
+        assert_eq!(
+            page("after=a.zip&limit=200").await,
+            json!({"files": all[2..]})
+        );
+        assert_eq!(page("after=b%2Fa.txt").await, json!({"files": []}));
+        assert_eq!(page("").await, json!({"files": all}));
+        for refused in ["limit=0", "limit=201", "path=a", "after=%"] {
+            hosted
+                .get(&format!("{files}?{refused}"))
+                .await
+                .assert_problem(400, "bad-request");
+        }
+    }
+}
+
+/// HT-12: the audit log says who published, a person or a token.
+#[tokio::test]
+async fn the_audit_log_names_who_published() {
+    let hosted = Hosted::new().await;
+    let alice = hosted.alice.session.user.id;
+    hosted.publish(GARDEN, b"one").await;
+    let secret = hosted
+        .app
+        .token_for(alice, "deploy", &["sites:read", "sites:write"], None);
+    let token = hosted.number("SELECT id FROM api_tokens");
+    let version = hosted.version(GARDEN, b"two").await;
+    let published = hosted
+        .app
+        .call(
+            Method::POST,
+            &format!("{version}/publish"),
+            &[bearer(&secret)],
+            Some(&json!({})),
+        )
+        .await;
+    assert_eq!(published.status, 200, "{}", published.text());
+    assert_eq!(
+        hosted.actors("site.published"),
+        [
+            format!("user:{alice}/session"),
+            format!("user:{alice}/token:{token}")
+        ]
+    );
 }
 
 #[tokio::test]
@@ -349,6 +443,30 @@ async fn the_server_draws_a_name() {
         .assert_problem(404, "not-found");
 }
 
+/// Nobody gets the address of the app, and an answer about a site names the one that was asked for.
+#[tokio::test]
+async fn the_address_of_the_app_is_no_site() {
+    let hosted = Hosted::new().await;
+    let unknown = hosted.get(GARDEN).await;
+    unknown.assert_problem(404, "not-found");
+    assert!(
+        unknown.text().contains("example.org/garden"),
+        "{}",
+        unknown.text()
+    );
+    let app = TestApp::at("https://garden.example.org")
+        .with_hosting()
+        .await;
+    put_zone(&app, "example.org", &open_zone());
+    let secret = app.service_token("robot", Role::User, &["sites:read", "sites:write"]);
+    for (site, status) in [(GARDEN, 409), (MEADOW, 201)] {
+        let body = json!({"visibility": "internal"});
+        let headers = [bearer(&secret)];
+        let made = app.call(Method::PUT, site, &headers, Some(&body)).await;
+        assert_eq!(made.status, status, "{}", made.text());
+    }
+}
+
 /// Every route of an owner, with a body that is right.
 fn owner_routes(site: &str) -> Vec<(Method, String, Option<Value>)> {
     let version = format!("{site}/versions/{}", "0".repeat(32));
@@ -490,6 +608,30 @@ async fn an_account_learns_what_it_can_host() {
             "storage_bytes": 5_000_000_000_u64,
         })
     );
+}
+
+/// A version counts for the storage of its account until it is published or dropped, so its owner sees it and can drop it at any time,
+/// also where the account cannot host any more.
+#[tokio::test]
+async fn a_version_can_be_seen_and_dropped_at_any_time() {
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    let version = hosted.version(GARDEN, b"two and three").await;
+    let mut zone = open_zone();
+    zone.enabled = false;
+    zone.hosting_roles = vec![Role::Admin];
+    put_zone(&hosted.app, "example.org", &zone);
+    let listed = hosted.get("/api/v1/sites").await.json();
+    let shown = &listed["sites"][0]["meta"]["version"];
+    assert_eq!(shown["state"], "draft");
+    assert_eq!(shown["usage"]["bytes"], 13);
+    assert!(version.ends_with(shown["id"].as_str().unwrap()));
+    let drop = || hosted.ask(&hosted.alice, Method::DELETE, &version, None);
+    assert_eq!(drop().await.status, 200);
+    let site = hosted.get(GARDEN).await.json();
+    assert_eq!(site["meta"].get("version"), None);
+    assert_eq!(site["meta"]["usage"]["bytes"], 3);
+    drop().await.assert_problem(404, "not-found");
 }
 
 /// The limits of #50 that an upload needs, each with the last file that fits and the first that does not.

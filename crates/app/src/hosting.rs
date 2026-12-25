@@ -3,8 +3,11 @@
 //!
 //! - **Without `STUFFCLOUD_SITES_DIR` hosting is off**: nobody can make a site or send files, and the answer says so.
 //!   Everything else works, also what takes a site away.
-//! - The store is opened at the start. When that fails the app starts all the same, says so in the log, and tries again
-//!   every minute ([`crate::site_work`]): a disk that is mounted late needs no restart.
+//! - The store is opened by [`crate::site_work`], and nothing waits for it: a start with many files would take long. Until it
+//!   is open, and when that fails, what needs it is answered with 503. It is tried again every minute, so a disk that is
+//!   mounted late needs no restart.
+//! - **What one account can hold is bounded** ([`UploadLimits`], [`MAX_CALLS`]). A place belongs to the work and not to the
+//!   request, because a call of the store goes on when nobody waits for it any more.
 //! - Only this process touches the store, and only [`crate::site_work`] deletes sites in it, one after the other.
 //! - An error of the store may have the name of a file in it. The log gets its sentence ([`StorageError`]'s `Display`), which
 //!   has none, never its `Debug`.
@@ -59,6 +62,14 @@ impl Default for UploadLimits {
         }
     }
 }
+
+/// How many requests use the store at once for something else than an upload: to list files, to remove one, to start a
+/// version, to publish one. Each can go through a whole site and has a thread of the pool that the database needs too, so
+/// with those of the uploads they have to stay far below what the pool has (512).
+pub const MAX_CALLS: usize = 16;
+
+/// How many of them for one account.
+pub const MAX_CALLS_PER_ACCOUNT: usize = 4;
 
 /// The open store.
 pub struct Store {
@@ -127,8 +138,10 @@ pub struct Hosting {
     directory: Option<PathBuf>,
     store: OnceLock<Store>,
     uploads: UploadLimits,
-    /// How many uploads of each account run.
-    running: Mutex<BTreeMap<i64, usize>>,
+    /// The uploads that run.
+    uploading: Arc<Places>,
+    /// The other calls of the store that run.
+    calling: Arc<Places>,
     /// The sites a task is publishing at this moment.
     publishing: Mutex<BTreeSet<i64>>,
     creations: TokenPaces,
@@ -155,7 +168,8 @@ impl Hosting {
             directory,
             store: OnceLock::new(),
             uploads: UploadLimits::default(),
-            running: Mutex::default(),
+            uploading: Arc::default(),
+            calling: Arc::default(),
             publishing: Mutex::default(),
             creations: TokenPaces::new(CREATION_PACE),
             files_to_remove: Notify::new(),
@@ -204,13 +218,13 @@ impl Hosting {
     ///
     /// # Errors
     ///
-    /// 409 (`hosting-not-configured`) when hosting is off, 503 (`storage-unavailable`) while the store cannot be opened.
+    /// 409 (`hosting-not-configured`) when hosting is off, 503 (`storage-unavailable`) while the store is not open.
     pub fn files(&self) -> Result<&dyn StorageBackend, Problem> {
         match self.opened() {
             Some(store) => Ok(store.files()),
             None if self.is_configured() => Err(Problem::with_detail(
                 ProblemKind::StorageUnavailable,
-                "the server cannot open the storage of the sites; it tries again every minute, and the reason is in its log",
+                "the storage of the sites is not open: the server has just started and is still looking through it, or cannot open it. It tries every minute, and the reason is in its log",
             )),
             None => Err(Problem::with_detail(
                 ProblemKind::HostingNotConfigured,
@@ -240,26 +254,26 @@ impl Hosting {
     /// # Errors
     ///
     /// 429 when too many run, of this account or in all.
-    pub(crate) fn begin_upload(self: &Arc<Self>, user_id: i64) -> Result<UploadPlace, Problem> {
-        let mut running = lock(&self.running);
-        let own = running.get(&user_id).copied().unwrap_or_default();
-        let all: usize = running.values().sum();
-        if own >= self.uploads.per_account {
-            return Err(Problem::upload_places(&format!(
-                "{own} uploads of this account are running, and no more can at once"
-            )));
-        }
-        if all >= self.uploads.total {
-            return Err(Problem::upload_places(
-                "as many uploads are running as the server takes at once",
-            ));
-        }
-        let _before = running.insert(user_id, own.saturating_add(1));
-        drop(running);
-        Ok(UploadPlace {
-            hosting: Arc::clone(self),
+    pub(crate) fn begin_upload(&self, user_id: i64) -> Result<Place, Problem> {
+        let UploadLimits {
+            total, per_account, ..
+        } = self.uploads;
+        self.uploading
+            .take(user_id, (total, per_account), "uploads")
+    }
+
+    /// A place for a request of the account that uses the store and is no upload. It has to be dropped by whoever waits for the
+    /// store to the end, never by the request.
+    ///
+    /// # Errors
+    ///
+    /// As [`Hosting::begin_upload`].
+    pub(crate) fn begin_call(&self, user_id: i64) -> Result<Place, Problem> {
+        self.calling.take(
             user_id,
-        })
+            (MAX_CALLS, MAX_CALLS_PER_ACCOUNT),
+            "requests for files",
+        )
     }
 
     /// The right to publish the site, for one task at a time. `None`: another one is at it.
@@ -303,16 +317,51 @@ fn cause(error: &StorageError) -> Option<String> {
     }
 }
 
-/// See [`Hosting::begin_upload`].
+/// What runs of one kind, by account.
+#[derive(Debug, Default)]
+struct Places {
+    running: Mutex<BTreeMap<i64, usize>>,
+}
+
+impl Places {
+    fn take(
+        self: &Arc<Self>,
+        user_id: i64,
+        (total, per_account): (usize, usize),
+        what: &str,
+    ) -> Result<Place, Problem> {
+        let mut running = lock(&self.running);
+        let own = running.get(&user_id).copied().unwrap_or_default();
+        let all: usize = running.values().sum();
+        if own >= per_account {
+            return Err(Problem::places(&format!(
+                "{own} {what} of this account are running, and no more can at once"
+            )));
+        }
+        if all >= total {
+            return Err(Problem::places(&format!(
+                "as many {what} are running as the server takes at once"
+            )));
+        }
+        let _before = running.insert(user_id, own.saturating_add(1));
+        drop(running);
+        Ok(Place {
+            places: Arc::clone(self),
+            user_id,
+        })
+    }
+}
+
+/// See [`Hosting::begin_upload`] and [`Hosting::begin_call`].
 #[derive(Debug)]
-pub(crate) struct UploadPlace {
-    hosting: Arc<Hosting>,
+pub(crate) struct Place {
+    places: Arc<Places>,
     user_id: i64,
 }
 
-impl Drop for UploadPlace {
+impl Drop for Place {
     fn drop(&mut self) {
-        let mut running = lock(&self.hosting.running);
+        let mut running = lock(&self.places.running);
         if let Some(own) = running.get_mut(&self.user_id) {
             *own = own.saturating_sub(1);
             if *own == 0 {
@@ -356,14 +405,9 @@ pub(crate) const fn noted(usage: Usage) -> SiteUsage {
 
 /// The difference that a change made.
 pub(crate) fn difference(change: Changed) -> UsageChange {
-    let step = |before: u64, after: u64| {
-        let size = i64::try_from(before.abs_diff(after)).unwrap_or(i64::MAX);
-        if after < before {
-            size.saturating_neg()
-        } else {
-            size
-        }
-    };
+    // No disk has more bytes than SQLite can count.
+    let stored = |number: u64| i64::try_from(number).unwrap_or(i64::MAX);
+    let step = |before: u64, after: u64| stored(after).saturating_sub(stored(before));
     let (before, after) = (change.before, change.after);
     UsageChange {
         bytes: step(before.bytes, after.bytes),

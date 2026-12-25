@@ -229,6 +229,13 @@ mod lifecycle {
         child: Child,
         address: SocketAddr,
         log: JoinHandle<Vec<serde_json::Value>>,
+        /// The messages of these lines, as they come.
+        said: mpsc::Receiver<String>,
+    }
+
+    /// Waits until the app has logged `message`.
+    fn wait_for(app: &App, message: &str) {
+        while app.said.recv_timeout(START_LIMIT).unwrap() != message {}
     }
 
     /// Starts the app and waits until it is ready. It listens on port 0 and names the port the
@@ -253,6 +260,7 @@ mod lifecycle {
             .unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());
         let (listening, addresses) = mpsc::channel();
+        let (saying, said) = mpsc::channel();
         let log = std::thread::spawn(move || {
             let mut lines = Vec::new();
             for line in stdout.lines() {
@@ -261,6 +269,8 @@ mod lifecycle {
                     let address = line["fields"]["listen"].as_str().unwrap();
                     let _ = listening.send(address.parse::<SocketAddr>().unwrap());
                 }
+                let message = line["fields"]["message"].as_str().unwrap_or_default();
+                let _ = saying.send(message.to_owned());
                 lines.push(line);
             }
             lines
@@ -281,6 +291,7 @@ mod lifecycle {
             child,
             address,
             log,
+            said,
         }
     }
 
@@ -688,28 +699,44 @@ Connection: close
         let bootstrap = dir.path().join("bootstrap.json");
         std::fs::write(&bootstrap, r#"{"version":1,"settings":{}}"#).unwrap();
         let extra = [("STUFFCLOUD_SITES_DIR", sites.to_str().unwrap())];
-        let closed = |app: &App| {
+        let is_closed = |app: &App| {
             let answer = raw_http(
                 app.address,
                 "GET /metrics HTTP/1.1\r\nHost: stuff.localhost\r\nConnection: close\r\n\r\n",
             );
             answer.contains("stuffcloud_site_storage_closed 1\n")
         };
+        // The app answers before it has opened the storage.
+        let opens = |app: &App| {
+            (0..200).any(|_try| {
+                std::thread::sleep(Duration::from_millis(50));
+                !is_closed(app)
+            })
+        };
         let app = start(&data, &bootstrap, &extra);
-        assert!(!closed(&app));
+        assert!(opens(&app));
         assert!(sites.join(".work").is_dir());
         // The directory belongs to the first process.
         let second = dir.path().join("second");
         std::fs::create_dir(&second).unwrap();
         let other = start(&second, &bootstrap, &extra);
-        assert!(closed(&other));
+        wait_for(&other, "the storage of the sites failed");
+        assert!(is_closed(&other));
         assert_eq!(stop(app).0, Some(0));
         let (code, lines) = stop(other);
         assert_eq!(code, Some(0));
         let log = messages(&lines).join("\n");
-        assert!(log.contains("storage of the sites"), "{log}");
+        let place = |line: &str| {
+            let place = messages(&lines).iter().position(|said| said.contains(line));
+            place.unwrap_or_else(|| panic!("{line} is not in {log}"))
+        };
+        // Whoever has many sites does not wait for them to be counted.
+        assert!(
+            place("listening") < place("the storage of the sites failed"),
+            "{log}"
+        );
         let again = start(&data, &bootstrap, &extra);
-        assert!(!closed(&again));
+        assert!(opens(&again));
         assert_eq!(stop(again).0, Some(0));
     }
 

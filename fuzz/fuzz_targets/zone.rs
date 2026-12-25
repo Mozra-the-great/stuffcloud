@@ -7,7 +7,10 @@ use stuffcloud_core::Subdomain;
 use stuffcloud_core::body::{Writable, canonical, parse_action, parse_writable};
 use stuffcloud_core::held_name::{HeldNameQuery, MAX_AFTER_LEN};
 use stuffcloud_core::list_query::MAX_PAGE;
-use stuffcloud_core::site_request::{LifetimeRequest, NewSiteRequest, PublishRequest, SiteQuery};
+use stuffcloud_core::path::MAX_PATH_BYTES;
+use stuffcloud_core::site_request::{
+    FileQuery, LifetimeRequest, NewSiteRequest, PublishRequest, SiteQuery,
+};
 use stuffcloud_core::zone::{
     Domain, MAX_DOMAIN_LEN, MAX_SITE_BASE_LEN, Zone, derived_names, label_towards, site_address,
     site_base,
@@ -46,6 +49,11 @@ fuzz_target!(|data: &[u8]| {
         if let Ok(query) = SiteQuery::parse(Some(text)) {
             assert!((1..=MAX_PAGE).contains(&query.limit));
             assert!(query.after >= 0);
+        }
+        if let Ok(query) = FileQuery::parse(Some(text)) {
+            assert!((1..=MAX_PAGE).contains(&query.limit));
+            let after = query.after.unwrap_or_default();
+            assert!(after.len() <= MAX_PATH_BYTES && !after.chars().any(char::is_control));
         }
         // An address from outside, such as the one of the app.
         if let Some(label) = label_towards("example.org", text) {

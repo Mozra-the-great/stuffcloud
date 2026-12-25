@@ -78,8 +78,8 @@ pub struct Settled {
     pub more: bool,
     /// The settings group `lifetimes` cannot be read, so nothing was deleted.
     pub settings_broken: bool,
-    /// The ids of due sites that were left out because their row cannot be read. Somebody changed it outside the app, or
-    /// it is one of a newer version.
+    /// The ids of due sites that were left out because their row, or that of their zone, cannot be read. Somebody changed it
+    /// outside the app, or it is one of a newer version.
     pub unreadable: Vec<i64>,
 }
 
@@ -212,6 +212,7 @@ fn step(
         now: ctx.now,
         grace: grace_clock(tx)?.shows,
     };
+    let begins = matches!(event, Event::BeginPublish { .. });
     let after = match before.after(event, at) {
         Ok(after) => after,
         Err(refusal) => return Ok(SiteStep::Refused(refusal)),
@@ -250,7 +251,9 @@ fn step(
                     Version::Publishing { goes_online, end } => ("publishing", goes_online, end),
                 };
                 tx.execute(
-                    "UPDATE site_drafts SET state = ?2, goes_online = ?3, sets_end = ?4, ends_at = ?5, updated_at = ?6
+                    // Whoever takes the site offline meanwhile has not begun the publish.
+                    "UPDATE site_drafts SET state = ?2, goes_online = ?3, sets_end = ?4, ends_at = ?5, updated_at = ?6,
+                            publish_actor = CASE WHEN ?2 = 'draft' THEN NULL WHEN ?8 THEN ?7 ELSE publish_actor END
                      WHERE site_id = ?1",
                     params![
                         site.id,
@@ -258,7 +261,9 @@ fn step(
                         goes_online,
                         end.is_some(),
                         end.and_then(End::millis),
-                        ctx.now
+                        ctx.now,
+                        ctx.actor,
+                        begins
                     ],
                 )?
             }
@@ -364,20 +369,26 @@ fn delete_over(
                 let allowed = if let Some(allowed) = may.get(&key) {
                     *allowed
                 } else {
-                    let allowed = grant(
-                        tx,
-                        &site,
-                        &SiteOwner::Token {
-                            user_id,
-                            scopes: &scopes,
-                        },
-                    )?
-                    .is_ok();
+                    let owner = SiteOwner::Token {
+                        user_id,
+                        scopes: &scopes,
+                    };
+                    let allowed = match grant(tx, &site, &owner) {
+                        Ok(decision) => Some(decision.is_ok()),
+                        // Nobody knows who may host there. The sites of other zones are settled all the same.
+                        Err(DbError::Corrupt(_what)) => None,
+                        Err(error) => return Err(error),
+                    };
                     let _new = may.insert(key, allowed);
                     allowed
                 };
-                if !allowed {
-                    continue;
+                match allowed {
+                    Some(true) => {}
+                    Some(false) => continue,
+                    None => {
+                        settled.unreadable.push(site.id);
+                        continue;
+                    }
                 }
             }
             delete_in(tx, &site, ctx)?;
@@ -575,7 +586,8 @@ impl Database {
 
     /// Notes that the store has published the draft, or says that it is gone, which means the same after
     /// [`Database::begin_publish`]. `usage` is what the store counts in the site now. The site is online, unless
-    /// somebody took it offline meanwhile or its end has passed.
+    /// somebody took it offline meanwhile or its end has passed. The audit log names whoever began the publish, not the actor
+    /// of `ctx`: the app finishes it by itself, maybe after a restart.
     ///
     /// `NotFound`: the site was deleted meanwhile; [`Database::site_removals`] has its files. Called again, it is
     /// refused with [`Refusal::NotPublishing`] and changes nothing.
@@ -607,7 +619,15 @@ impl Database {
                 stored(usage.folders)
             ],
         )?;
-        let step = step(&tx, site, Event::FinishPublish, ctx)?;
+        let begun_by = WriteContext {
+            actor: tx.query_row(
+                "SELECT publish_actor FROM site_drafts WHERE site_id = ?1",
+                [id],
+                |row| row.get(0),
+            )?,
+            ..ctx.clone()
+        };
+        let step = step(&tx, site, Event::FinishPublish, &begun_by)?;
         close_served(tx, step, ctx)
     }
 
@@ -721,7 +741,7 @@ impl Database {
     /// [`more`](Settled::more).
     ///
     /// A site is not deleted while its owner could not extend it: the account is disabled or may not host there any more, or
-    /// the zone is switched off. A row that cannot be read holds up no other site.
+    /// the zone is switched off. A row that cannot be read, of a site or of a zone, holds up no other site.
     ///
     /// It is what reads the grace clock, so without these passes nothing is deleted.
     ///

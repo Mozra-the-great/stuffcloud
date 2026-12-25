@@ -132,7 +132,8 @@ pub struct VersionDocument {
     pub usage: UsageDocument,
     /// When it was started (RFC 3339, UTC).
     pub created_at: String,
-    /// Its last change (RFC 3339, UTC). A day after it an untouched version is dropped.
+    /// Its last change (RFC 3339, UTC). Seven days after it an untouched version is dropped. Until then it counts for
+    /// the storage of the account.
     pub updated_at: String,
 }
 

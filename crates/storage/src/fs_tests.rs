@@ -1747,7 +1747,8 @@ async fn a_publish_goes_on_when_its_caller_gives_up() {
         let first = (step == Step::Open).then(|| lock(&gate).take()).flatten();
         if let Some((reached, wait)) = first {
             reached.send(()).unwrap();
-            wait.recv().unwrap();
+            // Bounded too: a publish that stops here with a lock in its hand keeps the test from its next line.
+            wait.recv_timeout(Duration::from_secs(30)).unwrap();
         }
         Ok(())
     });

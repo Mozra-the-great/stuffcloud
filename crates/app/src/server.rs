@@ -157,12 +157,12 @@ fn table(endpoints: Endpoints) -> Endpoints {
             Requirement::Public,
             openapi::openapi_json,
         );
-    let endpoints = bounds_table(settings_table(users_table(account_table(endpoints))));
+    let endpoints = bounds_table(settings_table(users_table(own_table(endpoints))));
     limits_table(token_table(oidc_table(passkey_table(endpoints))))
 }
 
 /// The routes of the login and of the own account.
-fn account_table(endpoints: Endpoints) -> Endpoints {
+fn own_table(endpoints: Endpoints) -> Endpoints {
     let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));
     // A change of how the account is protected needs the password again (A-05, ADR 0020).
     let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));

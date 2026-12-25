@@ -481,3 +481,37 @@ fn only_what_a_client_can_cause_is_no_failure() {
         assert_eq!(sort(&error).1, by_client, "{error:?}");
     }
 }
+
+/// #503: each kind of error has a line of its own in the log, and only what a client causes is no error there.
+#[test]
+fn every_kind_of_error_has_its_own_sort() {
+    let path = || "example.org/garden".to_owned();
+    let broken = || io::Error::other("broken");
+    let of_the_operator = [
+        (StorageError::DraftExists, "draft exists"),
+        (StorageError::Full, "full"),
+        (StorageError::Foreign { path: path() }, "foreign"),
+        (StorageError::Missing { path: path() }, "missing"),
+        (StorageError::InUse, "in use"),
+        (
+            StorageError::Io {
+                action: "testing",
+                source: broken(),
+            },
+            "io",
+        ),
+    ];
+    for (error, name) in of_the_operator {
+        assert_eq!(sort(&error), (name, false));
+    }
+    let of_a_client = [
+        (StorageError::DraftNotFound, "no draft"),
+        (StorageError::SiteNotFound, "no site"),
+        (StorageError::FileNotFound, "no file"),
+        (StorageError::Limit(LimitKind::Files), "limit"),
+        (StorageError::Source(broken()), "source"),
+    ];
+    for (error, name) in of_a_client {
+        assert_eq!(sort(&error), (name, true));
+    }
+}

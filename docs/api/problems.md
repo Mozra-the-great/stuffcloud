@@ -370,9 +370,10 @@ more than 20 API tokens that are unknown, revoked or expired waits too, 1 second
 minute: the detail is "too many requests with unknown, revoked or expired API tokens from this
 address". A valid token from the same address is not held back; only one made less than a second ago
 may have to try again.
-Hosting has limits of its own (ADR 0057): an account that made too many sites in a short time waits until it can make the next one, and
-no more uploads, or other requests for files (list, remove, start or publish a version), run at once than an account or the server has
-places for. Then `Retry-After` is five seconds, and the request can be sent again as it was.
+Hosting has limits of its own (ADR 0057): an account makes 20 sites at once, then one a minute. All its changes of sites
+have a second pace: 300 at once, then 2 a minute, and for files that are sent or removed 90 000 at once, then 10 a second. Refused requests and dry runs count
+too. `Retry-After` says when the next one passes. And no more uploads, or other requests for files (list, remove, start or publish a version), run at once than an
+account or the server has places for. Then `Retry-After` is five seconds. In all these cases the request can be sent again as it was.
 
 <a id="unreadable-document"></a>
 ## unreadable-document (500)

@@ -5,7 +5,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::account::{MAX_PASSWORD_BYTES, PasswordContext, PasswordPolicy, bounded};
+use crate::account::{
+    MAX_PASSWORD_BYTES, PasswordContext, PasswordPolicy, bounded, normalize_password,
+};
 use crate::api_token::parse_timestamp;
 use crate::body::{Action, Writable};
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
@@ -112,7 +114,7 @@ impl Action for LifetimeRequest {
 }
 
 /// The shortest password of a site, in characters. Less than for an account ([`crate::account::DEFAULT_MIN_PASSWORD_CHARS`]): it
-/// is passed on to visitors, opens one site, and `edge` lets nobody try more than about two a second (ADR 0060). A phrase
+/// is passed on to visitors, opens one site, and `edge` lets all visitors together try about two a second on each listener (ADR 0060). A phrase
 /// that somebody can say on the telephone should be possible.
 pub const MIN_SITE_PASSWORD_CHARS: usize = 8;
 
@@ -159,6 +161,21 @@ pub fn site_password_errors(password: &str, breached: bool) -> Vec<FieldError> {
     let policy = PasswordPolicy::new(MIN_SITE_PASSWORD_CHARS).unwrap_or_default();
     errors.extend(policy.field_errors(password, &nobody, breached, &pointer));
     errors
+}
+
+/// The error of a password that is the name of its site or the address `<name>.<site base>`, in any case: the first thing that somebody
+/// tries. The request does not say which site it is, so this comes once the site is known.
+#[must_use]
+pub fn site_password_names_site(password: &str, name: &str, address: &str) -> Option<FieldError> {
+    let folded = normalize_password(password).to_lowercase();
+    let is = |text: &str| folded == text.to_lowercase();
+    (is(name) || is(address)).then(|| {
+        FieldError::new(
+            JsonPointer::root().key("password"),
+            FieldErrorCode::InvalidValue,
+            "the password must not be the name or the address of the site",
+        )
+    })
 }
 
 impl Action for SitePasswordRequest {
@@ -406,6 +423,32 @@ mod tests {
         // So long that nothing else is looked at, not even whether it has control characters.
         let long = "\n".repeat(MAX_PASSWORD_BYTES + 1);
         assert_eq!(details(&long, true).len(), 1);
+    }
+
+    #[test]
+    fn the_password_of_a_site_is_not_its_name_or_address() {
+        let refused = |password: &str| {
+            site_password_names_site(password, "holiday-photos", "holiday-photos.example.org")
+        };
+        for bad in [
+            "holiday-photos",
+            "Holiday-Photos",
+            "holiday-photos.example.org",
+            "HOLIDAY-PHOTOS.EXAMPLE.ORG",
+            // The same letters in full width.
+            "\u{ff48}oliday-photos",
+        ] {
+            let error = refused(bad).unwrap();
+            assert_eq!(error.pointer.as_str(), "/password");
+            assert_eq!(error.code, FieldErrorCode::InvalidValue);
+            assert_eq!(
+                error.detail,
+                "the password must not be the name or the address of the site"
+            );
+        }
+        for good in ["holiday-photos-2026", "holiday photos", "example.org", ""] {
+            assert_eq!(refused(good), None, "{good}");
+        }
     }
 
     #[test]

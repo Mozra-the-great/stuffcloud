@@ -16,8 +16,10 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::site_pass::{PasswordVersion, VERSION_BYTES};
-use stuffcloud_core::site_request::{SitePasswordRequest, site_password_errors};
-use stuffcloud_db::{Database, SitePassword, Whose, WriteContext};
+use stuffcloud_core::site_request::{
+    SitePasswordRequest, site_password_errors, site_password_names_site,
+};
+use stuffcloud_db::{Database, Site, SitePassword, Whose, WriteContext};
 use utoipa::ToSchema;
 
 use crate::accounts::{action_of, parse_body};
@@ -25,7 +27,7 @@ use crate::password::Passwords;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{precondition_failed, preconditions};
 use crate::sites::{
-    Host, SiteKeyPath, SiteWritten, act, admit_change, change_anybodys, failed, find,
+    Host, SiteKeyPath, SiteWritten, act, admit_change, anybodys, change_anybodys, failed, find,
 };
 use crate::state::AppState;
 use crate::token_api::{run, write, write_context};
@@ -50,6 +52,12 @@ fn check_rule(password: &str, passwords: &Passwords) -> Result<(), Problem> {
     } else {
         Err(Problem::validation(errors))
     }
+}
+
+/// Refuses the name and the address of the site.
+fn check_names(password: &str, site: &Site) -> Result<(), Problem> {
+    site_password_names_site(password, &site.name, &site.address)
+        .map_or(Ok(()), |error| Err(Problem::validation(vec![error])))
 }
 
 /// A password that was never used before.
@@ -78,15 +86,16 @@ async fn set_inner(
     }
     let whose = Host::of(&parts)?.whose();
     let (wanted, conditions) = (key.clone(), preconditions(&parts.headers)?);
-    run(state, move |db| {
+    let site = run(state, move |db| {
         let site = find(db, &wanted, whose)?;
         if conditions.allow(EntityTag::strong(&site.etag()).ok().as_ref()) {
-            Ok(())
+            Ok(site)
         } else {
             Err(precondition_failed())
         }
     })
     .await?;
+    check_names(&request.password, &site)?;
     // A dry run writes nothing, so nothing has to be hashed.
     let hash = if ctx.dry_run {
         String::new()
@@ -124,7 +133,7 @@ async fn set_inner(
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 422, description = "The password is too short, too long, or easy to guess", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "The password is too short, too long, or easy to guess, such as the name of the site", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many changes to the sites of the account in a short time, or too many passwords at this moment; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The password is saved, but the site may still be served as it was (still-served)", body = ProblemBody, content_type = "application/problem+json"),
     ),
@@ -257,6 +266,10 @@ pub(crate) fn host_step(
         HostStep::Set(id, document, passwords) => {
             let request: SitePasswordRequest = action_of(document)?;
             check_rule(&request.password, passwords)?;
+            // One that cannot be read is refused below.
+            if let Some((site, _owner)) = anybodys(db, id)? {
+                check_names(&request.password, &site)?;
+            }
             let hash = passwords
                 .hash_now(&request.password)
                 .map_err(|error| Problem::internal(&error))?;

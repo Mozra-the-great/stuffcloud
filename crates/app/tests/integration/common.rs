@@ -57,13 +57,16 @@ pub(crate) fn cheap_accounts() -> stuffcloud_app::accounts::Accounts {
     cheap_accounts_behind("")
 }
 
+/// The one password on the list of the operator.
+pub(crate) const LISTED_PASSWORD: &str = "on the list of this instance";
+
 /// [`cheap_accounts`] behind the trusted proxies `proxies` (`STUFFCLOUD_TRUSTED_PROXIES`).
 pub(crate) fn cheap_accounts_behind(proxies: &str) -> stuffcloud_app::accounts::Accounts {
     stuffcloud_app::accounts::Accounts::new(
         stuffcloud_app::password::Passwords::new(
             stuffcloud_app::password::Argon2Settings::CHEAPEST,
             stuffcloud_core::account::PasswordPolicy::default(),
-            stuffcloud_app::password::Blocklist::default(),
+            stuffcloud_app::password::Blocklist::from_text(LISTED_PASSWORD),
             2,
         )
         .unwrap()

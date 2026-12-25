@@ -457,7 +457,7 @@ pub(crate) enum AdminStep {
 }
 
 /// The site `id` with the login name of its owner; `None`: it is there, and its row cannot be read.
-fn anybodys(db: &Database, id: i64) -> Result<Option<(Site, Option<String>)>, Problem> {
+pub(crate) fn anybodys(db: &Database, id: i64) -> Result<Option<(Site, Option<String>)>, Problem> {
     let query = SiteQuery {
         after: id.saturating_sub(1),
         limit: 1,

@@ -21,8 +21,8 @@
    - Whoever owns the site may set one, also when the zone does not let the account host any more, because that closes the site. **Removing** one opens it, so it needs the right to host, like `put-up`. An
      admin can take a site offline, but not set or remove its password; the operator on the host can do both.
    - Every `PUT` is a new password, also with the same text: each has a random version, which is in the cookie and in the `ETag` of the site. So all access with the old one ends.
-2. **The rule**: 8 to 256 characters after NFKC, not one character repeated, no control characters, not on the breached list if the operator has one. It is shorter than for an account (12), because it is passed on to people, opens one
-   site, and `edge` lets everybody together try two a second.
+2. **The rule**: 8 to 256 characters after NFKC, not one character repeated, no control characters, not on the breached list if the operator has one, and not the name or the address of the site. It is shorter than for an account (12), because it is passed on to people, opens one
+   site, and `edge` lets everybody together try two a second, on each of its two listeners. A short list of common passwords for everybody comes with [#513](https://github.com/Mozra-the-great/stuffcloud/issues/513).
    - It is hashed with Argon2id with the settings of the instance, **in the queue of the logins**. All sites together have one hash at a time, running or waiting, and four more wait for that. So a login has at most one of them before it, however many passwords
      somebody sets. The cheap checks come before: the pace of the account (that of ADR 0057), whether the site is there, its `ETag`, the rule.
 3. **One pass, one lock, one read: first the file, then the routes.** The pass of ADR 0050 takes the lock, reads the routes and the passwords from the database at once, brings the file to that state and then the routes. ADR 0060 had two orders, one for a new password and one for a
@@ -37,11 +37,12 @@
    | offline, deleted | 404 |
 
    - The route has the kind `…-protected`, which makes Caddy ask. It comes from the same row as the password. Of two files for one site Caddy follows the stricter one (ADR 0049).
-   - **The answer to a request comes after the pass.** After a crash between the database and the pass, a site that just got its first password is open for as long as `app` is down, as it was before, and nobody got a success. The first pass of the next start comes before the first request.
-     The same holds for "take offline" (ADR 0050).
+   - **The answer to a request comes after the pass.** A crash between the database and the pass leaves everything as it was before **every kind of change**, for as long as `app` is down, and nobody got a success:
+     a site without its first password is still open, an old password and old cookies still count, replaced keys too, and a site that was deleted, taken offline or made internal, or whose owner was disabled, is still served (ADR 0050). The first pass of the next
+     start comes before the first request. The same holds while an answer is `503 still-served`.
    - Without the lock the file stays as it is, because its holder may write a newer one. Routes that have to go do go, so a site that got its first password is closed. Whoever asked gets `503 still-served`.
 4. **When the file cannot be written**, the old one stays only if it is from this database and everything in it still holds. Then only what is new is missing, and those sites are closed. Otherwise (a site is gone, a password or the keys were
-   replaced) it is deleted, which closes every site with a password. When that fails too, the write is answered with `503 still-served`, `/readyz` says 503, and the pass is tried again every second. So a full disk closes no site that nobody
+   replaced) it is deleted, which closes every site with a password. When that fails too, the write is answered with `503 still-served`, `/readyz` says 503, and the pass is tried again every 5 seconds. So a full disk closes no site that nobody
    changed, and an old password never counts longer than the answer says.
 5. **Keys**: 32 random bytes with the time they were made. After 7 days there is a new one; the one before counts for 12 hours more, as long as a cookie lives. What counts is the distance between two times, so a clock that was wrong
    keeps no key for ever. `POST /api/v1/admin/pass-keys/replace` (`admin:zones:write`) and `stuffcloud-app site replace-keys` make new ones at once.

@@ -10716,7 +10716,7 @@
             }
           },
           "422": {
-            "description": "The password is too short, too long, or easy to guess",
+            "description": "The password is too short, too long, or easy to guess, such as the name of the site",
             "content": {
               "application/problem+json": {
                 "schema": {

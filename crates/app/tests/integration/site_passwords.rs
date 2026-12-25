@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use stuffcloud_core::session::Role;
 use stuffcloud_edge_db::{Contents, ProtectedSite, read};
 
-use crate::common::{Browser, Reply, bearer};
+use crate::common::{Browser, LISTED_PASSWORD, Reply, bearer};
 use crate::hosted::{GARDEN, Hosted, MEADOW, open_zone, put_zone};
 
 const PASSWORD: &str = "tomatoes in may";
@@ -206,6 +206,8 @@ async fn the_rule_for_a_password() {
         "aaaaaaaaaaaa",
         "tomatoes\n",
         &"ab".repeat(129),
+        "Garden.Example.org",
+        LISTED_PASSWORD,
     ] {
         let refused = set(&hosted, GARDEN, wrong).await;
         refused.assert_problem(422, "validation-failed");
@@ -221,6 +223,20 @@ async fn the_rule_for_a_password() {
             .await;
         refused.assert_problem(422, "validation-failed");
     }
+    // The name itself is too short here. A dry run says it too.
+    let tried = hosted
+        .ask(
+            &hosted.alice,
+            Method::PUT,
+            &format!("{}?dry_run=true", path(GARDEN)),
+            Some(body("garden.example.org")),
+        )
+        .await;
+    tried.assert_problem(422, "validation-failed");
+    assert_eq!(
+        tried.json()["errors"][0]["detail"],
+        "the password must not be the name or the address of the site"
+    );
     assert_eq!(sites(&hosted), []);
     assert_eq!(has_password(&set(&hosted, GARDEN, "tomatoes").await), true);
     let hosting = hosted.get("/api/v1/hosting").await.json();

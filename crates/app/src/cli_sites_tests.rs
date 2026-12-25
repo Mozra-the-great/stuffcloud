@@ -270,10 +270,21 @@ fn a_password_that_cannot_be_is_refused_on_the_host() {
     assert_eq!(ok(&["remove-password", "1"], &env)["result"], "unchanged");
 
     let (configured, _edge) = with_edge(&dir, env.clone());
+    let list = dir.path().join("breached.txt");
+    std::fs::write(&list, "potatoes in may\n").unwrap();
+    let configured = configured.with("STUFFCLOUD_PASSWORD_BLOCKLIST_FILE", list.to_str().unwrap());
     for (input, says) in [
+        (
+            &br#"{"password": "potatoes in may"}"#[..],
+            "on the list of breached or common passwords",
+        ),
         (&b"tomatoes in may"[..], "the body is not valid JSON"),
         (br#"{"password": "short"}"#, "/password"),
         (b"{}", "/password"),
+        (
+            br#"{"password": "garden.example.org"}"#,
+            "the password must not be the name or the address of the site",
+        ),
     ] {
         let (code, out, err) = call_with(&["set-password", "1"], input, &configured);
         assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""));

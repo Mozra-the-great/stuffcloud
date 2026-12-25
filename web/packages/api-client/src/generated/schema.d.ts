@@ -12461,7 +12461,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The password is too short, too long, or easy to guess */
+            /** @description The password is too short, too long, or easy to guess, such as the name of the site */
             readonly 422: {
                 headers: {
                     readonly [name: string]: unknown;

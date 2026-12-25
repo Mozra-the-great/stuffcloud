@@ -1560,12 +1560,38 @@ export interface components {
         readonly AccountLimits: {
             /**
              * Format: int32
+             * @description The most files of one version of a site (1 to 100000). `null`: as the group says.
+             * @example 20000
+             */
+            readonly site_files?: number | null;
+            /**
+             * Format: int32
+             * @description The most directories of one version of a site (1 to 100000). `null`: as the group says.
+             * @example 20000
+             */
+            readonly site_folders?: number | null;
+            /**
+             * Format: int32
+             * @description The most megabytes one version of a site may have (1 to 100000). `null`: as the group says.
+             * @example 500
+             */
+            readonly site_megabytes?: number | null;
+            /**
+             * Format: int32
              * @description How many names of sites the account may take up, as `sites_per_account` of the settings group
              *     `quotas` counts them (0 to 100000). `null`: as many as that group says. 0: the account makes no
              *     new site. A number below what it has takes nothing away.
              * @example 250
              */
             readonly sites?: number | null;
+            /**
+             * Format: int32
+             * @description The most megabytes (a million bytes each) of all its sites together, as `storage_megabytes` of the group counts
+             *     them (0 to 100000000). `null`: as the group says. 0: the account sends no more files. A number below what it uses
+             *     takes nothing away.
+             * @example 20000
+             */
+            readonly storage_megabytes?: number | null;
         };
         /** @description The limits of an account as an admin reads them. */
         readonly AccountLimitsDocument: components["schemas"]["AccountLimits"] & {
@@ -1580,13 +1606,13 @@ export interface components {
              */
             readonly etag: string;
             /** @description What applies to the account now. */
-            readonly in_effect: components["schemas"]["LimitedAmounts"];
+            readonly in_effect: components["schemas"]["LimitsInEffect"];
             /** @description The login name. */
             readonly login: string;
             /** @description When the limits of the account were changed last (RFC 3339, UTC); absent while it has none of its own. */
             readonly updated_at?: string | null;
             /** @description What it uses of that. It can be more, when the limit became lower: then nothing new is possible. */
-            readonly used: components["schemas"]["LimitedAmounts"];
+            readonly used: components["schemas"]["LimitsUsed"];
         };
         /** @description The answer to a write of the limits of an account. */
         readonly AccountLimitsWritten: {
@@ -2276,10 +2302,30 @@ export interface components {
         readonly ExportedLimits: {
             /**
              * Format: int32
+             * @description How many files one site may have.
+             */
+            readonly site_files?: number | null;
+            /**
+             * Format: int32
+             * @description How many directories one site may have.
+             */
+            readonly site_folders?: number | null;
+            /**
+             * Format: int32
+             * @description How many megabytes one site may have.
+             */
+            readonly site_megabytes?: number | null;
+            /**
+             * Format: int32
              * @description How many sites it may have.
              */
             readonly sites?: number | null;
-            /** @description When that was set last. */
+            /**
+             * Format: int32
+             * @description How many megabytes all its sites may have together.
+             */
+            readonly storage_megabytes?: number | null;
+            /** @description When any of that was set last. */
             readonly updated_at?: string | null;
         };
         /** @description A link that works until it ends. */
@@ -2800,8 +2846,26 @@ export interface components {
              */
             readonly max_days: number;
         };
-        /** @description A number for each thing that is limited. */
-        readonly LimitedAmounts: {
+        /** @description What an account may have: its own limits, and those of the settings group `quotas` for the rest. */
+        readonly LimitsInEffect: {
+            /**
+             * Format: int64
+             * @description The bytes of one version of a site.
+             * @example 200000000
+             */
+            readonly site_bytes: number;
+            /**
+             * Format: int32
+             * @description The files of one version of a site.
+             * @example 5000
+             */
+            readonly site_files: number;
+            /**
+             * Format: int32
+             * @description The directories of one version of a site.
+             * @example 5000
+             */
+            readonly site_folders: number;
             /**
              * Format: int32
              * @description Names of sites: the sites, and the names that are held for the account after it deleted one, below the site base
@@ -2809,6 +2873,28 @@ export interface components {
              * @example 100
              */
             readonly sites: number;
+            /**
+             * Format: int64
+             * @description The bytes that all its sites can take together, with the versions that are not published yet. Each file and each
+             *     directory counts 4096 bytes on top of its content.
+             * @example 5000000000
+             */
+            readonly storage_bytes: number;
+        };
+        /** @description What an account uses of its limits. The numbers of one site are with the site. */
+        readonly LimitsUsed: {
+            /**
+             * Format: int32
+             * @description Names of sites, as the limit counts them.
+             * @example 3
+             */
+            readonly sites: number;
+            /**
+             * Format: int64
+             * @description Bytes, as the limit counts them. A file that is being sent counts with the size it announced.
+             * @example 1250000
+             */
+            readonly storage_bytes: number;
         };
         /** @description `POST /api/v1/auth/login`. */
         readonly LoginRequest: {
@@ -2915,9 +3001,9 @@ export interface components {
         /** @description The limits of the own account. */
         readonly OwnLimits: {
             /** @description What applies to the account now. */
-            readonly in_effect: components["schemas"]["LimitedAmounts"];
+            readonly in_effect: components["schemas"]["LimitsInEffect"];
             /** @description What it uses of that. */
-            readonly used: components["schemas"]["LimitedAmounts"];
+            readonly used: components["schemas"]["LimitsUsed"];
         };
         /** @description `POST /api/v1/account/passkeys`: the new passkey and the new CSRF token of the session. */
         readonly PasskeyAdded: {
@@ -7147,7 +7233,7 @@ export interface operations {
             };
         };
         readonly responses: {
-            /** @description Updated or unchanged (or a dry run). A limit below what the account has takes nothing away; it only refuses new sites */
+            /** @description Updated or unchanged (or a dry run). A limit below what the account has takes nothing away; it only refuses new sites and files, and the publish of a version that is too large now */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;

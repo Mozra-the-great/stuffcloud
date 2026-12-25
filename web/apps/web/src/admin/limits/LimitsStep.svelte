@@ -1,14 +1,25 @@
 <script lang="ts" generics="Item">
-  import { Button, Input, RadioGroup } from '@mozra-the-great/kern';
+  import { Button, Input } from '@mozra-the-great/kern';
+  import { amountText } from '../../account/amount.ts';
   import type { Desk, Text } from '../../account/desk/desk.svelte.ts';
+  import type { FieldErrors } from '../../account/desk/lists.ts';
   import Step from '../../account/desk/Step.svelte';
   import AccountForm from '../../account/pages/AccountForm.svelte';
   import type { SessionStore } from '../../account/session.ts';
   import { t } from '../../i18n/pages/admin.ts';
-  import { MAX_SITES } from '../groups.ts';
-  import { putLimits, readLimits, sitesTyped, type AccountLimits } from '../limits.ts';
+  import {
+    draftOf,
+    LIMITS,
+    MEGABYTE,
+    ownLimits,
+    putLimits,
+    readLimits,
+    sameLimits,
+    wrongLimits,
+    type AccountLimits,
+  } from '../limits.ts';
 
-  /** The limits of one account: what it has, and a number of its own or the one of every account. */
+  /** The limits of one account: what it uses, and a number of its own for each, or the one of every account. */
   interface Props {
     desk: Desk<Item>;
     session: SessionStore;
@@ -23,36 +34,31 @@
 
   const uid = $props.id();
   // svelte-ignore state_referenced_locally
-  let mode = $state<'instance' | 'own'>(limits.sites === null ? 'instance' : 'own');
-  // svelte-ignore state_referenced_locally
-  let typed = $state(String(limits.most));
-  let wrong = $state(false);
+  const draft = $state(draftOf(limits));
+  let errors = $state<FieldErrors>({});
 
-  function doneText(sites: number | null): Text {
+  function doneText(): Text {
     // The text outlives this step, and its props with it.
     const name = login;
-    return () =>
-      sites === null
-        ? t('admin.limits.doneInstance', { login: name })
-        : t('admin.limits.done', { login: name, count: sites });
+    return () => t('admin.limits.done', { login: name });
   }
 
   async function save(): Promise<undefined> {
     desk.clear();
-    const sites = mode === 'own' ? (sitesTyped(typed) ?? null) : null;
-    const answer = await putLimits(session, login, sites, limits);
+    const own = ownLimits(draft);
+    const answer = await putLimits(session, login, own, limits);
     if (desk.closed()) {
       return;
     }
     if (answer.kind === 'read') {
-      desk.result = doneText(sites);
+      desk.result = doneText();
     } else if (answer.kind === 'unreachable') {
       // The limits themselves say whether it was done.
       const now = await readLimits(session, login);
       if (now.kind !== 'read') {
         desk.notice = () => t('list.lost');
-      } else if (now.limits.sites === sites) {
-        desk.result = doneText(sites);
+      } else if (sameLimits(now.limits.own, own)) {
+        desk.result = doneText();
       } else {
         desk.notice = () => t('list.notDone');
       }
@@ -67,46 +73,40 @@
 
 <Step {desk} title={t('admin.limits.of', { login })}>
   <p id="{uid}-now">
-    {t('admin.limits.now', { used: limits.used, count: limits.most })}
+    {t('admin.limits.now', { used: limits.sites, count: limits.now.sites })}
+    {t('admin.limits.storageNow', {
+      used: amountText(limits.bytes),
+      most: amountText(limits.now.storage_megabytes * MEGABYTE),
+    })}
   </p>
+  <p>{t('admin.limits.about')}</p>
   <AccountForm
     labelledby="{uid}-now"
     submit={t('admin.limits.save')}
     working={t('factor.working')}
     check={() => {
-      wrong = mode === 'own' && sitesTyped(typed) === undefined;
-      return wrong ? 'sites' : undefined;
+      errors = wrongLimits(draft);
+      return LIMITS.find(({ name }) => errors[name] !== undefined)?.name;
     }}
     send={save}
   >
-    <RadioGroup
-      label={t('admin.quotas.sites')}
-      name="mode"
-      options={[
-        {
-          value: 'instance',
-          label: t('admin.limits.instance'),
-          hint: t('admin.limits.instanceHint'),
-        },
-        { value: 'own', label: t('admin.limits.own') },
-      ]}
-      bind:value={mode}
-    />
-    {#if mode === 'own'}
+    {#each LIMITS as { name, label, min, max } (name)}
       <Input
         keepHint
-        label={t('admin.limits.sites')}
-        hint={t('admin.limits.hint', { max: MAX_SITES })}
-        name="sites"
+        label={t(label)}
+        hint={limits.own[name] === null
+          ? t('admin.limits.hintNow', { min, max, now: limits.now[name] })
+          : t('admin.limits.hint', { min, max })}
+        {name}
         inputmode="numeric"
         autocomplete="off"
-        error={wrong ? t('admin.limits.invalid', { max: MAX_SITES }) : ''}
+        error={errors[name]?.() ?? ''}
         oninput={() => {
-          wrong = false;
+          errors = { ...errors, [name]: undefined };
         }}
-        bind:value={typed}
+        bind:value={draft[name]}
       />
-    {/if}
+    {/each}
   </AccountForm>
   <div>
     <Button

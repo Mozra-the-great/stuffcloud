@@ -20,9 +20,10 @@ use stuffcloud_core::settings::Quotas;
 use stuffcloud_core::site_request::SiteQuery;
 use stuffcloud_core::site_state::{Refusal, Version};
 
+use crate::account_limits::quotas_of;
 use crate::site_life::{hosting_usage, stored};
 use crate::sites::{
-    Site, SiteHost, SiteOwner, SiteUsage, Whose, decide, delete_in, lifetimes, quotas, select,
+    Site, SiteHost, SiteOwner, SiteUsage, Whose, decide, delete_in, lifetimes, select,
     select_readable,
 };
 use crate::store::WriteContext;
@@ -45,7 +46,7 @@ pub struct UploadRequest<'a> {
 /// Result of [`Database::reserve_upload`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UploadRoom {
-    /// It counts for the account from now on, until [`Database::settle_upload`]. The limits of the instance come with it: the store checks those of one site.
+    /// It counts for the account from now on, until [`Database::settle_upload`]. The limits of the account come with it: the store checks those of one site.
     Reserved(Quotas),
     /// There is no such site, or it is none of the caller's.
     NotFound,
@@ -107,7 +108,7 @@ pub struct HostingOptions {
     pub zones: Vec<HostingZone>,
     /// How long sites live.
     pub lifetimes: Lifetimes,
-    /// The limits.
+    /// The limits of the account, its own included.
     pub quotas: Quotas,
     /// The ids of the zones that cannot be read. Nobody can host there.
     pub unreadable_zones: Vec<i64>,
@@ -171,7 +172,7 @@ impl Database {
             }
             _ => return Ok(UploadRoom::Refused(Refusal::NoVersion)),
         }
-        let quotas = quotas(&tx)?;
+        let quotas = quotas_of(&tx, user_id)?;
         let most = quotas.storage_bytes();
         let used = hosting_usage(&tx, user_id)?.usage.storage();
         if used.saturating_add(request.needs.storage()) > most {
@@ -289,17 +290,8 @@ impl Database {
             zones,
             unreadable_zones,
             lifetimes: lifetimes(&conn)?,
-            quotas: quotas(&conn)?,
+            quotas: quotas_of(&conn, owner.user_id())?,
         })
-    }
-
-    /// The settings group `quotas`.
-    ///
-    /// # Errors
-    ///
-    /// [`DbError::Sqlite`], [`DbError::Corrupt`] when it cannot be read, or [`DbError::Poisoned`].
-    pub fn quotas(&self) -> Result<Quotas, DbError> {
-        quotas(&*self.lock()?)
     }
 
     /// The settings group `lifetimes`.

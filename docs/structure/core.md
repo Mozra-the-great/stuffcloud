@@ -52,7 +52,7 @@ Domain types and validation, API building blocks. No I/O.
 ## Accounts (`src/`)
 
 - `account.rs`: login names, e-mail addresses, password policy, action bodies
-- `account_limits.rs`: what an account may have, over the group `quotas`; ADR 0053
+- `account_limits.rs`: what an account may have, over the group `quotas`; ADR 0053, ADR 0061
 - `admin_account.rs`: role + state of a person, the query of the list, the rule of the last usable admin; ADR 0033
 - `api_token.rs`: API tokens: secret format + visible prefix, token names, expiry timestamps, the `TokenSpec` shape,
   `check_grant`: subset + expiry rules
@@ -80,6 +80,7 @@ Domain types and validation, API building blocks. No I/O.
 
 Property tests (proptest), one file per topic, and the attack corpus:
 
+- `account_limits_properties.rs`
 - `account_properties.rs`
 - `admin_account_properties.rs`
 - `api_properties.rs`

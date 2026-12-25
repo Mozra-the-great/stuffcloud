@@ -33,7 +33,7 @@ use stuffcloud_core::zone::{
 };
 
 use crate::account_deletion::count_traces;
-use crate::account_limits::own_limits;
+use crate::account_limits::quotas_of;
 use crate::admin_accounts::is_disabled;
 use crate::app_addresses::former_hosts;
 use crate::auth::read_user;
@@ -663,7 +663,7 @@ fn instance_names(conn: &Connection) -> Result<ReservedNames, DbError> {
     )
 }
 
-/// How much an account may have.
+/// How much an account may have that has no limits of its own; [`quotas_of`] knows those too.
 pub(crate) fn quotas(conn: &Connection) -> Result<Quotas, DbError> {
     group(
         conn,
@@ -1037,8 +1037,7 @@ impl Database {
         };
         let base = zone.site_base();
         if let Some(user_id) = user_id {
-            let (own, _changed) = own_limits(&tx, user_id)?;
-            let most = own.sites_in(&quotas(&tx)?);
+            let most = quotas_of(&tx, user_id)?.sites_per_account;
             if names_of(&tx, user_id, Some((&base, name.as_str())), ctx.now)? >= most {
                 return Ok(SiteCreation::TooManySites(most));
             }

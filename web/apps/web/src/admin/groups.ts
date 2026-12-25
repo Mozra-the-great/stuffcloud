@@ -149,7 +149,7 @@ function daysInvalid(): string {
   return t('admin.tokens.invalid', { max: MAX_TOKEN_DAYS });
 }
 
-export const MAX_SITES = 100_000;
+const MAX_SITES = 100_000;
 
 type Quota = keyof Quotas;
 

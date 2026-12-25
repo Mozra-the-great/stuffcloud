@@ -5,6 +5,7 @@
 Login, second step, registration, password reset and change, account page. Nothing here imports `src/admin` (a test
 checks it), and a tool never imports anything from here. The `.ts` files are mutated like `src/tools`.
 
+- `amount.ts`: an amount of storage for people, with 1000 as the step
 - `answers.ts`: the shape of the answers of the API
 - `ceremony.ts`: what every passkey ceremony shares: sign-in and step-up
 - `changes.ts`: the writes of registration, password reset and password change

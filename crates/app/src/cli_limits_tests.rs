@@ -44,6 +44,11 @@ fn instance() -> (tempfile::TempDir, MapEnvironment, Database) {
     (dir, env, db)
 }
 
+/// The document with this many sites and nothing else of its own.
+fn sites(sites: &Value) -> Value {
+    json!({"sites": sites, "storage_megabytes": null, "site_megabytes": null, "site_files": null, "site_folders": null})
+}
+
 #[test]
 fn the_operator_sets_the_limits_of_an_account() {
     let (_dir, env, db) = instance();
@@ -51,9 +56,12 @@ fn the_operator_sets_the_limits_of_an_account() {
     for login in ["alice", "deploy"] {
         let before = ok(&["get", login], &env, &none);
         assert_eq!(before["sites"], none);
-        assert_eq!(before["meta"]["in_effect"], json!({"sites": 100}));
-        assert_eq!(before["meta"]["used"], json!({"sites": 0}));
-        let five = json!({"sites": 5});
+        assert_eq!(before["meta"]["in_effect"]["sites"], 100);
+        assert_eq!(
+            before["meta"]["used"],
+            json!({"sites": 0, "storage_bytes": 0})
+        );
+        let five = sites(&json!(5));
         let dry = ok(&["put", login, "--dry-run"], &env, &five);
         assert_eq!(
             (&dry["result"], &dry["dry_run"]),
@@ -62,12 +70,12 @@ fn the_operator_sets_the_limits_of_an_account() {
         assert_eq!(ok(&["get", login], &env, &none), before);
         let done = ok(&["put", login], &env, &five);
         assert_eq!(done["dry_run"], false);
-        assert_eq!(done["resource"]["meta"]["in_effect"], json!({"sites": 5}));
+        assert_eq!(done["resource"]["meta"]["in_effect"]["sites"], 5);
         // What was read can be written back.
         let read = ok(&["get", login], &env, &none);
         assert_eq!(read, done["resource"]);
         assert_eq!(ok(&["put", login], &env, &read)["result"], "unchanged");
-        let back = ok(&["put", login], &env, &json!({"sites": null}));
+        let back = ok(&["put", login], &env, &sites(&none));
         assert_eq!(back["resource"], before);
     }
     let log = db.audit_log().unwrap();
@@ -93,17 +101,17 @@ fn what_is_not_possible_is_said() {
         ),
         (
             ["put", "No Login"],
-            json!({"sites": 1}),
+            sites(&json!(1)),
             "Not found (404): no account has the login name \"No Login\"",
         ),
         (
             ["put", "nobody"],
-            json!({"sites": 1}),
+            sites(&json!(1)),
             "Not found (404): no account has the login name \"nobody\"",
         ),
         (
             ["put", "alice"],
-            json!({"sites": 100_001}),
+            sites(&json!(100_001)),
             "Validation failed (422): 1 invalid field\n  /sites: 100001 sites: an account may have 0 to 100000",
         ),
     ] {

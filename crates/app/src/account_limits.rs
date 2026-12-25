@@ -1,4 +1,4 @@
-//! The limits of one account (SPEC 8.4, SF53, ADR 0053): what an admin sets for a person or a service account
+//! The limits of one account (SPEC 8.4, SF53, ADR 0053 and 0061): what an admin sets for a person or a service account
 //! instead of the settings group `quotas`, and what applies to an account and is used.
 //!
 //! - `GET` / `PUT /api/v1/admin/users/{login}/limits` (`admin:users:read|write`), as
@@ -32,13 +32,37 @@ pub const USER_LIMITS_PATH: &str = "/admin/users/{login}/limits";
 /// The limits of the caller's account below `/api/v1`.
 pub const OWN_LIMITS_PATH: &str = "/account/limits";
 
-/// A number for each thing that is limited.
+/// What an account may have: its own limits, and those of the settings group `quotas` for the rest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
-pub struct LimitedAmounts {
+pub struct LimitsInEffect {
     /// Names of sites: the sites, and the names that are held for the account after it deleted one, below the site base
     /// of a zone.
     #[schema(example = 100)]
     pub sites: u32,
+    /// The bytes that all its sites can take together, with the versions that are not published yet. Each file and each
+    /// directory counts 4096 bytes on top of its content.
+    #[schema(example = 5_000_000_000_u64)]
+    pub storage_bytes: u64,
+    /// The bytes of one version of a site.
+    #[schema(example = 200_000_000)]
+    pub site_bytes: u64,
+    /// The files of one version of a site.
+    #[schema(example = 5000)]
+    pub site_files: u32,
+    /// The directories of one version of a site.
+    #[schema(example = 5000)]
+    pub site_folders: u32,
+}
+
+/// What an account uses of its limits. The numbers of one site are with the site.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct LimitsUsed {
+    /// Names of sites, as the limit counts them.
+    #[schema(example = 3)]
+    pub sites: u32,
+    /// Bytes, as the limit counts them. A file that is being sent counts with the size it announced.
+    #[schema(example = 1_250_000)]
+    pub storage_bytes: u64,
 }
 
 /// The read-only part of the limits of an account.
@@ -53,9 +77,9 @@ pub struct AccountLimitsMeta {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
     /// What applies to the account now.
-    pub in_effect: LimitedAmounts,
+    pub in_effect: LimitsInEffect,
     /// What it uses of that. It can be more, when the limit became lower: then nothing new is possible.
-    pub used: LimitedAmounts,
+    pub used: LimitsUsed,
 }
 
 /// The limits of an account as an admin reads them.
@@ -85,18 +109,23 @@ pub struct AccountLimitsWritten {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 pub struct OwnLimits {
     /// What applies to the account now.
-    pub in_effect: LimitedAmounts,
+    pub in_effect: LimitsInEffect,
     /// What it uses of that.
-    pub used: LimitedAmounts,
+    pub used: LimitsUsed,
 }
 
 fn own(limits: &LimitsOfAccount) -> OwnLimits {
     OwnLimits {
-        in_effect: LimitedAmounts {
-            sites: limits.sites,
+        in_effect: LimitsInEffect {
+            sites: limits.in_effect.sites_per_account,
+            storage_bytes: limits.in_effect.storage_bytes(),
+            site_bytes: limits.in_effect.site_bytes(),
+            site_files: limits.in_effect.site_files,
+            site_folders: limits.in_effect.site_folders,
         },
-        used: LimitedAmounts {
+        used: LimitsUsed {
             sites: limits.sites_used,
+            storage_bytes: limits.usage.storage(),
         },
     }
 }
@@ -241,7 +270,7 @@ async fn put_inner(
     ),
     request_body(content = AccountLimits, description = "The full writable shape (null: as the settings group quotas says); a `meta` member is ignored"),
     responses(
-        (status = 200, description = "Updated or unchanged (or a dry run). A limit below what the account has takes nothing away; it only refuses new sites", body = AccountLimitsWritten),
+        (status = 200, description = "Updated or unchanged (or a dry run). A limit below what the account has takes nothing away; it only refuses new sites and files, and the publish of a version that is too large now", body = AccountLimitsWritten),
         (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account or token lacks the permission admin:users:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),

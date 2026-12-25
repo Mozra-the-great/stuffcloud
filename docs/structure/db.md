@@ -16,7 +16,7 @@ SQLite (rusqlite, WAL).
 - `account_data.rs`: `TABLES`: every column, what the export does with it, whose the row is; a new table or column is
   added there
 - `account_deletion.rs`: deleting a person, cleaning the file afterwards; ADR 0045
-- `account_limits.rs`: the limits of one account
+- `account_limits.rs`: the limits of one account, `quotas_of`: what applies to it; ADR 0061
 - `accounts.rs`: passwords, registration, invitations, reset tokens, reset tokens for mail
 - `admin_accounts.rs`: what an admin does with persons: list, role, disabling; the last usable admin stays;
   `is_disabled` guards every start of a session and every token write; ADR 0033

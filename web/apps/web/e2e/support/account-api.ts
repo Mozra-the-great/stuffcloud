@@ -274,9 +274,9 @@ export class AccountApi {
   readonly invitedBy = new Map<number, { created_by: string; actor: string }>();
   /** The service accounts: their role, and the version of it. */
   readonly services = new Map<string, { role: Body<'Role'>; version: number }>();
-  /** The accounts with a limit of their own for sites, and how many sites an account has. */
-  readonly siteLimits = new Map<string, number>();
-  readonly sitesUsed = new Map<string, number>();
+  /** The accounts with limits of their own, and what an account uses. */
+  readonly ownLimits = new Map<string, Partial<Body<'AccountLimits'>>>();
+  readonly limitsUsed = new Map<string, Body<'LimitsUsed'>>();
   /** The accounts of people, and how many of them the server puts on a page. */
   people: MockPerson[] = [
     { login: ALICE.login, role: 'admin', state: 'active', sessions: 1, version: 1 },
@@ -652,10 +652,18 @@ export class AccountApi {
 
   /** What applies to an account and what it uses, over the settings group `quotas`. */
   #amounts(login: string): Body<'OwnLimits'> {
-    const instance = Number(this.setting('quotas')?.['sites_per_account'] ?? 100);
+    const own = this.ownLimits.get(login) ?? {};
+    const instance = (name: string, start: number): number =>
+      Number(this.setting('quotas')?.[name] ?? start);
     return {
-      in_effect: { sites: this.siteLimits.get(login) ?? instance },
-      used: { sites: this.sitesUsed.get(login) ?? 0 },
+      in_effect: {
+        sites: own.sites ?? instance('sites_per_account', 100),
+        storage_bytes: (own.storage_megabytes ?? instance('storage_megabytes', 5000)) * 1_000_000,
+        site_bytes: (own.site_megabytes ?? instance('site_megabytes', 200)) * 1_000_000,
+        site_files: own.site_files ?? instance('site_files', 5000),
+        site_folders: own.site_folders ?? instance('site_folders', 5000),
+      },
+      used: this.limitsUsed.get(login) ?? { sites: 0, storage_bytes: 0 },
     };
   }
 
@@ -665,8 +673,16 @@ export class AccountApi {
       return problem(404, 'not-found');
     }
     const view = (): Body<'AccountLimitsDocument'> => {
-      const sites = this.siteLimits.get(login) ?? null;
-      return { sites, meta: { login, etag: `"l${String(sites)}"`, ...this.#amounts(login) } };
+      const own: Body<'AccountLimits'> = {
+        sites: null,
+        storage_megabytes: null,
+        site_megabytes: null,
+        site_files: null,
+        site_folders: null,
+        ...this.ownLimits.get(login),
+      };
+      const etag = `"l${Object.values(own).join('-')}"`;
+      return { ...own, meta: { login, etag, ...this.#amounts(login) } };
     };
     if (method === 'GET') {
       return { status: 200, body: view() };
@@ -674,11 +690,11 @@ export class AccountApi {
     if (request.headers()['if-match'] !== view().meta.etag) {
       return problem(412, 'precondition-failed');
     }
-    const { sites } = request.postDataJSON() as Body<'AccountLimits'>;
-    if (typeof sites === 'number') {
-      this.siteLimits.set(login, sites);
+    const own = request.postDataJSON() as Body<'AccountLimits'>;
+    if (Object.values(own).every((limit) => limit === null)) {
+      this.ownLimits.delete(login);
     } else {
-      this.siteLimits.delete(login);
+      this.ownLimits.set(login, own);
     }
     return {
       status: 200,

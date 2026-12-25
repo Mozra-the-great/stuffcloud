@@ -39,7 +39,7 @@ answer names those to look at.
 | `passkeys` | public key, name, times, whether it is synced | removed | gone |
 | `oidc_identities` | the account at an identity provider: its address, the number it has there, when it was linked and last used | unlinked | gone |
 | `sessions` | hashes of the tokens, times; no address and no browser | the session ends: 8 hours without use, 7 days at most (the defaults of `STUFFCLOUD_SESSION_IDLE_MINUTES`, 5 minutes to 7 days, and `STUFFCLOUD_SESSION_ABSOLUTE_HOURS`, 1 hour to 90 days) | gone |
-| `account_limits` | limits an admin set for this account alone (how many sites), when they were set | the admin takes them away | gone |
+| `account_limits` | limits an admin set for this account alone (how many sites, how much storage, how large a site can be), when they were set | the admin takes them away | gone |
 | `api_tokens` | name, first 12 characters, hash, scopes, times | revoked or expired | gone, with the tokens they made |
 | `password_resets` | the hash of the link | used, or 60 minutes | gone, also those an admin made for others |
 | `invitations` | the hash of the link; the address it is for | used, or its end (30 days at most) | gone: those the account made and those for its address, whoever made them; only an admin sees in the answer that others had made some |

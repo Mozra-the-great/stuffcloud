@@ -1,6 +1,6 @@
 //! Feeds arbitrary bytes to the `PUT` body parser with the `reserved-names` settings group.
 //! Fails on a panic, on an accepted document that breaks a rule, and on a field error whose
-//! JSON Pointer does not point into the document.
+//! JSON Pointer does not point into the document. The limits of one account are parsed from the same bytes.
 #![no_main]
 
 use std::collections::HashSet;
@@ -8,11 +8,25 @@ use std::collections::HashSet;
 use libfuzzer_sys::fuzz_target;
 use serde_json::Value;
 use stuffcloud_core::Subdomain;
+use stuffcloud_core::account_limits::AccountLimits;
 use stuffcloud_core::body::{BodyError, MAX_FIELD_ERRORS, Writable, canonical, parse_writable};
-use stuffcloud_core::settings::{MAX_RESERVED_NAMES, ReservedNames};
+use stuffcloud_core::settings::{MAX_RESERVED_NAMES, Quotas, ReservedNames};
 use stuffcloud_core::subdomain::SubdomainError;
 
 fuzz_target!(|data: &[u8]| {
+    if let Ok(own) = parse_writable::<AccountLimits>(data) {
+        // What applies is a group that an admin could have written, but for the zeros that only an account can have.
+        let mut quotas = own.over(&Quotas::default());
+        assert!(
+            own.sites
+                .is_none_or(|sites| sites == quotas.sites_per_account)
+        );
+        quotas.sites_per_account = quotas.sites_per_account.max(1);
+        quotas.storage_megabytes = quotas.storage_megabytes.max(1);
+        assert_eq!(quotas.validate(), Vec::new());
+        let again: AccountLimits = parse_writable(canonical(&own).as_bytes()).unwrap();
+        assert_eq!(again, own);
+    }
     match parse_writable::<ReservedNames>(data) {
         Ok(parsed) => {
             assert_eq!(parsed.validate(), Vec::new());

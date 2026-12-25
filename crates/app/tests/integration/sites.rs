@@ -16,7 +16,7 @@ use stuffcloud_core::zone::Zone;
 use tower::ServiceExt;
 
 use crate::common::{Policy, Reply, TestApp, bearer};
-use crate::hosted::{DAY, GARDEN, HOUR, Hosted, open_zone, put_zone};
+use crate::hosted::{DAY, Fault, GARDEN, HOUR, Hosted, When, open_zone, put_zone};
 
 const MEADOW: &str = "/api/v1/sites/example.org/meadow";
 
@@ -707,6 +707,150 @@ async fn a_site_has_its_limits() {
     let site = hosted.get(MEADOW).await.json();
     assert_eq!(site["meta"]["version"]["state"], "draft");
     assert_eq!(site["meta"]["state"], "draft");
+}
+
+/// The limits of `alice` alone, set by the admin while the app runs.
+async fn put_limits(hosted: &Hosted, fields: Value) {
+    let mut whole = json!({"sites": null, "storage_megabytes": null, "site_megabytes": null, "site_files": null, "site_folders": null});
+    for (name, value) in fields.as_object().unwrap() {
+        whole[name] = value.clone();
+    }
+    let path = "/api/v1/admin/users/alice/limits";
+    let reply = hosted
+        .ask(&hosted.root, Method::PUT, path, Some(whole))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+}
+
+/// The acceptance criterion of #50, first half: an upload over a limit fails and leaves no files, neither on the disk nor in
+/// what the account uses, whichever limit it is and whoever set it.
+#[tokio::test]
+async fn uploads_exceeding_limits_fail_without_leaving_files() {
+    static MEGABYTE: [u8; 1_000_001] = [0; 1_000_001];
+    let generous = json!({"sites_per_account": 5, "site_megabytes": 9, "site_files": 9, "site_folders": 9, "storage_megabytes": 9});
+    for own in [false, true] {
+        for (field, value, file, content) in [
+            ("site_megabytes", 1, "b.bin", &MEGABYTE[..]),
+            ("site_files", 1, "b.bin", &MEGABYTE[..1]),
+            ("site_folders", 1, "a/b/c.bin", &MEGABYTE[..1]),
+            ("storage_megabytes", 1, "b.bin", &MEGABYTE[..1_000_000]),
+        ] {
+            let hosted = Hosted::new().await;
+            put_quotas(&hosted, generous.clone()).await;
+            hosted.create(GARDEN).await;
+            let version = hosted.version(GARDEN, b"one").await;
+            let before = (hosted.unserved(), hosted.counted());
+            assert_eq!(before.0.len(), 1);
+            // The limit changes at runtime, and the next upload has it.
+            if own {
+                put_limits(&hosted, json!({ field: value })).await;
+            } else {
+                let mut quotas = generous.clone();
+                quotas[field] = json!(value);
+                put_quotas(&hosted, quotas).await;
+            }
+            let refused = hosted.upload(&version, file, content).await;
+            refused.assert_problem(409, "limit-reached");
+            assert_eq!((hosted.unserved(), hosted.counted()), before, "{field}");
+            let used = hosted.get("/api/v1/hosting").await.json();
+            assert_eq!(used["storage_used_bytes"], 3 + 4096, "{field}");
+            // The second half: the limit is raised again, and the same upload works without a restart.
+            if own {
+                put_limits(&hosted, json!({})).await;
+            } else {
+                put_quotas(&hosted, generous.clone()).await;
+            }
+            let done = hosted.upload(&version, file, content).await;
+            assert_eq!(done.status, 201, "{field}: {}", done.text());
+        }
+    }
+}
+
+/// #50: a limit of one account counts at each step for this account alone, and one below what it has deletes nothing.
+#[tokio::test]
+async fn an_account_has_limits_of_its_own() {
+    let hosted = Hosted::new().await;
+    put_quotas(&hosted, quotas(1, 1, 1, 1)).await;
+    put_limits(
+        &hosted,
+        json!({"storage_megabytes": 3, "site_megabytes": 2, "site_files": 4, "site_folders": 5}),
+    )
+    .await;
+    let options = hosted.get("/api/v1/hosting").await.json();
+    assert_eq!(
+        options["site_limits"],
+        json!({"bytes": 2_000_000, "files": 4, "folders": 5})
+    );
+    assert_eq!(options["storage_bytes"], 3_000_000);
+    let bobs = hosted
+        .ask(&hosted.bob, Method::GET, "/api/v1/hosting", None)
+        .await
+        .json();
+    assert_eq!(
+        bobs["site_limits"],
+        json!({"bytes": 1_000_000, "files": 1, "folders": 1})
+    );
+    assert_eq!(bobs["storage_bytes"], 1_000_000);
+
+    // Two files, which nobody else could publish.
+    hosted.create(GARDEN).await;
+    let version = hosted.version(GARDEN, b"one").await;
+    let second = hosted.upload(&version, "a.txt", b"two").await;
+    assert_eq!(second.status, 201, "{}", second.text());
+    let publish = format!("{version}/publish");
+    let done = hosted.post(&publish, Some(json!({}))).await;
+    assert_eq!(done.status, 200, "{}", done.text());
+    let served = hosted.served();
+    assert_eq!(served.len(), 2);
+
+    let version = hosted.version(GARDEN, b"new").await;
+    put_limits(&hosted, json!({"storage_megabytes": 0, "sites": 0})).await;
+    let full = hosted.upload(&version, "a.txt", b"").await;
+    full.assert_problem(409, "limit-reached");
+    let more = json!({"visibility": "internal"});
+    hosted
+        .ask(&hosted.alice, Method::PUT, MEADOW, Some(more))
+        .await
+        .assert_problem(409, "limit-reached");
+    let path = "/api/v1/account/limits";
+    let own = hosted.get(path).await.json();
+    assert_eq!(own["in_effect"]["storage_bytes"], 0);
+    assert_eq!(
+        own["used"],
+        json!({"sites": 1, "storage_bytes": 9 + 3 * 4096})
+    );
+    hosted.keep_store().await;
+    assert_eq!(hosted.served(), served);
+    // What it has already sent can go online: that needs no more room.
+    let publish = format!("{version}/publish");
+    let done = hosted.post(&publish, Some(json!({}))).await;
+    assert_eq!(done.status, 200, "{}", done.text());
+}
+
+/// A publish has the limits of the owner, also when the app finishes it after a restart.
+#[tokio::test]
+async fn a_publish_has_the_limits_of_the_owner() {
+    let hosted = Hosted::new().await;
+    put_quotas(&hosted, quotas(1, 1, 1, 1)).await;
+    put_limits(&hosted, json!({"site_files": 2})).await;
+    hosted.create(GARDEN).await;
+    let version = hosted.version(GARDEN, b"one").await;
+    assert_eq!(hosted.upload(&version, "a.txt", b"two").await.status, 201);
+    hosted.store.fail("publish", Fault::Broken(When::Before));
+    let publish = format!("{version}/publish");
+    let begun = hosted.post(&publish, Some(json!({}))).await;
+    begun.assert_problem(503, "storage-unavailable");
+    let hosted = hosted.restarted().await;
+    hosted.keep_store().await;
+    assert_eq!(hosted.served().len(), 2);
+
+    let version = hosted.version(GARDEN, b"one").await;
+    assert_eq!(hosted.upload(&version, "a.txt", b"two").await.status, 201);
+    put_limits(&hosted, json!({})).await;
+    let publish = format!("{version}/publish");
+    let refused = hosted.post(&publish, Some(json!({}))).await;
+    refused.assert_problem(409, "limit-reached");
+    assert_eq!(hosted.served().len(), 2);
 }
 
 #[tokio::test]

@@ -181,7 +181,8 @@ pub(crate) async fn carry_out(
     draft: &str,
 ) -> Result<SiteStep, Problem> {
     let place = Place::of(site, draft).map_err(|error| Problem::internal(&error))?;
-    let limits = site_limits(&state.db(Database::quotas).await?);
+    let owner = site.owner_id;
+    let limits = site_limits(&state.db(move |db| db.quotas_for(owner)).await?);
     let published = match files.publish(&place.draft, &place.site, limits).await {
         Ok(published) => Ok(published.usage),
         // It is done already: the database notes a publish only while the store has the draft.

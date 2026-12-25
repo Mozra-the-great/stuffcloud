@@ -277,7 +277,11 @@ export const ACTION_TEXTS = {
   'user.exported': 'audit.action.userExported',
   'user.reset_allowed': 'audit.action.userResetAllowed',
   'user.role_changed': 'audit.action.userRole',
+  'user.site_files_limit_changed': 'audit.action.userSiteFilesLimit',
+  'user.site_folders_limit_changed': 'audit.action.userSiteFoldersLimit',
   'user.site_limit_changed': 'audit.action.userSiteLimit',
+  'user.site_size_limit_changed': 'audit.action.userSiteSizeLimit',
+  'user.storage_limit_changed': 'audit.action.userStorageLimit',
 } as const satisfies Readonly<Record<string, AuditKey>>;
 
 /** What a row can be about. A refused request is about the right it lacked: those have the names of the scopes. */

@@ -25,10 +25,16 @@ use stuffcloud_core::unzip::{
     Reason, Refused, ZipLimits, ZipReader,
 };
 
+/// The sizes of the pieces that an archive is read in after it was read at once. Miri needs seconds for each time, and there is no other code to see
+/// for it with the others: the first cuts what comes in and what goes out.
+fn few_under_miri(sizes: &[(usize, usize)]) -> &[(usize, usize)] {
+    if cfg!(miri) { &sizes[..1] } else { sizes }
+}
+
 /// The entry and the reason of a refusal, whatever the size of the pieces.
 fn refused(archive: &[u8]) -> (Option<String>, Reason) {
     let refusal = read(archive).unwrap_err();
-    for sizes in [(1, 1), (7, 3), (1, 65_536)] {
+    for &sizes in few_under_miri(&[(7, 3), (1, 1), (1, 65_536)]) {
         assert_eq!(
             read_in(archive, sizes, WIDE).unwrap_err(),
             refusal,
@@ -48,7 +54,7 @@ fn at_fault(entry: Entry) -> Reason {
 
 fn good(archive: &[u8]) -> Unpacked {
     let unpacked = read(archive).unwrap();
-    for sizes in [(1, 1), (5, 2), (1, 65_536), (65_536, 1)] {
+    for &sizes in few_under_miri(&[(5, 2), (1, 1), (1, 65_536), (65_536, 1)]) {
         assert_eq!(
             read_in(archive, sizes, WIDE).unwrap(),
             unpacked,

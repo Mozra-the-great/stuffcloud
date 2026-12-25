@@ -67,7 +67,13 @@
 - Positive: the memory of an archive does not depend on its size (`crates/app/tests/archive_memory.rs`).
 - Positive: a copy of an account (ADR 0058) and what Info-ZIP, 7-Zip, Python, macOS and Windows make can be read.
 - Negative: archives that other programs open are refused: with something before the first entry (self-extracting ones), with deleted entries still inside, with backslashes in the names (`Compress-Archive` of Windows PowerShell 5.1), with entries in another order than the directory.
-- Negative: an archive is refused when a number in the last lines of its directory, such as a checksum, happens to look like the mark of an end: fewer than one in 100 000 of those with thousands of files.
+- Negative: some honest archives are refused, because something in the last 128 KiB happens to look like an end that leads somewhere:
+  - with archives in it that are stored and not compressed: 6 of 3 000 with 5 small ones, about 4 % with 100 very small ones, whose places are small numbers and so meet a line of another one. Info-ZIP stores them by default. None was refused when the outer archive
+    compresses them, and that is what the message advises.
+  - by chance, as with the bytes of pictures or the checksums in the directory: about one in some ten thousand of the archives that fill these 128 KiB.
+  - A count of the lines behind the place would refuse fewer: the end counts only when there are as many as it says. It is not done, because it believes the end: one that says five entries and the size of one line would pass, and a
+    program that goes by one of the two numbers would still read there. The bytes of those lines are gone when the end comes, so they cannot be read again.
+- Negative: an archive with exactly 65 535 entries, which Python writes without a ZIP64 end, is refused. In the end that number means that the real one is in the ZIP64 end. The limits of an account do not reach it unless the admin raises them.
 - Negative: an archive that breaks off starts from the beginning.
 - Negative: about 1 000 lines of our own that read hostile input. A corpus, properties, a fuzz target and mutation tests hold them.
 

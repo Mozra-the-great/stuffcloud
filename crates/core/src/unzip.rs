@@ -163,7 +163,7 @@ impl fmt::Display for Reason {
             Self::Truncated => "the archive ends too early",
             Self::AfterTheEnd => "something follows the end of the archive",
             Self::Directory => "the directory at the end of the archive says something else than its entries",
-            Self::SecondEnd => "it has the mark of a second end in it, so another program could find other files than these",
+            Self::SecondEnd => "it has the mark of a second end in it, so another program could find other files than these. An archive in it that is not compressed can be the reason: pack that one with compression",
             Self::NotUtf8 => "the name is not UTF-8",
             Self::Path(error) => return error.fmt(f),
             Self::SecondName => "the entry has two different names",
@@ -546,6 +546,16 @@ fn widened(short: u32, wide: &mut Option<Fields<'_>>) -> Result<u64, Reason> {
         _ if short != ELSEWHERE => Ok(short.into()),
         Some(wide) => wide.eight(),
         None => Err(Reason::Malformed),
+    }
+}
+
+/// Whether a number of the end is `found`. `most` is none: it says that the number is in the ZIP64 end, so without one (`elsewhere`) it is wrong,
+/// also when it happens to be right. Some programs look for that end then, and not all in the same place.
+const fn is_said(said: u64, most: u64, found: u64, elsewhere: bool) -> bool {
+    if said == most {
+        elsewhere
+    } else {
+        said == found
     }
 }
 
@@ -1141,14 +1151,14 @@ impl ZipReader {
         let entries = count(self.seen.len());
         let right = disks == 0
             && counts.into_iter().all(|number| {
-                u64::from(number) == entries || elsewhere && number == ELSEWHERE_SHORT
+                is_said(number.into(), ELSEWHERE_SHORT.into(), entries, elsewhere)
             })
             && [
                 (size, directory_end.saturating_sub(directory)),
                 (offset, directory),
             ]
             .into_iter()
-            .all(|(said, found)| u64::from(said) == found || elsewhere && said == ELSEWHERE);
+            .all(|(said, found)| is_said(said.into(), ELSEWHERE.into(), found, elsewhere));
         if !right {
             return Err(Reason::Directory);
         }
@@ -1178,6 +1188,20 @@ mod tests {
             (true, u64::MAX, 24),
         ] {
             assert_eq!(descriptor_length(wide, larger), length, "{wide} {larger}");
+        }
+    }
+
+    /// Nor lines for four gigabytes. The number of entries is tested where the limits of an upload are.
+    #[test]
+    fn the_largest_number_of_an_end_is_none() {
+        for most in [0xFFFF, 0xFFFF_FFFF] {
+            assert!(is_said(most - 1, most, most - 1, false));
+            assert!(is_said(most - 1, most, most - 1, true));
+            assert!(!is_said(most, most, most, false));
+            assert!(is_said(most, most, most, true));
+            assert!(is_said(most, most, 7, true));
+            assert!(!is_said(7, most, 8, true));
+            assert!(!is_said(7, most, 8, false));
         }
     }
 

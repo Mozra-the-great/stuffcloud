@@ -179,6 +179,22 @@ fn an_archive_has_only_so_many_entries() {
     assert_eq!((&*kind, entry), ("archive-refused", None));
 }
 
+/// 65 535 in the end means that the number is in a ZIP64 end. Without one, a program that looks for it could find another.
+#[test]
+fn as_many_entries_as_an_end_can_say_need_another_end() {
+    let limits = Limits {
+        files: 65_535,
+        ..WIDE
+    };
+    let with = |entries: usize| {
+        site((1..entries).map(|number| Entry::stored(&format!("{number}"), b"")))
+    };
+    assert_eq!(checked(&with(65_534), limits).unwrap().usage.files, 65_534);
+    let (kind, entry, detail) = refused(&with(65_535), limits);
+    assert_eq!((&*kind, entry), ("archive-refused", None));
+    assert!(detail.contains("directory"), "{detail}");
+}
+
 /// What is left out has a limit too: as much as the site.
 #[test]
 fn rubbish_has_a_limit() {

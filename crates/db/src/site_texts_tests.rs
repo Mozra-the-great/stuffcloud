@@ -100,10 +100,15 @@ impl Scene {
     }
 
     fn quotas(&self, storage_megabytes: u32) {
-        self.sql(&format!(
-            "INSERT INTO account_limits (user_id, storage_megabytes, updated_at) VALUES ({}, {storage_megabytes}, 1)",
-            self.alice.user_id()
-        ));
+        let _rows = self
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO account_limits (user_id, storage_megabytes, updated_at) VALUES (?1, ?2, 1)",
+                params![self.alice.user_id(), storage_megabytes],
+            )
+            .unwrap();
     }
 
     fn sql(&self, sql: &str) {

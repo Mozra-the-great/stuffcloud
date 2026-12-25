@@ -148,8 +148,8 @@ One test binary, `tests/integration/`:
 - `site_passwords.rs`: the password of a site end to end
 - `site_routes.rs`: the route files end to end
 - `site_store.rs`: crashes at each step, broken disks, slow and parallel uploads, the passes of the app
-- `site_texts.rs`: texts end to end: limits, broken disks, crashes, old pages
 - `site_store_id.rs`: which directory belongs to which database; a disk that is not mounted, the hand-over
+- `site_texts.rs`: texts end to end: limits, broken disks, crashes, old pages
 - `sites.rs`: hosted sites end to end, limits, whose site it is
 - `tokens.rs`: API tokens end to end
 - `tool_switches.rs`: the settings group `tools`

@@ -510,6 +510,7 @@ async fn a_store_that_fails_leaves_the_text_before() {
             assert_eq!(hosted.unserved(), [""; 0], "{operation} {when:?}");
         }
     }
+    assert!(hosted.logged("storing a text") > 0);
     // A publish that has begun is finished by the server.
     for (when, content) in [(When::Before, "two"), (When::After, "three")] {
         hosted.store.fail("publish", Fault::Broken(when));
@@ -581,6 +582,47 @@ async fn a_text_whose_site_is_deleted_meanwhile_is_gone() {
     assert_eq!(running.await.unwrap().status(), 404);
     hosted.keep_store().await;
     assert_eq!(hosted.served(), [""; 0]);
+    assert_eq!(hosted.unserved(), [""; 0]);
+}
+
+/// The keeper comes once an hour here, unless it is woken.
+#[tokio::test]
+async fn the_files_of_a_failed_text_go_at_once() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let keeper = stuffcloud_app::site_work::spawn_store_keeper(
+        hosted.app.state.clone(),
+        std::time::Duration::from_hours(1),
+    )
+    .unwrap();
+    crate::hosted::eventually(|| hosted.store.calls().contains(&"sweep")).await;
+    hosted.store.fail("put", Fault::Broken(When::After));
+    hosted
+        .put_text(GARDEN, &notes("one"))
+        .await
+        .assert_problem(503, "storage-unavailable");
+    crate::hosted::eventually(|| hosted.unserved().is_empty()).await;
+    keeper.abort();
+}
+
+/// The draft is made after the pass that deletes what the site has left.
+#[tokio::test]
+async fn a_draft_that_comes_after_its_site_is_dropped() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let gate = hosted.store.hold("create", When::Before);
+    let running = send(
+        &hosted,
+        sent(&hosted.alice, &path(GARDEN), notes("one").to_string()),
+    );
+    gate.arrived().await;
+    let deleted = hosted
+        .ask(&hosted.alice, Method::DELETE, GARDEN, None)
+        .await;
+    assert_eq!(deleted.status, 200, "{}", deleted.text());
+    hosted.keep_store().await;
+    gate.open();
+    assert_eq!(running.await.unwrap().status(), 404);
     assert_eq!(hosted.unserved(), [""; 0]);
 }
 

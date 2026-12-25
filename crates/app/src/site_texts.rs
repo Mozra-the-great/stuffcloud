@@ -361,11 +361,8 @@ async fn replace(
         fill(files, &draft, &rendered, limits)
             .await
             .map_err(|error| {
-                let problem = storage_problem(&error, &limits);
-                if problem.kind() == ProblemKind::StorageUnavailable {
-                    hosting.note_failure("storing a text", &error);
-                }
-                problem
+                hosting.note_failure("storing a text", &error);
+                storage_problem(&error, &limits)
             })?;
         let (version, by) = (draft.as_str().to_owned(), ctx.clone());
         let step = write(&state, &wanted.parts, move |db| {

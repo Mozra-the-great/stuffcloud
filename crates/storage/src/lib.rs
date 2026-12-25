@@ -27,6 +27,6 @@ pub use backend::{
     BoxFuture, FileEntry, FilePage, Object, Published, Source, StorageBackend, Stored, Tree,
 };
 pub use error::StorageError;
-pub use fs::{DEFAULT_GRACE, FsStorage, Unsettled};
+pub use fs::{DEFAULT_GRACE, FsStorage, Unsettled, free_space};
 pub use key::{DraftId, KeyError, MAX_SITE_BASE_BYTES, SiteKey, StoreId};
 pub use usage::{Changed, Free, LimitKind, Limits, Usage};

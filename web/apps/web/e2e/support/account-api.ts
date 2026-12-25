@@ -242,6 +242,21 @@ interface NewPasskey {
   readonly credential: Body<'NewCredential'>;
 }
 
+/** A site of the own account, as the page of its storage reads it. */
+export type MockOwnSite = Pick<Body<'SiteMeta'>, 'address' | 'state' | 'usage' | 'version'>;
+
+const HOSTING: Body<'HostingDocument'> = {
+  enabled: true,
+  zones: [],
+  default_lifetime: '30d',
+  max_days: 365,
+  grace_days: 7,
+  entry_bytes: 4096,
+  storage_bytes: 5_000_000_000,
+  storage_used_bytes: 0,
+  site_limits: { bytes: 200_000_000, files: 5000, folders: 5000 },
+};
+
 export class AccountApi {
   /** Whether the browser has a session. */
   signedIn = false;
@@ -277,6 +292,10 @@ export class AccountApi {
   /** The accounts with limits of their own, and what an account uses. */
   readonly ownLimits = new Map<string, Partial<Body<'AccountLimits'>>>();
   readonly limitsUsed = new Map<string, Body<'LimitsUsed'>>();
+  /** The sites of the own account, what is special about the disk, and how many accounts the server puts on a page of their usage. */
+  ownSites: readonly MockOwnSite[] = [];
+  disk: Partial<Body<'DiskUsage'>> = {};
+  usagePerPage = 50;
   /** The accounts of people, and how many of them the server puts on a page. */
   people: MockPerson[] = [
     { login: ALICE.login, role: 'admin', state: 'active', sessions: 1, version: 1 },
@@ -472,6 +491,13 @@ export class AccountApi {
         return this.signedIn
           ? { status: 200, body: this.#amounts(ALICE.login) }
           : problem(401, 'unauthenticated');
+      case 'GET /hosting':
+        return this.signedIn ? { status: 200, body: HOSTING } : problem(401, 'unauthenticated');
+      case 'GET /sites':
+        return this.#sites(request);
+      case 'GET /admin/usage':
+      case 'GET /admin/usage/disk':
+        return this.#usage(operation, request);
       case 'POST /account/export':
       case 'DELETE /account':
         return this.#ownData(operation, request);
@@ -650,6 +676,78 @@ export class AccountApi {
     return this.#changeToken(method, first, name, rotate !== undefined, request);
   }
 
+  /** A page of the own sites, 50 at once. */
+  #sites(request: Request): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    const after = Number(new URL(request.url()).searchParams.get('after') ?? 0);
+    const rest = this.ownSites.map((site, index) => ({ ...site, id: index + 1 })).slice(after);
+    const seen = rest.slice(0, 50);
+    return {
+      status: 200,
+      body: {
+        sites: seen.map((meta) => ({ visibility: 'public', meta })),
+        ...(rest.length > seen.length ? { next: after + seen.length } : {}),
+      },
+    };
+  }
+
+  /** What all accounts use, the most storage first, and the disk (ADR 0062). */
+  #usage(operation: string, request: Request): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    if (this.role !== 'admin') {
+      return problem(403, 'forbidden');
+    }
+    if (operation === 'GET /admin/usage/disk') {
+      const body: Body<'DiskUsage'> = {
+        hosting: true,
+        free_bytes: 80_000_000_000,
+        reserve_bytes: 1_000_000_000,
+        reserve_files: 61_035,
+        nearly_full: false,
+        ...this.disk,
+      };
+      return { status: 200, body };
+    }
+    const all = [...this.people.map(({ login }) => login), ...this.services.keys()]
+      .map((login) => this.#limitsOf(login))
+      .sort(
+        (one, other) =>
+          other.meta.used.storage_bytes - one.meta.used.storage_bytes ||
+          (one.meta.login < other.meta.login ? -1 : 1),
+      );
+    const cursor = ({ meta }: Body<'AccountLimitsDocument'>): string =>
+      `${String(meta.used.storage_bytes)}-${meta.login}`;
+    const after = new URL(request.url()).searchParams.get('after');
+    const rest = all.slice(all.findIndex((one) => cursor(one) === after) + 1);
+    const accounts = rest.slice(0, this.usagePerPage);
+    const last = accounts.at(-1);
+    const more = rest.length > accounts.length && last !== undefined;
+    return {
+      status: 200,
+      body: {
+        accounts,
+        ...(more ? { next: cursor(last) } : {}),
+      } satisfies Body<'AccountUsageList'>,
+    };
+  }
+
+  #limitsOf(login: string): Body<'AccountLimitsDocument'> {
+    const own: Body<'AccountLimits'> = {
+      sites: null,
+      storage_megabytes: null,
+      site_megabytes: null,
+      site_files: null,
+      site_folders: null,
+      ...this.ownLimits.get(login),
+    };
+    const etag = `"l${Object.values(own).join('-')}"`;
+    return { ...own, meta: { login, etag, ...this.#amounts(login) } };
+  }
+
   /** What applies to an account and what it uses, over the settings group `quotas`. */
   #amounts(login: string): Body<'OwnLimits'> {
     const own = this.ownLimits.get(login) ?? {};
@@ -672,18 +770,7 @@ export class AccountApi {
     if (!this.services.has(login) && !this.people.some((one) => one.login === login)) {
       return problem(404, 'not-found');
     }
-    const view = (): Body<'AccountLimitsDocument'> => {
-      const own: Body<'AccountLimits'> = {
-        sites: null,
-        storage_megabytes: null,
-        site_megabytes: null,
-        site_files: null,
-        site_folders: null,
-        ...this.ownLimits.get(login),
-      };
-      const etag = `"l${Object.values(own).join('-')}"`;
-      return { ...own, meta: { login, etag, ...this.#amounts(login) } };
-    };
+    const view = (): Body<'AccountLimitsDocument'> => this.#limitsOf(login);
     if (method === 'GET') {
       return { status: 200, body: view() };
     }

@@ -25,7 +25,8 @@ use stuffcloud_core::settings::Quotas;
 use stuffcloud_core::throttle::Pace;
 use stuffcloud_db::{SiteUsage, UsageChange};
 use stuffcloud_storage::{
-    Changed, DEFAULT_GRACE, Free, FsStorage, LimitKind, Limits, StorageBackend, StorageError, Usage,
+    Changed, DEFAULT_GRACE, Free, FsStorage, LimitKind, Limits, StorageBackend, StorageError,
+    Usage, free_space,
 };
 use tokio::sync::Notify;
 
@@ -59,6 +60,12 @@ pub const DEFAULT_RESERVE_BYTES: u64 = 1_000_000_000;
 
 /// For so many bytes of the reserve one free file (inode) is kept too: what ext4 has by default.
 const BYTES_PER_FREE_FILE: u64 = 16 * 1024;
+
+/// The answer of a disk that nobody could ask.
+const UNKNOWN: Free = Free {
+    bytes: None,
+    entries: None,
+};
 
 /// At most one log line in this time for what a client can make fail at will.
 const LOG_INTERVAL: Duration = Duration::from_mins(1);
@@ -381,6 +388,33 @@ impl Hosting {
         }
     }
 
+    /// What the disk with the sites has left, for whoever looks at it: from the store, or from its directory while the store is
+    /// not open. An error is logged, and then nobody knows.
+    pub(crate) async fn free(self: &Arc<Self>) -> Free {
+        let Some(store) = self.opened() else {
+            let hosting = Arc::clone(self);
+            let asked = tokio::task::spawn_blocking(move || hosting.free_of_disk());
+            return asked.await.unwrap_or(UNKNOWN);
+        };
+        store.files().free().await.unwrap_or_else(|error| {
+            self.note_failure("asking for the free space", &error);
+            UNKNOWN
+        })
+    }
+
+    /// The same from the directory alone, without the store.
+    pub(crate) fn free_of_disk(&self) -> Free {
+        self.directory
+            .as_deref()
+            .and_then(|directory| free_space(directory).ok())
+            .unwrap_or(UNKNOWN)
+    }
+
+    /// Whether uploads are refused because of this much free space.
+    pub(crate) fn is_nearly_full(&self, free: &Free) -> bool {
+        self.reserve_bytes > 0 && !leaves_reserve(free, self.reserve_bytes, Needed::default())
+    }
+
     /// Counts a site that the account is about to make.
     ///
     /// # Errors
@@ -628,14 +662,18 @@ impl Needed {
     }
 }
 
+/// The free files that belong to a reserve of so many bytes.
+pub(crate) const fn reserve_files(reserve_bytes: u64) -> u64 {
+    reserve_bytes.div_euclid(BYTES_PER_FREE_FILE)
+}
+
 /// Whether the reserve is still there after `needed` was written. What the file system does not say is no reason to refuse.
 fn leaves_reserve(free: &Free, reserve_bytes: u64, needed: Needed) -> bool {
     let enough = |free: Option<u64>, reserve: u64, needed: u64| {
         free.is_none_or(|free| free >= reserve.saturating_add(needed))
     };
-    let reserve_files = reserve_bytes.div_euclid(BYTES_PER_FREE_FILE);
     enough(free.bytes, reserve_bytes, needed.bytes)
-        && enough(free.entries, reserve_files, needed.entries)
+        && enough(free.entries, reserve_files(reserve_bytes), needed.entries)
 }
 
 /// See [`Hosting::begin_room`].

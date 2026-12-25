@@ -11,6 +11,7 @@ import {
   RESET_PATH,
   SECOND_FACTOR_PATH,
   TOKENS_PATH,
+  USAGE_PATH,
 } from '../account/paths.ts';
 import { IMPRINT_PATH, PRIVACY_PATH } from '../legal/paths.ts';
 import type { RouteDefinition, RouteModule } from './router/router.svelte.ts';
@@ -78,6 +79,11 @@ export function buildRoutes(
         id: 'account-data',
         path: DATA_PATH,
         load: () => import('../account/data/Data.svelte'),
+      },
+      {
+        id: 'account-usage',
+        path: USAGE_PATH,
+        load: () => import('../account/usage/Usage.svelte'),
       },
       { id: 'admin', path: ADMIN_PATH, load: loadAdmin },
       { id: 'admin-page', path: `${ADMIN_PATH}/:page`, load: loadAdmin },

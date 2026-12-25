@@ -130,7 +130,7 @@ fn own(limits: &LimitsOfAccount) -> OwnLimits {
     }
 }
 
-fn document(limits: &LimitsOfAccount) -> Result<AccountLimitsDocument, Problem> {
+pub(crate) fn document(limits: &LimitsOfAccount) -> Result<AccountLimitsDocument, Problem> {
     let OwnLimits { in_effect, used } = own(limits);
     Ok(AccountLimitsDocument {
         body: limits.own.clone(),

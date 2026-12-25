@@ -16,6 +16,7 @@ use crate::account_deletion::{delete_account, delete_user};
 use crate::account_limits::{
     OWN_LIMITS_PATH, USER_LIMITS_PATH, get_own_limits, get_user_limits, put_user_limits,
 };
+use crate::account_usage::{DISK_PATH, USAGE_PATH, get_disk_usage, list_account_usage};
 use crate::accounts::{
     ACCOUNT_PATH, LOGIN_PATH, PASSWORD_PATH, REGISTER_PATH, RESET_PATH, change_password,
     get_account, login, register, reset_password,
@@ -277,7 +278,7 @@ fn site_table(endpoints: Endpoints) -> Endpoints {
         )
 }
 
-/// The routes of the limits of one account (SF53, ADR 0053). A limit is a number and gives no right, so a
+/// The routes of the limits of one account and of what all of them use (SF53, ADR 0053, ADR 0062). A limit is a number and gives no right, so a
 /// write needs no step-up.
 fn limits_table(endpoints: Endpoints) -> Endpoints {
     let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));
@@ -287,6 +288,8 @@ fn limits_table(endpoints: Endpoints) -> Endpoints {
         .get(&v1(OWN_LIMITS_PATH), read_account, get_own_limits)
         .get(&v1(USER_LIMITS_PATH), read_users, get_user_limits)
         .put(&v1(USER_LIMITS_PATH), write_users, put_user_limits)
+        .get(&v1(USAGE_PATH), read_users, list_account_usage)
+        .get(&v1(DISK_PATH), read_users, get_disk_usage)
 }
 
 /// The routes of single sign-on (A-06, ADR 0043). A login is public like the one with a password. Linking and

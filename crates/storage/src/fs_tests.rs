@@ -2646,6 +2646,16 @@ async fn what_is_no_id_is_not_taken_for_one() {
     assert!(world.storage.id().await.is_err());
 }
 
+#[test]
+fn a_directory_that_is_not_there_has_no_free_space() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(free_space(dir.path()).is_ok());
+    let missing = dir.path().join("missing");
+    let error = free_space(&missing).unwrap_err();
+    assert!(matches!(error, StorageError::Io { .. }), "{error:?}");
+    assert!(!missing.exists());
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn the_free_space_is_that_of_the_file_system() {
@@ -2657,6 +2667,18 @@ async fn the_free_space_is_that_of_the_file_system() {
     assert!(bytes <= found.f_blocks * found.f_frsize, "{bytes}");
     assert!(bytes > found.f_bavail, "bytes, not blocks: {bytes}");
     assert_eq!(free.entries.is_some(), found.f_files > 0);
+    // The same without the store.
+    let seen = free_space(world.dir.path()).unwrap();
+    let seen_bytes = seen.bytes.unwrap();
+    assert!(
+        seen_bytes <= found.f_blocks * found.f_frsize,
+        "{seen_bytes}"
+    );
+    assert!(
+        seen_bytes > found.f_bavail,
+        "bytes, not blocks: {seen_bytes}"
+    );
+    assert_eq!(seen.entries.is_some(), found.f_files > 0);
 
     found.f_blocks = 1;
     found.f_bavail = 7;

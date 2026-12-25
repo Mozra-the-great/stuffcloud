@@ -231,7 +231,8 @@ fn what_is_used_often_is_worked_out_once() {
 }
 
 /// One text at a time, with two files of the largest size, in a debug build. A release build takes
-/// about a tenth of a second for the slowest.
+/// about a tenth of a second for the slowest. The build that measures the coverage took more than six seconds on a runner of the CI,
+/// and work that grows with the square of the length would take minutes: the limit is between the two.
 #[test]
 fn the_largest_text_takes_a_moment() {
     for content in worst() {
@@ -247,7 +248,7 @@ fn the_largest_text_takes_a_moment() {
         let time = Instant::now();
         let page = text.page();
         let took = time.elapsed();
-        assert!(took < Duration::from_secs(5), "{start:?}: {took:?}");
+        assert!(took < Duration::from_secs(20), "{start:?}: {took:?}");
         assert!(
             page.len() <= MAX_TEXT_BYTES * 8 + 2_500_000,
             "{start:?}: {}",

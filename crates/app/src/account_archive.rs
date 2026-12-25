@@ -437,6 +437,25 @@ pub(crate) async fn send(copy: Copy, client: mpsc::Sender<Sent>) {
     drop(place);
 }
 
+/// Sends `bytes` to `client`, as fast as a copy has to go. `place` is taken until the client has all of it, or is too slow.
+pub(crate) async fn send_bytes(
+    bytes: Vec<u8>,
+    place: Place,
+    limits: CopyLimits,
+    client: mpsc::Sender<Sent>,
+) {
+    let mut outlet = Outlet {
+        client,
+        limits,
+        waited: Duration::ZERO,
+        sent: 0,
+    };
+    if outlet.give(bytes).await.is_ok() {
+        let _taken = tokio::time::timeout(limits.stalled, outlet.client.send(Sent::End)).await;
+    }
+    drop(place);
+}
+
 #[cfg(test)]
 #[path = "account_archive_tests.rs"]
 mod tests;

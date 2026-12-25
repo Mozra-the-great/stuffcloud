@@ -120,6 +120,35 @@ fn a_site_that_cannot_be_read_can_be_deleted_on_the_host() {
     assert_eq!(db.waiting_removals().unwrap().count, 1);
 }
 
+/// The operator sees that it is a text, and neither its title nor its entity tag.
+#[test]
+fn the_title_of_a_text_is_not_shown_on_the_host() {
+    let (dir, env, _db) = instance();
+    let path = dir.path().join("data").join("stuffcloud.sqlite3");
+    let record = r#"{"title":"My plans","files":[{"name":"a.txt","language":null}],"etag":"0123456789abcdef"}"#;
+    let _rows = rusqlite::Connection::open(path)
+        .unwrap()
+        .execute(
+            "INSERT INTO site_texts (site_id, record, renderer) VALUES (1, ?1, 1)",
+            [record],
+        )
+        .unwrap();
+    for args in [
+        &["list"][..],
+        &["get", "1"],
+        &["take-down", "1"],
+        &["delete", "1"],
+    ] {
+        let (code, out, err) = call(args, &env);
+        assert_eq!((code, err.as_str()), (EXIT_OK, ""), "{args:?}");
+        assert!(out.contains("\"files\"") && !out.contains("title"), "{out}");
+        assert!(
+            !out.contains("My plans") && !out.contains("0123456789abcdef"),
+            "{out}"
+        );
+    }
+}
+
 #[test]
 fn the_operator_cleans_up_sites() {
     let (dir, env, _db) = instance();

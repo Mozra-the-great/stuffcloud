@@ -846,13 +846,13 @@ pub fn begin_for(db: &Database, login: &str, ctx: &WriteContext) -> Result<Piece
     Pieces::new(data, Files::LeftOut(FilesLeftOut::HostCommand), ctx.now)
 }
 
-/// Why a copy broke off, for the connection: the client sees a transfer that never ended.
+/// Why a copy or another answer broke off, for the connection: the client sees a transfer that never ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BrokenOff;
 
 impl fmt::Display for BrokenOff {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("the copy of the account broke off")
+        f.write_str("the answer broke off")
     }
 }
 
@@ -913,7 +913,7 @@ async fn send(state: AppState, mut pieces: Pieces, client: mpsc::Sender<Sent>, s
 }
 
 /// A body that `sender` writes while it is read.
-fn body<F: Future<Output = ()> + Send + 'static>(
+pub(crate) fn body<F: Future<Output = ()> + Send + 'static>(
     sender: impl FnOnce(mpsc::Sender<Sent>) -> F,
 ) -> Body {
     let (client, receiver) = mpsc::channel(1);

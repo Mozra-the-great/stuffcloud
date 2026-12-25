@@ -44,7 +44,7 @@ use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{WriteChange, preconditions};
 use crate::site_work::carry_out;
 use crate::sites::{
-    Host, SiteKeyPath, SiteWritten, UsageDocument, failed, find, response, stepped, written,
+    Host, SiteKeyPath, SiteWritten, UsageDocument, View, failed, find, response, stepped, written,
 };
 use crate::state::AppState;
 use crate::token_api::{run, write, write_context};
@@ -786,7 +786,7 @@ async fn start_inner(
                 .start_version(target, &version, &host.owner(), &ctx)
                 .map_err(failed)?;
             let (change, site) = stepped(step, || key.unknown())?;
-            let answer = written(change.into(), Some(&before), Some(&site), None, &ctx)?;
+            let answer = written(change.into(), Some(&before), Some(&site), View::Own, &ctx)?;
             Ok((site.id, answer))
         })
         .await?;
@@ -862,7 +862,7 @@ async fn drop_inner(
             .drop_version(target, &version, host.whose(), &ctx)
             .map_err(failed)?;
         let (change, site) = stepped(step, || key.unknown())?;
-        written(change.into(), Some(&before), Some(&site), None, &ctx)
+        written(change.into(), Some(&before), Some(&site), View::Own, &ctx)
     })
     .await?;
     if !answer.dry_run {
@@ -975,11 +975,11 @@ async fn publish(state: AppState, wanted: Publish) -> Result<SiteWritten, Proble
     let parts = wanted.parts.clone();
     let (before, change, begun) = write(&state, &parts, move |db| begin(db, &wanted)).await?;
     if ctx.dry_run {
-        return written(change.into(), Some(&before), Some(&begun), None, &ctx);
+        return written(change.into(), Some(&before), Some(&begun), View::Own, &ctx);
     }
     let step = carry_out(&state, files, &begun, &version).await?;
     let (change, site) = stepped(step, || unknown.unknown())?;
-    written(change.into(), Some(&before), Some(&site), None, &ctx)
+    written(change.into(), Some(&before), Some(&site), View::Own, &ctx)
 }
 
 async fn publish_inner(

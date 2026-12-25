@@ -1,15 +1,19 @@
 //! Texts as sites through the API (H-07, #51, ADR 0067): the whole way of a text to the disk and back, what stops it, what is left when
 //! something breaks in the middle, and the pages that are written again after an update.
 
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::http::{Method, Request};
 use serde_json::{Value, json};
+use stuffcloud_app::hosting::{CopyLimits, UploadLimits};
 use stuffcloud_core::zone::Zone;
 use stuffcloud_storage::StorageError;
 
 use crate::common::{Browser, EPOCH, Policy, Reply, TestApp, bearer};
 use crate::hosted::{
-    DAY, Fault, GARDEN, HOUR, Hosted, MEADOW, When, killed, open_zone, put_zone, runtime, send,
+    DAY, Fault, GARDEN, HOUR, Hosted, MEADOW, Piece, Script, When, eventually, killed, open_zone,
+    put_zone, runtime, send,
 };
 
 fn path(site: &str) -> String {
@@ -592,16 +596,16 @@ async fn the_files_of_a_failed_text_go_at_once() {
     hosted.create(GARDEN).await;
     let keeper = stuffcloud_app::site_work::spawn_store_keeper(
         hosted.app.state.clone(),
-        std::time::Duration::from_hours(1),
+        Duration::from_hours(1),
     )
     .unwrap();
-    crate::hosted::eventually(|| hosted.store.calls().contains(&"sweep")).await;
+    eventually(|| hosted.store.calls().contains(&"sweep")).await;
     hosted.store.fail("put", Fault::Broken(When::After));
     hosted
         .put_text(GARDEN, &notes("one"))
         .await
         .assert_problem(503, "storage-unavailable");
-    crate::hosted::eventually(|| hosted.unserved().is_empty()).await;
+    eventually(|| hosted.unserved().is_empty()).await;
     keeper.abort();
 }
 
@@ -631,38 +635,369 @@ async fn a_draft_that_comes_after_its_site_is_dropped() {
 async fn few_texts_are_rendered_at_once() {
     let hosted = Hosted::new().await;
     let site = |index: usize| format!("/api/v1/sites/example.org/site{index}");
+    let who = |index: usize| {
+        if index < 2 {
+            &hosted.alice
+        } else {
+            &hosted.bob
+        }
+    };
     for index in 0..4 {
-        hosted.create(&site(index)).await;
+        let body = json!({"visibility": "internal"});
+        let made = hosted
+            .ask(who(index), Method::PUT, &site(index), Some(body))
+            .await;
+        assert_eq!(made.status, 201);
     }
-    let request = |index: usize| sent(&hosted.alice, &path(&site(index)), notes("one").to_string());
+    let request = |index: usize| {
+        let body = notes("one").to_string();
+        send(&hosted, sent(who(index), &path(&site(index)), body))
+    };
     let mut gates = Vec::new();
     let mut running = Vec::new();
     for index in 0..2 {
         let gate = hosted.store.hold("create", When::Before);
-        running.push(send(&hosted, request(index)));
+        running.push(request(index));
         gate.arrived().await;
         gates.push(gate);
     }
     let _calls = hosted.store.calls();
-    running.extend([2, 3].map(|index| send(&hosted, request(index))));
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    running.extend([2, 3].map(request));
+    tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!hosted.store.calls().contains(&"create"));
     // And so few wait for one account.
-    hosted
-        .app
-        .send(request(0))
-        .await
-        .assert_problem(429, "too-many-requests");
-    hosted
-        .get(&path(&site(0)))
-        .await
-        .assert_problem(429, "too-many-requests");
+    let refused = hosted.put_text(&site(0), &notes("one")).await;
+    refused.assert_problem(429, "too-many-requests");
+    assert!(
+        refused.text().contains("2 requests with a text"),
+        "{}",
+        refused.text()
+    );
+    // The store keeper does not wait for them.
+    let keeping = tokio::time::timeout(Duration::from_secs(20), hosted.keep_store());
+    keeping.await.expect("the store keeper hangs");
     for gate in gates {
         gate.open();
     }
     for reply in running {
         assert_eq!(reply.await.unwrap().status(), 201);
     }
+}
+
+/// A client that sends nothing more has a place among the bodies, and none that others need for the store.
+#[tokio::test]
+async fn a_text_that_does_not_arrive_keeps_nobody_from_the_store() {
+    let idle = Duration::from_millis(400);
+    let hosted = Hosted::with_uploads(UploadLimits {
+        idle,
+        ..UploadLimits::default()
+    })
+    .await;
+    hosted.create(GARDEN).await;
+    let endless = || {
+        let body = Script::body([Piece::Data(b"{"), Piece::Pause(Duration::from_mins(1))]);
+        send(&hosted, sent(&hosted.alice, &path(GARDEN), body))
+    };
+    let running = [endless(), endless()];
+    tokio::time::sleep(idle / 4).await;
+    hosted
+        .put_text(GARDEN, &notes("one"))
+        .await
+        .assert_problem(429, "too-many-requests");
+    // All four places for calls are free.
+    let hung = hosted.store.hang("page", 4);
+    hosted.publish(MEADOW, b"one").await;
+    let mut lists = Vec::new();
+    for _ in 0..4 {
+        let mut request = sent(&hosted.alice, &format!("{MEADOW}/files"), "");
+        *request.method_mut() = Method::GET;
+        lists.push(send(&hosted, request));
+    }
+    eventually(|| hung.count() == 4).await;
+    drop(hung);
+    for list in lists {
+        assert_eq!(list.await.unwrap().status(), 200);
+    }
+    for reply in running {
+        let reply = reply.await.unwrap();
+        assert_eq!(reply.status(), 503);
+        let body = axum::body::to_bytes(reply.into_body(), usize::MAX).await;
+        let problem: Value = serde_json::from_slice(&body.unwrap()).unwrap();
+        assert_eq!(problem["detail"], "nothing of the text arrived for a while");
+    }
+    assert_eq!(hosted.put_text(GARDEN, &notes("one")).await.status, 201);
+    // One that is cut off is no text either.
+    let broken = cut_body();
+    let reply = hosted
+        .app
+        .send(sent(&hosted.alice, &path(GARDEN), broken))
+        .await;
+    reply.assert_problem(400, "bad-request");
+}
+
+/// The body of a connection that ends in the middle.
+fn cut_body() -> Body {
+    struct Cut;
+    impl hyper::body::Body for Cut {
+        type Data = axum::body::Bytes;
+        type Error = std::io::Error;
+
+        fn poll_frame(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+            std::task::Poll::Ready(Some(Err(std::io::Error::other("cut"))))
+        }
+    }
+    Body::new(Cut)
+}
+
+fn reading(hosted: &Hosted, who: &Browser) -> tokio::task::JoinHandle<axum::response::Response> {
+    let mut request = sent(who, &path(GARDEN), "");
+    *request.method_mut() = Method::GET;
+    send(hosted, request)
+}
+
+/// An answer that nobody takes is in memory, so there are only a few.
+#[tokio::test]
+async fn an_unread_answer_has_a_place_until_it_is_gone() {
+    let hosted = Hosted::new().await;
+    hosted.text(GARDEN, &"\"x\" ".repeat(200_000)).await;
+    let mut unread = Vec::new();
+    for _ in 0..2 {
+        let answer = reading(&hosted, &hosted.alice).await.unwrap();
+        assert_eq!(answer.status(), 200);
+        unread.push(answer);
+    }
+    let third = hosted.get(&path(GARDEN)).await;
+    third.assert_problem(429, "too-many-requests");
+    assert!(
+        third.text().contains("2 answers with a text"),
+        "{}",
+        third.text()
+    );
+    // Everything else goes on, also for this account.
+    assert_eq!(hosted.put_text(GARDEN, &notes("two")).await.status, 200);
+    // One is dropped, the other one is read.
+    drop(unread.pop());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(hosted.first_file(GARDEN).await, "two");
+    let last = unread.pop().unwrap();
+    let length: usize = last.headers()["content-length"]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let body = axum::body::to_bytes(last.into_body(), usize::MAX).await;
+    assert_eq!(body.unwrap().len(), length);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let answers = [
+        reading(&hosted, &hosted.alice).await.unwrap(),
+        reading(&hosted, &hosted.alice).await.unwrap(),
+    ];
+    assert!(answers.iter().all(|answer| answer.status() == 200));
+}
+
+#[tokio::test]
+async fn a_client_that_takes_nothing_is_cut_off() {
+    let hosted = Hosted::with_copies(CopyLimits {
+        stalled: Duration::from_millis(100),
+        ..CopyLimits::default()
+    })
+    .await;
+    hosted.text(GARDEN, &"x ".repeat(400_000)).await;
+    let first = reading(&hosted, &hosted.alice).await.unwrap();
+    let second = reading(&hosted, &hosted.alice).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Their places are free, and what is left of them does not end well.
+    assert_eq!(hosted.get(&path(GARDEN)).await.status, 200);
+    for answer in [first, second] {
+        let body = axum::body::to_bytes(answer.into_body(), usize::MAX).await;
+        assert!(body.is_err());
+    }
+}
+
+/// What the owner wrote is nobody else's business, and an entity tag tells whether a guess is right.
+#[tokio::test]
+async fn admins_see_that_a_site_is_a_text_and_not_which() {
+    let hosted = Hosted::new().await;
+    hosted.text(GARDEN, "one").await;
+    let etag = hosted.meta(GARDEN).await["text"]["etag"].clone();
+    let id = hosted.number("SELECT id FROM sites");
+    let site = format!("/api/v1/admin/sites/{id}");
+    for (method, path) in [
+        (Method::GET, "/api/v1/admin/sites".to_owned()),
+        (Method::GET, site.clone()),
+        (Method::POST, format!("{site}/take-down")),
+        (Method::DELETE, format!("{site}?dry_run=true")),
+        (Method::DELETE, site),
+    ] {
+        let reply = hosted.ask(&hosted.root, method.clone(), &path, None).await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        let text = reply.text();
+        assert!(text.contains(r#"{"files":1}"#), "{method} {path}: {text}");
+        assert!(!text.contains("Notes") && !text.contains("title"), "{text}");
+        assert!(
+            !text.contains(etag.as_str().unwrap().trim_matches('"')),
+            "{text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_answer_does_not_repeat_the_body() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let long = "x".repeat(3_000_000);
+    for body in [
+        json!({"title": "", "files": long}),
+        json!({"title": "", "files": [{"name": long, "content": ""}]}),
+        json!({"title": "", "files": [{"name": "a", "content": "", "language": long}]}),
+        json!({"title": "", "files": [{"name": "a", "content": "", (long.clone()): 1}]}),
+        json!({"title": "", "files": [], (long.clone()): 1}),
+    ] {
+        let reply = hosted.put_text(GARDEN, &body).await;
+        assert_eq!(reply.status, 422);
+        assert!(reply.text().len() < 2000, "{}", reply.text().len());
+    }
+    let reply = hosted
+        .put_text(GARDEN, &json!({"title": "", "files": 1}))
+        .await;
+    assert_eq!(
+        reply.json()["errors"][0]["detail"],
+        "invalid type: integer `1`, expected a sequence"
+    );
+    // Too many files are counted and not read.
+    let mut files = vec![json!({"name": "a", "content": ""}); 51];
+    files.push(json!("not even a file"));
+    let reply = hosted
+        .put_text(GARDEN, &json!({"title": "", "files": files}))
+        .await;
+    assert_eq!(
+        reply.json()["errors"][0]["detail"],
+        "a text has at most 50 files"
+    );
+}
+
+/// The database fails in the moment when a version should go.
+#[tokio::test]
+async fn a_version_that_was_left_behind_is_dropped_by_the_next_pass() {
+    let hosted = Hosted::new().await;
+    hosted.text(GARDEN, "one").await;
+    hosted.tamper(
+        "CREATE TRIGGER stays BEFORE DELETE ON site_drafts BEGIN SELECT RAISE(ABORT, 'no'); END",
+    );
+    hosted.store.fail("put", Fault::Broken(When::Before));
+    hosted
+        .put_text(GARDEN, &notes("two"))
+        .await
+        .assert_problem(503, "storage-unavailable");
+    hosted.tamper("DROP TRIGGER stays");
+    hosted
+        .put_text(GARDEN, &notes("two"))
+        .await
+        .assert_problem(409, "conflict");
+    // One that a task is at stays, and so does a version with files.
+    hosted.create(MEADOW).await;
+    let _version = hosted.version(MEADOW, b"one").await;
+    hosted.create("/api/v1/sites/example.org/busy").await;
+    let gate = hosted.store.hold("put", When::Before);
+    let running = send(
+        &hosted,
+        sent(
+            &hosted.alice,
+            &path("/api/v1/sites/example.org/busy"),
+            notes("one").to_string(),
+        ),
+    );
+    gate.arrived().await;
+    hosted.keep_store().await;
+    assert_eq!(hosted.meta(GARDEN).await["version"], Value::Null);
+    assert_eq!(hosted.meta(MEADOW).await["version"]["state"], "draft");
+    gate.open();
+    assert_eq!(running.await.unwrap().status(), 201);
+    assert_eq!(hosted.put_text(GARDEN, &notes("two")).await.status, 200);
+}
+
+/// The list of old pages is read once, and each site again when it is its turn.
+#[tokio::test]
+async fn a_text_that_changes_while_others_are_written_again_did_not_fail() {
+    let hosted = Hosted::new().await;
+    let gone = "/api/v1/sites/example.org/gone";
+    for site in [GARDEN, MEADOW, gone] {
+        hosted.text(site, "one").await;
+    }
+    hosted.tamper("UPDATE site_texts SET renderer = 0");
+    let gate = hosted.store.hold("create", When::Before);
+    let ((), ()) = tokio::join!(hosted.keep_store(), async {
+        gate.arrived().await;
+        assert_eq!(hosted.put_text(MEADOW, &notes("two")).await.status, 200);
+        let deleted = hosted.ask(&hosted.alice, Method::DELETE, gone, None).await;
+        assert_eq!(deleted.status, 200, "{}", deleted.text());
+        gate.open();
+    });
+    for (site, content) in [(GARDEN, "one"), (MEADOW, "two")] {
+        assert_eq!(hosted.first_file(site).await, content);
+        let text = &hosted.meta(site).await["text"];
+        assert_eq!(text["rewrite_failed_at"], Value::Null, "{site}");
+    }
+    assert_eq!(hosted.logged("could not be written again"), 0);
+}
+
+/// A text that ends the process would do it at every start.
+#[test]
+fn a_page_that_stopped_the_process_is_not_tried_at_the_next_start() {
+    let hosted = killed(async {
+        let hosted = Hosted::new().await;
+        hosted.text(GARDEN, "one").await;
+        hosted.make_old();
+        let gate = hosted.store.hold("get", When::Before);
+        tokio::select! {
+            () = hosted.keep_store() => panic!("it did not wait"),
+            () = gate.arrived() => {}
+        }
+        hosted
+    });
+    runtime().block_on(async {
+        let mut hosted = hosted.restarted().await;
+        hosted.keep_store().await;
+        assert_eq!(hosted.on_disk("garden/index.html"), "an old page");
+        hosted.app.clock.advance(DAY);
+        hosted.logins_again();
+        hosted.keep_store().await;
+        assert_ne!(hosted.on_disk("garden/index.html"), "an old page");
+    });
+}
+
+/// While others render, the pages wait for the next pass, and none of them failed.
+#[tokio::test]
+async fn old_pages_wait_for_new_texts() {
+    let hosted = Hosted::new().await;
+    hosted.text(GARDEN, "one").await;
+    hosted.make_old();
+    let mut gates = Vec::new();
+    let mut running = Vec::new();
+    for site in [MEADOW, "/api/v1/sites/example.org/other"] {
+        hosted.create(site).await;
+        let gate = hosted.store.hold("create", When::Before);
+        let request = sent(&hosted.alice, &path(site), notes("one").to_string());
+        running.push(send(&hosted, request));
+        gate.arrived().await;
+        gates.push(gate);
+    }
+    let keeping = tokio::time::timeout(Duration::from_secs(20), hosted.keep_store());
+    keeping.await.expect("the store keeper hangs");
+    assert_eq!(hosted.on_disk("garden/index.html"), "an old page");
+    let text = &hosted.meta(GARDEN).await["text"];
+    assert_eq!(text["rewrite_failed_at"], Value::Null);
+    for gate in gates {
+        gate.open();
+    }
+    for reply in running {
+        assert_eq!(reply.await.unwrap().status(), 201);
+    }
+    hosted.keep_store().await;
+    assert_ne!(hosted.on_disk("garden/index.html"), "an old page");
 }
 
 #[tokio::test]
@@ -674,12 +1009,6 @@ async fn two_texts_for_one_site_come_one_after_the_other() {
     let first = send(&hosted, request("two"));
     gate.arrived().await;
     let second = send(&hosted, request("three"));
-    // A dry run waits for nobody, and says what is in the way.
-    let dry = format!("{}?dry_run=true", path(GARDEN));
-    hosted
-        .ask(&hosted.alice, Method::PUT, &dry, Some(notes("three")))
-        .await
-        .assert_problem(409, "conflict");
     gate.open();
     assert_eq!(first.await.unwrap().status(), 200);
     assert_eq!(second.await.unwrap().status(), 200);
@@ -691,6 +1020,12 @@ async fn two_texts_for_one_site_come_one_after_the_other() {
     gate.arrived().await;
     hosted
         .put_text(GARDEN, &notes("five"))
+        .await
+        .assert_problem(409, "conflict");
+    // A dry run waits for nobody, and says what is in the way.
+    let dry = format!("{}?dry_run=true", path(GARDEN));
+    hosted
+        .ask(&hosted.alice, Method::PUT, &dry, Some(notes("five")))
         .await
         .assert_problem(409, "conflict");
     gate.open();
@@ -709,8 +1044,8 @@ async fn a_request_that_goes_away_does_not_stop_its_text() {
     gate.arrived().await;
     running.abort();
     gate.open();
-    crate::hosted::eventually(|| !hosted.served().is_empty()).await;
-    crate::hosted::eventually(|| hosted.number("SELECT count(*) FROM site_drafts") == 0).await;
+    eventually(|| !hosted.served().is_empty()).await;
+    eventually(|| hosted.number("SELECT count(*) FROM site_drafts") == 0).await;
     assert_eq!(hosted.first_file(GARDEN).await, "one");
 }
 
@@ -892,6 +1227,21 @@ async fn a_page_is_not_written_again_over_a_new_text() {
     gate.open();
     assert_eq!(running.await.unwrap().status(), 200);
     assert_eq!(hosted.first_file(GARDEN).await, "two");
+    assert_eq!(hosted.logged("could not be written again"), 0);
+
+    // The site is deleted while its raw files turn out to be wrong: nothing is left that could have failed.
+    hosted.text(MEADOW, "one").await;
+    hosted.tamper("UPDATE site_texts SET renderer = 0 WHERE site_id = (SELECT max(id) FROM sites)");
+    hosted.put_on_disk("meadow/raw/notes.md.txt", "from somewhere else");
+    let gate = hosted.store.hold("get", When::Before);
+    let ((), ()) = tokio::join!(hosted.keep_store(), async {
+        gate.arrived().await;
+        let deleted = hosted
+            .ask(&hosted.alice, Method::DELETE, MEADOW, None)
+            .await;
+        assert_eq!(deleted.status, 200, "{}", deleted.text());
+        gate.open();
+    });
     assert_eq!(hosted.logged("could not be written again"), 0);
 
     // The site is deleted while its page is written.

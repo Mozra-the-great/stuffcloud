@@ -212,6 +212,13 @@ impl Scene {
         batch.sites.iter().map(|site| site.id).collect()
     }
 
+    /// A pass of renderer 2 notes a try.
+    fn noted(&self, site: i64, etag: &str, failed_at: Option<i64>) -> bool {
+        self.db
+            .note_rewrite(site, (&record(etag), 2), failed_at)
+            .unwrap()
+    }
+
     fn rewrite(&self, site: i64, number: i64, etag: &str, now: i64) -> SiteStep {
         self.db
             .start_rewrite(site, &draft(number), (&record(etag), 2), &USAGE, now)
@@ -575,7 +582,7 @@ fn pages_of_another_renderer_are_found() {
     for renderer in [0, 2] {
         assert_eq!(scene.to_rewrite(renderer, NOW), [one, two, down]);
     }
-    scene.db.note_failed_rewrite(one, NOW + 5).unwrap();
+    assert!(scene.noted(one, "one", Some(NOW + 5)));
     assert_eq!(
         scene.site(one).text.unwrap().rewrite_failed_at,
         Some(NOW + 5)
@@ -606,10 +613,10 @@ fn a_page_is_written_again_in_silence() {
         if down {
             let _site = done(scene.db.take_site_down(id, Whose::Everybody, &ctx(NOW)));
         }
-        scene.db.note_failed_rewrite(id, NOW).unwrap();
+        scene.sql("UPDATE site_texts SET renderer = 1");
+        assert!(scene.noted(id, "one", Some(NOW)));
         let (before, rows) = (scene.site(id), scene.audit());
         // Its owner has no room any more. That is no reason to keep a page of an old renderer.
-        scene.sql("UPDATE site_texts SET renderer = 1");
         let started = done(Ok(scene.rewrite(id, 2, "one", NOW + 1)));
         assert!(started.version.unwrap().is_rewrite());
         // One that did not work out is dropped, and tried again.
@@ -674,6 +681,26 @@ fn only_the_text_that_was_read_is_written_again() {
         scene.start(id, (4, "three"), None, &ctx(NOW)),
         stopped(Refusal::VersionExists)
     );
+}
+
+#[test]
+fn a_try_is_noted_only_for_the_text_it_was_about() {
+    let scene = Scene::new();
+    let (id, other) = (scene.new_site("garden"), scene.new_site("meadow"));
+    let _site = scene.text(id, (1, "one"), NOW);
+    let _site = scene.text(other, (2, "one"), NOW);
+    let failed_at = |id| scene.site(id).text.unwrap().rewrite_failed_at;
+    // Another text by now, or no site.
+    assert!(!scene.noted(id, "two", Some(NOW)));
+    assert!(!scene.noted(99, "one", Some(NOW)));
+    assert_eq!(failed_at(id), None);
+    assert!(scene.noted(id, "one", Some(NOW)));
+    assert_eq!((failed_at(id), failed_at(other)), (Some(NOW), None));
+    assert!(scene.noted(id, "one", None));
+    assert_eq!(failed_at(id), None);
+    // Its page is a new one already.
+    scene.sql("UPDATE site_texts SET renderer = 2");
+    assert!(!scene.noted(id, "one", Some(NOW)));
 }
 
 #[test]

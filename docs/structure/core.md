@@ -30,6 +30,7 @@ Domain types and validation, API building blocks. No I/O.
 - `etag.rs`: entity tags and preconditions
 - `field.rs`: field errors
 - `hidden_char.rs`: the characters that do not show, from the Unicode data
+- `lean.rs`: a writable document from a large body, without a tree of all of it; ADR 0067
 - `list_query.rs`: what the queries of lists share: strict, percent-decoded
 - `query.rs`: the query of a write
 

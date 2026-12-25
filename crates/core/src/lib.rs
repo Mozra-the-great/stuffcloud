@@ -85,6 +85,7 @@ pub mod held_name;
 pub mod hidden_char;
 pub mod hosting;
 pub mod keyring;
+pub mod lean;
 pub mod legal;
 pub mod lifetime;
 pub mod list_query;

@@ -437,13 +437,18 @@ pub async fn read_body(body: Body, limit: usize) -> Result<Vec<u8>, Problem> {
 ///
 /// 400 for bytes that are not JSON, 422 with every invalid field otherwise.
 pub fn parse_document<T: Writable>(bytes: &[u8]) -> Result<T, Problem> {
-    parse_writable(bytes).map_err(|error| match error {
+    parse_writable(bytes).map_err(not_a_document)
+}
+
+/// The answer to a body that is no document of its resource.
+pub(crate) fn not_a_document(error: BodyError) -> Problem {
+    match error {
         BodyError::Malformed(message) => Problem::with_detail(
             ProblemKind::MalformedBody,
             format!("the body is not valid JSON: {message}"),
         ),
         BodyError::Invalid(errors) => Problem::validation(errors),
-    })
+    }
 }
 
 /// The audit actor of a request: the account and the credential it used

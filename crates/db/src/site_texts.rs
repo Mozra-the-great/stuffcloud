@@ -341,19 +341,26 @@ impl Database {
         close(tx, step, &ctx)
     }
 
-    /// Notes that the page of a text could not be written again. The site keeps the old one.
+    /// Notes when the app tried in vain to write the page of the text `record` of a site again; `None`: it did not. `false`: there is nothing to
+    /// note, because the site is gone, has another text by now, or a page of `renderer`.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
-    pub fn note_failed_rewrite(&self, id: i64, now: i64) -> Result<(), DbError> {
+    pub fn note_rewrite(
+        &self,
+        id: i64,
+        (record, renderer): (&TextRecord, u32),
+        failed_at: Option<i64>,
+    ) -> Result<bool, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let _rows = tx.execute(
-            "UPDATE site_texts SET rewrite_failed_at = ?2 WHERE site_id = ?1",
-            [id, now],
+        let rows = tx.execute(
+            "UPDATE site_texts SET rewrite_failed_at = ?4 WHERE site_id = ?1 AND record = ?2 AND renderer <> ?3",
+            params![id, record.to_json(), renderer, failed_at],
         )?;
-        Ok(tx.commit()?)
+        tx.commit()?;
+        Ok(rows > 0)
     }
 }
 

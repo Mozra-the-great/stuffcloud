@@ -156,28 +156,40 @@ impl VersionDocument {
     }
 }
 
+/// Who gets to see a site. An admin sees what is needed to run the instance, and nothing that somebody wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum View<'a> {
+    /// Its owner.
+    Own,
+    /// An admin or the operator, with the login name of the owner.
+    Admin(Option<&'a str>),
+}
+
 /// What a site says of its text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct SiteTextFacts {
-    /// Its title; it can be empty.
+    /// Its title; it can be empty. Absent for admins, as it is content.
     #[schema(example = "Tomatoes in May")]
-    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// How many files it has.
     pub files: usize,
-    /// The `ETag` of the text, not that of the site.
-    pub etag: String,
-    /// When the server tried in vain to write the page again after an update (RFC 3339, UTC). The page is still the old one, and
-    /// the server tries again a day later. Absent: nothing failed.
+    /// The `ETag` of the text, not that of the site. Absent for admins: whoever guesses a text could check it with this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
+    /// When the server tried in vain to write the page again after an update (RFC 3339, UTC); for a moment also while it tries. The page is still
+    /// the old one, and the server tries again a day later. Absent: nothing failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rewrite_failed_at: Option<String>,
 }
 
 impl SiteTextFacts {
-    fn new(text: &SavedText) -> Result<Self, Problem> {
+    fn new(text: &SavedText, view: View<'_>) -> Result<Self, Problem> {
+        let own = view == View::Own;
         Ok(Self {
-            title: text.record.title.clone(),
+            title: own.then(|| text.record.title.clone()),
             files: text.record.files.len(),
-            etag: format!("\"{}\"", text.record.etag),
+            etag: own.then(|| format!("\"{}\"", text.record.etag)),
             rewrite_failed_at: text.rewrite_failed_at.map(rfc3339).transpose()?,
         })
     }
@@ -233,7 +245,7 @@ pub struct SiteDocument {
 }
 
 impl SiteDocument {
-    pub(crate) fn new(site: &Site, owner: Option<String>) -> Result<Self, Problem> {
+    pub(crate) fn new(site: &Site, view: View<'_>) -> Result<Self, Problem> {
         Ok(Self {
             site: SiteSpec {
                 visibility: site.visibility,
@@ -243,12 +255,19 @@ impl SiteDocument {
                 name: site.name.clone(),
                 address: site.address.clone(),
                 name_chosen: site.chosen,
-                owner,
+                owner: match view {
+                    View::Own => None,
+                    View::Admin(owner) => owner.map(str::to_owned),
+                },
                 state: site.state,
                 expires_at: site.expires_at.map(rfc3339).transpose()?,
                 usage: site.usage.into(),
                 has_password: site.password.is_some(),
-                text: site.text.as_ref().map(SiteTextFacts::new).transpose()?,
+                text: site
+                    .text
+                    .as_ref()
+                    .map(|text| SiteTextFacts::new(text, view))
+                    .transpose()?,
                 version: site
                     .version
                     .as_ref()
@@ -423,13 +442,10 @@ pub(crate) fn written(
     change: WriteChange,
     before: Option<&Site>,
     after: Option<&Site>,
-    owner: Option<&str>,
+    view: View<'_>,
     ctx: &WriteContext,
 ) -> Result<SiteWritten, Problem> {
-    let document = |site: Option<&Site>| {
-        site.map(|site| SiteDocument::new(site, owner.map(str::to_owned)))
-            .transpose()
-    };
+    let document = |site: Option<&Site>| site.map(|site| SiteDocument::new(site, view)).transpose();
     let resource = document(after)?;
     let held = match (before, after) {
         (Some(site), None) => site.name_hold(ctx.now),
@@ -475,7 +491,14 @@ pub(crate) fn list(
         sites: page
             .sites
             .into_iter()
-            .map(|(site, owner)| SiteDocument::new(&site, owner.filter(|_login| with_owners)))
+            .map(|(site, owner)| {
+                let view = if with_owners {
+                    View::Admin(owner.as_deref())
+                } else {
+                    View::Own
+                };
+                SiteDocument::new(&site, view)
+            })
             .collect::<Result<_, _>>()?,
         next: page.next,
         unreadable: page.unreadable,
@@ -521,7 +544,7 @@ fn unreadable() -> Problem {
 /// 404, 500 (also when the row cannot be read).
 pub(crate) fn admin_read(db: &Database, id: i64) -> Result<SiteDocument, Problem> {
     let (site, owner) = anybodys(db, id)?.ok_or_else(unreadable)?;
-    SiteDocument::new(&site, owner)
+    SiteDocument::new(&site, View::Admin(owner.as_deref()))
 }
 
 /// Changes a site of anybody that can be read, on the host.
@@ -542,7 +565,7 @@ pub(crate) fn change_anybodys(
         change.into(),
         Some(&before),
         Some(&site),
-        owner.as_deref(),
+        View::Admin(owner.as_deref()),
         ctx,
     )
 }
@@ -574,7 +597,7 @@ pub(crate) fn admin_step(
         let held = site.name_hold(ctx.now).map(rfc3339).transpose()?;
         return Ok(SiteWritten {
             name_held_until: held,
-            ..written(change.into(), None, None, None, ctx)?
+            ..written(change.into(), None, None, View::Admin(None), ctx)?
         });
     };
     let (done, after) = match step {
@@ -586,7 +609,7 @@ pub(crate) fn admin_step(
         change.into(),
         Some(&before),
         after.then_some(&site),
-        owner.as_deref(),
+        View::Admin(owner.as_deref()),
         ctx,
     )
 }
@@ -631,7 +654,7 @@ fn create(
     let refusal = |kind, detail: &str| Err(Problem::with_detail(kind, detail));
     match created {
         SiteCreation::Created { site, .. } => {
-            written(WriteChange::Created, None, Some(&site), None, ctx)
+            written(WriteChange::Created, None, Some(&site), View::Own, ctx)
         }
         SiteCreation::UnknownZone => Err(not_found(ZONE_KIND, wanted.zone.as_str())),
         SiteCreation::Refused(denial) => Err(denied(denial)),
@@ -890,7 +913,7 @@ pub async fn get_site(
     let read = match Host::of(&parts) {
         Ok(host) => {
             run(&state, move |db| {
-                SiteDocument::new(&find(db, &key, host.whose())?, None)
+                SiteDocument::new(&find(db, &key, host.whose())?, View::Own)
             })
             .await
         }
@@ -954,7 +977,7 @@ async fn put_inner(
             .change_visibility(target, &host.owner(), spec.visibility, &ctx)
             .map_err(failed)?;
         let (change, site) = stepped(step, || key.unknown())?;
-        written(change.into(), Some(&before), Some(&site), None, &ctx)
+        written(change.into(), Some(&before), Some(&site), View::Own, &ctx)
     })
     .await?;
     Ok(response(written))
@@ -1029,7 +1052,7 @@ pub(crate) async fn act(
         let done = step(db, target, &host, &ctx).map_err(failed)?;
         let (change, site) = stepped(done, || key.unknown())?;
         let after = (change != Change::Deleted).then_some(&site);
-        written(change.into(), Some(&before), after, None, &ctx)
+        written(change.into(), Some(&before), after, View::Own, &ctx)
     })
     .await?;
     if written.result == WriteChange::Deleted && !written.dry_run {

@@ -11345,7 +11345,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The text with all its files, also while the site is offline",
+            "description": "The text with all its files, also while the site is offline. A client that takes it too slowly is cut off",
             "headers": {
               "ETag": {
                 "schema": {
@@ -11403,7 +11403,7 @@
             }
           },
           "429": {
-            "description": "Too many requests for files at once, of the account or in all; see Retry-After",
+            "description": "Too many requests for files or answers with a text at once, of the account or in all; see Retry-After. A place is free again when the client has taken its answer",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11646,7 +11646,7 @@
             }
           },
           "429": {
-            "description": "Too many requests for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After",
+            "description": "Too many requests with a text or for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11656,7 +11656,7 @@
             }
           },
           "503": {
-            "description": "The storage of the sites failed or has no room to spare. When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done",
+            "description": "The storage of the sites failed or has no room to spare (storage-unavailable), or the text came too slowly (timeout). When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18999,14 +18999,15 @@
         "type": "object",
         "description": "What a site says of its text.",
         "required": [
-          "title",
-          "files",
-          "etag"
+          "files"
         ],
         "properties": {
           "etag": {
-            "type": "string",
-            "description": "The `ETag` of the text, not that of the site."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `ETag` of the text, not that of the site. Absent for admins: whoever guesses a text could check it with this."
           },
           "files": {
             "type": "integer",
@@ -19018,11 +19019,14 @@
               "string",
               "null"
             ],
-            "description": "When the server tried in vain to write the page again after an update (RFC 3339, UTC). The page is still the old one, and\nthe server tries again a day later. Absent: nothing failed."
+            "description": "When the server tried in vain to write the page again after an update (RFC 3339, UTC); for a moment also while it tries. The page is still\nthe old one, and the server tries again a day later. Absent: nothing failed."
           },
           "title": {
-            "type": "string",
-            "description": "Its title; it can be empty.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its title; it can be empty. Absent for admins, as it is content.",
             "example": "Tomatoes in May"
           }
         }
@@ -19287,7 +19291,7 @@
               "string",
               "null"
             ],
-            "description": "When the server tried in vain to write the page again after an update (RFC 3339, UTC). Absent: nothing failed."
+            "description": "When the server tried in vain to write the page again after an update (RFC 3339, UTC); for a moment also while it tries. Absent: nothing\nfailed."
           }
         }
       },

@@ -26,7 +26,7 @@ use tokio::task::JoinHandle;
 
 use crate::hosting::{Store, noted, site_limits, storage_problem};
 use crate::problem::{Problem, ProblemKind};
-use crate::site_texts::rewrite_texts;
+use crate::site_texts::{drop_lost_texts, rewrite_texts};
 use crate::state::AppState;
 
 /// How often each task makes a pass.
@@ -696,6 +696,11 @@ pub async fn keep_store(
     };
     let files = store.files();
     let finished = finish_publishes(state, files).await;
+    let lost = if sweep {
+        drop_lost_texts(state).await
+    } else {
+        Ok(())
+    };
     let removed = remove_files(state, files).await;
     if sweep {
         if let Err(error) = files.sweep().await {
@@ -708,7 +713,7 @@ pub async fn keep_store(
         }
         rewrite_texts(state, files).await?;
     }
-    finished.and(removed)
+    finished.and(lost).and(removed)
 }
 
 /// Starts the time keeper. It runs until it is aborted or the runtime stops.

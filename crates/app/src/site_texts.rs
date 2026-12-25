@@ -6,19 +6,27 @@
 //!   compares; so does the pass that writes old pages again.
 //! - **Rendering runs on the threads for blocking work**, [`crate::hosting::MAX_RENDERINGS`] at once, and whoever renders keeps that place until
 //!   the page is stored: it can be eight times as large as its text.
+//! - **What a client can keep in memory is bounded**: its body and its answer have places that others do not need for the store, and a client that is too
+//!   slow with either is cut off.
 //! - Titles, names and contents are in the answers to their owner, and in no log line and no metric.
 
+use std::fmt;
+use std::future::Future;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::{Path, State};
+use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG};
 use axum::http::request::Parts;
-use axum::http::{Request, StatusCode};
+use axum::http::{HeaderValue, Request};
 use axum::response::{IntoResponse, Response};
+use serde::de::{Deserializer, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use stuffcloud_core::api_token::DAY_MS;
 use stuffcloud_core::body::{MAX_FIELD_ERRORS, Writable, canonical};
+use stuffcloud_core::lean::parse_lean;
 use stuffcloud_core::lifetime::Lifetime;
 use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::settings::BYTES_PER_ENTRY;
@@ -30,19 +38,22 @@ use stuffcloud_db::{
     etag_for, moves_on,
 };
 use stuffcloud_storage::{DraftId, LimitKind, Limits, SiteKey, StorageBackend, StorageError, Tree};
-use stuffcloud_text::limits::{MAX_FILE_BYTES, MAX_TEXT_BYTES};
+use stuffcloud_text::limits::{MAX_FILE_BYTES, MAX_FILES, MAX_TEXT_BYTES};
 use stuffcloud_text::{NewFile, RENDERER, Text, raw_path_of};
 use tokio::io::AsyncReadExt as _;
 use utoipa::ToSchema;
 
+use crate::account_archive::send_bytes;
+use crate::account_data::body;
 use crate::hosting::{Hosting, PublishPlace, site_limits, storage_problem};
+use crate::incoming::{Broken, Incoming};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
-use crate::resource::{parse_document, preconditions, read_body, require_json, rfc3339};
+use crate::resource::{not_a_document, preconditions, require_json, rfc3339};
 use crate::site_files::to_the_end;
 use crate::site_work::{BATCH, by_itself, carry_out, note_unreadable};
-use crate::sites::{Host, SiteKeyPath, SiteWritten, failed, find, stepped, written};
+use crate::sites::{Host, SiteKeyPath, SiteWritten, View, failed, find, stepped, written};
 use crate::state::AppState;
-use crate::token_api::{run, with_etag, write, write_context_with, written_response};
+use crate::token_api::{run, write, write_context_with, written_response};
 
 /// The text of a site, below `/api/v1`.
 pub const SITE_TEXT_PATH: &str = "/sites/{domain}/{name}/text";
@@ -64,6 +75,9 @@ const REWRITES: usize = 10;
 
 /// How long after a failure the app tries to write a page again.
 const RETRY_MS: i64 = DAY_MS;
+
+/// After this time a rendering is taken for one that hangs. The largest text takes less than a second.
+const HANGS: Duration = Duration::from_secs(10);
 
 /// The kind for the entity tag of a text.
 const TEXT_KIND: &str = "site-text";
@@ -95,7 +109,44 @@ pub struct TextSpec {
     #[schema(example = "Tomatoes in May")]
     pub title: String,
     /// The files, in the order of the page: 1 to 50, each 1 000 000 bytes at most and 2 000 000 together.
+    #[serde(deserialize_with = "few_files")]
     pub files: Vec<TextFileSpec>,
+}
+
+/// Reads the list of the files, and of those that are too many only one: enough to say so.
+fn few_files<'de, D: Deserializer<'de>>(reader: D) -> Result<Vec<TextFileSpec>, D::Error> {
+    struct Files;
+
+    impl<'de> Visitor<'de> for Files {
+        type Value = Vec<TextFileSpec>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a sequence")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<Self::Value, A::Error> {
+            let mut files = Vec::new();
+            while files.len() <= MAX_FILES {
+                let Some(file) = list.next_element()? else {
+                    return Ok(files);
+                };
+                files.push(file);
+            }
+            while list.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(files)
+        }
+    }
+
+    reader.deserialize_seq(Files)
+}
+
+/// Reads a text out of a body, in memory of about the length of the body.
+///
+/// # Errors
+///
+/// 400 for bytes that are not JSON, 422 with every invalid field otherwise.
+pub fn parse_text(bytes: &[u8]) -> Result<TextSpec, Problem> {
+    parse_lean(bytes).map_err(not_a_document)
 }
 
 // The rules are those of `stuffcloud_text::Text::new`, which takes the content over instead of copying it.
@@ -115,7 +166,8 @@ pub struct TextMeta {
     pub raw: Vec<String>,
     /// The entity tag of the text, as in the `ETag` header.
     pub etag: String,
-    /// When the server tried in vain to write the page again after an update (RFC 3339, UTC). Absent: nothing failed.
+    /// When the server tried in vain to write the page again after an update (RFC 3339, UTC); for a moment also while it tries. Absent: nothing
+    /// failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rewrite_failed_at: Option<String>,
 }
@@ -200,6 +252,37 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work)
         .await
         .map_err(|error| Problem::internal(&error))?
+}
+
+/// Waits for a rendering. Nobody can stop a thread, so one that hangs keeps its place until the app starts again; the operator has to know.
+async fn watched<T>(site: i64, hangs: Duration, work: impl Future<Output = T>) -> T {
+    let mut work = pin!(work);
+    if let Ok(done) = tokio::time::timeout(hangs, &mut work).await {
+        return done;
+    }
+    tracing::error!(target: "stuffcloud::hosting", site, seconds = hangs.as_secs(), "the page of a text takes far too long; when two hang, no text can be stored until the app starts again");
+    work.await
+}
+
+/// Reads the body of a request with a text.
+async fn receive(body: Body, hosting: &Hosting) -> Result<Vec<u8>, Problem> {
+    let slow = |detail| Problem::with_detail(ProblemKind::Timeout, detail);
+    let mut incoming = Incoming::up_to(body, length(MAX_TEXT_BODY_BYTES), hosting.upload_limits());
+    let mut bytes = Vec::new();
+    match incoming.read_to_end(&mut bytes).await {
+        Ok(_length) => Ok(bytes),
+        Err(_broken) => Err(match incoming.broken() {
+            Some(Broken::TooLong) => Problem::with_detail(
+                ProblemKind::PayloadTooLarge,
+                format!("the body is larger than {MAX_TEXT_BODY_BYTES} bytes"),
+            ),
+            Some(Broken::Stalled) => slow("nothing of the text arrived for a while"),
+            Some(Broken::TooSlow | Broken::Crawling) => slow("the text came too slowly"),
+            Some(Broken::Cut) | None => {
+                Problem::with_detail(ProblemKind::BadRequest, "the text did not arrive whole")
+            }
+        }),
+    }
 }
 
 /// The site for this task alone, so that two versions of it are not made at once.
@@ -308,7 +391,14 @@ async fn replace(
     };
     let _rendering = hosting.begin_rendering().await?;
     let body = wanted.body;
-    let rendered = Arc::new(blocking(move || render(site, parse_document(&body)?)).await?);
+    let rendered = Arc::new(
+        watched(
+            site,
+            HANGS,
+            blocking(move || render(site, parse_text(&body)?)),
+        )
+        .await?,
+    );
     let etag = format!("\"{}\"", rendered.record.etag);
     let (host, lifetime, ctx, key) = (wanted.host, wanted.lifetime, wanted.ctx, wanted.key);
     let draft = new_draft()?;
@@ -340,7 +430,7 @@ async fn replace(
         .await?
     };
     let answer = |change: Change, after: &Site| {
-        written(change.into(), Some(&before), Some(after), None, &ctx)
+        written(change.into(), Some(&before), Some(after), View::Own, &ctx)
     };
     let change = match start {
         TextStart::Unchanged(site) => return Ok((answer(Change::Unchanged, &site)?, etag)),
@@ -401,9 +491,13 @@ async fn put_inner(
     let _files = state.hosting().files()?;
     let (reader, wanted) = (host.clone(), key.clone());
     let site = run(state, move |db| find(db, &wanted, reader.whose())).await?;
-    let place = state.hosting().begin_call(host.user_id())?;
+    let hosting = state.hosting();
+    let body_place = hosting.begin_text_body(host.user_id())?;
+    let body = receive(body, hosting).await?;
+    // Only now: whoever sends slowly keeps nobody from the store.
+    let place = hosting.begin_call(host.user_id())?;
     let wanted = Wanted {
-        body: read_body(body, MAX_TEXT_BODY_BYTES).await?,
+        body,
         parts,
         host,
         key,
@@ -413,7 +507,7 @@ async fn put_inner(
     };
     let state = state.clone();
     let (written, etag) = to_the_end(async move {
-        let _place = place;
+        let _places = (place, body_place);
         replace(state, site.id, wanted).await
     })
     .await?;
@@ -452,8 +546,8 @@ async fn put_inner(
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields, or a lifetime the site cannot have", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many requests for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 503, description = "The storage of the sites failed or has no room to spare. When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests with a text or for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The storage of the sites failed or has no room to spare (storage-unavailable), or the text came too slowly (timeout). When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn put_site_text(
@@ -559,15 +653,32 @@ async fn read(state: AppState, key: SiteKeyPath, host: Host) -> Result<TextDocum
 
 async fn get_inner(state: &AppState, key: SiteKeyPath, parts: &Parts) -> Result<Response, Problem> {
     let host = Host::of(parts)?;
+    let answer_place = state.hosting().begin_text_answer(host.user_id())?;
     let place = state.hosting().begin_call(host.user_id())?;
+    let limits = state.hosting().copy_limits();
     let state = state.clone();
-    let text = to_the_end(async move {
+    // The place of the answer goes along: a request that goes away leaves this running.
+    let (etag, bytes, answer_place) = to_the_end(async move {
         let _place = place;
-        read(state, key, host).await
+        let text = read(state, key, host).await?;
+        let etag = text.meta.etag.clone();
+        let bytes =
+            blocking(move || serde_json::to_vec(&text).map_err(|error| Problem::internal(&error)))
+                .await?;
+        Ok((etag, bytes, answer_place))
     })
     .await?;
-    let etag = text.meta.etag.clone();
-    Ok(with_etag(StatusCode::OK, text, &etag))
+    let length = bytes.len();
+    let mut response =
+        body(|client| send_bytes(bytes, answer_place, limits, client)).into_response();
+    let headers = response.headers_mut();
+    let _none = headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    // So a client knows when it did not get all of it.
+    let _none = headers.insert(CONTENT_LENGTH, HeaderValue::from(length));
+    if let Ok(etag) = HeaderValue::from_str(&etag) {
+        let _none = headers.insert(ETAG, etag);
+    }
+    Ok(response)
 }
 
 /// `GET /api/v1/sites/{domain}/{name}/text`.
@@ -578,12 +689,12 @@ async fn get_inner(state: &AppState, key: SiteKeyPath, parts: &Parts) -> Result<
     operation_id = "getSiteText",
     params(SiteKeyPath),
     responses(
-        (status = 200, description = "The text with all its files, also while the site is offline", body = TextDocument, headers(("ETag" = String, description = "The entity tag of the text"))),
+        (status = 200, description = "The text with all its files, also while the site is offline. A client that takes it too slowly is cut off", body = TextDocument, headers(("ETag" = String, description = "The entity tag of the text"))),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the permission sites:read", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site, or it is not a text", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "This instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many requests for files at once, of the account or in all; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests for files or answers with a text at once, of the account or in all; see Retry-After. A place is free again when the client has taken its answer", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used, or the files are not those of the text", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -604,7 +715,7 @@ enum Rewrite {
     Done,
     /// Somebody was faster: the text is another one, or the site is gone or over.
     Overtaken,
-    /// The disk has no room to spare. That is nothing about this text.
+    /// The disk has no room to spare, or others render. That is nothing about this text.
     NoRoom,
 }
 
@@ -616,15 +727,25 @@ async fn rewrite(
     record: &TextRecord,
 ) -> Result<Rewrite, Problem> {
     let hosting = state.hosting();
-    let _rendering = hosting.begin_rendering().await?;
+    // Never waited for: the store keeper has more to do than this.
+    let Some(_rendering) = hosting.try_rendering() else {
+        return Ok(Rewrite::NoRoom);
+    };
+    // Before the work: a text that ends the whole process must not do it again at the next start.
+    let (id, tried, now) = (site.id, record.clone(), state.now_millis());
+    let there = state
+        .db(move |db| db.note_rewrite(id, (&tried, RENDERER), Some(now)))
+        .await?;
+    if !there {
+        return Ok(Rewrite::Overtaken);
+    }
     let Some(spec) = read_text(files, site, record).await? else {
         return Err(Problem::with_detail(
             ProblemKind::StorageUnavailable,
             "the raw files are not those of the text",
         ));
     };
-    let id = site.id;
-    let rendered = blocking(move || render(id, spec)).await?;
+    let rendered = watched(id, HANGS, blocking(move || render(id, spec))).await?;
     let Ok(_room) = hosting.begin_room(rendered.usage).await else {
         return Ok(Rewrite::NoRoom);
     };
@@ -661,6 +782,40 @@ async fn rewrite(
     outcome.map(|_overtaken| Rewrite::Overtaken)
 }
 
+/// Drops the versions of texts that no task is at any more. Whoever makes one has its site for itself until the version is published or
+/// dropped ([`Hosting::begin_publish`]), so one of a site that is free was left behind, because the database failed when it should go.
+///
+/// # Errors
+///
+/// What the database says. The next pass goes on.
+pub(crate) async fn drop_lost_texts(state: &AppState) -> Result<(), Problem> {
+    let mut after = 0;
+    loop {
+        let batch = state
+            .db(move |db| db.sites_with_drafts(after, BATCH))
+            .await?;
+        let Some(last) = batch.last().filter(|last| moves_on(after, *last)) else {
+            return Ok(());
+        };
+        after = last;
+        for site in batch.sites {
+            let Some(version) = site.version.filter(|version| version.text.is_some()) else {
+                continue;
+            };
+            let Some(_alone) = state.hosting().begin_publish(site.id) else {
+                continue;
+            };
+            let now = state.now_millis();
+            // One that is being published is refused here, and finished by the pass for that.
+            let _said = state
+                .db(move |db| {
+                    db.drop_version(site.id, &version.draft, Whose::Everybody, &by_itself(now))
+                })
+                .await?;
+        }
+    }
+}
+
 /// Writes the pages of a few texts again that another renderer wrote. A page that cannot be written stays the old one, which the
 /// document of its site and the log say, and is tried again a day later.
 ///
@@ -686,23 +841,36 @@ pub(crate) async fn rewrite_texts(
             if tried >= REWRITES {
                 break 'pass;
             }
+            let id = site.id;
+            let Some(_alone) = state.hosting().begin_publish(id) else {
+                continue;
+            };
+            // As it is now: until this moment somebody could replace or delete it.
+            let now_there = state
+                .db(move |db| db.site_by_id(id, Whose::Everybody))
+                .await;
+            let Ok(Some(site)) = now_there else {
+                continue;
+            };
             let Some(record) = site.text.as_ref().map(|text| text.record.clone()) else {
                 continue;
             };
-            let Some(_alone) = state.hosting().begin_publish(site.id) else {
-                continue;
-            };
-            tried = tried.saturating_add(1);
-            match rewrite(state, files, &site, &record).await {
+            let outcome = rewrite(state, files, &site, &record).await;
+            let failed_at = outcome.is_err().then(|| state.now_millis());
+            let noted = state
+                .db(move |db| db.note_rewrite(id, (&record, RENDERER), failed_at))
+                .await?;
+            match outcome {
                 Ok(Rewrite::Done) => done = done.saturating_add(1),
                 Ok(Rewrite::Overtaken) => {}
                 Ok(Rewrite::NoRoom) => break 'pass,
-                Err(problem) => {
-                    let (id, now) = (site.id, state.now_millis());
+                // Not when the text is gone meanwhile: then there was nothing to write.
+                Err(problem) if noted => {
                     tracing::error!(target: "stuffcloud::hosting", site = id, reason = problem.kind().slug(), "the page of a text could not be written again, so it is still the one of an older version of the app; the next try is a day later");
-                    state.db(move |db| db.note_failed_rewrite(id, now)).await?;
                 }
+                Err(_gone) => {}
             }
+            tried = tried.saturating_add(1);
         }
     }
     if done > 0 {
@@ -710,3 +878,7 @@ pub(crate) async fn rewrite_texts(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "site_texts_tests.rs"]
+mod tests;

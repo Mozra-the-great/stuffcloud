@@ -35,14 +35,32 @@
      an older version of the app its pages are its own again.
    - That is no write of the owner. It changes neither the end nor the state, needs no free storage of the account and no right in the zone, and leaves no row in the audit log.
    - **When it fails, the old page stays**, the log has a line with the number of the site, and `meta.text.rewrite_failed_at` of the site says since when. It is tried again a day later, so one broken site does not
-     use up every pass. A disk without room is no failure of a text: the pass stops, and the next one goes on.
+     use up every pass. **The try is noted before the work**: a text that ends the whole process does not do it again at every start.
+   - Each site is read again when its turn has come, and a failure is noted only for the text it was about, so one that is replaced or deleted meanwhile has not failed.
+   - A disk without room, and others who render at this moment, are no failure of a text: the pass stops, and the next one goes on. The store keeper never waits for a rendering.
    - Sites that are over are left out. They are written again when their owner extends them.
-5. **Two texts are rendered at once** (`MAX_RENDERINGS`), on the threads for blocking work, and whoever renders keeps the place until the page is stored. So at most two pages are in memory. The others wait. Before that a request
-   needs one of the 16 places for calls of the store, 4 for an account, while its body is read. A body has at most 6.25 MB: a client that escapes every character that is not ASCII sends three times the text.
+5. **What texts take in memory is bounded, for one account and for all**, and what one client holds is never what others need for the store:
+
+   | What | At once, in all | For one account | Memory of one, at most |
+   |---|---|---|---|
+   | Bodies, on their way in or waiting (`MAX_TEXT_BODIES`) | 8 | 2 | 6.25 MB, 9 MB with the reserve of the buffer |
+   | Renderings, from reading the body until the page is stored (`MAX_RENDERINGS`) | 2 | 2 | about 100 MB: the text twice, 70 MB for the work, the page |
+   | Answers of `GET`, until the client has all of it (`MAX_TEXT_ANSWERS`) | 8 | 2 | 17 MB (12 MB of JSON and the reserve of the buffer), for a moment 30 MB while one is made |
+
+   Together that is **about 500 MB when everything is taken by the worst texts there can be**: 2 MB of control characters, which JSON writes with six characters each. Usual texts are read with a few MB.
+   - A body has at most 6.25 MB: a client that escapes every character that is not ASCII sends three times the text. It is read **straight into the document** (`core::lean`). A tree of all its JSON, as the other
+     routes make one of their small bodies, took up to ninety times its length (measured: 571 MB for `"meta":[{"":0},...`). A test of its own measures the peak.
+   - A client that sends or takes too slowly is cut off, by the limits for uploads and for copies of an account. The request takes one of the 16 places for calls of the store only when its body is there, and an
+     answer gives its place back when the files are read.
+   - Rendering runs on the threads for blocking work. **A thread cannot be stopped**, so a rendering that hangs would keep its place until the app starts again. The parsers are made so that this cannot
+     happen (ADR 0064); should it happen, the log says so after ten seconds.
 6. **Two texts for the same site come one after the other.** The second one waits for up to five seconds, which is longer than a rewrite takes, so an owner does not notice that. Then it is `409`.
 7. **What is left when something breaks**: the version of a text is of no use to anybody without the request that sent it, so it is dropped when the request fails before the publish, when the store
-   refuses the publish, and at the start of the app. A publish that has begun is finished by the server, as with every version.
-8. **The command line of the server does not send texts**, as it sends no files: it does not open the store of a running app (ADR 0057). `stuffcloud-app site get` and `list` show what is a text. A program
+   refuses the publish, and at the start of the app. When the database fails in that moment, the next pass of the store keeper drops it: whoever makes a version has the site for itself, so one of a site that is
+   free belongs to nobody. A publish that has begun is finished by the server, as with every version.
+8. **Admins see that a site is a text, and how many files it has, not its title or its entity tag.** The title is content, and with the tag somebody could check a guess. This holds for the routes
+   below `/api/v1/admin/sites` and for the command line.
+9. **The command line of the server does not send texts**, as it sends no files: it does not open the store of a running app (ADR 0057). `stuffcloud-app site get` and `list` show what is a text. A program
    sends one with an API token and `sites:write`.
 
 ## Consequences

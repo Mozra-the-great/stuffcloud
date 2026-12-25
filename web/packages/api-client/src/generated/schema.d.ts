@@ -3969,20 +3969,20 @@ export interface components {
         readonly SiteState: "draft" | "published" | "expired" | "unpublished";
         /** @description What a site says of its text. */
         readonly SiteTextFacts: {
-            /** @description The `ETag` of the text, not that of the site. */
-            readonly etag: string;
+            /** @description The `ETag` of the text, not that of the site. Absent for admins: whoever guesses a text could check it with this. */
+            readonly etag?: string | null;
             /** @description How many files it has. */
             readonly files: number;
             /**
-             * @description When the server tried in vain to write the page again after an update (RFC 3339, UTC). The page is still the old one, and
-             *     the server tries again a day later. Absent: nothing failed.
+             * @description When the server tried in vain to write the page again after an update (RFC 3339, UTC); for a moment also while it tries. The page is still
+             *     the old one, and the server tries again a day later. Absent: nothing failed.
              */
             readonly rewrite_failed_at?: string | null;
             /**
-             * @description Its title; it can be empty.
+             * @description Its title; it can be empty. Absent for admins, as it is content.
              * @example Tomatoes in May
              */
-            readonly title: string;
+            readonly title?: string | null;
         };
         /** @description The answer to a write of a site. */
         readonly SiteWritten: {
@@ -4112,7 +4112,10 @@ export interface components {
              *     ]
              */
             readonly raw: readonly string[];
-            /** @description When the server tried in vain to write the page again after an update (RFC 3339, UTC). Absent: nothing failed. */
+            /**
+             * @description When the server tried in vain to write the page again after an update (RFC 3339, UTC); for a moment also while it tries. Absent: nothing
+             *     failed.
+             */
             readonly rewrite_failed_at?: string | null;
         };
         /** @description `PUT /api/v1/sites/{domain}/{name}/text`: the whole text. */
@@ -13076,7 +13079,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description The text with all its files, also while the site is offline */
+            /** @description The text with all its files, also while the site is offline. A client that takes it too slowly is cut off */
             readonly 200: {
                 headers: {
                     /** @description The entity tag of the text */
@@ -13123,7 +13126,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many requests for files at once, of the account or in all; see Retry-After */
+            /** @description Too many requests for files or answers with a text at once, of the account or in all; see Retry-After. A place is free again when the client has taken its answer */
             readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -13286,7 +13289,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many requests for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After */
+            /** @description Too many requests with a text or for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After */
             readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -13295,7 +13298,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The storage of the sites failed or has no room to spare. When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done */
+            /** @description The storage of the sites failed or has no room to spare (storage-unavailable), or the text came too slowly (timeout). When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done */
             readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;

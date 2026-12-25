@@ -118,6 +118,7 @@ with the OpenAPI document.
 
 - `callsite_interest.rs`: why a test that reads the log has a subscriber on every thread
 - `logging.rs`: log redaction, a test binary of its own
+- `text_memory.rs`: what the body of a text costs in memory, a test binary of its own (Linux)
 
 One test binary, `tests/integration/`:
 

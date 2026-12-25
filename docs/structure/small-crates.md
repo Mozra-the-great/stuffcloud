@@ -22,8 +22,8 @@ visitor sends is parsed in `crates/core`. `app` writes its file (ADR 0063). Oper
 
 ## `crates/edge-db`
 
-The file that `app` writes for `edge` (ADR 0060, ADR 0063): replaced as a whole, never changed. Nothing about accounts, sessions
-or files belongs in it.
+The file that `app` writes for `edge` (ADR 0060, ADR 0063): replaced as a whole, never changed. Nothing about accounts,
+sessions or files belongs in it.
 
 - `src/lib.rs`: writer and reader; an error means that nobody gets in
 - `src/schema.sql`: the schema; a change raises `FORMAT`

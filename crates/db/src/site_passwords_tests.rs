@@ -149,13 +149,12 @@ impl Scene {
 }
 
 fn done(step: Result<SiteStep, DbError>, expected: Change) -> Site {
-    match step.unwrap() {
-        SiteStep::Done(change, site) => {
-            assert_eq!(change, expected);
-            *site
-        }
-        other => panic!("{other:?}"),
-    }
+    // The outcome is not printed: it has a site, and a site has the version of its password.
+    let SiteStep::Done(change, site) = step.unwrap() else {
+        panic!("refused");
+    };
+    assert_eq!(change, expected);
+    *site
 }
 
 /// How many counted writes and answers `work` made ([`crate::Served`]).
@@ -217,10 +216,7 @@ fn a_password_decides_what_is_served_and_how() {
         ]
     );
     // Without it the site is open again, and nothing of the password is left.
-    let open = match scene.remove(garden) {
-        SiteStep::Done(Change::Updated, site) => *site,
-        other => panic!("{other:?}"),
-    };
+    let open = done(Ok(scene.remove(garden)), Change::Updated);
     assert_eq!(open, scene.site(garden));
     assert_eq!(open.password, None);
     assert!(

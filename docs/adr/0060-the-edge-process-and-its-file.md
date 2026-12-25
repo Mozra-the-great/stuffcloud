@@ -99,9 +99,9 @@ leaves out the note of decision 5 that `app` deleted the file itself, and gives 
 
 ## The parts of H-19
 
-1. This decision, `crates/edge`, `crates/edge-db`, the image and its tests. **Nothing uses them yet:** `app` writes no file, no site can get a password, and `edge` is in no compose file.
-2. `app` writes the file (directory, lock, order, marks, keys, command), `edge` joins the dev stack with a user of its own, and `docker/caddy/Caddyfile.dev` gets the global options that the head of `serving.caddy` names; with the password fields of #53 in API, CLI
-   and web app, and the cookie on the privacy page.
+1. This decision, `crates/edge`, `crates/edge-db`, the image and its tests. Done (#509). They are in use since part 2.
+2. Done with [ADR 0063](0063-the-password-of-a-site.md): `app` writes the file (directory, lock, order, marks, keys, command), `edge` joins the dev stack with a user of its own, and `docker/caddy/Caddyfile.dev` gets the global options that the head of `serving.caddy` names; with the password of #53 in API and CLI
+   (its page comes with #58), and the cookie on the privacy page.
 3. Reports: the form, the directory for them, the way into the queue of [#55](https://github.com/Mozra-the-great/stuffcloud/issues/55).
 4. Burn after reading (#53): the directory of the marks and decision 15.
 

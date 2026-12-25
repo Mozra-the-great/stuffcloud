@@ -452,6 +452,18 @@ async fn a_copy_whose_files_cannot_be_read_breaks_off() {
     }
 }
 
+/// The archive would be a whole one, with a file that lacks its end.
+#[tokio::test]
+async fn a_file_that_ends_too_early_breaks_the_copy_off() {
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    hosted.store.cut_short();
+    let running = send(&hosted, request(&hosted.alice, WITH_FILES));
+    assert!(!ends_whole(running).await);
+    let (archive, _document) = copy(&hosted.app, &hosted.alice).await;
+    assert_eq!(archive.files.len(), 1);
+}
+
 /// What somebody does while the files are sent. The copy waits right before it opens the first file.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Meanwhile {

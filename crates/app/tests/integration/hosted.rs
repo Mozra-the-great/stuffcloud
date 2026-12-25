@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -134,6 +134,8 @@ pub(crate) struct Flaky {
     store: Arc<FsStorage>,
     plan: Arc<Mutex<Plan>>,
     unsettled: Arc<Mutex<Vec<String>>>,
+    /// How many bytes too many the next `get` announces.
+    missing: Arc<AtomicU64>,
 }
 
 fn broken() -> StorageError {
@@ -149,7 +151,13 @@ impl Flaky {
             store: Arc::new(FsStorage::open(root, Duration::ZERO).await.unwrap()),
             plan: Arc::default(),
             unsettled: Arc::default(),
+            missing: Arc::default(),
         }
+    }
+
+    /// The next file that is read ends a byte before the size it is said to have, as one that is cut short meanwhile.
+    pub(crate) fn cut_short(&self) {
+        self.missing.store(1, Ordering::SeqCst);
     }
 
     /// What the store says about publishes that need the operator.
@@ -269,7 +277,14 @@ impl StorageBackend for Flaky {
     }
 
     fn get<'a>(&'a self, tree: &'a Tree, path: &'a SafeRelPath) -> BoxFuture<'a, Object> {
-        self.run("get", self.store.get(tree, path))
+        let object = self.store.get(tree, path);
+        let work = async move {
+            let mut object = object.await?;
+            let missing = self.missing.swap(0, Ordering::SeqCst);
+            object.size = object.size.saturating_add(missing);
+            Ok(object)
+        };
+        self.run("get", Box::pin(work))
     }
 
     fn stat<'a>(&'a self, tree: &'a Tree, path: &'a SafeRelPath) -> BoxFuture<'a, FileEntry> {

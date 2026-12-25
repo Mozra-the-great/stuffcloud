@@ -814,12 +814,13 @@ impl Stream for Transfer {
 async fn send(state: AppState, mut pieces: Pieces, client: mpsc::Sender<Sent>, stalled: Duration) {
     while let Some((rest, piece)) = pieces.read(&state).await {
         pieces = rest;
-        let (word, over) = match piece {
-            Piece::Text(text) => (Sent::Data(text.into()), false),
-            Piece::End => (Sent::End, true),
+        let Piece::Text(text) = piece else {
+            // Whether the client is still there to read it makes no difference any more.
+            let _taken = tokio::time::timeout(stalled, client.send(Sent::End)).await;
+            return;
         };
-        let taken = tokio::time::timeout(stalled, client.send(word)).await;
-        if over || !matches!(taken, Ok(Ok(()))) {
+        let taken = tokio::time::timeout(stalled, client.send(Sent::Data(text.into()))).await;
+        if !matches!(taken, Ok(Ok(()))) {
             return;
         }
     }

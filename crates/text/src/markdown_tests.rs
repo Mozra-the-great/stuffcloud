@@ -445,3 +445,33 @@ fn the_most_bytes_are_those_of_the_growth_and_of_the_elements() {
     assert!(!fits(8 * 100 + 4_096 + 24 * 3 + 1, 100, 3));
     assert!(fits(4_096, 0, 0) && !fits(4_097, 0, 0));
 }
+
+#[test]
+fn a_definition_leads_where_a_link_would() {
+    for (to, href) in [
+        ("https://a.example/&amp;\\*", "https://a.example/&amp;*"),
+        ("<./b.rs>", "#file-1"),
+    ] {
+        let files = Text::new(
+            "",
+            vec![NewFile {
+                name: "b.rs".to_owned(),
+                language: None,
+                content: String::new(),
+            }],
+        )
+        .unwrap();
+        let html = render(
+            &format!("[a]: {to}\n\n[a] [b][a]"),
+            files.files(),
+            &mut Budget::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            html.matches(&format!("<a href=\"{href}\" ")).count(),
+            2,
+            "{html}"
+        );
+    }
+    assert_eq!(rendered("[a]: javascript:b\n\n[a] [b][a]"), "<p>a b</p>\n");
+}

@@ -2,7 +2,7 @@ use super::*;
 
 /// What was found, with the piece of the text that it takes.
 fn found<'a>(text: &'a str, definitions: &str) -> Vec<(&'a str, String)> {
-    let definitions = Definitions::of(definitions);
+    let definitions = Definitions::of(definitions, |raw| Some(raw.to_owned()));
     marks(text, &definitions)
         .unwrap()
         .all
@@ -18,7 +18,8 @@ fn found<'a>(text: &'a str, definitions: &str) -> Vec<(&'a str, String)> {
 
 /// Emphasis, as `*` for each character of its mark that counts at a place.
 fn pairs(text: &str) -> Vec<(usize, char, Style)> {
-    let marks = marks(text, &Definitions::default()).unwrap();
+    let none = Definitions::default();
+    let marks = marks(text, &none).unwrap();
     marks
         .pairs
         .iter()
@@ -195,7 +196,14 @@ fn links() {
             .map(|(piece, kind)| format!("{piece}={kind}"))
             .collect::<Vec<_>>()
     };
-    let open = |image: bool, to: &str| format!("Open {{ image: {image}, to: {to:?} }}");
+    let open = |image: bool, to: &str| {
+        let to = if matches!(to, "s" | "v") {
+            format!("Defined({to:?})")
+        } else {
+            format!("Written({to:?})")
+        };
+        format!("Open {{ image: {image}, to: {to} }}")
+    };
     assert_eq!(
         of("[a](b)c"),
         [format!("[={}", open(false, "b")), "](b)=Close".to_owned()]

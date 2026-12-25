@@ -29,7 +29,7 @@
    - It is not all of CommonMark: entries of a list are always paragraphs, a definition and its title are on one line, few characters have a name (`&amp;`), a block of HTML ends with the next empty line. What it does not know is shown as it was written.
    - **The bound.** Time and memory are in proportion to the length of the text (the marks of a paragraph are sorted once), by construction and not by a list of bad patterns. A line is compared with 26 open blocks at most. The text of a block is
      read once: the ends of code are known before it starts, a bracket is forgotten when it is closed, a mark of emphasis that finds no partner is remembered for all of its kind, and the search for the end of a title stops at the next title. An address has at
-     most 2 000 bytes and 32 brackets inside each other. A table is not filled up: a row has the cells that were written. What is nested deeper than 32 elements is flat text.
+     most 2 000 bytes and 32 brackets inside each other. Where a definition leads is worked out once and not for each link to it. A table is not filled up: a row has the cells that were written. What is nested deeper than 32 elements is flat text.
 5. **The raw file of `<name>` is `raw/<name>.txt`.** The table of content types makes it `text/plain; charset=utf-8` with `nosniff` whatever the file is called. No rule for Caddy is needed, and two files never
    get the same one.
 6. **Limits**, as constants: 50 files, 1 000 000 bytes a file, 2 000 000 bytes a text, 100 000 coloured pieces and Markdown elements a page. After those a file has no colours, and a Markdown file that would need
@@ -42,11 +42,11 @@
 ## Consequences
 
 - Two parsers of our own for strangers' input in `app`, about 2 100 lines without the tables of the languages. No new dependency. Whoever changes them has to keep the bound; `tests/cost.rs` and the fuzz target `text_repeat` look for mistakes in it.
-- **The worst case**, measured on one machine and one core (release build): a text of 2 MB of Markdown took 100 ms and 60 MB at most in 25 hostile inputs of that size, and pages
-  stay below 8 times the text and 2.4 MB. 158 000 random inputs of 120 KB, which repeat short pieces, took 10 ms at most, so about as long for each byte.
+- **The worst case**, measured on one machine and one core (release build): none of 31 hostile texts of 2 MB took more than 150 ms and 70 MB, and the largest page had 10 MB. The limit for a page is 8 times the text
+  and 2.4 MB. 127 000 random texts of 120 KB, which repeat short pieces, some behind a long definition, took 17 ms at most, so about as long for each byte. The tests allow more, because a debug build and a busy machine are slower.
   Several texts at once cost that each. The next part of #51 has to limit how many are rendered at the same time; a time limit around the work would end nothing.
 - `syntect` 5.3.0 with `fancy-regex` made an empty program of 347 072 bytes 2 692 072 bytes large and its build 20.8 s long instead of 2.8 s, with about 35 crates (stripped, thin LTO, three jobs).
-- Not everything that was written can be seen on the page of a Markdown file: definitions, titles and addresses of links that lead nowhere are hidden, as in every Markdown. A property test checks that no other word gets lost. **Moderation (#55) has
+- Not everything that was written can be seen on the page of a Markdown file: definitions, titles and addresses of links that lead nowhere, the name behind a link (`[text][name]`), what stands behind the language of a block of code, and the numbers of a list after the first one are hidden, as in every Markdown. A property test checks that no other word gets lost. **Moderation (#55) has
   to look at the raw file**, never at the page alone.
 - A new language is a row in a table. A new element of Markdown has to be added to the parser and to the strict reader of the tests, which knows every element and attribute that a page may have.
 - Names and titles refuse characters that turn the direction of a text or are invisible. In the content the ones that turn the direction are shown as a sign (`⟦U+202E⟧`), so that code cannot look different from what it does ("Trojan Source"). The raw file has them as they were sent.

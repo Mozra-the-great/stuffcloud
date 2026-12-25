@@ -172,7 +172,8 @@ pub(crate) fn tail(text: &str) -> Option<(&str, usize)> {
 /// `text` without the title that it starts with. A title is not shown.
 ///
 /// The mark of a title stands after white space, so the search for its end stops at the start of the next title with the same
-/// mark, if not before. That is why no part of a text is searched more than once for each of the two marks.
+/// mark, if not before. Links inside each other can share one title, and there are at most [`MAX_BRACKETS`] and one of them. So no
+/// part of a text is searched more often than that for each of the two marks.
 fn title(text: &str) -> Option<&str> {
     let Some(mark @ ('"' | '\'')) = text.chars().next() else {
         return Some(text);
@@ -208,19 +209,45 @@ fn key(name: &str) -> Option<String> {
     Some(words.join(" ").to_lowercase())
 }
 
+/// Where a link leads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum To<'a> {
+    /// To the address that stands behind it, as it is written. Whether it may is not known.
+    Written(&'a str),
+    /// To an address from a definition.
+    Defined(&'a str),
+    /// To one from a definition that leads nowhere.
+    Nowhere,
+}
+
+/// An address behind a name.
+#[derive(Debug)]
+struct Definition<'a> {
+    /// As it is written.
+    raw: &'a str,
+    /// Where it leads, if it may.
+    to: Option<String>,
+}
+
 /// The addresses that a text defines on lines like `[name]: https://example.org`.
+///
+/// Where one leads is found out once, and not for each link to it: a text can have an address of [`MAX_ADDRESS_BYTES`] and
+/// hundreds of thousands of links to it that are three bytes long. One that leads nowhere writes nothing, so no other limit would end that.
 #[derive(Debug, Default)]
-pub(crate) struct Definitions<'a>(BTreeMap<String, &'a str>);
+pub(crate) struct Definitions<'a>(BTreeMap<String, Definition<'a>>);
 
 impl<'a> Definitions<'a> {
-    /// Finds them on every line, also in quotes. Which come from a block of code does no harm.
-    pub(crate) fn of(source: &'a str) -> Self {
+    /// Finds them on every line, also in quotes. Which come from a block of code does no harm. `target` says where an address
+    /// leads.
+    pub(crate) fn of(source: &'a str, target: impl Fn(&str) -> Option<String>) -> Self {
         let mut all = BTreeMap::new();
         if source.contains("]:") {
             for line in source.split('\n') {
-                if let Some((key, address)) = definition(line.trim_start_matches([' ', '\t', '>']))
-                {
-                    let _ = all.entry(key).or_insert(address);
+                if let Some((key, raw)) = definition(line.trim_start_matches([' ', '\t', '>'])) {
+                    let _ = all.entry(key).or_insert_with(|| Definition {
+                        raw,
+                        to: target(raw),
+                    });
                 }
             }
         }
@@ -230,20 +257,22 @@ impl<'a> Definitions<'a> {
     /// Whether `line` is one of them. It is not shown then.
     pub(crate) fn has(&self, line: &str) -> bool {
         !self.0.is_empty()
-            && definition(line).is_some_and(|(key, address)| self.0.get(&key) == Some(&address))
+            && definition(line)
+                .is_some_and(|(key, raw)| self.0.get(&key).is_some_and(|known| known.raw == raw))
     }
 
-    /// The address behind a name.
-    pub(crate) fn get(&self, name: &str) -> Option<&'a str> {
+    /// Where a name leads, if it has a definition.
+    pub(crate) fn get(&self, name: &str) -> Option<To<'_>> {
         if self.0.is_empty() {
             return None;
         }
-        self.0.get(&key(name)?).copied()
+        let known = self.0.get(&key(name)?)?;
+        Some(known.to.as_deref().map_or(To::Nowhere, To::Defined))
     }
 
-    /// The address that a link with this text leads to, when `after` comes behind it: `[name]`, `[]` or nothing. And the length
+    /// Where a link with this text leads, as in [`Self::get`], when `after` comes behind it: `[name]`, `[]` or nothing. And the length
     /// of that.
-    pub(crate) fn tail(&self, text: &str, after: &str) -> Option<(&'a str, usize)> {
+    pub(crate) fn tail(&self, text: &str, after: &str) -> Option<(To<'_>, usize)> {
         if let Some((name, rest)) = name(after) {
             let name = if name.is_empty() { text } else { name };
             return Some((self.get(name)?, after.len().saturating_sub(rest.len())));

@@ -89,11 +89,11 @@ The page that shows a hosted text: colours, Markdown, raw files (ADR 0064). No I
 
 - `src/escape.rs`: text and addresses on their way into HTML; everything of a stranger goes through it
 - `src/highlight.rs`: colours, and the budget of elements that a page has
+- `src/inline.rs`: emphasis, code and links inside a paragraph
 - `src/language.rs`: the languages, by id, file name or the label of a code block
 - `src/lexer.rs`: splits a source into pieces, once from start to end
 - `src/limits.rs`: how large a text may be, and how large its page
 - `src/line.rs`: one line of Markdown: its spaces, and what can start on it
-- `src/inline.rs`: emphasis, code and links inside a paragraph
 - `src/link.rs`: addresses and definitions of links, `&amp;` and `\*`
 - `src/markdown.rs`: Markdown: its blocks, and the HTML that is written for it
 - `src/page.rs`: the page, its styles and its content security policy

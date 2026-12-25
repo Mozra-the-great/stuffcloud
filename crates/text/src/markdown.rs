@@ -4,10 +4,11 @@
 //! below, without an attribute that comes from the text, except the address of a link and the number that a list starts with. HTML
 //! in the text has no element here, so it is shown as it was written.
 //!
-//! **Its time and its memory grow with the length of the text and with nothing else.** Three rules make that so:
+//! **Its time and its memory grow with the length of the text and with nothing else.** Four rules make that so:
 //!
 //! - Blocks inside each other are limited ([`MAX_DEPTH`]), so a line is compared with a fixed number of them.
 //! - The text of a block is read once, by `inline`, which never starts again from a place that depends on the text.
+//! - Whatever a text can use often is worked out once: where a definition leads is known before the first link to it.
 //! - What is written is counted while it is written. Nothing is filled up: a row of a table has the cells that it has.
 
 use crate::escape::push_text;
@@ -19,7 +20,7 @@ use crate::line::{
     Fence, Line, TAB, cells, ends_fence, fence, heading, is_html, is_rule, is_table, marker,
     underline,
 };
-use crate::link::{Definitions, is_allowed, plain};
+use crate::link::{Definitions, To, is_allowed, plain};
 use crate::text::TextFile;
 
 /// Bytes that an element adds to a page apart from its growth ([`MARKDOWN_GROWTH`]).
@@ -32,7 +33,7 @@ const NESTED: usize = MAX_DEPTH.saturating_sub(6);
 /// A link to the name of one of `files` leads to its place on the page.
 pub(crate) fn render(source: &str, files: &[TextFile], budget: &mut Budget) -> Option<String> {
     let before = *budget;
-    let definitions = Definitions::of(source);
+    let definitions = Definitions::of(source, |raw| target(raw, files));
     let mut renderer = Renderer {
         page: Page {
             html: String::with_capacity(source.len()),
@@ -61,6 +62,16 @@ const fn fits(html: usize, source: usize, elements: usize) -> bool {
         .saturating_add(elements.saturating_mul(ELEMENT_BYTES))
 }
 
+/// Where a link leads, if it may. `raw` is the address as it is written.
+fn target(raw: &str, files: &[TextFile]) -> Option<String> {
+    let address = plain(raw);
+    let name = address.strip_prefix("./").unwrap_or(&address);
+    if let Some(at) = files.iter().position(|file| file.name() == name) {
+        return Some(format!("#file-{}", at.saturating_add(1)));
+    }
+    is_allowed(&address).then_some(address)
+}
+
 /// What is written, and how much that may be.
 struct Page<'t> {
     html: String,
@@ -87,16 +98,6 @@ impl Page<'_> {
             self.before.since(*self.budget),
         )
         .then_some(())
-    }
-
-    /// Where a link leads, if it may. `raw` is the address as it is written.
-    fn address(&self, raw: &str) -> Option<String> {
-        let address = plain(raw);
-        let name = address.strip_prefix("./").unwrap_or(&address);
-        if let Some(at) = self.files.iter().position(|file| file.name() == name) {
-            return Some(format!("#file-{}", at.saturating_add(1)));
-        }
-        is_allowed(&address).then_some(address)
     }
 
     fn link(&mut self, address: &str) -> Option<()> {
@@ -617,8 +618,13 @@ impl Inline {
         });
     }
 
-    fn open(&mut self, page: &mut Page<'_>, image: bool, to: &str) -> Option<()> {
-        let address = page.address(to).filter(|_| self.link.is_none());
+    fn open(&mut self, page: &mut Page<'_>, image: bool, to: To<'_>) -> Option<()> {
+        let address = match to {
+            _ if self.link.is_some() => None,
+            To::Written(raw) => target(raw, page.files),
+            To::Defined(to) => Some(to.to_owned()),
+            To::Nowhere => None,
+        };
         if let Some(address) = &address {
             page.link(address)?;
         }

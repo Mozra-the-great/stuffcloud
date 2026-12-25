@@ -123,11 +123,11 @@ fn the_end_of_a_link() {
 #[test]
 fn definitions_of_links() {
     let source = "[A  b]: https://a\n> [c]: <d e> \"f\"\n[a b]: g\n  [h]:i\nj [k]: l\n[m]: n o\n[p]: q \"r\" s\n[t]:\n[ ]: u\n[v]: w'x'";
-    let all = Definitions::of(source);
+    let all = Definitions::of(source, |raw| (raw != "i").then(|| raw.to_uppercase()));
     let known: Vec<_> = all
         .0
         .iter()
-        .map(|(key, address)| (key.as_str(), *address))
+        .map(|(key, address)| (key.as_str(), address.raw))
         .collect();
     assert_eq!(
         known,
@@ -138,14 +138,14 @@ fn definitions_of_links() {
             ("v", "w'x'")
         ]
     );
-    assert_eq!(all.get(" a\nB "), Some("https://a"));
+    assert_eq!(all.get(" a\nB "), Some(To::Defined("HTTPS://A")));
     assert_eq!((all.get("z"), all.get("a[b")), (None, None));
     assert!(all.has("[a B]: https://a \"title\""));
     // The first one counts, and the other one is text.
     assert!(!all.has("[a b]: g") && !all.has("[z]: a") && !all.has("a"));
-    assert_eq!(all.tail("c", "[h]j"), Some(("i", 3)));
-    assert_eq!(all.tail("c", "[]j"), Some(("d e", 2)));
-    assert_eq!(all.tail("c", "j"), Some(("d e", 0)));
+    assert_eq!(all.tail("c", "[h]j"), Some((To::Nowhere, 3)));
+    assert_eq!(all.tail("c", "[]j"), Some((To::Defined("D E"), 2)));
+    assert_eq!(all.tail("c", "j"), Some((To::Defined("D E"), 0)));
     assert_eq!(all.tail("c", "[z]"), None);
     assert_eq!(all.tail("z", ""), None);
     assert_eq!(Definitions::default().get("a"), None);
@@ -158,4 +158,20 @@ fn a_name_has_a_longest_length() {
     assert_eq!(key(&longest), Some(longest.clone()));
     assert_eq!(key(&format!("{longest}a")), None);
     assert_eq!((key(" "), key("a]")), (None, None));
+}
+
+#[test]
+fn where_a_definition_leads_is_found_out_once() {
+    let asked = std::cell::RefCell::new(Vec::new());
+    let all = Definitions::of("[a]: b\n[c]: d\n[a]: e", |raw| {
+        asked.borrow_mut().push(raw.to_owned());
+        None
+    });
+    for _ in 0..3 {
+        assert_eq!(
+            (all.get("a"), all.get("c")),
+            (Some(To::Nowhere), Some(To::Nowhere))
+        );
+    }
+    assert_eq!(asked.into_inner(), ["b", "d"]);
 }

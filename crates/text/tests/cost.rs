@@ -171,13 +171,67 @@ fn worst() -> Vec<String> {
         ),
         fill("[r]: b\n", "\n", &format!("[{}][] ", "a ".repeat(99))),
         fill(&format!("[a](https://{} ", "a".repeat(1_980)), "", "](<a "),
+        defined("x&a", "[a]\n\n"),
+        defined("javascript:a", "[a]"),
+        defined("https://a.example/", "[a] "),
+        defined(&format!("https://{}\u{200b}", "a".repeat(1_980)), "[a][a]"),
+        defined("https://a", "![[a][a][a]](https://b.example)\n\n"),
+        format!(
+            "[a]: {}\n\n{}",
+            "x&".repeat(half / 2),
+            "[a]".repeat(half / 3 - 3)
+        ),
         "\u{202e}".repeat(MAX_FILE_BYTES / 3),
         " ".repeat(half) + &"\t".repeat(half),
     ]
 }
 
+/// One definition with an address that is as long as it can be, or nearly, made from `piece`. The rest of the file uses it.
+fn defined(piece: &str, link: &str) -> String {
+    let address = piece.repeat((2_000 / piece.len()).max(1));
+    let start = format!("[a]: {address}\n\n");
+    let count = (MAX_FILE_BYTES - start.len()) / link.len();
+    start + &link.repeat(count)
+}
+
+/// What is written once and used often. The work for each use must not be the length of what is used, also when nothing is written
+/// for it: that would still be in proportion to the length of the text, but a thousand times as slow.
+#[test]
+fn what_is_used_often_is_worked_out_once() {
+    for piece in [
+        "&a",
+        "\\*",
+        "&#x26;",
+        "a",
+        "ä",
+        "(\\(",
+        "https://a",
+        "\u{200b}",
+        "javascript:",
+    ] {
+        for link in [
+            "[a]",
+            "[a]\n\n",
+            "[b][a]",
+            "![[a]](https://b)",
+            "![a]",
+            "[a][]*",
+            "|[a]",
+            "> [a]\n",
+        ] {
+            let content = defined(piece, link);
+            let content: String = content.chars().take(200_000).collect();
+            let took = time(&content, 1);
+            assert!(
+                took < Duration::from_secs(3),
+                "{piece:?} {link:?}: {took:?}"
+            );
+        }
+    }
+}
+
 /// One text at a time, with two files of the largest size, in a debug build. A release build takes
-/// less than a tenth of a second for each.
+/// about a tenth of a second for the slowest.
 #[test]
 fn the_largest_text_takes_a_moment() {
     for content in worst() {
@@ -193,7 +247,7 @@ fn the_largest_text_takes_a_moment() {
         let time = Instant::now();
         let page = text.page();
         let took = time.elapsed();
-        assert!(took < Duration::from_secs(10), "{start:?}: {took:?}");
+        assert!(took < Duration::from_secs(5), "{start:?}: {took:?}");
         assert!(
             page.len() <= MAX_TEXT_BYTES * 8 + 2_500_000,
             "{start:?}: {}",

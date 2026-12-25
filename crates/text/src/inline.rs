@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use crate::limits::MAX_ELEMENTS;
-use crate::link::{Definitions, entity, escaped, is_allowed, tail};
+use crate::link::{Definitions, To, entity, escaped, is_allowed, tail};
 
 /// The most marks that one paragraph can have.
 const MAX_MARKS: usize = MAX_ELEMENTS.saturating_mul(4);
@@ -31,8 +31,8 @@ pub(crate) enum Kind<'a> {
     Break,
     /// Marks of emphasis; which of them count is in [`Marks::pairs`].
     Run,
-    /// A link or a picture starts, with its address as it is written.
-    Open { image: bool, to: &'a str },
+    /// A link or a picture starts.
+    Open { image: bool, to: To<'a> },
     /// It ends.
     Close,
     /// An address that is a link.
@@ -110,9 +110,9 @@ struct Ticks {
     next: Option<usize>,
 }
 
-struct Scan<'a, 'd> {
+struct Scan<'a> {
     text: &'a str,
-    definitions: &'d Definitions<'a>,
+    definitions: &'a Definitions<'a>,
     marks: Marks<'a>,
     runs: Vec<Run>,
     brackets: Vec<Bracket>,
@@ -123,7 +123,7 @@ struct Scan<'a, 'd> {
 }
 
 /// Reads `text`. `None` when it has more marks than a page can show.
-pub(crate) fn marks<'a>(text: &'a str, definitions: &Definitions<'a>) -> Option<Marks<'a>> {
+pub(crate) fn marks<'a>(text: &'a str, definitions: &'a Definitions<'a>) -> Option<Marks<'a>> {
     let mut scan = Scan {
         text,
         definitions,
@@ -181,7 +181,7 @@ fn is_mark(c: char) -> bool {
     !c.is_alphanumeric() && !c.is_whitespace()
 }
 
-impl<'a> Scan<'a, '_> {
+impl<'a> Scan<'a> {
     /// Notes a mark of `length` bytes.
     fn push(&mut self, start: usize, length: usize, kind: Kind<'a>) -> usize {
         self.marks.all.push(Mark {
@@ -297,10 +297,11 @@ impl<'a> Scan<'a, '_> {
         self.live = self.live.min(before);
         let text = self.text.get(bracket.start..start).unwrap_or_default();
         let after = self.text.get(start.saturating_add(1)..).unwrap_or_default();
-        let Some((to, length)) = Some(())
-            .filter(|()| live)
-            .and_then(|()| tail(after).or_else(|| self.definitions.tail(text, after)))
-        else {
+        if !live {
+            return 0;
+        }
+        let written = tail(after).map(|(raw, length)| (To::Written(raw), length));
+        let Some((to, length)) = written.or_else(|| self.definitions.tail(text, after)) else {
             return 0;
         };
         if let Some(mark) = self.marks.all.get_mut(bracket.mark) {

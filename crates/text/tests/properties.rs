@@ -147,6 +147,9 @@ fn visible() -> impl Strategy<Value = Vec<&'static str>> {
         "\n> ",
         "\n# ",
         "\n---\n",
+        "](b)",
+        "[a][b]",
+        "][b]",
         "\n===\n",
         "- [ ] ",
         "&lt;",
@@ -199,6 +202,8 @@ proptest! {
             let word = format!("w{number}x");
             content.push_str(&word);
         }
+        // So that `[a][b]` is a link.
+        content.push_str("\n\n[b]: https://b.example/");
         let text = Text::new("", vec![file("a.md", "markdown", content.clone())]).unwrap();
         let page = read(&text.page()).map_err(TestCaseError::fail)?;
         let mut rest = page.sections[0].text.as_str();

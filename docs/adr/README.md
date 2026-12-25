@@ -69,6 +69,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0058](0058-the-copy-of-an-account-has-the-files-of-its-sites.md) | The copy of an account has the files of its sites: a ZIP archive with `?files=true`, sent while it is read, the document last, and no archive at all when it breaks off; the names of deleted sites leave the database file after their files | Accepted | 2026-12-25 |
 | [0060](0060-the-edge-process-and-its-file.md) | The `edge` process and the file that `app` writes for it: replaced as a whole, nothing about accounts, closed when it cannot be read; the port decides between LAN and internet; a signed cookie for one site and one password | Accepted | 2026-12-25 |
 | [0061](0061-storage-limits-of-one-account.md) | One account can have its own limits for storage and for the size of its sites; one function decides what applies, also for a publish that the app finishes by itself | Accepted | 2026-12-25 |
+| [0064](0064-the-page-of-a-text.md) | The server writes the page of a hosted text when it is saved: a lexer of our own for the colours, `pulldown-cmark` with a writer of our own for Markdown, raw files that end in `.txt` | Accepted | 2026-12-25 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

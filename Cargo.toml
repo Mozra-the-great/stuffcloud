@@ -3,7 +3,7 @@
 # crates/core: domain types and validation without I/O; crates/db: SQLite (WAL), migrations
 # and the resource store; crates/mail: the optional SMTP transport and message builder;
 # crates/passkey: the WebAuthn ceremonies; crates/oidc: the checks of what an OpenID provider answers;
-# crates/storage: the files of hosted sites;
+# crates/storage: the files of hosted sites; crates/text: texts as the page that shows them;
 # crates/app: the LAN API (axum); crates/edge: the public endpoints, with crates/edge-db between it and app (ADR 0060). cli joins
 # them later.
 # fuzz/ is a separate workspace because cargo-fuzz needs a nightly toolchain.
@@ -30,6 +30,7 @@ stuffcloud-mail = { path = "crates/mail" }
 stuffcloud-oidc = { path = "crates/oidc" }
 stuffcloud-passkey = { path = "crates/passkey" }
 stuffcloud-storage = { path = "crates/storage" }
+stuffcloud-text = { path = "crates/text" }
 unicode-normalization = "0.1.24"
 proptest = "1.12.0"
 # The operating system's random source, for session and CSRF tokens.
@@ -69,6 +70,8 @@ rand_core = "0.10.0"
 base64ct = { version = "1.8.3", default-features = false, features = ["alloc"] }
 chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+# Texts as sites (H-07, ADR 0064): the parser alone, without its HTML writer. Used only by crates/text, which writes the HTML itself.
+pulldown-cmark = { version = "0.13.6", default-features = false }
 # Password hashing (Argon2id, A-03).
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio", "tower-log"] }

@@ -179,6 +179,22 @@ fn check_component(component: &str) -> Result<(), PathError> {
     Ok(())
 }
 
+/// The form in which two names are equal that a file system could take for one.
+///
+/// A [`SafeRelPath`] is in NFC already, so what is left is case: `A.txt` and `a.txt` are two files on Linux and one on
+/// Windows and macOS, where somebody may unpack an export. The comparison is on purpose wider than that of any single
+/// file system (`ß` equals `SS`, `ı` equals `i`).
+#[must_use]
+pub fn folded(name: &str) -> String {
+    // Lower case first: the capital sharp s has no other upper case, its small form has `SS`.
+    name.nfd()
+        .flat_map(char::to_lowercase)
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .nfc()
+        .collect()
+}
+
 impl SafeRelPath {
     /// Validates and normalises (NFC) a relative file path.
     ///
@@ -297,6 +313,21 @@ mod tests {
     fn normalises_to_nfc() {
         let p = SafeRelPath::parse("cafe\u{301}.html").unwrap();
         assert_eq!(p.as_str(), "caf\u{e9}.html");
+    }
+
+    #[test]
+    fn names_that_a_file_system_could_take_for_one_are_equal() {
+        for (one, other) in [
+            ("a.txt", "A.TXT"),
+            ("stra\u{df}e", "STRASSE"),
+            ("\u{1e9e}", "ss"),
+            ("\u{131}", "I"),
+            ("caf\u{e9}", "CAFE\u{301}"),
+        ] {
+            assert_eq!(folded(one), folded(other), "{one}");
+        }
+        assert_ne!(folded("a.txt"), folded("b.txt"));
+        assert_eq!(folded("Caf\u{c9}.txt"), "caf\u{e9}.txt");
     }
 
     #[test]

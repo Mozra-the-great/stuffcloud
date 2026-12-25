@@ -14,3 +14,6 @@ fuzz/seeds/** binary
 
 # Model weights are exact bytes (ADR 0024); never normalise them.
 *.onnx binary
+
+# The site of a text with every attack, exactly as crates/text writes it (it has control characters).
+tests/serving/attack_site/** binary

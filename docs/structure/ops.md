@@ -62,6 +62,7 @@
 
 Headers, content types and isolation of the serving layer against a real Caddy (Python, job `dev-stack`).
 
+- `attack_site/`: the site of a text that is full of attacks, written by `crates/text/tests/attack_suite.rs`
 - `browser_stack.py`: the same Caddy over TLS for `web/apps/web/e2e/serving/`
 - `harness.py`: the Caddy, made-up sites, stubs for `edge` and `app`
 - `hosting.py`: the real app on the directories of that Caddy, and people who use it

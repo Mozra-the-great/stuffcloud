@@ -82,3 +82,22 @@ Files of hosted sites (ADR 0048).
 - `tests/contract/`: the suite for every backend
 - `tests/filesystem.rs`: runs both suites on the file system
 - `tests/hostile/`: planted links, pipes, races
+
+## `crates/text`
+
+The page that shows a hosted text: colours, Markdown, raw files (ADR 0064). No I/O, no clock, no regular expression.
+
+- `src/escape.rs`: text and addresses on their way into HTML; everything of a stranger goes through it
+- `src/highlight.rs`: colours, and the budget of elements that a page has
+- `src/language.rs`: the languages, by id, file name or the label of a code block
+- `src/lexer.rs`: splits a source into pieces, once from start to end
+- `src/limits.rs`: how large a text may be, and how large its page
+- `src/markdown.rs`: Markdown, written by us from the events of `pulldown-cmark`
+- `src/page.rs`: the page, its styles and its content security policy
+- `src/rules.rs`: what is a comment, a string or a keyword in each language
+- `src/text.rs`: a text that was checked: title, files, languages
+- `tests/attack_suite.rs`: every attack in every place; writes `tests/serving/attack_site`
+- `tests/attacks/`: the attacks
+- `tests/properties.rs`: whatever is sent, the page is what the strict reader allows
+- `tests/strict/`: a reader that knows the few elements a page may have; shared with the fuzz target `text_page`
+- `tests/text.rs`: limits, names, the page, contrast of the colours

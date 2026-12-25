@@ -11,7 +11,7 @@ same gates but not listed. WASM modules, ML models, fonts and data files that
 come from neither package manager are in
 [`THIRD-PARTY-ASSETS.md`](THIRD-PARTY-ASSETS.md).
 
-## Rust (329)
+## Rust (331)
 
 | Name | Version | License | Source |
 |---|---|---|---|
@@ -202,6 +202,7 @@ come from neither package manager are in
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/proc-macro2/1.0.107) |
 | prometheus-client | 0.26.0 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/prometheus-client/0.26.0) |
 | prometheus-client-derive-encode | 0.5.1 | Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/prometheus-client-derive-encode/0.5.1) |
+| pulldown-cmark | 0.13.6 | MIT | [crates.io](https://crates.io/crates/pulldown-cmark/0.13.6) |
 | quote | 1.0.47 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/quote/1.0.47) |
 | quoted_printable | 0.5.2 | 0BSD | [crates.io](https://crates.io/crates/quoted_printable/0.5.2) |
 | r-efi | 7.2.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | [crates.io](https://crates.io/crates/r-efi/7.2.0) |
@@ -289,6 +290,7 @@ come from neither package manager are in
 | tracing-subscriber | 0.3.24 | MIT | [crates.io](https://crates.io/crates/tracing-subscriber/0.3.24) |
 | try-lock | 0.2.5 | MIT | [crates.io](https://crates.io/crates/try-lock/0.2.5) |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/typenum/1.20.1) |
+| unicase | 2.10.0 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/unicase/2.10.0) |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | [crates.io](https://crates.io/crates/unicode-ident/1.0.27) |
 | unicode-normalization | 0.1.26 | (MIT OR Apache-2.0) AND Unicode-3.0 | [crates.io](https://crates.io/crates/unicode-normalization/0.1.26) |
 | universal-hash | 0.6.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/universal-hash/0.6.1) |

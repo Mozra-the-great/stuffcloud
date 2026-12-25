@@ -117,9 +117,9 @@ Components
   Proxmox; images published to GHCR; Ansible role in `homelab-infra` later.
 
 Repository layout (Cargo workspace): `crates/core`, `crates/db`, `crates/mail` (the optional
-SMTP transport and message builder, ADR 0015), `crates/passkey` (the check of WebAuthn answers with `webauthn-rs-core`, ADR 0034), `crates/oidc` (the check of what an OpenID provider answers, ADR 0043), `crates/storage` (the files of hosted sites, ADR 0048), `crates/app`, `crates/edge`, `crates/edge-db` (the file between `app` and `edge`, ADR 0060), `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
+SMTP transport and message builder, ADR 0015), `crates/passkey` (the check of WebAuthn answers with `webauthn-rs-core`, ADR 0034), `crates/oidc` (the check of what an OpenID provider answers, ADR 0043), `crates/storage` (the files of hosted sites, ADR 0048), `crates/text` (the page of a hosted text, ADR 0064), `crates/app`, `crates/edge`, `crates/edge-db` (the file between `app` and `edge`, ADR 0060), `crates/cli`; `fuzz/` (cargo-fuzz targets, own workspace);
 `web/` (pnpm workspace: `apps/web` Svelte + Vite SPA, `packages/tools`,
-`packages/api-client`). `crates/core`, `crates/db`, `crates/mail`, `crates/passkey`, `crates/oidc`, `crates/storage`, `crates/app`, `crates/edge`, `crates/edge-db`, `fuzz/` and the
+`packages/api-client`). `crates/core`, `crates/db`, `crates/mail`, `crates/passkey`, `crates/oidc`, `crates/storage`, `crates/text`, `crates/app`, `crates/edge`, `crates/edge-db`, `fuzz/` and the
 `web/` scaffold exist so far; `cli` is added in the phase that needs it
 (section 15). The SQLite driver is `rusqlite` (ADR 0001, addendum).
 
@@ -594,6 +594,8 @@ Rules
    a sanitiser (no raw HTML); **multiple files per paste**; raw link per file.
    Editing is selectable per paste: *anyone with the edit link* or *only the
    logged-in creator*. Anonymous pastes use a secret edit token shown once.
+   The server writes the page when the text is saved: one page with everything, without scripts and without
+   anything from elsewhere ([ADR 0064](adr/0064-the-page-of-a-text.md)). At most 50 files, 1 MB a file and 2 MB a text.
 2. **Code upload**: individual files or folders by drag and drop (the browser
    bundles them); CLI/API deploy (`stuffcloud deploy ./dist`). `index.html`
    required. Server-side hardening: path normalisation, no symlinks, size and
@@ -1197,6 +1199,10 @@ Test layers and what each must cover:
   header combinations; the response headers (CSP, `nosniff`, COOP, `noindex`)
   asserted for every kind of hosted content. `tests/serving/test_edge.py` runs the real `edge` behind the real Caddy; fuzz
   targets `site_address`, `password_form` and `site_pass`, and `forwarded_for` for the address of the client.
+- **Text tests** (hosted texts, ADR 0064): one corpus of attacks goes into every place where a text of a stranger gets into a page (code in
+  every language, Markdown, raw files, names, titles). A strict reader, which knows the few elements that a page may have, reads every page of
+  the tests and of the fuzz target `text_page`. The same site is served by the real Caddy and opened in both browsers, on a site whose headers
+  would let a script run: nothing runs, loads or is refused by a policy.
 - **Archive tests**: crafted ZIP/TAR files (zip slip, symlinks, hard links,
   duplicate and case-colliding names, absolute names, zip bombs, nested
   archives, files that exceed quota in the middle of extraction).

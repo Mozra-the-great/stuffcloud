@@ -268,12 +268,14 @@ jobs:
   # Changes the code (flips comparisons, replaces return values, deletes match
   # arms) and expects at least one test to fail for every change. A surviving
   # mutant is a line the tests do not really check. PRs test the mutants in the
-  # changed lines; pushes to main and the nightly run test all of them.
+  # changed lines, the nightly run (`mutants-full` in deep-tests.yml) all of them. A push to main tests
+  # none: its lines were tested in the pull request, and the full run took hours and was cancelled by the
+  # next merge (ADR 0007, addendum of 2026-12-25). The job still runs there, because the aggregate
+  # counts a skipped one as a failure, and keeps the cache that the pull requests start with.
   # Sharded: every mutant of the app crate rebuilds it and runs its integration tests
   # (router, sockets, the binary as a process), which is too much for one runner. Each
   # shard tests every n-th mutant (round-robin: the slow ones of the app crate are dealt out evenly);
-  # together they cover all of them. The diff of a PR takes 6 shards, the full run 48,
-  # of which 12 run at once, so that pull requests still get a runner.
+  # together they cover all of them. The diff of a PR takes 6 shards.
   # The profile `mutants` (Cargo.toml, .cargo/mutants.toml) builds incrementally. Its
   # CARGO_INCREMENTAL is set per step: the variable wins over the profile, and rust-cache sets it to 0.
   # The test programs, and only they, put their files into memory, as in the job `test`.
@@ -283,9 +285,8 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 6 || 12 }}
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[0, 1, 2, 3, 4, 5]' || '[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]') }}
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[0, 1, 2, 3, 4, 5]' || '[0]') }}
     env:
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: env TMPDIR=/dev/shm
     steps:
@@ -296,6 +297,7 @@ jobs:
       - name: Install toolchain (rust-toolchain.toml)
         run: rustup toolchain install && rustup show active-toolchain
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        if: ${{ github.event_name == 'pull_request' }}
         with:
           tool: cargo-mutants@27.1.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -310,12 +312,9 @@ jobs:
         run: |
           git diff "origin/${BASE_REF}...HEAD" > pr.diff
           cargo mutants --workspace --all-features --in-diff pr.diff --no-shuffle -vV --shard "$SHARD" --sharding round-robin
-      - name: All mutants
+      - name: Nothing to mutate on main, only the crates for the cache
         if: ${{ github.event_name != 'pull_request' }}
-        env:
-          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-          CARGO_INCREMENTAL: 1
-        run: cargo mutants --workspace --all-features --no-shuffle -vV --shard "$SHARD" --sharding round-robin
+        run: cargo fetch --locked
       - name: Upload mutants report
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

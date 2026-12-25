@@ -258,6 +258,18 @@ was cancelled at its limit.
 `dev_stack_smoke.py` above: it does nothing but drive running containers. The CI job `authentik` runs it for real on every
 pull request. No other helper is left out.
 
+## Addendum: the full mutation run only at night (2026-12-25, #502)
+
+Decision 2 had `cargo mutants` test every mutant on each push to `main`. That run took several hours on up to 12 runners, the
+next merge cancelled it, so on a day with many merges it hardly ever finished, and every pull request waited longer for a runner.
+
+- **Now:** a pull request tests the mutants of its lines, as before, and the nightly run (`mutants-full` in `deep-tests.yml`) tests all of
+  them, in 24 shards instead of 16. A push to `main` tests none. Decided by the maintainer.
+- **What it costs:** a gap that only two pull requests together open is found in the next night and not after some hours. The
+  nightly run opens an issue when it is red.
+- **Alternatives considered:** 48 shards on each push, 12 at once (tried in #511: nothing is tested less, but the run still did not
+  finish between two merges); the lines of the push only (rejected: the pull request has tested them).
+
 ## Links
 
 - [SPEC 4](../SPEC.md#4-architecture-overview), [14](../SPEC.md#14-quality-ci-and-testing), [15](../SPEC.md#15-phases)

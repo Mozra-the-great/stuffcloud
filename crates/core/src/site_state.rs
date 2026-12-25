@@ -122,6 +122,12 @@ pub enum Event {
         /// See above.
         end: Option<End>,
     },
+    /// As [`Event::BeginPublish`], but a site that somebody took offline stays offline: for a text, which is replaced as a
+    /// whole, and for its page when the app writes it again (ADR 0067).
+    BeginReplace {
+        /// See above.
+        end: Option<End>,
+    },
     /// The store has published the version.
     FinishPublish,
     /// The store has refused the version, and it is still a draft.
@@ -153,6 +159,10 @@ pub enum Refusal {
     NeedsEnd,
     /// The new end is not in the future.
     EndPassed,
+    /// The site is a text, so it has no versions that somebody fills with files.
+    Text,
+    /// The site has files of its own, so it cannot become a text.
+    Files,
 }
 
 impl fmt::Display for Refusal {
@@ -165,6 +175,10 @@ impl fmt::Display for Refusal {
             Self::NeverPublished => f.write_str("the site was never published"),
             Self::NeedsEnd => f.write_str("the site needs a new end"),
             Self::EndPassed => f.write_str("the new end is not in the future"),
+            Self::Text => f.write_str(
+                "the site is a text: it takes no files, and is replaced as a whole at its address with /text",
+            ),
+            Self::Files => f.write_str("the site has files of its own, so it cannot become a text"),
         }
     }
 }
@@ -213,7 +227,7 @@ impl Life {
         }
     }
 
-    fn begin(self, end: Option<End>, at: Moment) -> Result<Self, Refusal> {
+    fn begin(self, end: Option<End>, goes_online: bool, at: Moment) -> Result<Self, Refusal> {
         match self.version {
             None => return Err(Refusal::NoVersion),
             Some(Version::Publishing { .. }) => return Err(Refusal::Publishing),
@@ -230,10 +244,7 @@ impl Life {
             _ => {}
         }
         Ok(Self {
-            version: Some(Version::Publishing {
-                goes_online: true,
-                end,
-            }),
+            version: Some(Version::Publishing { goes_online, end }),
             // Somebody wants to keep a site that is over: it is not deleted under the publish.
             grace_from: self.grace_from.map(|_before| at.grace),
             ..self
@@ -360,7 +371,10 @@ impl Life {
                     ..self
                 }),
             },
-            Event::BeginPublish { end } => self.begin(end, at),
+            Event::BeginPublish { end } => self.begin(end, true, at),
+            Event::BeginReplace { end } => {
+                self.begin(end, self.state != SiteState::Unpublished, at)
+            }
             Event::FinishPublish => self.finish(at),
             Event::FailPublish => match self.version {
                 Some(Version::Publishing { .. }) => Ok(Self {

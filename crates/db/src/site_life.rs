@@ -24,6 +24,7 @@ use stuffcloud_core::scope::{Area, Level, Permission, Scopes};
 use stuffcloud_core::site_state::{Event, GraceClock, Life, Moment, Refusal, Version};
 
 use crate::account_deletion::count_traces;
+use crate::site_texts::{is_text, publish_text};
 use crate::sites::{
     SITE_KIND, Site, SiteHost, SiteOwner, SiteTarget, SiteUsage, SiteVersion, Whose,
     answers_unless_refused, audit_site, decide, delete_in, find, lifetimes, remove_files, select,
@@ -150,7 +151,7 @@ fn state_number(conn: &Connection, name: &str) -> Result<Option<i64>, DbError> {
 }
 
 /// The grace clock as it was read last.
-fn grace_clock(conn: &Connection) -> Result<GraceClock, DbError> {
+pub(crate) fn grace_clock(conn: &Connection) -> Result<GraceClock, DbError> {
     Ok(GraceClock {
         shows: state_number(conn, GRACE_CLOCK_SHOWS)?.unwrap_or_default(),
         read_at: state_number(conn, GRACE_CLOCK_READ_AT)?,
@@ -170,12 +171,12 @@ fn read_grace_clock(tx: &Transaction<'_>, now: i64) -> Result<GraceClock, DbErro
     Ok(clock)
 }
 
-fn site_of(conn: &Connection, id: i64) -> Result<Option<Site>, DbError> {
+pub(crate) fn site_of(conn: &Connection, id: i64) -> Result<Option<Site>, DbError> {
     Ok(select(conn, "WHERE s.id = ?1", [id])?.pop())
 }
 
 /// Whether `owner` may have a site like this one in its zone, as of now, and one for good.
-fn grant(
+pub(crate) fn grant(
     conn: &Connection,
     site: &Site,
     owner: &SiteOwner<'_>,
@@ -187,7 +188,10 @@ fn grant(
 /// The audit action of a transition; `None` for a start or an attempt, which only the version on its way in takes part in.
 fn action(event: Event, before: &Life, after: &Life) -> Option<&'static str> {
     match event {
-        Event::StartVersion | Event::BeginPublish { .. } | Event::FailPublish => None,
+        Event::StartVersion
+        | Event::BeginPublish { .. }
+        | Event::BeginReplace { .. }
+        | Event::FailPublish => None,
         Event::DropVersion => Some(SITE_VERSION_DROPPED),
         Event::FinishPublish if after.is_served() => Some(SITE_PUBLISHED),
         Event::FinishPublish => Some(SITE_VERSION_STORED),
@@ -202,7 +206,7 @@ fn action(event: Event, before: &Life, after: &Life) -> Option<&'static str> {
 }
 
 /// Lets `event` happen to a site, and writes what follows from it.
-fn step(
+pub(crate) fn step(
     tx: &Transaction<'_>,
     site: Site,
     event: Event,
@@ -213,7 +217,11 @@ fn step(
         now: ctx.now,
         grace: grace_clock(tx)?.shows,
     };
-    let begins = matches!(event, Event::BeginPublish { .. });
+    let begins = matches!(
+        event,
+        Event::BeginPublish { .. } | Event::BeginReplace { .. }
+    );
+    let rewrite = site.version.as_ref().is_some_and(SiteVersion::is_rewrite);
     let after = match before.after(event, at) {
         Ok(after) => after,
         Err(refusal) => return Ok(SiteStep::Refused(refusal)),
@@ -270,7 +278,11 @@ fn step(
             }
         };
     }
-    if let Some(action) = action(event, &before, &after) {
+    // A page that the app writes again is no change of anybody, unless the site is another one than before.
+    let silent = rewrite
+        && matches!(event, Event::FinishPublish | Event::DropVersion)
+        && before.state == after.state;
+    if let Some(action) = action(event, &before, &after).filter(|_action| !silent) {
         if before.state == after.state {
             audit(tx, ctx, action, SITE_KIND, &site.id.to_string())?;
         } else {
@@ -283,7 +295,11 @@ fn step(
 }
 
 /// Commits a step that was done and rolls back every other one.
-fn close(tx: Transaction<'_>, step: SiteStep, ctx: &WriteContext) -> Result<SiteStep, DbError> {
+pub(crate) fn close(
+    tx: Transaction<'_>,
+    step: SiteStep,
+    ctx: &WriteContext,
+) -> Result<SiteStep, DbError> {
     if matches!(step, SiteStep::Done(..)) {
         finish(tx, ctx.dry_run)?;
     }
@@ -433,6 +449,9 @@ impl Database {
         if let Err(denial) = grant(&tx, &site, owner)? {
             return Ok(SiteStep::Denied(denial));
         }
+        if site.text.is_some() {
+            return Ok(SiteStep::Refused(Refusal::Text));
+        }
         let at = Moment {
             now: ctx.now,
             grace: 0,
@@ -574,6 +593,9 @@ impl Database {
         if !has_draft(&site, draft) {
             return Ok(SiteStep::Refused(Refusal::NoVersion));
         }
+        if is_text(&site) {
+            return Ok(SiteStep::Refused(Refusal::Text));
+        }
         let end = match lifetime {
             None => None,
             Some(chosen) => match lifetimes(&tx)?.end(chosen, permanent, ctx.now) {
@@ -620,6 +642,7 @@ impl Database {
                 stored(usage.folders)
             ],
         )?;
+        publish_text(&tx, &site)?;
         let begun_by = WriteContext {
             actor: tx.query_row(
                 "SELECT publish_actor FROM site_drafts WHERE site_id = ?1",

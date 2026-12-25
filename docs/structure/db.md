@@ -45,6 +45,7 @@ SQLite (rusqlite, WAL).
 - `site_files.rs`: the room for uploads, lists of sites, files that have to go; ADR 0057
 - `site_life.rs`: the states, ends and versions of sites, the files that have to go; ADR 0056
 - `site_passwords.rs`: the hash of the password of a site, what `edge` is told, the marks of its file; ADR 0063
+- `site_texts.rs`: which sites are texts, the version of one, which pages are old; ADR 0067
 - `sites.rs`: names, visibility and holds of sites, names per account; ADR 0047
 - `zones.rs`: zones and what a write would strand
 

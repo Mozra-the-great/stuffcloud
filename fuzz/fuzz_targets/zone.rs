@@ -11,7 +11,7 @@ use stuffcloud_core::list_query::MAX_PAGE;
 use stuffcloud_core::path::MAX_PATH_BYTES;
 use stuffcloud_core::site_request::{
     FileQuery, LifetimeRequest, MIN_SITE_PASSWORD_CHARS, NewSiteRequest, PublishRequest,
-    SitePasswordRequest, SiteQuery,
+    SitePasswordRequest, SiteQuery, TextQuery,
 };
 use stuffcloud_core::zone::{
     Domain, MAX_DOMAIN_LEN, MAX_SITE_BASE_LEN, Zone, derived_names, label_towards, site_address,
@@ -56,6 +56,12 @@ fuzz_target!(|data: &[u8]| {
             assert!((1..=MAX_PAGE).contains(&query.limit));
             let after = query.after.unwrap_or_default();
             assert!(after.len() <= MAX_PATH_BYTES && !after.chars().any(char::is_control));
+        }
+        if let Ok(query) = TextQuery::parse(Some(text)) {
+            // Nothing is made up: what it says was written, or written with escapes.
+            let has = |word: &str| text.contains('%') || text.contains(word);
+            assert!(!query.dry_run || has("dry_run=true"));
+            assert!(query.lifetime.is_none() || has("lifetime="));
         }
         // An address from outside, such as the one of the app.
         if let Some(label) = label_towards("example.org", text) {

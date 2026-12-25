@@ -54,9 +54,10 @@ use crate::settings;
 use crate::sign_in_changes::{self, SignInChangeEntry, SignInChanges};
 use crate::site_files::{self, FileDocument, FileList, FileWritten};
 use crate::site_passwords::{self, PassKeysReplaced};
+use crate::site_texts::{self, TextDocument, TextFileSpec, TextMeta, TextSpec};
 use crate::sites::{
-    self, HostingDocument, HostingZoneDocument, SiteDocument, SiteList, SiteMeta, SiteWritten,
-    UsageDocument, VersionDocument, VersionState,
+    self, HostingDocument, HostingZoneDocument, SiteDocument, SiteList, SiteMeta, SiteTextFacts,
+    SiteWritten, UsageDocument, VersionDocument, VersionState,
 };
 use crate::stranded::{AffectedSiteDocument, AffectedSites, StrandingReason};
 use crate::token_api;
@@ -220,6 +221,8 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         site_passwords::set_site_password,
         site_passwords::remove_site_password,
         site_passwords::replace_pass_keys,
+        site_texts::get_site_text,
+        site_texts::put_site_text,
         site_files::list_site_files,
         site_files::start_site_version,
         site_files::drop_site_version,
@@ -370,6 +373,11 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         SiteSpec,
         SiteState,
         SiteMeta,
+        SiteTextFacts,
+        TextDocument,
+        TextFileSpec,
+        TextMeta,
+        TextSpec,
         SiteDocument,
         SiteList,
         SiteWritten,

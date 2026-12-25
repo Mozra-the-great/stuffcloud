@@ -71,6 +71,7 @@ use crate::site_passwords::{
     PASS_KEYS_REPLACE_PATH, SITE_PASSWORD_PATH, remove_site_password, replace_pass_keys,
     set_site_password,
 };
+use crate::site_texts::{SITE_TEXT_PATH, get_site_text, put_site_text};
 use crate::sites::{
     ADMIN_SITE_PATH, ADMIN_SITE_TAKE_DOWN_PATH, ADMIN_SITES_PATH, HOSTING_PATH, SITE_LIFETIME_PATH,
     SITE_PATH, SITE_PUT_UP_PATH, SITE_TAKE_DOWN_PATH, SITES_PATH, create_site, delete_any_site,
@@ -267,6 +268,8 @@ fn site_table(endpoints: Endpoints) -> Endpoints {
         .delete(&v1(SITE_PASSWORD_PATH), own, remove_site_password)
         .post(&v1(SITE_TAKE_DOWN_PATH), own, take_site_down)
         .post(&v1(SITE_PUT_UP_PATH), own, put_site_up)
+        .get(&v1(SITE_TEXT_PATH), read, get_site_text)
+        .put(&v1(SITE_TEXT_PATH), own, put_site_text)
         .get(&v1(SITE_FILES_PATH), read, list_site_files)
         .post(&v1(VERSIONS_PATH), own, start_site_version)
         .delete(&v1(VERSION_PATH), own, drop_site_version)

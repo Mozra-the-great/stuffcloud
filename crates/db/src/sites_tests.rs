@@ -309,6 +309,7 @@ fn a_site_is_created_as_the_policy_says() {
             usage: SiteUsage::default(),
             version: None,
             password: None,
+            text: None,
         }
     );
     assert_eq!(

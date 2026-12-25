@@ -109,6 +109,7 @@ pub mod site_pass;
 pub mod site_request;
 pub mod site_route;
 pub mod site_state;
+pub mod site_text;
 pub mod smtp;
 pub mod subdomain;
 pub mod throttle;

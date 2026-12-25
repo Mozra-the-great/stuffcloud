@@ -161,6 +161,8 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | PUT | `/api/v1/sites/{domain}/{name}/password` | `sites:write` with an account |
 | POST | `/api/v1/sites/{domain}/{name}/put-up` | `sites:write` with an account |
 | POST | `/api/v1/sites/{domain}/{name}/take-down` | `sites:write` with an account |
+| GET | `/api/v1/sites/{domain}/{name}/text` | `sites:read` |
+| PUT | `/api/v1/sites/{domain}/{name}/text` | `sites:write` with an account |
 | POST | `/api/v1/sites/{domain}/{name}/versions` | `sites:write` with an account |
 | DELETE | `/api/v1/sites/{domain}/{name}/versions/{version}` | `sites:write` with an account |
 | GET | `/api/v1/sites/{domain}/{name}/versions/{version}/files` | `sites:read` |

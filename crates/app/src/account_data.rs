@@ -32,6 +32,7 @@ use stuffcloud_core::account::Login;
 use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::query::ExportQuery;
 use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_core::site_text::SavedText;
 use stuffcloud_db::auth::{USER_KIND, actor, session_actor};
 use stuffcloud_db::{
     AccountData, AuditEntry, Database, Site, SiteUsage, Validity, WriteContext, provider_actor,
@@ -373,6 +374,8 @@ pub struct ExportedSite {
     pub state: String,
     /// Whether visitors have to give a password. Which one, nobody knows but the hash of it.
     pub has_password: bool,
+    /// What it shows when it is a text; null: it is none, or nothing was published. The content is in the raw files.
+    pub text: Option<ExportedText>,
     /// When it ends or ended; null: never, or not published yet.
     pub expires_at: Option<String>,
     /// What the published version uses.
@@ -381,6 +384,42 @@ pub struct ExportedSite {
     pub files: Option<ExportedTree>,
     /// The version that was not published yet.
     pub draft: Option<ExportedDraft>,
+}
+
+/// The text that a site shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ExportedText {
+    /// Its title.
+    pub title: String,
+    /// Its files, in the order of the page.
+    pub files: Vec<ExportedTextFile>,
+}
+
+/// A file of a text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ExportedTextFile {
+    /// Its name. Its content is the file `raw/<name>.txt` of the site.
+    #[schema(example = "notes.md")]
+    pub name: String,
+    /// The language that was chosen for it; null: none was.
+    pub language: Option<String>,
+}
+
+impl From<SavedText> for ExportedText {
+    fn from(text: SavedText) -> Self {
+        Self {
+            title: text.record.title,
+            files: text
+                .record
+                .files
+                .into_iter()
+                .map(|file| ExportedTextFile {
+                    name: file.name,
+                    language: file.language,
+                })
+                .collect(),
+        }
+    }
 }
 
 /// How much is stored of a site.
@@ -548,6 +587,7 @@ fn site((site, files): (Site, SiteFiles)) -> Result<ExportedSite, Problem> {
         name_held_until: time(site.name_held_until)?,
         state: site.state.as_str().to_owned(),
         has_password: site.password.is_some(),
+        text: site.text.map(Into::into),
         expires_at: time(site.expires_at)?,
         usage: site.usage.into(),
         files: files.published,

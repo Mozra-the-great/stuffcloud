@@ -599,6 +599,8 @@ Rules
    logged-in creator*. Anonymous pastes use a secret edit token shown once.
    The server writes the page when the text is saved: one page with everything, without scripts and without
    anything from elsewhere ([ADR 0064](adr/0064-the-page-of-a-text.md)). At most 50 files, 1 MB a file and 2 MB a text.
+   A text is a site with one request for its whole version, `GET`/`PUT .../{name}/text`, and an update of the renderer writes its page again
+   ([ADR 0067](adr/0067-texts-as-sites.md)). Until #54 only an account can send one, and only its owner changes it.
 2. **Code upload**: individual files or folders by drag and drop (the browser
    bundles them); CLI/API deploy (`stuffcloud deploy ./dist`). `index.html`
    required. Server-side hardening: path normalisation, no symlinks, size and
@@ -750,6 +752,7 @@ configuration can be managed as code.
   `POST` actions on the resource. `DELETE` of a missing resource is `404`.
 - A site (`/api/v1/sites/{domain}/{name}`) has one writable field, the visibility. Its end (`lifetime`), its `password` (write-only), `take-down`, `put-up`, a new version, its
   files and `publish` are actions below it; `POST /api/v1/sites` draws the name. A file is the body of a `PUT` with its `Content-Length`.
+  A text (`.../{name}/text`, ADR 0067) is a resource of its own with title and files and an `ETag` that is not that of the site.
   `/api/v1/hosting` says what the caller can do where. Admins act on the sites of everybody by id (`/api/v1/admin/sites`, `admin:zones`).
 - Every resource has a strong `ETag`; `PUT` and `DELETE` accept `If-Match` (`412` on a
   mismatch) and `If-None-Match: *` (create only). The web UI always sends `If-Match`.

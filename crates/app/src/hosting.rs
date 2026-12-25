@@ -28,7 +28,7 @@ use stuffcloud_storage::{
     Changed, DEFAULT_GRACE, Free, FsStorage, LimitKind, Limits, StorageBackend, StorageError,
     Usage, free_space,
 };
-use tokio::sync::Notify;
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
 use crate::problem::{Problem, ProblemKind};
 use crate::sampler::LogSampler;
@@ -121,6 +121,10 @@ pub const MAX_CALLS: usize = 16;
 
 /// How many of them for one account.
 pub const MAX_CALLS_PER_ACCOUNT: usize = 4;
+
+/// How many texts are rendered at once. One of the largest takes about 150 ms of one core and 70 MB
+/// (ADR 0064); the others wait.
+pub const MAX_RENDERINGS: usize = 2;
 
 /// What copies of accounts with the files of their sites may take while they are sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,6 +250,7 @@ pub struct Hosting {
     copy_memory: Arc<AtomicUsize>,
     /// The sites a task is publishing at this moment.
     publishing: Mutex<BTreeSet<i64>>,
+    rendering: Arc<Semaphore>,
     creations: TokenPaces,
     writes: TokenPaces,
     file_writes: TokenPaces,
@@ -286,6 +291,7 @@ impl Hosting {
             copying: Arc::default(),
             copy_memory: Arc::default(),
             publishing: Mutex::default(),
+            rendering: Arc::new(Semaphore::new(MAX_RENDERINGS)),
             creations: TokenPaces::new(CREATION_PACE),
             writes: TokenPaces::new(WRITE_PACE),
             file_writes: TokenPaces::new(FILE_PACE),
@@ -562,6 +568,19 @@ impl Hosting {
             hosting: Arc::clone(self),
             site,
         })
+    }
+
+    /// The right to render a text and to keep its page in memory, as soon as one of the [`MAX_RENDERINGS`] is free. Whoever waits
+    /// for it has a place already ([`Hosting::begin_call`]), so not many do.
+    ///
+    /// # Errors
+    ///
+    /// None: nobody closes it.
+    pub(crate) async fn begin_rendering(&self) -> Result<OwnedSemaphorePermit, Problem> {
+        Arc::clone(&self.rendering)
+            .acquire_owned()
+            .await
+            .map_err(|error| Problem::internal(&error))
     }
 
     /// Says that files wait to be deleted.

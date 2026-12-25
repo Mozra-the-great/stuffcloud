@@ -6,7 +6,7 @@
 //!   is one transaction of the database.
 //! - **The store keeper** is the only one that deletes sites in the store ([`StorageBackend::remove`] goes by the name, so two at once
 //!   could delete the next site of a name): it finishes publishes that were cut off, removes the files the database has
-//!   listed, sweeps, and opens the store when that failed before. Whoever deletes something wakes it. There is no time limit
+//!   listed, sweeps, writes a few pages of texts again that an older renderer wrote, and opens the store when that failed before. Whoever deletes something wakes it. There is no time limit
 //!   around its calls: one that is given up may go on.
 //!
 //! Every step can be repeated, so a crash at any moment is made good by the next pass or the next start.
@@ -18,14 +18,15 @@ use std::time::Duration;
 use stuffcloud_core::api_token::DAY_MS;
 use stuffcloud_core::site_state::Version;
 use stuffcloud_db::{
-    Database, ExpectedFiles, Settled, Site, SiteBatch, SiteRemoval, SiteStep, Whose, WriteContext,
-    moves_on,
+    Database, ExpectedFiles, Settled, Site, SiteBatch, SiteRemoval, SiteStep, SiteVersion, Whose,
+    WriteContext, moves_on,
 };
 use stuffcloud_storage::{DraftId, KeyError, SiteKey, StorageBackend, StorageError, StoreId, Tree};
 use tokio::task::JoinHandle;
 
 use crate::hosting::{Store, noted, site_limits, storage_problem};
 use crate::problem::{Problem, ProblemKind};
+use crate::site_texts::rewrite_texts;
 use crate::state::AppState;
 
 /// How often each task makes a pass.
@@ -45,10 +46,10 @@ pub const MAX_LEFTOVERS: usize = 10;
 const MAX_PASSES: usize = 100;
 
 /// How many rows one step of a pass takes.
-const BATCH: NonZeroU32 = NonZeroU32::MIN.saturating_add(99);
+pub(crate) const BATCH: NonZeroU32 = NonZeroU32::MIN.saturating_add(99);
 
 /// The context of what the app does by itself.
-const fn by_itself(now: i64) -> WriteContext {
+pub(crate) const fn by_itself(now: i64) -> WriteContext {
     WriteContext {
         now,
         actor: None,
@@ -118,7 +119,7 @@ fn report(settled: &Settled) {
 
 /// Logs the internal ids of the sites that a pass had to leave alone, because their rows or those of their zones cannot be
 /// read.
-fn note_unreadable(doing: &'static str, ids: &[i64]) {
+pub(crate) fn note_unreadable(doing: &'static str, ids: &[i64]) {
     if !ids.is_empty() {
         tracing::error!(target: "stuffcloud::hosting", doing, ?ids, "these sites cannot be read and are left alone; an admin can delete them");
     }
@@ -194,7 +195,12 @@ pub(crate) async fn carry_out(
 ) -> Result<SiteStep, Problem> {
     let place = Place::of(site, draft).map_err(|error| Problem::internal(&error))?;
     let owner = site.owner_id;
-    let limits = site_limits(&state.db(move |db| db.quotas_for(owner)).await?);
+    let limits = if site.version.as_ref().is_some_and(SiteVersion::is_rewrite) {
+        // The account did not ask for the page that is written again, so what it can have now does not matter.
+        stuffcloud_storage::Limits::NONE
+    } else {
+        site_limits(&state.db(move |db| db.quotas_for(owner)).await?)
+    };
     let published = match files.publish(&place.draft, &place.site, limits).await {
         Ok(published) => Ok(published.usage),
         // It is done already: the database notes a publish only while the store has the draft.
@@ -217,8 +223,20 @@ pub(crate) async fn carry_out(
         ) => {
             state.hosting().note_failure("publishing a site", &error);
             let now = state.now_millis();
+            let is_text = site
+                .version
+                .as_ref()
+                .is_some_and(|version| version.text.is_some());
             let _failed = state
-                .db(move |db| db.fail_publish(id, &version, &by_itself(now)))
+                .db(move |db| {
+                    let failed = db.fail_publish(id, &version, &by_itself(now))?;
+                    // Nobody can publish the version of a text once more: the next text is a new one.
+                    if is_text {
+                        db.drop_version(id, &version, Whose::Everybody, &by_itself(now))
+                    } else {
+                        Ok(failed)
+                    }
+                })
                 .await?;
             Err(storage_problem(&error, &limits))
         }
@@ -543,9 +561,18 @@ async fn count_versions(state: &AppState, files: &dyn StorageBackend) -> Result<
             else {
                 continue;
             };
+            let now = state.now_millis();
+            if version.text.is_some() {
+                // The request or the pass that was at it ended with the server.
+                let _said = state
+                    .db(move |db| {
+                        db.drop_version(site.id, &version.draft, Whose::Everybody, &by_itself(now))
+                    })
+                    .await;
+                continue;
+            }
             let draft =
                 DraftId::parse(&version.draft).map_err(|error| Problem::internal(&error))?;
-            let now = state.now_millis();
             match files.usage(&Tree::Draft(draft)).await {
                 Ok(usage) if noted(usage) == version.usage => {}
                 Ok(usage) => {
@@ -679,6 +706,7 @@ pub async fn keep_store(
             note_unsettled(&unsettled);
             *said = unsettled;
         }
+        rewrite_texts(state, files).await?;
     }
     finished.and(removed)
 }

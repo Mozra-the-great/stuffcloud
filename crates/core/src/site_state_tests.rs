@@ -64,6 +64,14 @@ fn the_names() {
         (Refusal::NeverPublished, "the site was never published"),
         (Refusal::NeedsEnd, "the site needs a new end"),
         (Refusal::EndPassed, "the new end is not in the future"),
+        (
+            Refusal::Text,
+            "the site is a text: it takes no files, and is replaced as a whole at its address with /text",
+        ),
+        (
+            Refusal::Files,
+            "the site has files of its own, so it cannot become a text",
+        ),
     ] {
         assert_eq!(refusal.to_string(), text);
     }
@@ -160,6 +168,35 @@ fn a_publish_begins_with_an_end() {
             begin(with(life, Version::Draft), None),
             Err(Refusal::NeedsEnd)
         );
+    }
+}
+
+/// ADR 0067: only somebody puts a site up that was taken offline, not a new content.
+#[test]
+fn a_replacement_leaves_a_site_offline() {
+    let ends = [None, Some(End::Never), Some(End::At(NOW + 1))];
+    for life in ALL {
+        let draft = with(life, Version::Draft);
+        for end in ends {
+            let publish = draft.after(Event::BeginPublish { end }, AT);
+            let replace = draft.after(Event::BeginReplace { end }, AT);
+            if life.state == SiteState::Unpublished {
+                assert_eq!(
+                    replace,
+                    publish.map(|begun| with(begun, publishing(false, end)))
+                );
+            } else {
+                assert_eq!(replace, publish);
+            }
+        }
+        for version in [None, Some(ONLINE)] {
+            let life = Life { version, ..life };
+            let end = Some(End::Never);
+            assert_eq!(
+                life.after(Event::BeginReplace { end }, AT),
+                life.after(Event::BeginPublish { end }, AT)
+            );
+        }
     }
 }
 

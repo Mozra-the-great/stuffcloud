@@ -24,6 +24,7 @@ use stuffcloud_core::site_request::{
     LifetimeRequest, MIN_SITE_PASSWORD_CHARS, NewSiteRequest, SiteQuery, SiteSpec,
 };
 use stuffcloud_core::site_state::{Refusal, SiteState, Version};
+use stuffcloud_core::site_text::SavedText;
 use stuffcloud_core::subdomain::{RANDOM_LEN, Subdomain};
 use stuffcloud_core::zone::{Domain, ReservedBy};
 use stuffcloud_db::{
@@ -155,6 +156,33 @@ impl VersionDocument {
     }
 }
 
+/// What a site says of its text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct SiteTextFacts {
+    /// Its title; it can be empty.
+    #[schema(example = "Tomatoes in May")]
+    pub title: String,
+    /// How many files it has.
+    pub files: usize,
+    /// The `ETag` of the text, not that of the site.
+    pub etag: String,
+    /// When the server tried in vain to write the page again after an update (RFC 3339, UTC). The page is still the old one, and
+    /// the server tries again a day later. Absent: nothing failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rewrite_failed_at: Option<String>,
+}
+
+impl SiteTextFacts {
+    fn new(text: &SavedText) -> Result<Self, Problem> {
+        Ok(Self {
+            title: text.record.title.clone(),
+            files: text.record.files.len(),
+            etag: format!("\"{}\"", text.record.etag),
+            rewrite_failed_at: text.rewrite_failed_at.map(rfc3339).transpose()?,
+        })
+    }
+}
+
 /// The read-only facts of a site.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct SiteMeta {
@@ -183,6 +211,9 @@ pub struct SiteMeta {
     pub usage: UsageDocument,
     /// Whether visitors have to give a password. Nobody is shown which.
     pub has_password: bool,
+    /// The published version is a text (`GET .../text`); absent: it is not, or there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<SiteTextFacts>,
     /// The new version, if there is one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<VersionDocument>,
@@ -217,6 +248,7 @@ impl SiteDocument {
                 expires_at: site.expires_at.map(rfc3339).transpose()?,
                 usage: site.usage.into(),
                 has_password: site.password.is_some(),
+                text: site.text.as_ref().map(SiteTextFacts::new).transpose()?,
                 version: site
                     .version
                     .as_ref()
@@ -255,7 +287,7 @@ pub struct SiteWritten {
     pub result: WriteChange,
     /// Whether this was a dry run (then nothing was changed).
     pub dry_run: bool,
-    /// What changed (or would change) of the visibility, the state, the end, the new version, and whether there is a password.
+    /// What changed (or would change) of the visibility, the state, the end, the new version, whether there is a password, and the text.
     pub diff: Vec<FieldChange>,
     /// After a deletion: until when only its owner can take the name again (RFC 3339, UTC). Absent when everybody can as soon as
     /// the files are gone.
@@ -267,12 +299,13 @@ pub struct SiteWritten {
 }
 
 /// The fields that a write of a site can change.
-const COMPARED: [&str; 5] = [
+const COMPARED: [&str; 6] = [
     "/visibility",
     "/meta/state",
     "/meta/expires_at",
     "/meta/version/id",
     "/meta/has_password",
+    "/meta/text",
 ];
 
 /// What a write changed.

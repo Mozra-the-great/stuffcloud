@@ -24,6 +24,7 @@ fn site(address: &str) -> Site {
         usage: SiteUsage::default(),
         version: None,
         password: None,
+        text: None,
     }
 }
 

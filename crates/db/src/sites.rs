@@ -28,6 +28,7 @@ use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::settings::{Quotas, ReservedNames, storage_of};
 use stuffcloud_core::site_pass::PasswordVersion;
 use stuffcloud_core::site_state::{Life, SiteState, Version};
+use stuffcloud_core::site_text::{NextText, SavedText, TextRecord};
 use stuffcloud_core::subdomain::{RANDOM_LEN, Subdomain};
 use stuffcloud_core::zone::{
     Domain, ReservedBy, derived_names, label_towards, name_hold, reserved_by, site_address,
@@ -88,6 +89,8 @@ pub struct Site {
     pub version: Option<SiteVersion>,
     /// Which password it asks for; `None`: it has none. The hash is only in [`Database::serving`].
     pub password: Option<PasswordVersion>,
+    /// The published version is this text; `None`: it is not one, or nothing was published.
+    pub text: Option<SavedText>,
 }
 
 /// What the files of a site or of a draft use, as the store counts it.
@@ -122,6 +125,16 @@ pub struct SiteVersion {
     pub created_at: i64,
     /// Its last change.
     pub updated_at: i64,
+    /// It is this text; `None`: somebody sends its files.
+    pub text: Option<NextText>,
+}
+
+impl SiteVersion {
+    /// Whether the app only writes the page of a text again.
+    #[must_use]
+    pub fn is_rewrite(&self) -> bool {
+        self.text.as_ref().is_some_and(|text| text.rewrite)
+    }
 }
 
 impl Site {
@@ -450,8 +463,9 @@ const SELECT_SITE: &str =
             s.created_at, s.updated_at, s.first_published_at, s.name_held_until, s.state, s.expires_at,
             s.grace_from, s.bytes, s.files, s.folders, d.draft, d.state = 'publishing', d.goes_online,
             d.bytes, d.files, d.folders, d.created_at, d.updated_at,
-            d.sets_end, d.ends_at, s.password_version
-     FROM sites s JOIN zones z ON z.id = s.zone_id LEFT JOIN site_drafts d ON d.site_id = s.id";
+            d.sets_end, d.ends_at, s.password_version, d.text, t.record, t.renderer, t.rewrite_failed_at
+     FROM sites s JOIN zones z ON z.id = s.zone_id LEFT JOIN site_drafts d ON d.site_id = s.id
+          LEFT JOIN site_texts t ON t.site_id = s.id";
 
 struct RawSite {
     id: i64,
@@ -471,6 +485,10 @@ struct RawSite {
     usage: SiteUsage,
     version: Option<SiteVersion>,
     password: Option<PasswordVersion>,
+    /// The JSON of the text of the version.
+    next_text: Option<String>,
+    /// That of the published text, its renderer and [`SavedText::rewrite_failed_at`].
+    text: Option<(String, u32, Option<i64>)>,
 }
 
 /// The three numbers of a usage from the column `first` on. The table holds none below zero.
@@ -510,6 +528,7 @@ fn version(row: &Row<'_>) -> rusqlite::Result<Option<SiteVersion>> {
         usage: usage(row, 20)?,
         created_at: row.get(23)?,
         updated_at: row.get(24)?,
+        text: None,
     }))
 }
 
@@ -532,6 +551,11 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawSite> {
         usage: usage(row, 14)?,
         version: version(row)?,
         password: row.get::<_, Option<_>>(27)?.map(PasswordVersion),
+        next_text: row.get(28)?,
+        text: match row.get(29)? {
+            Some(record) => Some((record, row.get(30)?, row.get(31)?)),
+            None => None,
+        },
     })
 }
 
@@ -547,10 +571,27 @@ impl RawSite {
         if SiteState::parse(&self.state).is_err() {
             SiteState::Unpublished.as_str().clone_into(&mut self.state);
         }
+        self.next_text = None;
+        self.text = None;
         self.into_site()
     }
 
     fn into_site(self) -> Result<Site, DbError> {
+        let broken = || DbError::Corrupt("the text of a site cannot be read");
+        let next = self
+            .next_text
+            .map(|text| NextText::parse(&text).ok_or_else(broken))
+            .transpose()?;
+        let text = self
+            .text
+            .map(|(record, renderer, rewrite_failed_at)| {
+                Ok::<_, DbError>(SavedText {
+                    record: TextRecord::parse(&record).ok_or_else(broken)?,
+                    renderer,
+                    rewrite_failed_at,
+                })
+            })
+            .transpose()?;
         Ok(Site {
             id: self.id,
             address: site_address(&self.name, &self.base),
@@ -569,8 +610,12 @@ impl RawSite {
             expires_at: self.expires_at,
             grace_from: self.grace_from,
             usage: self.usage,
-            version: self.version,
+            version: self.version.map(|version| SiteVersion {
+                text: next,
+                ..version
+            }),
             password: self.password,
+            text,
         })
     }
 }

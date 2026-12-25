@@ -79,6 +79,7 @@ Operator guide: `docs/OIDC.md`.
 - `site_files.rs`: the routes of versions and files, the publish that outlives its request
 - `site_passwords.rs`: the password of a site and new keys, shared by the routes and `cli_sites.rs`; ADR 0063
 - `site_routes.rs`: keeps the route files as the database says; ADR 0050
+- `site_texts.rs`: texts as sites: read, store and publish one, write old pages again; ADR 0067
 - `site_work.rs`: what the app does by itself: ends, deletions, cut-off publishes; the only place that deletes sites in
   the store
 - `sites.rs`: the routes of sites for owners and admins, shared with `cli_sites.rs`; ADR 0057
@@ -147,6 +148,7 @@ One test binary, `tests/integration/`:
 - `site_passwords.rs`: the password of a site end to end
 - `site_routes.rs`: the route files end to end
 - `site_store.rs`: crashes at each step, broken disks, slow and parallel uploads, the passes of the app
+- `site_texts.rs`: texts end to end: limits, broken disks, crashes, old pages
 - `site_store_id.rs`: which directory belongs to which database; a disk that is not mounted, the hand-over
 - `sites.rs`: hosted sites end to end, limits, whose site it is
 - `tokens.rs`: API tokens end to end

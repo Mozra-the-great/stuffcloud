@@ -6,11 +6,12 @@ use proptest::prelude::*;
 use stuffcloud_core::Subdomain;
 use stuffcloud_core::body::{Writable, canonical, parse_writable};
 use stuffcloud_core::held_name::{HeldNameQuery, MAX_AFTER_LEN};
+use stuffcloud_core::lifetime::{Lifetime, Preset};
 use stuffcloud_core::list_query::MAX_PAGE;
 use stuffcloud_core::path::MAX_PATH_BYTES;
 use stuffcloud_core::session::Role;
 use stuffcloud_core::settings::ReservedNames;
-use stuffcloud_core::site_request::FileQuery;
+use stuffcloud_core::site_request::{FileQuery, TextQuery};
 use stuffcloud_core::zone::{
     Domain, MAX_DOMAIN_LEN, MAX_SITE_BASE_LEN, ReservedBy, Zone, derived_names, held_until,
     label_towards, name_hold, reserved_by, site_address, site_base,
@@ -177,6 +178,32 @@ proptest! {
         prop_assert_eq!(
             FileQuery::parse(Some(&format!("after={escaped}&limit={limit}"))),
             Ok(FileQuery { after: Some(after), limit })
+        );
+    }
+
+    /// The query of a text says what was written, in any order.
+    #[test]
+    fn the_query_of_a_text_reads_back(
+        text in any::<String>(), dry_run in any::<bool>(), swapped in any::<bool>(), seconds in 0..86_400_i64,
+        preset in prop::option::of(prop::sample::select(vec![("1h", Preset::Hour), ("permanent", Preset::Permanent)])),
+    ) {
+        if let Ok(query) = TextQuery::parse(Some(&text)) {
+            prop_assert!(query.lifetime.is_none() || text.contains('%') || text.contains("lifetime="));
+        }
+        let (written, lifetime) = match preset {
+            Some((name, preset)) => (name.to_owned(), Lifetime::Preset(preset)),
+            None => (
+                format!("1970-01-01T{:02}:{:02}:{:02}Z", seconds / 3600, seconds / 60 % 60, seconds % 60),
+                Lifetime::Until(seconds.saturating_mul(1000)),
+            ),
+        };
+        let mut parts = [format!("dry_run={dry_run}"), format!("lifetime={written}")];
+        if swapped {
+            parts.reverse();
+        }
+        prop_assert_eq!(
+            TextQuery::parse(Some(&parts.join("&"))),
+            Ok(TextQuery { dry_run, lifetime: Some(lifetime) })
         );
     }
 

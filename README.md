@@ -117,6 +117,12 @@ A password for the site, which `edge` asks for from then on ([docs/EDGE.md](docs
 curl -X PUT -H "Authorization: Bearer $SECRET" --json '{"password":"tomatoes in may"}' $api/password
 ```
 
+Or a text instead of files: one request renders, stores and publishes it, on a site that has no files yet. `GET` on the same address returns it for editing:
+
+```sh
+curl -X PUT -H "Authorization: Bearer $SECRET" --json '{"title":"Notes","files":[{"name":"notes.md","content":"# Tomatoes"}]}' $api/text
+```
+
 Every upload needs a `Content-Length`; `curl -T <file>` sends one. The app takes a site offline when its time is over and deletes it after the
 grace, both within a minute. It drops a new version that nobody has touched for 7 days. While `STUFFCLOUD_SITES_DIR` is not set nobody deletes files, so
 accounts that have some cannot be deleted ([what to do](docs/ACCOUNT-DATA.md#while-hosting-is-switched-off)). `stuffcloud-app site list|get|take-down|delete|set-password|remove-password` is for the

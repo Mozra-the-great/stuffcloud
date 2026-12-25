@@ -11314,6 +11314,360 @@
         }
       }
     },
+    "/api/v1/sites/{domain}/{name}/text": {
+      "get": {
+        "tags": [
+          "sites"
+        ],
+        "summary": "`GET /api/v1/sites/{domain}/{name}/text`.",
+        "operationId": "getSiteText",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "description": "The domain of the zone in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "example.org"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The name of the site in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "garden"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The text with all its files, also while the site is offline",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The entity tag of the text"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextDocument"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the permission sites:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller has no such site, or it is not a text",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This instance hosts no sites (hosting-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests for files at once, of the account or in all; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The storage of the sites cannot be used, or the files are not those of the text",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "sites"
+        ],
+        "summary": "`PUT /api/v1/sites/{domain}/{name}/text`.",
+        "operationId": "putSiteText",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "description": "The domain of the zone in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "example.org"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The name of the site in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "garden"
+          },
+          {
+            "name": "lifetime",
+            "in": "query",
+            "description": "The end of the site from now on: `1h`, `1d`, `7d`, `30d`, `permanent`, or a time (RFC 3339, UTC). Without it the site keeps its end; one that was never published, or is over, gets the default of the instance",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "30d"
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Validate and report the diff, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag of the text matches; that of the site is another one",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "`*`: only if the site has no text yet",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The full writable shape; a `meta` member is ignored. The body may be larger than that of other requests",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextSpec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The site shows this text, or did already (or a dry run). A site that was taken offline stays offline",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The entity tag of the text"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteWritten"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The site had no text and shows this one now",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The entity tag of the text"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the permission sites:write, the caller may not host such a site there any more, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller has no such site; it is made first, with PUT /api/v1/sites/{domain}/{name} or POST /api/v1/sites",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The site has files of its own, has a new version or is being published (conflict), the site or the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields, or a lifetime the site cannot have",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The storage of the sites failed or has no room to spare. When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sites/{domain}/{name}/versions": {
       "post": {
         "tags": [
@@ -15796,6 +16150,17 @@
             "description": "Its state: `draft` (never published), `published`, `expired` or `unpublished` (taken offline).",
             "example": "published"
           },
+          "text": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ExportedText",
+                "description": "What it shows when it is a text; null: it is none, or nothing was published. The content is in the raw files."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updated_at": {
             "type": "string",
             "description": "When it changed last."
@@ -15812,6 +16177,48 @@
             "type": "string",
             "description": "The domain of its zone.",
             "example": "example.org"
+          }
+        }
+      },
+      "ExportedText": {
+        "type": "object",
+        "description": "The text that a site shows.",
+        "required": [
+          "title",
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExportedTextFile"
+            },
+            "description": "Its files, in the order of the page."
+          },
+          "title": {
+            "type": "string",
+            "description": "Its title."
+          }
+        }
+      },
+      "ExportedTextFile": {
+        "type": "object",
+        "description": "A file of a text.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language that was chosen for it; null: none was."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name. Its content is the file `raw/<name>.txt` of the site.",
+            "example": "notes.md"
           }
         }
       },
@@ -18513,6 +18920,17 @@
                 "$ref": "#/components/schemas/SiteState",
                 "description": "`draft`: never published. `published`: online, unless its zone is switched off or its account disabled. `expired`: its\nend has come; a new end brings it back until it is deleted. `unpublished`: somebody took it offline."
               },
+              "text": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SiteTextFacts",
+                    "description": "The published version is a text (`GET .../text`); absent: it is not, or there is none."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "usage": {
                 "$ref": "#/components/schemas/UsageDocument",
                 "description": "What the published version uses."
@@ -18577,6 +18995,38 @@
           "unpublished"
         ]
       },
+      "SiteTextFacts": {
+        "type": "object",
+        "description": "What a site says of its text.",
+        "required": [
+          "title",
+          "files",
+          "etag"
+        ],
+        "properties": {
+          "etag": {
+            "type": "string",
+            "description": "The `ETag` of the text, not that of the site."
+          },
+          "files": {
+            "type": "integer",
+            "description": "How many files it has.",
+            "minimum": 0
+          },
+          "rewrite_failed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the server tried in vain to write the page again after an update (RFC 3339, UTC). The page is still the old one, and\nthe server tries again a day later. Absent: nothing failed."
+          },
+          "title": {
+            "type": "string",
+            "description": "Its title; it can be empty.",
+            "example": "Tomatoes in May"
+          }
+        }
+      },
       "SiteWritten": {
         "type": "object",
         "description": "The answer to a write of a site.",
@@ -18591,7 +19041,7 @@
             "items": {
               "$ref": "#/components/schemas/FieldChange"
             },
-            "description": "What changed (or would change) of the visibility, the state, the end, the new version, and whether there is a password."
+            "description": "What changed (or would change) of the visibility, the state, the end, the new version, whether there is a password, and the text."
           },
           "dry_run": {
             "type": "boolean",
@@ -18753,6 +19203,116 @@
           "app_address",
           "account_deleted"
         ]
+      },
+      "TextDocument": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TextSpec",
+            "description": "What its owner wrote."
+          },
+          {
+            "type": "object",
+            "required": [
+              "meta"
+            ],
+            "properties": {
+              "meta": {
+                "$ref": "#/components/schemas/TextMeta",
+                "description": "Read-only facts; ignored when the document is sent back with `PUT`."
+              }
+            }
+          }
+        ],
+        "description": "A text as `GET` returns it: the writable shape plus `meta`."
+      },
+      "TextFileSpec": {
+        "type": "object",
+        "description": "One file of a text.",
+        "required": [
+          "name",
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "Its content.",
+            "example": "# Tomatoes"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of its language, such as `rust`, `markdown` or `text`. `null` or absent: the name says it.",
+            "example": "markdown"
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name, without a directory. It says the language when none is chosen.",
+            "example": "notes.md"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TextMeta": {
+        "type": "object",
+        "description": "The read-only facts of a text.",
+        "required": [
+          "address",
+          "raw",
+          "etag"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Where its page is.",
+            "example": "garden.example.org"
+          },
+          "etag": {
+            "type": "string",
+            "description": "The entity tag of the text, as in the `ETag` header."
+          },
+          "raw": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Where each file is as it was sent, below the address and in the order of `files`. It is served as\n`text/plain; charset=utf-8`, whatever its name says.",
+            "example": [
+              "raw/notes.md.txt"
+            ]
+          },
+          "rewrite_failed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the server tried in vain to write the page again after an update (RFC 3339, UTC). Absent: nothing failed."
+          }
+        }
+      },
+      "TextSpec": {
+        "type": "object",
+        "description": "`PUT /api/v1/sites/{domain}/{name}/text`: the whole text.",
+        "required": [
+          "title",
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TextFileSpec"
+            },
+            "description": "The files, in the order of the page: 1 to 50, each 1 000 000 bytes at most and 2 000 000 together."
+          },
+          "title": {
+            "type": "string",
+            "description": "The title of the page, 200 characters at most. Empty: the name of the first file.",
+            "example": "Tomatoes in May"
+          }
+        },
+        "additionalProperties": false
       },
       "TokenDocument": {
         "allOf": [

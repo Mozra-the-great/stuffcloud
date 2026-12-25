@@ -393,6 +393,8 @@ fn every_operation_on_sites_has_a_command_or_a_reason() {
         "setSiteLifetime",
         "takeSiteDown",
         "putSiteUp",
+        "getSiteText",
+        "putSiteText",
         "listSiteFiles",
         "startSiteVersion",
         "dropSiteVersion",

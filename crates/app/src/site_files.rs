@@ -217,7 +217,7 @@ fn draft_id(version: &str) -> Result<DraftId, Problem> {
 }
 
 /// Runs `work` in a task of its own and waits for it. When the request goes away the task goes on.
-async fn to_the_end<T: Send + 'static>(
+pub(crate) async fn to_the_end<T: Send + 'static>(
     work: impl Future<Output = Result<T, Problem>> + Send + 'static,
 ) -> Result<T, Problem> {
     tokio::spawn(work)
@@ -497,6 +497,16 @@ async fn delete_file_inner(
         find_version(db, &site, &wanted, &host)
     })
     .await?;
+    if site
+        .version
+        .as_ref()
+        .is_some_and(|version| version.text.is_some())
+    {
+        return Err(Problem::with_detail(
+            ProblemKind::Conflict,
+            Refusal::Text.to_string(),
+        ));
+    }
     if site
         .version
         .is_some_and(|version| version.stage != Version::Draft)

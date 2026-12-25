@@ -20,6 +20,7 @@ fn event() -> impl Strategy<Value = Event> {
         1 => Just(Event::StartVersion),
         1 => Just(Event::DropVersion),
         1 => prop::option::of(end()).prop_map(|end| Event::BeginPublish { end }),
+        1 => prop::option::of(end()).prop_map(|end| Event::BeginReplace { end }),
         3 => Just(Event::FinishPublish),
         1 => Just(Event::FailPublish),
         1 => Just(Event::TakeDown),
@@ -44,6 +45,8 @@ impl Watcher {
             Event::FinishPublish => self.has_files = true,
             Event::TakeDown => self.taken_down = true,
             Event::PutUp | Event::BeginPublish { .. } => self.taken_down = false,
+            // Somebody stopped the first publish, which failed then. The site is a draft, and a draft is not offline.
+            Event::BeginReplace { .. } if !self.has_files => self.taken_down = false,
             _ => {}
         }
     }
@@ -85,7 +88,7 @@ proptest! {
                 prop_assert!(life.expires_at.is_some());
             }
             // Until a version is published, nothing about it changes the site. A grace can start anew.
-            if let Event::StartVersion | Event::DropVersion | Event::BeginPublish { .. } | Event::FailPublish = event {
+            if let Event::StartVersion | Event::DropVersion | Event::BeginPublish { .. } | Event::BeginReplace { .. } | Event::FailPublish = event {
                 prop_assert_eq!((life.state, life.expires_at), (before.state, before.expires_at));
                 prop_assert_eq!(life.grace_from.is_some(), before.grace_from.is_some());
             }

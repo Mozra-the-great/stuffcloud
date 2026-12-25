@@ -42,6 +42,7 @@ mod site_passwords;
 mod site_routes;
 mod site_store;
 mod site_store_id;
+mod site_texts;
 mod sites;
 mod tokens;
 mod tool_switches;

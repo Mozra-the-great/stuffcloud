@@ -160,6 +160,10 @@ fn site_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value
             Some("/api/v1/sites/example.net/garden/lifetime"),
             Some(json!({"lifetime": "1d"})),
         ),
+        ("/api/v1/sites/{domain}/{name}/text", "PUT") => (
+            Some("/api/v1/sites/example.net/garden/text"),
+            Some(json!({"title": "", "files": [{"name": "a.md", "content": ""}]})),
+        ),
         ("/api/v1/sites/{domain}/{name}/password", "PUT") => (
             Some("/api/v1/sites/example.net/garden/password"),
             Some(json!({"password": "tomatoes in may"})),

@@ -19,6 +19,7 @@ Domain types and validation, API building blocks. No I/O.
   sites and of files; ADR 0057
 - `site_route.rs`: the file that switches a site on, what has to change; ADR 0050
 - `site_state.rs`: the life of a site: states, versions, the grace clock; ADR 0056
+- `site_text.rs`: what the database keeps of a text besides its raw files; ADR 0067
 - `subdomain.rs`: `Subdomain`, the name of a site
 - `zip.rs`: writer of ZIP archives that are sent while they are made; ADR 0058
 - `zone.rs`: domains, sub-levels, the document of a zone, derived names, the hold of a name; ADR 0047

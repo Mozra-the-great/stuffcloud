@@ -17,7 +17,7 @@ ADR 0013; the network scan covers it like `src/tools`.
 - `ops-worker.ts`, `runners.ts`, `thumbs-worker.ts`: workers + pools
 - `PageGrid.svelte`: page grid on kern's SelectGrid
 - `thumbnails.ts`: pictures on pdf.js
-- `zip.ts`: ZIP writer
+- `zip.ts`: ZIP writer, for the upload to a site too
 
 ## `web/apps/web/src/images`
 

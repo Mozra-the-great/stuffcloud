@@ -179,6 +179,21 @@ fn an_archive_has_only_so_many_entries() {
     assert_eq!((&*kind, entry), ("archive-refused", None));
 }
 
+/// 65 535 in the end means that the number is in a ZIP64 end. Without one, a program that looks for it could find another.
+#[test]
+fn as_many_entries_as_an_end_can_say_need_another_end() {
+    let limits = Limits {
+        files: 65_535,
+        ..WIDE
+    };
+    let with =
+        |entries: usize| site((1..entries).map(|number| Entry::stored(&format!("{number}"), b"")));
+    assert_eq!(checked(&with(65_534), limits).unwrap().usage.files, 65_534);
+    let (kind, entry, detail) = refused(&with(65_535), limits);
+    assert_eq!((&*kind, entry), ("archive-refused", None));
+    assert!(detail.contains("directory"), "{detail}");
+}
+
 /// What is left out has a limit too: as much as the site.
 #[test]
 fn rubbish_has_a_limit() {
@@ -260,4 +275,19 @@ fn an_archive_has_a_size() {
     };
     assert_eq!(most_bytes(&limits), 2_000_000 + 16_777_216);
     assert_eq!(most_bytes(&Limits::NONE), u64::MAX);
+}
+
+/// A client has a text of its own for each kind of fault, so the document says which one it is.
+#[test]
+fn a_refusal_says_what_kind_it_is() {
+    let reason = |archive: &[u8], limits| checked(archive, limits).unwrap_err()["reason"].clone();
+    let file = |name| Entry::stored(name, b"x");
+    assert_eq!(reason(&site([file(".env")]), WIDE), "hidden-name");
+    assert_eq!(reason(&site([file("a"), file("a")]), WIDE), "duplicate");
+    assert_eq!(reason(&site([file("a"), file("A")]), WIDE), "duplicate");
+    assert_eq!(reason(b"no archive at all", WIDE), "unreadable");
+    assert_eq!(reason(&archive(&[file("a")]), WIDE), "no-index");
+    // What does not fit is no fault of the archive.
+    let small = Limits { files: 1, ..WIDE };
+    assert_eq!(reason(&site([file("a")]), small), serde_json::Value::Null);
 }

@@ -10,6 +10,7 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use stuffcloud_core::field::FieldError;
+use stuffcloud_core::unzip::ArchiveFault;
 use stuffcloud_db::{CredentialKind, DbError};
 use utoipa::ToSchema;
 
@@ -325,6 +326,9 @@ pub struct ProblemBody {
     /// is long. It is whatever the archive says, so show it as text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entry: Option<String>,
+    /// What is wrong with an archive (`archive-refused` only), for a text in another language than `detail`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<ArchiveFault>,
 }
 
 /// An error response of the API.
@@ -338,13 +342,20 @@ pub struct Problem {
     about: Option<About>,
 }
 
+/// The entry of an archive that is at fault, and what is wrong with the archive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AboutArchive {
+    entry: Option<String>,
+    reason: Option<ArchiveFault>,
+}
+
 /// What a problem is about; never two of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum About {
     /// Sites in the way.
     Sites(AffectedSites),
-    /// An entry of an archive.
-    Entry(String),
+    /// An archive. In a box, because every answer of the API has room for the largest of these.
+    Archive(Box<AboutArchive>),
 }
 
 impl Problem {
@@ -560,7 +571,16 @@ impl Problem {
     /// The same answer with the entry of an archive that it is about.
     #[must_use]
     pub fn with_entry(mut self, entry: Option<String>) -> Self {
-        self.about = entry.map(About::Entry);
+        let reason = None;
+        self.about = Some(About::Archive(Box::new(AboutArchive { entry, reason })));
+        self
+    }
+
+    /// The same answer with what is wrong with an archive, and the entry that is at fault when it is one.
+    #[must_use]
+    pub fn with_fault(mut self, reason: ArchiveFault, entry: Option<String>) -> Self {
+        let reason = Some(reason);
+        self.about = Some(About::Archive(Box::new(AboutArchive { entry, reason })));
         self
     }
 
@@ -632,10 +652,10 @@ impl Problem {
     /// The document that is sent.
     #[must_use]
     pub fn body(&self) -> ProblemBody {
-        let (affected_sites, entry) = match &self.about {
-            Some(About::Sites(sites)) => (Some(sites.clone()), None),
-            Some(About::Entry(entry)) => (None, Some(entry.clone())),
-            None => (None, None),
+        let (affected_sites, entry, reason) = match &self.about {
+            Some(About::Sites(sites)) => (Some(sites.clone()), None, None),
+            Some(About::Archive(about)) => (None, about.entry.clone(), about.reason),
+            None => (None, None, None),
         };
         ProblemBody {
             type_uri: self.kind.type_uri(),
@@ -645,6 +665,7 @@ impl Problem {
             errors: self.errors.clone(),
             affected_sites,
             entry,
+            reason,
         }
     }
 }

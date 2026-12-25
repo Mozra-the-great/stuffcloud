@@ -726,6 +726,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/account/tokens',
       '/account/data',
       '/account/usage',
+      '/account/upload',
       '/admin',
       '/admin/users',
       '/admin/sign-up',
@@ -982,6 +983,29 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
     expect(turn(own, `${accounts}?after=1-bob`)).toEqual(['path']);
     expect(turn(own, `${sites}/x?after=12`)).toEqual(['path']);
     expect(turn(own, `${sites}?after=12`, 'PUT')).toEqual(['method', 'path']);
+  });
+
+  it('lets the page of the upload list the sites and send an archive, and nothing wider', () => {
+    const page = `${ORIGIN}/account/upload`;
+    const sites = `${ORIGIN}/api/v1/sites`;
+    const archive = `${sites}/example.org/garden/archive`;
+    const send = (url: string, more: Partial<RecordedRequest> = {}): Rule[] =>
+      check(call({ page, url, method: 'POST', resourceType: 'xhr', ...more }));
+    expect(send(archive)).toEqual([]);
+    expect(send(`${sites}?after=12`, { method: 'GET', resourceType: 'fetch', body: null })).toEqual(
+      [],
+    );
+    for (const [url, more] of [
+      [`${archive}?x=1`, {}],
+      [`${archive}/x`, {}],
+      [`${sites}/example.org/garden`, {}],
+      [archive, { page: `${ORIGIN}/account/usage` }],
+      [archive, { page: `${ORIGIN}/tools/base64` }],
+      [archive, { method: 'PUT' }],
+      [archive, { resourceType: 'beacon' }],
+    ] as const) {
+      expect(send(url, more), url).toContain('path');
+    }
   });
 
   it('lets the page of the audit log filter it, and nothing wider', () => {

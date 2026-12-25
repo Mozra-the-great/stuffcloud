@@ -246,6 +246,12 @@ interface NewPasskey {
 /** A site of the own account, as the page of its storage reads it. */
 export type MockOwnSite = Pick<Body<'SiteMeta'>, 'address' | 'state' | 'usage' | 'version'>;
 
+/** One own site in the API, its archive, and its version with what is done with it (#52). */
+const OWN_SITE =
+  /^([A-Z]+) \/sites\/([a-z0-9.-]+)\/([a-z0-9-]+)(?:\/(archive|versions\/([0-9a-f]+)(\/publish)?))?$/;
+/** What an archive becomes in the mock, which cannot look into it. */
+const UPLOADED: Body<'UsageDocument'> = { bytes: 24_500, files: 3, folders: 1 };
+
 const HOSTING: Body<'HostingDocument'> = {
   enabled: true,
   zones: [],
@@ -474,6 +480,9 @@ export class AccountApi {
     if (/^[A-Z]+ \/tokens(?:\/|$)/.test(operation)) {
       return this.#ownTokens(operation, request);
     }
+    if (OWN_SITE.test(operation)) {
+      return this.#ownSite(operation, request);
+    }
     switch (operation) {
       case 'GET /auth/session':
         return { status: 200, body: this.#state() };
@@ -694,7 +703,12 @@ export class AccountApi {
       return problem(401, 'unauthenticated');
     }
     const after = Number(new URL(request.url()).searchParams.get('after') ?? 0);
-    const rest = this.ownSites.map((site, index) => ({ ...site, id: index + 1 })).slice(after);
+    const rest = this.ownSites
+      .map((site, index) => {
+        const [name = '', ...zone] = site.address.split('.');
+        return { ...site, id: index + 1, name, zone: zone.join('.') };
+      })
+      .slice(after);
     const seen = rest.slice(0, 50);
     return {
       status: 200,
@@ -703,6 +717,71 @@ export class AccountApi {
         ...(rest.length > seen.length ? { next: after + seen.length } : {}),
       },
     };
+  }
+
+  /** What a write of an own site is based on: every one changes it. */
+  #siteVersion = 1;
+  /** The files that the mock says are left out of the next archive. */
+  leftOut: readonly string[] = [];
+
+  /** One own site: read, given an archive, published, or without its new version. */
+  #ownSite(operation: string, request: Request): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    const [, method, zone, name, , version, publish] = OWN_SITE.exec(operation) ?? [];
+    const at = this.ownSites.findIndex(
+      ({ address }) => address === `${String(name)}.${String(zone)}`,
+    );
+    const site = this.ownSites[at];
+    if (site === undefined || (version !== undefined && version !== site.version?.id)) {
+      return problem(404, 'not-found');
+    }
+    const etag = (): string => `"site-${String(this.#siteVersion)}"`;
+    const document = (one: MockOwnSite): object => ({
+      visibility: 'public',
+      meta: { ...one, id: at + 1, zone, name, etag: etag() },
+    });
+    if (method === 'GET') {
+      return { status: 200, body: document(site) };
+    }
+    const based = request.headers()['if-match'];
+    if (based !== undefined && based !== etag()) {
+      return problem(412, 'precondition-failed');
+    }
+    const now = '2026-12-25T10:00:00Z';
+    let next: MockOwnSite = { address: site.address, state: site.state, usage: site.usage };
+    if (operation.endsWith('/archive')) {
+      if (site.version) {
+        return problem(409, 'conflict');
+      }
+      const id = '9f86d081884c7d659a2feaa0c55ad015';
+      const made = {
+        id,
+        state: 'draft',
+        usage: UPLOADED,
+        created_at: now,
+        updated_at: now,
+      } as const;
+      next = { ...next, version: made };
+    } else if (publish !== undefined && site.version) {
+      next = { ...next, state: 'published', usage: site.version.usage };
+    }
+    this.ownSites = this.ownSites.with(at, next);
+    this.#siteVersion += 1;
+    const written = { result: 'updated', dry_run: false, diff: [], resource: document(next) };
+    return operation.endsWith('/archive')
+      ? {
+          status: 201,
+          body: {
+            ...written,
+            archive: {
+              usage: UPLOADED,
+              left_out: { count: this.leftOut.length, names: this.leftOut.slice(0, 20) },
+            },
+          },
+        }
+      : { status: 200, body: written };
   }
 
   /** What all accounts use, the most storage first, and the disk (ADR 0062). */

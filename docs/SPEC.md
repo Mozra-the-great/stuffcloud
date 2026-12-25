@@ -603,8 +603,8 @@ Rules
    owner wants them for this text (off at first): it is loaded from its own server, which learns the network address of every reader ([ADR 0068](adr/0068-pictures-in-texts.md)).
    A text is a site with one request for its whole version, `GET`/`PUT .../{name}/text`, and an update of the renderer writes its page again
    ([ADR 0067](adr/0067-texts-as-sites.md)). Until #54 only an account can send one, and only its owner changes it.
-2. **Code upload**: individual files or folders by drag and drop (the browser
-   bundles them); CLI/API deploy (`stuffcloud deploy ./dist`). `index.html`
+2. **Code upload**: individual files or folders by drag and drop or a dialog (the browser
+   bundles them, page `/account/upload`); CLI/API deploy (`stuffcloud deploy ./dist`). `index.html`
    required at the top of an archive; a version of single files needs none. A whole folder comes as one ZIP archive
    (`POST /api/v1/sites/{domain}/{name}/archive`, [ADR 0065](adr/0065-a-site-from-an-archive.md)): it is unpacked while it
    arrives, and becomes a whole new version or none. TAR is not read. Server-side hardening: path normalisation, no symlinks, size and

@@ -252,6 +252,7 @@ describe('loading', () => {
       '/account/tokens',
       '/account/data',
       '/account/usage',
+      '/account/upload',
       '/admin',
       '/admin/:page',
       '/register',
@@ -273,13 +274,14 @@ describe('loading', () => {
       'account-tokens',
       'account-data',
       'account-usage',
+      'account-upload',
       'admin',
       'admin-page',
       'register',
       'password-reset',
       'tool:a',
     ]);
-    for (const route of [...routes.slice(0, 15), notFound]) {
+    for (const route of [...routes.slice(0, 16), notFound]) {
       const module = await route.load();
       expect(typeof module.default).toBe('function');
     }

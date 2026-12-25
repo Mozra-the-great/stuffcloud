@@ -40,7 +40,7 @@ export interface Whole {
 
 const isCount = (value: unknown): value is number => typeof value === 'number';
 
-function filesOf(document: unknown): Files | undefined {
+export function filesOf(document: unknown): Files | undefined {
   if (!isRecord(document)) {
     return undefined;
   }

@@ -116,6 +116,21 @@ updates:
       - dependency-name: "rust"
         update-types: ["version-update:semver-minor", "version-update:semver-patch"]
 
+  # The `edge` image (docker/edge/Dockerfile): the same rules (a test in crates/edge checks the Rust image).
+  - package-ecosystem: "docker"
+    directory: "/docker/edge"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "chore(docker)"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "rust"
+        update-types: ["version-update:semver-minor", "version-update:semver-patch"]
+
   # Images of compose.dev.yml and compose.authentik.yml (one PR per image, so a failure maps to one update).
   # The CI job `authentik` logs people in with a proposed authentik before anybody merges it.
   - package-ecosystem: "docker-compose"

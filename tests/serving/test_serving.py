@@ -569,6 +569,18 @@ class EdgeTest(ServingTest):
         self.assertEqual(self.lan("internal-account", "/.stuffcloud/report", method="POST", body=b"x" * 64_000).status, 200)
         self.assert_page(self.lan("internal-account", "/.stuffcloud/report", method="POST", body=b"x" * 64_001), 413)
 
+    def test_edge_hears_of_a_form_when_all_of_it_is_here(self) -> None:
+        edge = self.stack.edge_lan
+        before, body = edge.begun, b"x" * 20_000
+        head = f"POST /.stuffcloud/unlock HTTP/1.1\r\nHost: {host('internal-account-protected')}\r\nContent-Length: {len(body)}\r\n\r\n"
+        with self.stack.lan.connect() as connection:
+            connection.sendall(head.encode() + body[:-1])
+            time.sleep(0.5)
+            self.assertEqual(edge.begun, before)
+            connection.sendall(body[-1:])
+            self.assertTrue(connection.recv(4096).startswith(b"HTTP/1.1 303 "))
+        self.assertEqual((edge.begun, edge.received[-1].body), (before + 1, body))
+
     def test_nobody_passes_while_edge_is_down(self) -> None:
         port = self.stack.lan_without_edge
         for kind in (*INTERNAL[2:], PUBLIC[1]):

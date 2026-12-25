@@ -11,8 +11,8 @@ Greenfield project (public, GPL-3.0).
 Rust backend (Cargo workspace: `axum`, `tokio`, SQLite) + Svelte/Vite frontend
 (TypeScript strict), Caddy, Docker Compose. See `docs/SPEC.md` sections 4 and 14.
 Exists so far: `crates/core` (validation, no I/O), `crates/db` (SQLite, migrations),
-`crates/mail` (SMTP transport and message builder), `crates/passkey` (check of WebAuthn answers), `crates/oidc` (check of what an OpenID provider answers), `crates/storage` (files of hosted sites), `crates/app` (LAN API), `fuzz/` and the `web/` scaffold. `edge` and `cli` are added in the
-phase that needs them; each new crate inherits `[workspace.lints]` (`[lints] workspace = true`).
+`crates/mail` (SMTP transport and message builder), `crates/passkey` (check of WebAuthn answers), `crates/oidc` (check of what an OpenID provider answers), `crates/storage` (files of hosted sites), `crates/app` (LAN API), `crates/edge` (public endpoints, not in use yet), `crates/edge-db` (the file `app` writes for it), `fuzz/` and the `web/` scaffold. `cli` is added in the
+phase that needs it; each new crate inherits `[workspace.lints]` (`[lints] workspace = true`).
 
 ## Structure
 
@@ -37,7 +37,7 @@ python -m unittest discover -s scripts/ci -p "test_*.py"   # CI helper tests (Py
 python -m pip install --require-hashes --no-deps -r scripts/ci/requirements-mutmut.txt   # once (Linux/macOS/WSL; mutmut needs fork)
 python -m coverage run -m unittest discover -s scripts/ci -p "test_*.py" && python -m coverage report   # line + branch coverage of the helpers (pyproject.toml, floor 99 %)
 mutmut run && mutmut export-cicd-stats && python scripts/ci/mutation_gate.py   # every mutant of scripts/ci/*.py must be caught (mutmut: pyproject.toml); `mutmut results`, `mutmut show <name>`
-python scripts/ci/check_cookies.py            # no cookie with a Domain attribute, Set-Cookie only in app/src/auth.rs, no document.cookie
+python scripts/ci/check_cookies.py            # no cookie with a Domain attribute, Set-Cookie only in app/src/auth.rs and edge/src/answer.rs, no document.cookie
 python scripts/ci/check_crypto.py             # crypto in product code only at the reviewed call sites (ALLOWLIST with reasons)
 STUFFCLOUD_FORBIDDEN_DOMAINS=... python scripts/ci/check_operator_domains.py   # no operator domain or e-mail address in tracked files (list never in the repo; CONTRIBUTING.md)
 python scripts/ci/changelog.py check --base origin/main   # changelog fragments: format, and one per PR (commit first)
@@ -46,7 +46,7 @@ python scripts/ci/license_gate.py             # npm license gate (needs pnpm; in
 python scripts/ci/third_party.py --write      # regenerate docs/THIRD-PARTY.md after a lockfile change
 cargo run -q -p stuffcloud-app -- permissions > docs/api/permissions.md   # after a route or matrix change (a test fails when stale)
 STUFFCLOUD_CADDY=/path/to/caddy python3 -m unittest discover -s tests/serving   # the serving layer against a real Caddy (Linux, WSL)
-cargo run -q -p stuffcloud-app -- caddyfile > docker/caddy/serving.caddy   # after a change of headers.rs, content_type.rs, site_route.rs or caddy.rs in crates/core/src (a test fails when stale)
+cargo run -q -p stuffcloud-app -- caddyfile > docker/caddy/serving.caddy   # after a change of headers.rs, content_type.rs, site_route.rs, platform_page.rs or caddy.rs in crates/core/src (a test fails when stale)
 cargo run -q -p stuffcloud-app -- openapi > docs/api/openapi.json   # after a handler change, then:
 (cd web && pnpm --filter @stuffcloud/api-client generate -- --input ../../../docs/api/openapi.json)
 docker compose -f compose.dev.yml up --build  # local dev stack (README, "Local development stack")

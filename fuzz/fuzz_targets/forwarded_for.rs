@@ -5,14 +5,14 @@
 //! address; an address is internal exactly when its canonical form is; and a request is taken for
 //! one through an unlisted proxy exactly by the rules restated here: without a list a local peer,
 //! with one a peer off it that forwards (#307), or a listed peer whose header names no client or
-//! names hops beyond it (#327).
+//! names hops beyond it (#327). `edge` takes one field with one address for the client, and nothing else.
 #![no_main]
 
 use std::net::IpAddr;
 
 use libfuzzer_sys::fuzz_target;
 use stuffcloud_core::client_ip::{
-    Block, Bucket, ProxyList, canonical, client_address, is_internal, unlisted_proxy,
+    Block, Bucket, ProxyList, canonical, client_address, is_internal, named_client, unlisted_proxy,
 };
 
 fuzz_target!(|data: &[u8]| {
@@ -21,6 +21,15 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let fields: Vec<&[u8]> = lines.collect();
+    // What `edge` reads (ADR 0060): one field that is one address, whatever stands in the list.
+    let whole = |field: &[u8]| std::str::from_utf8(field).ok()?.parse::<IpAddr>().ok();
+    let named = named_client(&fields);
+    assert_eq!(
+        named,
+        whole(fields.first().copied().unwrap_or_default())
+            .map(canonical)
+            .filter(|_address| fields.len() == 1)
+    );
     let Ok(list_text) = std::str::from_utf8(first) else {
         return;
     };

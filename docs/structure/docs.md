@@ -13,6 +13,7 @@
 - `docs/PERFORMANCE.md`: budgets and Lighthouse gate
 - `docs/PRIVACY-AND-LEGAL.md`: what an operator has to do for the privacy page and the imprint
 - `docs/security/auth.md`: threat model of the login and the accounts, OWASP ASVS level 2, what is open and what is accepted
+- `docs/security/edge-review.md`: what a review of `edge` looks at
 - `docs/security/hosting.md`: threat model, header sets and content-type table; a change there changes code and tests in
   the same PR
 - `docs/SPEC.md`: the specification

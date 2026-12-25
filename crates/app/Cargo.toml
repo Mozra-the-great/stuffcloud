@@ -18,7 +18,7 @@ axum.workspace = true
 futures-core.workspace = true
 getrandom.workspace = true
 http-body-util.workspace = true
-hyper.workspace = true
+hyper = { workspace = true, features = ["client"] }
 hyper-util.workspace = true
 prometheus-client.workspace = true
 rustls.workspace = true

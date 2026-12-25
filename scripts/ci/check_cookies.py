@@ -51,7 +51,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 # The files allowed to name the Set-Cookie header (relative to the repository root, with `/`).
-COOKIE_MODULES = frozenset({"crates/app/src/auth.rs"})
+COOKIE_MODULES = frozenset({"crates/app/src/auth.rs", "crates/edge/src/answer.rs"})
 # The only file that may construct a `SetCookie` (the type that cannot hold a Domain attribute).
 SET_COOKIE_BUILDERS = frozenset({"crates/core/src/cookie.rs"})
 # Rust test files read `Set-Cookie` from responses; they may name the header.

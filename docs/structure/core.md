@@ -10,7 +10,11 @@ Domain types and validation, API building blocks. No I/O.
 - `held_name.rs`: the query of the held names
 - `hosting.rs`: zone rules, `may_host`
 - `lifetime.rs`: how long a site may last, the settings group `lifetimes`
+- `password_form.rs`: the form for the password of a site; ADR 0060
 - `path.rs`: `SafeRelPath`, the relative path of a file in a site
+- `platform_page.rs`: the pages of stuffcloud on a site address, sent by Caddy and `edge`
+- `site_address.rs`: the host of a site as a request names it, its origin; ADR 0060
+- `site_pass.rs`: the cookie of a visitor who gave the password of a site; ADR 0060
 - `site_request.rs`: what a client sends about its sites, the queries of a list of sites and of files; ADR 0057
 - `site_route.rs`: the file that switches a site on, what has to change; ADR 0050
 - `site_state.rs`: the life of a site: states, versions, the grace clock; ADR 0056
@@ -91,6 +95,7 @@ Property tests (proptest), one file per topic, and the attack corpus:
 - `regression.rs`: attack corpus
 - `second_factor_properties.rs`
 - `secret_properties.rs`
+- `site_password_properties.rs`
 - `site_state_properties.rs`
 - `unzip/`: strict reader of what `zip.rs` writes, shared with the tests of `app`
 - `zip_properties.rs`

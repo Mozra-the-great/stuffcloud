@@ -54,7 +54,8 @@ subdomain rule that exists in two versions is a security bug waiting to happen.
   ([#104](https://github.com/Mozra-the-great/stuffcloud/issues/104)); the exact route set,
   the `forward_auth` versus proxy choice and how the "read-only except these tables"
   restriction is enforced are decided there. Its Dockerfile and compose entry depend on the
-  scope of F-04 (open owner question SF1).
+  scope of F-04 (open owner question SF1). *Decided in [ADR 0060](0060-the-edge-process-and-its-file.md): `edge` does not get the
+  database at all. `app` writes a small file for it, and what `edge` has to tell `app` goes the other way as files.*
 - The SQLite driver, which both processes use, is open in ADR 0001.
 - Threat model entry for `edge`: H-01 ([#45](https://github.com/Mozra-the-great/stuffcloud/issues/45)).
 

@@ -84,7 +84,7 @@ instance (`docker/caddy/serving.caddy`). It serves the files of `<name>` only wh
 `docker/caddy/sites/routes/public.public-account` to `public.internal-account` and the tunnel listener stops serving the site at
 once. `tests/serving` checks all of this against a real Caddy without Docker:
 `STUFFCLOUD_CADDY=/path/to/caddy python3 -m unittest discover -s tests/serving` (Linux, about four minutes; it needs
-the app too: `cargo build -p stuffcloud-app`, or its path in `STUFFCLOUD_APP`).
+the app and `edge` too: `cargo build -p stuffcloud-app -p stuffcloud-edge`, or their paths in `STUFFCLOUD_APP` and `STUFFCLOUD_EDGE`).
 What browsers make of it: `STUFFCLOUD_CADDY=/path/to/caddy pnpm --filter @stuffcloud/web e2e:serving` from `web/`.
 
 On a real server `app` writes these files: set `STUFFCLOUD_ROUTES_DIR` to a directory that exists, writable for `app` and read-only
@@ -284,5 +284,5 @@ is pinned by tag and digest; published ports bind to the loopback address. CI jo
 (`scripts/ci/check_container_hardening.py`) checks every compose file and Dockerfile in the
 repository, so a new service or image is covered without registering it, and checks the running
 containers again. A new service copies the `x-hardened` block in `compose.dev.yml`. `app` runs from a
-distroless image without a shell (its health check is `stuffcloud-app healthcheck`); `edge` joins
-with its own Dockerfile in H-19.
+distroless image without a shell (its health check is `stuffcloud-app healthcheck`); `edge` has
+its own (`docker/edge/Dockerfile`) and joins the stack when `app` writes its file (part 2 of H-19).

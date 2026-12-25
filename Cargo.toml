@@ -4,7 +4,8 @@
 # and the resource store; crates/mail: the optional SMTP transport and message builder;
 # crates/passkey: the WebAuthn ceremonies; crates/oidc: the checks of what an OpenID provider answers;
 # crates/storage: the files of hosted sites;
-# crates/app: the LAN API (axum). edge (public endpoints) and cli join them in phases 3 and later.
+# crates/app: the LAN API (axum); crates/edge: the public endpoints, with crates/edge-db between it and app (ADR 0060). cli joins
+# them later.
 # fuzz/ is a separate workspace because cargo-fuzz needs a nightly toolchain.
 
 [workspace]
@@ -24,6 +25,7 @@ publish = false
 [workspace.dependencies]
 stuffcloud-core = { path = "crates/core" }
 stuffcloud-db = { path = "crates/db" }
+stuffcloud-edge-db = { path = "crates/edge-db" }
 stuffcloud-mail = { path = "crates/mail" }
 stuffcloud-oidc = { path = "crates/oidc" }
 stuffcloud-passkey = { path = "crates/passkey" }
@@ -75,7 +77,8 @@ prometheus-client = "0.26.0"
 rusqlite = { version = "0.44.0", features = ["bundled", "hooks"] }
 # The connection to the OpenID provider (A-06, ADR 0043): HTTP/1 over the rustls and ring of the mailer, with the roots of the
 # system. No redirects, proxies or pools: there is nothing here that does them. All in the tree already (axum, lettre).
-hyper = { version = "1.12.0", default-features = false, features = ["client", "http1"] }
+# `app` adds the client half, and crates/edge the server half (ADR 0060).
+hyper = { version = "1.12.0", default-features = false, features = ["http1"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 http-body-util = "0.1.5"
 rustls-native-certs = "0.8.5"

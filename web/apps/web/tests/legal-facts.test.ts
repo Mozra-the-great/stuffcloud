@@ -85,10 +85,11 @@ describe('the names on the privacy page', () => {
         const [product = ''] = readFileSync(path, 'utf8').split('#[cfg(test)]');
         return [...product.matchAll(/HostCookie::new\(\s*("[^"]*"|\w+)/g)].map(([, name]) => name);
       });
+    // `edge` sets this one at the address of a site with a password, never at that of the app, so it is not in `facts.json`: the
+    // e2e tests would then accept it from the app. No site can get a password yet; the page names it when one can (ADR 0060, part 2).
+    const ofSites = '__Host-stuffcloud-site';
     expect(names.toSorted()).toEqual(
-      Object.values(facts.cookies)
-        .map((name) => `"${name}"`)
-        .toSorted(),
+      [...Object.values(facts.cookies), ofSites].map((name) => `"${name}"`).toSorted(),
     );
   });
 });

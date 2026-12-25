@@ -472,7 +472,16 @@ impl Problem {
     pub fn site_write_rate(wait_ms: i64) -> Self {
         Self::retry_later(
             wait_ms,
-            "this account made too many changes to its sites in a short time",
+            "this account made too many changes to its sites in a short time. Taking a site offline, deleting it and dropping a version always work",
+        )
+    }
+
+    /// Too many files sent or removed by one account in a short time (#503): the same 429.
+    #[must_use]
+    pub fn file_write_rate(wait_ms: i64) -> Self {
+        Self::retry_later(
+            wait_ms,
+            "this account sent or removed too many files in a short time",
         )
     }
 

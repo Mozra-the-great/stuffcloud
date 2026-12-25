@@ -38,7 +38,7 @@ use utoipa::ToSchema;
 
 use crate::accounts::parse_body;
 use crate::auth::Authentication;
-use crate::hosting::{Place, UploadLimits, Write, difference, noted, site_limits, storage_problem};
+use crate::hosting::{Place, UploadLimits, difference, noted, site_limits, storage_problem};
 use crate::incoming::{Broken, Incoming};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{WriteChange, preconditions};
@@ -337,7 +337,7 @@ async fn store(state: AppState, upload: Upload) -> Result<FileWritten, Problem> 
             return Err(Problem::with_detail(
                 ProblemKind::LimitReached,
                 format!(
-                    "all sites of this account can take {most} bytes together, with the versions that are not published yet. They take {used}, and this file can take up to {needed} more: each file and each directory counts {BYTES_PER_ENTRY} bytes on top of its content"
+                    "all sites of this account can take {most} bytes together, with the versions that are not published yet. They take {used}, and this file can take up to {needed} more: each file and each directory counts {BYTES_PER_ENTRY} bytes on top of its content. The version that is online counts until the new one replaces it, also when the new one is smaller. To make room, drop a version that is not published, or delete a site"
                 ),
             ));
         }
@@ -404,7 +404,7 @@ async fn put_file_inner(
     let host = Host::of(&parts)?;
     state
         .hosting()
-        .admit_write(host.user_id(), Write::File, state.now_millis())?;
+        .admit_file(host.user_id(), state.now_millis())?;
     plain(&parts)?;
     let (site, version, path) = key.split()?;
     if ContentRule::of(&path).delivery(SiteClass::Account) == Delivery::Refuse {
@@ -459,7 +459,7 @@ async fn put_file_inner(
         (status = 404, description = "The caller has no such site, or it has no such version", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The site or the account would have too much (limit-reached; a file that is replaced counts until the new one is there), the name collides with one that is there or the version is being published (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 411, description = "No Content-Length", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many uploads at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many uploads at once, of the account or in all, or too many files in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used or has no room to spare (storage-unavailable), or the file came too slowly (timeout)", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -484,7 +484,7 @@ async fn delete_file_inner(
     let host = Host::of(&parts)?;
     state
         .hosting()
-        .admit_write(host.user_id(), Write::File, state.now_millis())?;
+        .admit_file(host.user_id(), state.now_millis())?;
     plain(&parts)?;
     let (site, version, path) = key.split()?;
     let _files = state.hosting().files()?;
@@ -557,7 +557,7 @@ async fn delete_file_inner(
         (status = 403, description = "The token lacks the permission sites:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site, it has no such version, or that has no such file", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The version is being published (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many requests for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests for files at once, of the account or in all, or too many files in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -748,7 +748,7 @@ async fn start_inner(
     let host = Host::of(&parts)?;
     state
         .hosting()
-        .admit_write(host.user_id(), Write::Site, state.now_millis())?;
+        .admit_write(host.user_id(), state.now_millis())?;
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     let _files = state.hosting().files()?;
@@ -839,9 +839,6 @@ async fn drop_inner(
 ) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
     let host = Host::of(&parts)?;
-    state
-        .hosting()
-        .admit_write(host.user_id(), Write::Site, state.now_millis())?;
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     let (key, version) = key.split();
@@ -883,7 +880,6 @@ async fn drop_inner(
         (status = 404, description = "The caller has no such site, or it has no such version", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The version is being published (conflict)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn drop_site_version(
@@ -983,7 +979,7 @@ async fn publish_inner(
     let host = Host::of(&parts)?;
     state
         .hosting()
-        .admit_write(host.user_id(), Write::Site, state.now_millis())?;
+        .admit_write(host.user_id(), state.now_millis())?;
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     let request: PublishRequest = parse_body(state, &parts, body).await?;

@@ -149,26 +149,17 @@ impl TokenPaces {
     ///
     /// The wait in milliseconds when the token is beyond its pace (nothing is counted then).
     pub fn admit(&self, token_id: i64, now: i64) -> Result<(), i64> {
-        self.admit_cost(token_id, now, self.pace.interval_ms)
-    }
-
-    /// As [`TokenPaces::admit`], for a request that costs `cost_ms` ([`Pace::admit_cost`]).
-    ///
-    /// # Errors
-    ///
-    /// As [`TokenPaces::admit`].
-    pub fn admit_cost(&self, token_id: i64, now: i64, cost_ms: i64) -> Result<(), i64> {
         let mut table = self.table();
         if let Some(tat) = table.tokens.get_mut(&token_id) {
-            return self.count(tat, now, cost_ms);
+            return self.count(tat, now);
         }
         if table.tokens.len() >= self.capacity && !is_recent(table.swept_at, now, PACE_SWEEP_MS) {
             let _idle = table.sweep(self.pace, now);
         }
         if table.tokens.len() >= self.capacity {
-            return self.count(&mut table.others, now, cost_ms);
+            return self.count(&mut table.others, now);
         }
-        let next = self.pace.admit_cost(0, now, cost_ms)?;
+        let next = self.pace.admit(0, now)?;
         let _none = table.tokens.insert(token_id, next);
         Ok(())
     }
@@ -176,9 +167,9 @@ impl TokenPaces {
     /// Counts a request at `now` against the state `tat`. The state is brought down to what
     /// counts now even when the request is refused, so a token that was busy before the clock was
     /// set back waits for one request and not for the clock (#337).
-    fn count(&self, tat: &mut i64, now: i64, cost_ms: i64) -> Result<(), i64> {
+    fn count(&self, tat: &mut i64, now: i64) -> Result<(), i64> {
         *tat = self.pace.current(*tat, now);
-        *tat = self.pace.admit_cost(*tat, now, cost_ms)?;
+        *tat = self.pace.admit(*tat, now)?;
         Ok(())
     }
 

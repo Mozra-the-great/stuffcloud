@@ -32,7 +32,7 @@ use utoipa::ToSchema;
 
 use crate::accounts::parse_body;
 use crate::auth::Authentication;
-use crate::hosting::{Write, site_limits};
+use crate::hosting::site_limits;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{
     FieldChange, ResourceMeta, WriteChange, not_found, parse_document, precondition_failed,
@@ -746,7 +746,7 @@ async fn create_inner(state: &AppState, request: Request<Body>) -> Result<Respon
     let host = Host::of(&parts)?;
     state
         .hosting()
-        .admit_write(host.user_id(), Write::Site, state.now_millis())?;
+        .admit_write(host.user_id(), state.now_millis())?;
     let ctx = write_context(state, &parts)?;
     let request: NewSiteRequest = parse_body(state, &parts, body).await?;
     let zone = Domain::parse(&request.zone).map_err(|error| Problem::internal(&error))?;
@@ -845,7 +845,7 @@ async fn put_inner(
     let host = Host::of(&parts)?;
     state
         .hosting()
-        .admit_write(host.user_id(), Write::Site, state.now_millis())?;
+        .admit_write(host.user_id(), state.now_millis())?;
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     require_json(&parts.headers)?;
@@ -931,7 +931,15 @@ pub async fn put_site(
         .unwrap_or_else(IntoResponse::into_response)
 }
 
-/// Lets `step` happen to a site of the caller.
+/// Counts a change that has a pace ([`crate::hosting::WRITE_PACE`]).
+fn admit_change(state: &AppState, parts: &Parts) -> Result<(), Problem> {
+    state
+        .hosting()
+        .admit_write(Host::of(parts)?.user_id(), state.now_millis())
+}
+
+/// Lets `step` happen to a site of the caller. It has no pace here, because deleting a site and taking it offline must work at any
+/// time. Repeated, they change nothing and leave no trace in the audit log; what they undo has a pace.
 async fn act(
     state: &AppState,
     key: SiteKeyPath,
@@ -942,9 +950,6 @@ async fn act(
     + 'static,
 ) -> Result<Response, Problem> {
     let host = Host::of(parts)?;
-    state
-        .hosting()
-        .admit_write(host.user_id(), Write::Site, state.now_millis())?;
     let preconditions = preconditions(&parts.headers)?;
     let written = write(state, parts, move |db| {
         let before = find(db, &key, host.whose())?;
@@ -984,7 +989,6 @@ async fn act(
         (status = 403, description = "The token lacks the permission sites:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn delete_site(
@@ -1010,6 +1014,7 @@ async fn lifetime_inner(
     request: Request<Body>,
 ) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
+    admit_change(state, &parts)?;
     let ctx = write_context(state, &parts)?;
     let request: LifetimeRequest = parse_body(state, &parts, body).await?;
     let lifetime = request
@@ -1080,7 +1085,6 @@ pub async fn set_site_lifetime(
         (status = 404, description = "The caller has no such site", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The site was never published (conflict)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn take_site_down(
@@ -1130,7 +1134,8 @@ pub async fn put_site_up(
     request: Request<Body>,
 ) -> Response {
     let (parts, _body) = request.into_parts();
-    let ctx = match write_context(&state, &parts) {
+    let admitted = admit_change(&state, &parts).and_then(|()| write_context(&state, &parts));
+    let ctx = match admitted {
         Ok(ctx) => ctx,
         Err(problem) => return problem.into_response(),
     };

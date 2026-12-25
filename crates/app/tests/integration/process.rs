@@ -533,6 +533,32 @@ Connection: close
         assert!(!format!("{lines:?}{answer}").contains("canary"));
     }
 
+    /// #503: the variable reaches the running app, also the 0 that switches the reserve off.
+    #[test]
+    fn the_reserve_of_the_disk_is_the_one_of_the_operator() {
+        const LINE: &str =
+            "hosting is on; uploads leave this much of the disk free (0: nobody looks)";
+        let dir = tempfile::tempdir().unwrap();
+        let (data, sites) = (dir.path().join("data"), dir.path().join("sites"));
+        std::fs::create_dir(&data).unwrap();
+        std::fs::create_dir(&sites).unwrap();
+        let bootstrap = dir.path().join("bootstrap.json");
+        std::fs::write(&bootstrap, r#"{"version":1}"#).unwrap();
+        let reserve = |extra: &[(&str, &str)]| {
+            let (code, lines) = stop(start(&data, &bootstrap, extra));
+            assert_eq!(code, Some(0));
+            let mut lines = lines.iter();
+            let line = lines.find(|line| line["fields"]["message"] == LINE);
+            line.map(|line| line["fields"]["reserve_bytes"].as_u64().unwrap())
+        };
+        let hosting = ("STUFFCLOUD_SITES_DIR", sites.to_str().unwrap());
+        assert_eq!(reserve(&[]), None);
+        for (megabytes, bytes) in [("0", 0), ("7", 7_000_000)] {
+            let set = [hosting, ("STUFFCLOUD_SITES_RESERVE_MB", megabytes)];
+            assert_eq!(reserve(&set), Some(bytes));
+        }
+    }
+
     /// #477: a start that fails holds no address. Nobody was there, and the address may be a mistyped one.
     #[test]
     fn a_start_that_fails_holds_no_address() {

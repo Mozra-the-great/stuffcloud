@@ -10109,16 +10109,6 @@
                 }
               }
             }
-          },
-          "429": {
-            "description": "Too many changes to the sites of the account in a short time; see Retry-After",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
           }
         }
       }
@@ -10757,16 +10747,6 @@
                 }
               }
             }
-          },
-          "429": {
-            "description": "Too many changes to the sites of the account in a short time; see Retry-After",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
           }
         }
       }
@@ -11103,16 +11083,6 @@
                 }
               }
             }
-          },
-          "429": {
-            "description": "Too many changes to the sites of the account in a short time; see Retry-After",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
           }
         }
       }
@@ -11430,7 +11400,7 @@
             }
           },
           "429": {
-            "description": "Too many uploads at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After",
+            "description": "Too many uploads at once, of the account or in all, or too many files in a short time; see Retry-After",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11573,7 +11543,7 @@
             }
           },
           "429": {
-            "description": "Too many requests for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After",
+            "description": "Too many requests for files at once, of the account or in all, or too many files in a short time; see Retry-After",
             "content": {
               "application/problem+json": {
                 "schema": {

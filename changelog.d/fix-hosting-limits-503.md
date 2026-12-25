@@ -6,7 +6,8 @@
 ### Changed
 - In the storage of an account every file and every directory counts 4,096 bytes on top of its content, so empty files are not free any more (#503). An
   account that is above its limit because of this keeps everything and cannot add to it.
-- All changes of sites have one pace for each account (#503): 300 at once, then 2 a minute, and 90,000 files at once, then 10 a second. Beyond it the
+- Changes of sites have a pace for each account (#503): 300 at once, then 2 a minute. Files have one of their own: 90,000 at once, then 10 a second.
+  Taking a site offline, deleting it and dropping a version never wait. Beyond it the
   answer is `429`. Admins who act on the sites of others have none.
 - An upload that sends less than 8 KiB a second after its first minute ends (#503).
 - `STUFFCLOUD_ROUTES_DIR` must not overlap with the data directory or with `STUFFCLOUD_SITES_DIR`, or the start is refused (#503).

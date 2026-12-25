@@ -110,10 +110,12 @@ of decisions 5 and 6. The numbers below are proposals; the owner has not confirm
 2. **Some of the disk stays free**: `STUFFCLOUD_SITES_RESERVE_MB`, 1 000 by default, 0 turns it off. It describes a disk, so it is a variable of the deployment and
    no setting. What needs room, an upload and a new version, is answered with `503` (`storage-unavailable`) when it would not leave that much, together with the uploads that
    run. For each 16 KiB of the reserve one more file must be possible (inodes). Publishing is a rename, so it goes on, as does all that deletes. A disk that
-   cannot be asked has no room. Data that an upload has already written counts twice until it ends, so the refusal comes rather early than late.
-3. **All changes of sites have one pace for each account.** A file sent or removed costs 100 ms, anything else (create, change, extend, take offline or put online, start, drop or publish a
-   version, delete) 30 seconds, out of 150 minutes that are there at the beginning and come back with time. So 90 000 files or 300 changes go at once, and then 10 files a second or 2 changes a
-   minute. Refused and dry runs count too, because they cost the same work. The pace for new sites (20, then one a minute) stays. Admins who act on the sites of others have none: they clean up.
+   cannot be asked has no room; one that does not know its numbers (all zero, as some with FUSE say) stops nobody. The log has the reserve at the start. Data that an upload has already written counts twice until it ends, so the refusal comes rather early than late.
+3. **Changes of sites have a pace for each account, and files have one of their own.** 300 changes at once (create, change, extend, put online, start or publish a version), then 2 a minute; 90 000
+   files sent or removed at once, then 10 a second. Refused and dry runs count too, because they cost the same work. The pace for new sites (20, then one a minute) stays.
+   **Taking a site offline, deleting it and dropping a version have no pace.** Otherwise somebody with a stolen token could keep the account busy, and the owner could
+   not take a phishing page offline. Repeated, they change nothing and write no line into the audit log, and what they undo has a pace, so the log cannot be filled with them. For the
+   same reason files do not share the pace of the changes. Admins who act on the sites of others have none: they clean up.
 4. **A pass of the task that deletes files ends at the entry that was the newest when it began.** Whoever deletes sites all the time kept it from everything else it does.
 5. **An upload needs 8 KiB a second on average** after its first minute. Until now a byte every 29 seconds kept a place for an hour. Only the time in which the app waits for
    the client counts, so a slow disk is nobody's fault. A slow line that sends four files at once needs 32 KiB a second; the answer (`503`, `timeout`) says to send fewer at once.
@@ -124,12 +126,24 @@ of decisions 5 and 6. The numbers below are proposals; the owner has not confirm
 8. **The store cuts the page of a list** and does not collect 100 000 names for 200 of them.
 9. **The directories of the sites, the routes and the data must not overlap**, each with each. A site inside the directory of the routes could decide what is served.
 
-**Not solved:** many accounts together can still take all 32 places for uploads, each for a minute at a time. With open sign-up the limits of accounts (#62) decide how many that are.
+**Not solved:**
+
+- Many accounts together can still take all 32 places for uploads, each for a minute at a time.
+- An upload holds the room it announced until it ends, at 8 KiB a second for up to an hour. One account can hold four times `site_megabytes`, and eight accounts all 32 places: 6.4 GB with the
+  defaults. While the disk has less than that above the reserve, others get `503`.
+- The file system can run out of files (inodes) before it runs out of bytes. An entry counts 4 096 bytes, but ext4 has one inode for each 16 KiB by default: an account with 5 GB can have 1.2 million
+  entries, the inodes of a disk of 20 GB. The reserve keeps some of them (61 000 with 1 000 MB), so the database goes on, but nobody can upload any more.
+- An account at its limit cannot upload a smaller version of a site, because the version that is online counts until it is replaced. Letting that through would let every account use twice its limit. The way
+  out is to drop another version, to delete a site, or an admin who raises the limit for a while. The answer says so.
+
+What to set for an open sign-up (#62): a disk of its own for the sites, with more than 32 times `site_megabytes` free above the reserve; a file system that makes inodes as needed (Btrfs, XFS), or
+ext4 made with `-i 4096`; and smaller `storage_megabytes`, `site_files`, `site_folders` and `sites_per_account`, so that the expected number of accounts fits.
 
 Alternatives:
 
 - **Counting blocks as the file system does** (`st_blocks`): the number would differ between two disks, and nobody could tell in advance whether a site fits.
 - **A smaller limit of files for each account**: one more number to explain, and somebody with one large documentation would hit it first.
+- **One pace for files and changes**: a file every 100 ms would leave nothing for a change, so an account that is busy could never change a site again.
 - **The reserve as a setting of the API**: an admin in the browser does not know the disk, and could fill the one that has the database.
 
 ## Addendum: which directory belongs to which database (2026-12-25, #503)

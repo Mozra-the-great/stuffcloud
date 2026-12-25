@@ -725,12 +725,16 @@ impl Hosted {
     }
 }
 
-/// Every file below `root`, with its path from there.
+/// Every file below `root`, with its path from there. A folder that is deleted meanwhile has none.
 fn below(root: &std::path::Path) -> Vec<String> {
     let mut files = Vec::new();
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(&folder).unwrap() {
+        let entries = match std::fs::read_dir(&folder) {
+            Err(gone) if gone.kind() == std::io::ErrorKind::NotFound && folder != root => continue,
+            entries => entries.unwrap(),
+        };
+        for entry in entries {
             let entry = entry.unwrap();
             if entry.file_type().unwrap().is_dir() {
                 folders.push(entry.path());

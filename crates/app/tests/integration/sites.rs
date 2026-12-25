@@ -1158,7 +1158,8 @@ async fn an_admin_removes_a_site_that_cannot_be_read() {
     let hosted = Hosted::new().await;
     hosted.publish(GARDEN, b"one").await;
     hosted.publish(MEADOW, b"two").await;
-    hosted.tamper("UPDATE sites SET state = 'later' WHERE id = 1");
+    // Its name is held until the first second of 2100.
+    hosted.tamper("UPDATE sites SET state = 'later', name_held_until = 4102444800000 WHERE id = 1");
     let ask = |method, path: &'static str| hosted.ask(&hosted.root, method, path, None);
     let list = ask(Method::GET, "/api/v1/admin/sites").await.json();
     assert_eq!(list["unreadable"], json!([1]));
@@ -1175,10 +1176,13 @@ async fn an_admin_removes_a_site_that_cannot_be_read() {
         (dry.status.as_u16(), &dry.json()["dry_run"]),
         (200, &json!(true))
     );
+    let held = json!("2100-01-01T00:00:00Z");
+    assert_eq!(dry.json()["name_held_until"], held);
     assert_eq!(hosted.number("SELECT count(*) FROM sites"), 2);
     let deleted = ask(Method::DELETE, "/api/v1/admin/sites/1").await;
     assert_eq!(deleted.status, 200, "{}", deleted.text());
     assert_eq!(deleted.json()["result"], "deleted");
+    assert_eq!(deleted.json()["name_held_until"], held);
     ask(Method::DELETE, "/api/v1/admin/sites/1")
         .await
         .assert_problem(404, "not-found");

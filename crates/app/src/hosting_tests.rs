@@ -19,8 +19,16 @@ fn the_limits_of_an_upload_are_the_documented_ones() {
             per_account: 4,
             idle: Duration::from_secs(30),
             longest: Duration::from_hours(1),
+            grace: Duration::from_mins(1),
+            bytes_per_second: 8192,
         }
     );
+    let limits = UploadLimits::default();
+    let minute = Duration::from_mins(1);
+    let second = Duration::from_secs(1);
+    assert!(!limits.too_slow(minute, 0));
+    assert!(limits.too_slow(minute + second, 8191));
+    assert!(!limits.too_slow(minute + second, 8192));
 }
 
 #[test]
@@ -301,8 +309,175 @@ fn who_made_no_site_for_a_while_is_forgotten() {
     let refused = hosting.admit_creation(1, 1000).unwrap_err();
     assert_eq!(refused.kind(), ProblemKind::TooManyRequests);
     assert_eq!(hosting.creations.len(), 1);
-    hosting.sweep_creations(1000 + 20 * 60_000 - 1);
+    hosting.sweep_paces(1000 + 20 * 60_000 - 1);
     assert_eq!(hosting.creations.len(), 1);
-    hosting.sweep_creations(1000 + 20 * 60_000);
+    hosting.sweep_paces(1000 + 20 * 60_000);
     assert_eq!(hosting.creations.len(), 0);
+    // The same for the other pace.
+    hosting.admit_write(1, Write::Site, 1000).unwrap();
+    hosting.sweep_paces(1000 + 30_000 - 1);
+    assert_eq!(hosting.writes.len(), 1);
+    hosting.sweep_paces(1000 + 30_000);
+    assert_eq!(hosting.writes.len(), 0);
+}
+
+/// #503: one budget for every change, in which files count little.
+#[test]
+fn all_changes_of_an_account_share_a_pace() {
+    let now = 1000;
+    let hosting = Hosting::default();
+    let site = |now| hosting.admit_write(1, Write::Site, now);
+    let file = |now| hosting.admit_write(1, Write::File, now);
+    // The largest site that the default limits allow, one file after the other in no time at all.
+    for _ in 0..5000 {
+        file(now).unwrap();
+    }
+    // They cost 500 of 9000 seconds, so 283 changes of a site and 100 more files are left.
+    for _ in 0..283 {
+        site(now).unwrap();
+    }
+    let refused = site(now).unwrap_err();
+    assert_eq!(refused.kind(), ProblemKind::TooManyRequests);
+    let said = refused.body().detail.unwrap();
+    assert!(said.contains("too many changes to its sites"), "{said}");
+    assert!(said.ends_with("20 seconds"), "{said}");
+    for _ in 0..100 {
+        file(now).unwrap();
+    }
+    assert!(file(now).is_err() && file(now + 99).is_err());
+    file(now + 100).unwrap();
+    assert!(site(now + 30_099).is_err());
+    site(now + 30_100).unwrap();
+    // Somebody else has a budget of their own.
+    hosting.admit_write(2, Write::Site, now).unwrap();
+}
+
+const NOTHING: Needed = Needed {
+    bytes: 0,
+    entries: 0,
+};
+
+/// #503: the reserve stays, in bytes and in files, and what the disk does not say stops nobody.
+#[test]
+fn uploads_leave_the_reserve_alone() {
+    let free = |bytes, entries| Free { bytes, entries };
+    let needed = Needed {
+        bytes: 30,
+        entries: 2,
+    };
+    let reserve = 4 * 16_384;
+    for (bytes, entries, enough) in [
+        (reserve + 30, 6, true),
+        (reserve + 29, 6, false),
+        (reserve + 30, 5, false),
+    ] {
+        let both = free(Some(bytes), Some(entries));
+        assert_eq!(leaves_reserve(&both, reserve, needed), enough);
+    }
+    assert!(leaves_reserve(&free(None, Some(6)), reserve, needed));
+    assert!(leaves_reserve(
+        &free(Some(reserve + 30), None),
+        reserve,
+        needed
+    ));
+    assert!(!leaves_reserve(
+        &free(Some(u64::MAX - 1), None),
+        u64::MAX,
+        NOTHING
+    ));
+}
+
+#[tokio::test]
+async fn uploads_that_run_need_room_until_they_end() {
+    let hosting = Hosting::default().with_reserve(0);
+    let needs = |bytes, folders| SiteUsage {
+        bytes,
+        files: 1,
+        folders,
+    };
+    // Without a reserve nobody asks the disk, so there need not be a store.
+    let first = hosting.begin_room(needs(10, 0)).await.unwrap();
+    let second = hosting.begin_room(needs(5, 2)).await.unwrap();
+    let all = Needed {
+        bytes: 15 + 4 * 4096,
+        entries: 4,
+    };
+    assert_eq!(*lock(&hosting.needed), all);
+    drop(first);
+    let one = Needed {
+        bytes: 5 + 3 * 4096,
+        entries: 3,
+    };
+    assert_eq!(*lock(&hosting.needed), one);
+    drop(second);
+    assert_eq!(*lock(&hosting.needed), NOTHING);
+    // With one it does, and a request that is refused needs nothing any more.
+    let hosting = hosting.with_reserve(1);
+    let refused = hosting.begin_room(needs(10, 0)).await.unwrap_err();
+    assert_eq!(refused.kind(), ProblemKind::HostingNotConfigured);
+    assert_eq!(*lock(&hosting.needed), NOTHING);
+}
+
+/// #503: what a client can cause hid a broken disk for a minute.
+#[test]
+fn an_error_that_happens_often_hides_no_other() {
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+    impl io::Write for Log {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            lock(&self.0).extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let log = Log::default();
+    let writer = log.clone();
+    let capture = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let hosting = Hosting::default();
+    let disk = || StorageError::Io {
+        action: "testing",
+        source: io::Error::other("no"),
+    };
+    tracing::subscriber::with_default(capture, || {
+        for _ in 0..3 {
+            hosting.note_failure("listing", &StorageError::DraftNotFound);
+            hosting.note_failure("listing", &StorageError::Full);
+            hosting.note_failure("listing", &disk());
+            hosting.note_failure("storing", &disk());
+        }
+    });
+    let log = String::from_utf8(lock(&log.0).clone()).unwrap();
+    let count = |level: &str| log.lines().filter(|line| line.contains(level)).count();
+    assert_eq!(
+        (count("ERROR"), count("DEBUG"), log.lines().count()),
+        (3, 1, 4),
+        "{log}"
+    );
+}
+
+#[test]
+fn only_what_a_client_can_cause_is_no_failure() {
+    let path = String::new;
+    for (error, by_client) in [
+        (StorageError::DraftNotFound, true),
+        (StorageError::SiteNotFound, true),
+        (StorageError::FileNotFound, true),
+        (StorageError::Collision { existing: path() }, true),
+        (StorageError::Limit(LimitKind::Files), true),
+        (StorageError::Source(io::Error::other("cut")), true),
+        (StorageError::DraftExists, false),
+        (StorageError::Full, false),
+        (StorageError::Foreign { path: path() }, false),
+        (StorageError::Missing { path: path() }, false),
+        (StorageError::InUse, false),
+    ] {
+        assert_eq!(sort(&error).1, by_client, "{error:?}");
+    }
 }

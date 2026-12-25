@@ -428,11 +428,13 @@ answer. The operator finds the reason in the log and with
 ## timeout (503)
 
 The request took longer than `STUFFCLOUD_REQUEST_TIMEOUT_SECS`. An upload of a file of a site has a time of its own: it ends when
-nothing arrives for 30 seconds, or after an hour. Nothing of the file stays; send it again.
+nothing arrives for 30 seconds, when less than 8 KiB a second arrive after the first minute, or after an hour. Nothing of the file stays; send it again, on a
+slow line with fewer files at once.
 
 <a id="storage-unavailable"></a>
 ## storage-unavailable (503)
 
-The storage of the sites cannot be used at the moment: the app has just started and still looks through it, it could not be opened, it is full, or it failed (ADR 0057). The
+The storage of the sites cannot be used at the moment: the app has just started and still looks through it, it could not be opened, it is full, or it failed (ADR 0057). Uploads and new
+versions get it too when less than `STUFFCLOUD_SITES_RESERVE_MB` would stay free on its disk; publishing and deleting go on. The
 operator finds the reason in the log. The app tries to open it again every minute. A publish that failed this way is repeated by the app; `GET` of the site says when it is
 online. Sites can still be taken offline and deleted.

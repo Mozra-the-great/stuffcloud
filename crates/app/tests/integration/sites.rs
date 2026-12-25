@@ -606,6 +606,8 @@ async fn an_account_learns_what_it_can_host() {
             "grace_days": 7,
             "site_limits": {"bytes": 200_000_000, "files": 5000, "folders": 5000},
             "storage_bytes": 5_000_000_000_u64,
+            "storage_used_bytes": 0,
+            "entry_bytes": 4096,
         })
     );
 }
@@ -639,7 +641,7 @@ async fn a_version_can_be_seen_and_dropped_at_any_time() {
 async fn a_site_has_its_limits() {
     static MEGABYTE: [u8; 1_000_000] = [0; 1_000_000];
     let hosted = Hosted::new().await;
-    put_quotas(&hosted, quotas(3, 1, 2, 3)).await;
+    put_quotas(&hosted, quotas(3, 1, 2, 4)).await;
     hosted.create(GARDEN).await;
     let version = hosted.version(GARDEN, b"").await;
     assert_eq!(
@@ -663,9 +665,21 @@ async fn a_site_has_its_limits() {
     hosted.create(MEADOW).await;
     let other = hosted.start(MEADOW).await;
     assert_eq!(hosted.upload(&other, "a.bin", &MEGABYTE).await.status, 201);
-    let full = hosted.upload(&other, "b.bin", b"x").await;
+    // Three million bytes in four files and a directory, each with 4096 more, and those of the new file.
+    let left = 4_000_000 - 3_000_000 - 5 * 4096 - 4096;
+    let full = hosted.upload(&other, "b.bin", &MEGABYTE[..=left]).await;
     full.assert_problem(409, "limit-reached");
-    assert!(full.text().contains("3000000 bytes"), "{}", full.text());
+    for said in ["4000000 bytes", "They take 3020480", "up to 979521 more"] {
+        assert!(full.text().contains(said), "{}", full.text());
+    }
+    let last = hosted.upload(&other, "b.bin", &MEGABYTE[..left]).await;
+    assert_eq!(last.status, 201);
+    // #503: a file without content takes room as well.
+    let empty = hosted.upload(&other, "c.bin", b"").await;
+    empty.assert_problem(409, "limit-reached");
+    let used = hosted.get("/api/v1/hosting").await.json();
+    assert_eq!(used["storage_used_bytes"], 4_000_000);
+    assert_eq!(used["storage_bytes"], 4_000_000);
     // Files of a dropped version count for nobody, also before they are deleted.
     assert_eq!(
         hosted
@@ -674,10 +688,10 @@ async fn a_site_has_its_limits() {
             .status,
         200
     );
-    assert_eq!(hosted.upload(&other, "b.bin", b"x").await.status, 201);
+    assert_eq!(hosted.upload(&other, "c.bin", b"").await.status, 201);
 
     // A limit that is lowered meanwhile holds at the publish.
-    put_quotas(&hosted, quotas(1, 1, 2, 3)).await;
+    put_quotas(&hosted, quotas(1, 1, 2, 4)).await;
     let late = hosted
         .post(&format!("{other}/publish"), Some(json!({})))
         .await;
@@ -746,6 +760,62 @@ async fn an_account_makes_sites_at_a_pace() {
     hosted.app.clock.advance(1);
     assert_eq!(make().await.status, 200);
     make().await.assert_problem(429, "too-many-requests");
+}
+
+/// #503: every change of a site counts, whatever it is, whether it works and whether it is only tried.
+#[tokio::test]
+async fn an_account_changes_its_sites_at_a_pace() {
+    let hosted = Hosted::new().await;
+    let unknown = format!("{MEADOW}?dry_run=true");
+    for _ in 0..300 {
+        let reply = hosted
+            .ask(&hosted.alice, Method::DELETE, &unknown, None)
+            .await;
+        reply.assert_problem(404, "not-found");
+    }
+    let mut writes = owner_routes(MEADOW);
+    writes.retain(|(method, _, _)| *method != Method::GET);
+    let visibility = json!({"visibility": "internal"});
+    writes.push((Method::PUT, MEADOW.to_owned(), Some(visibility)));
+    let new = json!({"zone": "example.org", "visibility": "internal"});
+    writes.push((Method::POST, "/api/v1/sites".to_owned(), Some(new)));
+    assert_eq!(writes.len(), 10);
+    for (method, path, body) in &writes {
+        let ask = |who| hosted.ask(who, method.clone(), path, body.clone());
+        let refused = ask(&hosted.alice).await;
+        refused.assert_problem(429, "too-many-requests");
+        let wait = if path.contains("/files/") { "1" } else { "30" };
+        assert_eq!(refused.header("retry-after"), Some(wait), "{method} {path}");
+    }
+    let version = format!("{MEADOW}/versions/{}", "0".repeat(32));
+    let upload = || hosted.upload(&version, "a.html", b"x");
+    upload().await.assert_problem(429, "too-many-requests");
+    // Reading does not count, and neither does what others do, or an admin with the sites of everybody.
+    hosted.get(MEADOW).await.assert_problem(404, "not-found");
+    let theirs = hosted.ask(&hosted.bob, Method::DELETE, MEADOW, None).await;
+    theirs.assert_problem(404, "not-found");
+    // A file costs little.
+    hosted.app.clock.advance(99);
+    upload().await.assert_problem(429, "too-many-requests");
+    hosted.app.clock.advance(1);
+    upload().await.assert_problem(404, "not-found");
+    hosted.app.clock.advance(29_999);
+    let delete = || hosted.ask(&hosted.alice, Method::DELETE, MEADOW, None);
+    delete().await.assert_problem(429, "too-many-requests");
+    hosted.app.clock.advance(101);
+    delete().await.assert_problem(404, "not-found");
+    delete().await.assert_problem(429, "too-many-requests");
+}
+
+/// #503: somebody who cleans up what a spammer left must not wait.
+#[tokio::test]
+async fn an_admin_cleans_up_without_a_pace() {
+    let hosted = Hosted::new().await;
+    for _ in 0..301 {
+        let path = "/api/v1/admin/sites/77";
+        let reply = hosted.ask(&hosted.root, Method::DELETE, path, None).await;
+        reply.assert_problem(404, "not-found");
+    }
 }
 
 /// What only the owner of a file would notice: the size does not fit, or something was asked that files do not have.

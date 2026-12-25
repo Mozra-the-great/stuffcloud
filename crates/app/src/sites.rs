@@ -19,6 +19,7 @@ use stuffcloud_core::field::{FieldError, FieldErrorCode, JsonPointer};
 use stuffcloud_core::hosting::{HostingDenial, Visibility};
 use stuffcloud_core::lifetime::{LifetimeError, Preset};
 use stuffcloud_core::scope::Scopes;
+use stuffcloud_core::settings::BYTES_PER_ENTRY;
 use stuffcloud_core::site_request::{LifetimeRequest, NewSiteRequest, SiteQuery, SiteSpec};
 use stuffcloud_core::site_state::{Refusal, SiteState, Version};
 use stuffcloud_core::subdomain::{RANDOM_LEN, Subdomain};
@@ -31,7 +32,7 @@ use utoipa::ToSchema;
 
 use crate::accounts::parse_body;
 use crate::auth::Authentication;
-use crate::hosting::site_limits;
+use crate::hosting::{Write, site_limits};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{
     FieldChange, ResourceMeta, WriteChange, not_found, parse_document, precondition_failed,
@@ -598,8 +599,13 @@ pub struct HostingDocument {
     pub grace_days: u32,
     /// What one version of a site can have at most.
     pub site_limits: UsageDocument,
-    /// The bytes that all sites of the account can have together.
+    /// The bytes that all sites of the account can take together, with the versions that are not published yet. Each file and each
+    /// directory counts `entry_bytes` on top of its content.
     pub storage_bytes: u64,
+    /// How many of them they take now.
+    pub storage_used_bytes: u64,
+    /// What a file or a directory counts on top of its content, also an empty one.
+    pub entry_bytes: u64,
 }
 
 /// A zone in which the caller may make sites.
@@ -634,8 +640,14 @@ pub async fn get_hosting(State(state): State<AppState>, request: Request<Body>) 
         Ok(host) => host,
         Err(problem) => return problem.into_response(),
     };
-    match state.db(move |db| db.hosting_options(&host.owner())).await {
-        Ok(options) => {
+    let read = state
+        .db(move |db| {
+            let options = db.hosting_options(&host.owner())?;
+            Ok((options, db.hosting_usage(host.user_id())?))
+        })
+        .await;
+    match read {
+        Ok((options, used)) => {
             let limits = site_limits(&options.quotas);
             axum::Json(HostingDocument {
                 enabled,
@@ -657,6 +669,8 @@ pub async fn get_hosting(State(state): State<AppState>, request: Request<Body>) 
                     folders: limits.folders,
                 },
                 storage_bytes: options.quotas.storage_bytes(),
+                storage_used_bytes: used.usage.storage(),
+                entry_bytes: BYTES_PER_ENTRY,
             })
             .into_response()
         }
@@ -703,6 +717,9 @@ pub async fn list_sites(State(state): State<AppState>, request: Request<Body>) -
 async fn create_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let host = Host::of(&parts)?;
+    state
+        .hosting()
+        .admit_write(host.user_id(), Write::Site, state.now_millis())?;
     let ctx = write_context(state, &parts)?;
     let request: NewSiteRequest = parse_body(state, &parts, body).await?;
     let zone = Domain::parse(&request.zone).map_err(|error| Problem::internal(&error))?;
@@ -744,7 +761,7 @@ async fn create_inner(state: &AppState, request: Request<Body>) -> Result<Respon
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many new sites in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many new sites or too many changes in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -799,6 +816,9 @@ async fn put_inner(
 ) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let host = Host::of(&parts)?;
+    state
+        .hosting()
+        .admit_write(host.user_id(), Write::Site, state.now_millis())?;
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     require_json(&parts.headers)?;
@@ -870,7 +890,7 @@ async fn put_inner(
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many new sites in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many new sites or too many changes in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used (only for a new site)", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -895,6 +915,9 @@ async fn act(
     + 'static,
 ) -> Result<Response, Problem> {
     let host = Host::of(parts)?;
+    state
+        .hosting()
+        .admit_write(host.user_id(), Write::Site, state.now_millis())?;
     let preconditions = preconditions(&parts.headers)?;
     let written = write(state, parts, move |db| {
         let before = find(db, &key, host.whose())?;
@@ -934,6 +957,7 @@ async fn act(
         (status = 403, description = "The token lacks the permission sites:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn delete_site(
@@ -995,6 +1019,7 @@ async fn lifetime_inner(
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "No such lifetime, or one the site cannot have", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn set_site_lifetime(
@@ -1028,6 +1053,7 @@ pub async fn set_site_lifetime(
         (status = 404, description = "The caller has no such site", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The site was never published (conflict)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn take_site_down(
@@ -1068,6 +1094,7 @@ pub async fn take_site_down(
         (status = 404, description = "The caller has no such site", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The site was never published, or its time is over and it needs a new end (conflict)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn put_site_up(

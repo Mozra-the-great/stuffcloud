@@ -4,6 +4,7 @@
 - Date: 2026-12-24
 - Decided in: issue [#49](https://github.com/Mozra-the-great/stuffcloud/issues/49), part 2, with the limits of an upload from
   [#50](https://github.com/Mozra-the-great/stuffcloud/issues/50). The owner has not confirmed the numbers of decision 6 yet
+- Addendum of 2026-12-25 ([#503](https://github.com/Mozra-the-great/stuffcloud/issues/503)): what one account can take from the others
 - Fills open points of [ADR 0048](0048-filesystem-storage.md) (a limit for directories) and [ADR 0056](0056-the-life-of-a-site.md) (part 2)
 
 ## Context
@@ -93,3 +94,38 @@
 ## Links
 
 - SPEC sections 8.2, 8.4, 10 and 11; [hosting.md](../security/hosting.md) HT-06 to HT-08, HT-12, HT-15; ADR 0047 to 0050, 0053, 0055, 0056
+
+## Addendum: what one account can take from the others (2026-12-25, #503)
+
+The review of [#500](https://github.com/Mozra-the-great/stuffcloud/pull/500) found ways to fill the disk or to keep the app busy within the limits
+of decisions 5 and 6. The numbers below are proposals; the owner has not confirmed them.
+
+1. **Every file and every directory counts 4 096 bytes on top of its content** in the storage of an account. An empty file took nothing, so an account could make
+   100 sites with 5 000 files each, and with new versions twice that, for free. The database counts bytes, files and directories as before, and the sum is made where it is
+   needed: no migration, and another number changes one constant. The size of *one* site stays the size of its content. An upload reserves its size, itself and the directories
+   of its path. `GET /api/v1/hosting` has `storage_bytes`, `storage_used_bytes` and `entry_bytes`, and the refusal says how much is used and how large a file still fits.
+   An account that is above the limit because of this keeps everything and cannot add to it.
+2. **Some of the disk stays free**: `STUFFCLOUD_SITES_RESERVE_MB`, 1 000 by default, 0 turns it off. It describes a disk, so it is a variable of the deployment and
+   no setting. What needs room, an upload and a new version, is answered with `503` (`storage-unavailable`) when it would not leave that much, together with the uploads that
+   run. For each 16 KiB of the reserve one more file must be possible (inodes). Publishing is a rename, so it goes on, as does all that deletes. A disk that
+   cannot be asked has no room. Data that an upload has already written counts twice until it ends, so the refusal comes rather early than late.
+3. **All changes of sites have one pace for each account.** A file sent or removed costs 100 ms, anything else (create, change, extend, take offline or put online, start, drop or publish a
+   version, delete) 30 seconds, out of 150 minutes that are there at the beginning and come back with time. So 90 000 files or 300 changes go at once, and then 10 files a second or 2 changes a
+   minute. Refused and dry runs count too, because they cost the same work. The pace for new sites (20, then one a minute) stays. Admins who act on the sites of others have none: they clean up.
+4. **A pass of the task that deletes files ends at the entry that was the newest when it began.** Whoever deletes sites all the time kept it from everything else it does.
+5. **An upload needs 8 KiB a second on average** after its first minute. Until now a byte every 29 seconds kept a place for an hour. Only the time in which the app waits for
+   the client counts, so a slow disk is nobody's fault. A slow line that sends four files at once needs 32 KiB a second; the answer (`503`, `timeout`) says to send fewer at once.
+6. **`Full` always means that nothing has changed.** When the disk fills up after the file was put in its place, the store reports `Io`, and the reservation stays as after every error of the
+   disk (addendum of ADR 0048).
+7. **Errors that a client causes are no errors in the log.** A name that collides or a limit is noted at level `debug`. Other errors have one line a minute for each kind, so
+   one kind does not hide another.
+8. **The store cuts the page of a list** and does not collect 100 000 names for 200 of them.
+9. **The directories of the sites, the routes and the data must not overlap**, each with each. A site inside the directory of the routes could decide what is served.
+
+**Not solved:** many accounts together can still take all 32 places for uploads, each for a minute at a time. With open sign-up the limits of accounts (#62) decide how many that are.
+
+Alternatives:
+
+- **Counting blocks as the file system does** (`st_blocks`): the number would differ between two disks, and nobody could tell in advance whether a site fits.
+- **A smaller limit of files for each account**: one more number to explain, and somebody with one large documentation would hit it first.
+- **The reserve as a setting of the API**: an admin in the browser does not know the disk, and could fill the one that has the database.

@@ -467,6 +467,15 @@ impl Problem {
         Self::retry_later(wait_ms, "this account made too many sites in a short time")
     }
 
+    /// The account changed too much on its sites in a short time (#503): the same 429 with `Retry-After`.
+    #[must_use]
+    pub fn site_write_rate(wait_ms: i64) -> Self {
+        Self::retry_later(
+            wait_ms,
+            "this account made too many changes to its sites in a short time",
+        )
+    }
+
     /// No upload and no request for files can begin before another one ends (H-05): the same 429, and a guess at when.
     #[must_use]
     pub fn places(reason: &str) -> Self {

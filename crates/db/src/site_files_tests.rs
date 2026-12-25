@@ -9,7 +9,7 @@ use stuffcloud_core::zone::{Domain, Zone};
 
 use super::*;
 use crate::site_life::SiteStep;
-use crate::sites::{NewSite, SiteCreation, SiteName, SiteUsage};
+use crate::sites::{NewSite, SiteCreation, SiteName};
 use crate::store::Preconditions;
 
 const NOW: i64 = 1_800_000_000_000;
@@ -113,11 +113,16 @@ impl Scene {
         id
     }
 
+    /// Room for content alone.
     fn reserve(&self, site: i64, owner: &SiteOwner<'_>, bytes: u64) -> UploadRoom {
+        self.reserve_all(site, owner, content(bytes))
+    }
+
+    fn reserve_all(&self, site: i64, owner: &SiteOwner<'_>, needs: SiteUsage) -> UploadRoom {
         let request = UploadRequest {
             site,
             draft: &draft(site),
-            bytes,
+            needs,
             now: NOW + 5,
         };
         self.db.reserve_upload(&request, owner).unwrap()
@@ -126,7 +131,7 @@ impl Scene {
     fn fits(&self, site: i64, bytes: u64) -> bool {
         match self.reserve(site, &self.alice, bytes) {
             UploadRoom::Reserved(_) => true,
-            UploadRoom::StorageFull(_) => false,
+            UploadRoom::StorageFull { .. } => false,
             other => panic!("{other:?}"),
         }
     }
@@ -140,6 +145,22 @@ impl Scene {
 fn done(step: Result<SiteStep, DbError>) {
     let step = step.unwrap();
     assert!(matches!(step, SiteStep::Done(..)), "{step:?}");
+}
+
+fn content(bytes: u64) -> SiteUsage {
+    SiteUsage {
+        bytes,
+        ..SiteUsage::default()
+    }
+}
+
+/// A file of this size in a directory of its own.
+fn announced_as(bytes: u32) -> SiteUsage {
+    SiteUsage {
+        bytes: bytes.into(),
+        files: 1,
+        folders: 1,
+    }
 }
 
 fn bytes(bytes: i64) -> UsageChange {
@@ -164,7 +185,10 @@ fn room_is_reserved_up_to_the_last_byte() {
     );
     assert_eq!(
         scene.reserve(two, &scene.alice, MB + 1),
-        UploadRoom::StorageFull(3 * MB)
+        UploadRoom::StorageFull {
+            most: 3 * MB,
+            used: 2 * MB
+        }
     );
     assert!(!scene.fits(two, u64::MAX));
     assert!(scene.fits(two, MB));
@@ -185,7 +209,7 @@ fn room_is_reserved_up_to_the_last_byte() {
     };
     scene
         .db
-        .settle_upload(&draft(one), 2 * MB, &change, NOW + 6)
+        .settle_upload(&draft(one), &content(2 * MB), &change, NOW + 6)
         .unwrap();
     let version = scene
         .db
@@ -201,7 +225,9 @@ fn room_is_reserved_up_to_the_last_byte() {
         folders: 2,
     };
     assert_eq!(version.usage, expected);
-    assert!(scene.fits(one, 2 * MB - 10));
+    let entries = 3 * 4096;
+    assert!(!scene.fits(one, 2 * MB - 9 - entries));
+    assert!(scene.fits(one, 2 * MB - 10 - entries));
     assert!(!scene.fits(one, 1));
 
     // What is published counts as well, and what is deleted does not, also while its files wait to go.
@@ -215,7 +241,7 @@ fn room_is_reserved_up_to_the_last_byte() {
             .begin_publish(one, &draft(one), week, &scene.alice, &ctx),
     );
     let usage = SiteUsage {
-        bytes: 2 * MB,
+        bytes: 2 * MB - 4096,
         files: 1,
         folders: 0,
     };
@@ -226,6 +252,41 @@ fn room_is_reserved_up_to_the_last_byte() {
     assert_eq!(scene.db.waiting_removals().unwrap().count, 1);
     assert!(!scene.db.has_site_files().unwrap());
     assert!(scene.fits(two, 2 * MB));
+}
+
+/// #503: files without content took no room, so an account could fill the disk with them.
+#[test]
+fn empty_files_and_directories_take_room() {
+    let scene = Scene::new(1);
+    let id = scene.uploading("one", &scene.alice);
+    let other = scene.uploading("two", &scene.alice);
+    let empty = SiteUsage {
+        bytes: 0,
+        files: 1,
+        folders: 2,
+    };
+    // 12 288 bytes each: 81 of them fit into a megabyte.
+    let fits = (0..200)
+        .take_while(|number| {
+            let site = if number % 2 == 0 { id } else { other };
+            let room = scene.reserve_all(site, &scene.alice, empty);
+            matches!(room, UploadRoom::Reserved(_))
+        })
+        .count();
+    assert_eq!(fits, 81);
+    let used = 81 * 12_288;
+    assert_eq!(scene.uses(&scene.alice).storage(), used);
+    let full = UploadRoom::StorageFull { most: MB, used };
+    assert_eq!(scene.reserve_all(id, &scene.alice, empty), full);
+    assert!(!scene.fits(id, MB - used + 1));
+    assert!(scene.fits(id, MB - used));
+    // An upload that did not arrive gives all of it back.
+    let nothing = UsageChange::default();
+    scene
+        .db
+        .settle_upload(&draft(id), &empty, &nothing, NOW)
+        .unwrap();
+    assert_eq!(scene.uses(&scene.alice).storage(), MB - 12_288);
 }
 
 #[test]
@@ -240,7 +301,7 @@ fn room_is_only_for_the_own_version_that_is_being_filled() {
     let other = UploadRequest {
         site: id,
         draft: &draft(77),
-        bytes: 1,
+        needs: content(1),
         now: NOW,
     };
     assert_eq!(scene.db.reserve_upload(&other, &scene.alice).unwrap(), none);
@@ -260,14 +321,14 @@ fn room_is_only_for_the_own_version_that_is_being_filled() {
     // The publish may fail, and then the reservation of an upload that ended meanwhile must not stay.
     scene
         .db
-        .settle_upload(&draft(id), 7, &bytes(0), NOW)
+        .settle_upload(&draft(id), &content(7), &bytes(0), NOW)
         .unwrap();
     done(scene.db.fail_publish(id, &draft(id), &ctx(NOW)));
     assert_eq!(scene.uses(&scene.alice), SiteUsage::default());
     // For a version that is gone there is nothing to note.
     scene
         .db
-        .settle_upload(&draft(99), 7, &bytes(5), NOW)
+        .settle_upload(&draft(99), &content(7), &bytes(5), NOW)
         .unwrap();
 }
 
@@ -309,12 +370,13 @@ crate::tests::database_proptest! {
         let scene = Scene::new(3);
         let id = scene.uploading("one", &scene.alice);
         for (announced, _stored, _early) in &uploads {
-            assert!(scene.fits(id, u64::from(*announced)));
+            let room = scene.reserve_all(id, &scene.alice, announced_as(*announced));
+            assert!(matches!(room, UploadRoom::Reserved(_)), "{room:?}");
         }
         let (early, late): (Vec<_>, Vec<_>) = uploads.iter().partition(|(_, _, early)| *early);
         for &(announced, stored, _) in early.into_iter().chain(late) {
             let change = UsageChange { bytes: i64::from(stored), files: 1, folders: 0 };
-            scene.db.settle_upload(&draft(id), u64::from(announced), &change, NOW).unwrap();
+            scene.db.settle_upload(&draft(id), &announced_as(announced), &change, NOW).unwrap();
         }
         let expected = SiteUsage {
             bytes: uploads.iter().map(|(_, stored, _)| u64::from(*stored)).sum(),
@@ -520,4 +582,31 @@ fn a_draft_is_known_until_its_files_are_gone() {
     let first = db.site_removals(0, 1).unwrap()[0].id;
     assert!(db.removal_done(first).unwrap());
     assert!(!db.knows_draft(&draft(id)).unwrap());
+}
+
+/// #503: a pass that began before an entry was written does not see it.
+#[test]
+fn entries_after_the_last_one_are_for_the_next_pass() {
+    let scene = Scene::new(3);
+    let db = &scene.db;
+    assert_eq!(db.last_site_removal().unwrap(), 0);
+    for name in ["one", "two", "three"] {
+        let id = scene.uploading(name, &scene.alice);
+        done(db.delete_site(id, Whose::Everybody, &ctx(NOW)));
+    }
+    let all: Vec<i64> = db
+        .site_removals(0, 9)
+        .unwrap()
+        .iter()
+        .map(|entry| entry.id)
+        .collect();
+    assert_eq!(all.len(), 3);
+    assert_eq!(db.last_site_removal().unwrap(), all[2]);
+    let up_to = |after, last| -> Vec<i64> {
+        let entries = db.site_removals_up_to(after, last, 9).unwrap();
+        entries.iter().map(|entry| entry.id).collect()
+    };
+    assert_eq!(up_to(0, all[1]), all[..2]);
+    assert_eq!(up_to(all[0], all[1]), all[1..2]);
+    assert_eq!(up_to(all[1], all[1]), [0; 0]);
 }

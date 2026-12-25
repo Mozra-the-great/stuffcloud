@@ -1,26 +1,29 @@
 //! What the database knows of the files of sites (H-05, ADR 0057): the room an account has for them, the lists of sites and of
 //! files that have to go, and which versions the store may forget.
 //!
-//! - **The room is reserved before a file is sent** ([`Database::reserve_upload`]), with its announced size and in the
-//!   transaction that compares: two uploads at once cannot both take the last megabyte. Afterwards the reservation is
+//! - **The room is reserved before a file is sent** ([`Database::reserve_upload`]), with its announced size, as a file
+//!   and with its directories, in the transaction that compares: two uploads at once cannot both take the last megabyte. Afterwards the reservation is
 //!   replaced by what the store says the file did ([`Database::settle_upload`]). Both add to what is there, so it does not
 //!   matter in which order uploads end.
-//! - What an account uses is what its published versions and its new versions use together. Files that wait to be deleted
-//!   count for nobody.
+//! - What an account uses is what its published versions and its new versions use together, each file and each directory with
+//!   [`BYTES_PER_ENTRY`](stuffcloud_core::settings::BYTES_PER_ENTRY) on top of its content. Files that wait to be deleted count
+//!   for nobody.
 //! - After a crash a reservation may be left. The start counts every new version again
 //!   ([`Database::note_draft_usage`]).
 
 use std::num::NonZeroU32;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{OptionalExtension, params};
 use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::settings::Quotas;
 use stuffcloud_core::site_request::SiteQuery;
 use stuffcloud_core::site_state::{Refusal, Version};
 
+use crate::site_life::{hosting_usage, stored};
 use crate::sites::{
-    Site, SiteHost, SiteOwner, Whose, decide, delete_in, lifetimes, quotas, select, select_readable,
+    Site, SiteHost, SiteOwner, SiteUsage, Whose, decide, delete_in, lifetimes, quotas, select,
+    select_readable,
 };
 use crate::store::WriteContext;
 use crate::zones::{StoredZone, read_zones};
@@ -33,8 +36,8 @@ pub struct UploadRequest<'a> {
     pub site: i64,
     /// The id of its new version.
     pub draft: &'a str,
-    /// The announced size.
-    pub bytes: u64,
+    /// The most that the file can add: the announced size, itself, and the directories of its path.
+    pub needs: SiteUsage,
     /// Unix milliseconds.
     pub now: i64,
 }
@@ -42,15 +45,19 @@ pub struct UploadRequest<'a> {
 /// Result of [`Database::reserve_upload`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UploadRoom {
-    /// The bytes count for the account from now on, until [`Database::settle_upload`]. The limits of the instance come with
-    /// it: the store checks those of one site.
+    /// It counts for the account from now on, until [`Database::settle_upload`]. The limits of the instance come with it: the store checks those of one site.
     Reserved(Quotas),
     /// There is no such site, or it is none of the caller's.
     NotFound,
     /// It has no such version, or that is being published.
     Refused(Refusal),
-    /// The account would use more than this many bytes.
-    StorageFull(u64),
+    /// The account has no room for it.
+    StorageFull {
+        /// What it can use ([`Quotas::storage_bytes`]).
+        most: u64,
+        /// What it uses now, with the uploads that run ([`SiteUsage::storage`]).
+        used: u64,
+    },
 }
 
 /// What an upload or a deletion did to a version: the difference of each number.
@@ -104,20 +111,8 @@ pub struct HostingOptions {
     pub quotas: Quotas,
 }
 
-/// The bytes that the sites of an account use, with their new versions.
-fn bytes_of(conn: &Connection, user_id: i64) -> Result<u64, DbError> {
-    // `total` instead of `sum` would never fail, but counts in floating point.
-    let bytes: i64 = conn.query_row(
-        "SELECT coalesce(sum(s.bytes + coalesce(d.bytes, 0)), 0)
-         FROM sites s LEFT JOIN site_drafts d ON d.site_id = s.id WHERE s.owner_id = ?1",
-        [user_id],
-        |row| row.get(0),
-    )?;
-    Ok(u64::try_from(bytes).unwrap_or_default())
-}
-
 impl Database {
-    /// Reserves room for a file in the new version of a site of `owner`: its bytes count for the account at once.
+    /// Reserves room for a file in the new version of a site of `owner`: it counts for the account at once.
     ///
     /// # Errors
     ///
@@ -147,21 +142,28 @@ impl Database {
         }
         let quotas = quotas(&tx)?;
         let most = quotas.storage_bytes();
-        if bytes_of(&tx, user_id)?.saturating_add(request.bytes) > most {
-            return Ok(UploadRoom::StorageFull(most));
+        let used = hosting_usage(&tx, user_id)?.usage.storage();
+        if used.saturating_add(request.needs.storage()) > most {
+            return Ok(UploadRoom::StorageFull { most, used });
         }
-        // Within the limit, so far below what SQLite counts to.
-        let bytes = i64::try_from(request.bytes).unwrap_or(i64::MAX);
+        let needs = request.needs;
         let _rows = tx.execute(
-            "UPDATE site_drafts SET bytes = bytes + ?2, updated_at = ?3 WHERE site_id = ?1",
-            params![site.id, bytes, request.now],
+            "UPDATE site_drafts SET bytes = bytes + ?2, files = files + ?3, folders = folders + ?4, updated_at = ?5
+             WHERE site_id = ?1",
+            params![
+                site.id,
+                stored(needs.bytes),
+                stored(needs.files),
+                stored(needs.folders),
+                request.now
+            ],
         )?;
         tx.commit()?;
         Ok(UploadRoom::Reserved(quotas))
     }
 
-    /// Replaces a reservation of `reserved` bytes by what the file did. Whoever sent it may be gone by now, and so may the
-    /// version: then there is nothing to note.
+    /// Replaces the reservation `reserved` ([`UploadRequest::needs`]) by what the file did. Whoever sent it may be gone by
+    /// now, and so may the version: then there is nothing to note.
     ///
     /// # Errors
     ///
@@ -169,11 +171,11 @@ impl Database {
     pub fn settle_upload(
         &self,
         draft: &str,
-        reserved: u64,
+        reserved: &SiteUsage,
         change: &UsageChange,
         now: i64,
     ) -> Result<(), DbError> {
-        let reserved = i64::try_from(reserved).unwrap_or(i64::MAX);
+        let left = |change: i64, reserved: u64| change.saturating_sub(stored(reserved));
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let _rows = tx.execute(
@@ -182,9 +184,9 @@ impl Database {
              WHERE draft = ?1",
             params![
                 draft,
-                change.bytes.saturating_sub(reserved),
-                change.files,
-                change.folders,
+                left(change.bytes, reserved.bytes),
+                left(change.files, reserved.files),
+                left(change.folders, reserved.folders),
                 now
             ],
         )?;

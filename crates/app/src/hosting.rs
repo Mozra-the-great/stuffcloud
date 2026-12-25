@@ -8,6 +8,8 @@
 //!   mounted late needs no restart.
 //! - **What one account can hold is bounded** ([`UploadLimits`], [`MAX_CALLS`], [`CopyLimits`]). A place belongs to the work and not to the
 //!   request, because a call of the store goes on when nobody waits for it any more.
+//! - **Room is kept on the disk** (`begin_room`): the database is often on the same one. What needs room is refused
+//!   while less than the reserve would be left; what gives room back never is.
 //! - Only this process touches the store, and only [`crate::site_work`] deletes sites in it, one after the other.
 //! - An error of the store may have the name of a file in it. The log gets its sentence ([`StorageError`]'s `Display`), which
 //!   has none, never its `Debug`.
@@ -23,7 +25,7 @@ use stuffcloud_core::settings::Quotas;
 use stuffcloud_core::throttle::Pace;
 use stuffcloud_db::{SiteUsage, UsageChange};
 use stuffcloud_storage::{
-    Changed, DEFAULT_GRACE, FsStorage, LimitKind, Limits, StorageBackend, StorageError, Usage,
+    Changed, DEFAULT_GRACE, Free, FsStorage, LimitKind, Limits, StorageBackend, StorageError, Usage,
 };
 use tokio::sync::Notify;
 
@@ -36,6 +38,38 @@ pub const CREATION_PACE: Pace = Pace {
     interval_ms: 60_000,
     burst: 20,
 };
+
+/// How fast one account changes its sites, whatever the change: 300 changes at once, then two a minute (#503). A file that is
+/// sent or removed counts as a small part of one (`Write::File`).
+pub const WRITE_PACE: Pace = Pace {
+    interval_ms: 30_000,
+    burst: 300,
+};
+
+/// A change that counts for [`WRITE_PACE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Write {
+    /// One of a site or of a version. Each writes to the database and the audit log for good.
+    Site,
+    /// A file that is sent or removed. Uploads one after the other must not wait: 90 000 at once, then 10 a second.
+    File,
+}
+
+impl Write {
+    /// What it takes of the budget, in milliseconds.
+    const fn cost_ms(self) -> i64 {
+        match self {
+            Self::Site => WRITE_PACE.interval_ms,
+            Self::File => 100,
+        }
+    }
+}
+
+/// The free space that uploads leave alone when the operator says nothing: a thousand megabytes.
+pub const DEFAULT_RESERVE_BYTES: u64 = 1_000_000_000;
+
+/// For so many bytes of the reserve one free file (inode) is kept too: what ext4 has by default.
+const BYTES_PER_FREE_FILE: u64 = 16 * 1024;
 
 /// At most one log line in this time for what a client can make fail at will.
 const LOG_INTERVAL: Duration = Duration::from_mins(1);
@@ -51,6 +85,24 @@ pub struct UploadLimits {
     pub idle: Duration,
     /// How long one takes in all.
     pub longest: Duration,
+    /// How long a client may be slower than [`UploadLimits::bytes_per_second`].
+    pub grace: Duration,
+    /// How much a client has to send in a second, on average over the time that the upload waited for it.
+    pub bytes_per_second: u64,
+}
+
+impl UploadLimits {
+    /// As [`CopyLimits::too_slow`], for a client that sent `bytes`.
+    #[must_use]
+    pub fn too_slow(&self, waited: Duration, bytes: u64) -> bool {
+        too_slow((self.grace, self.bytes_per_second), waited, bytes)
+    }
+}
+
+/// Whether `bytes` in the time `waited` are less than so many a second, after the grace.
+fn too_slow((grace, bytes_per_second): (Duration, u64), waited: Duration, bytes: u64) -> bool {
+    let fair = bytes.checked_div(bytes_per_second).unwrap_or(u64::MAX);
+    waited > grace.saturating_add(Duration::from_secs(fair))
 }
 
 impl Default for UploadLimits {
@@ -60,6 +112,8 @@ impl Default for UploadLimits {
             per_account: 4,
             idle: Duration::from_secs(30),
             longest: Duration::from_hours(1),
+            grace: Duration::from_mins(1),
+            bytes_per_second: 8 * 1024,
         }
     }
 }
@@ -114,8 +168,7 @@ impl CopyLimits {
     /// server needed itself does not count.
     #[must_use]
     pub fn too_slow(&self, waited: Duration, bytes: u64) -> bool {
-        let fair = bytes.checked_div(self.bytes_per_second).unwrap_or(u64::MAX);
-        waited > self.grace.saturating_add(Duration::from_secs(fair))
+        too_slow((self.grace, self.bytes_per_second), waited, bytes)
     }
 }
 
@@ -198,8 +251,15 @@ pub struct Hosting {
     /// The sites a task is publishing at this moment.
     publishing: Mutex<BTreeSet<i64>>,
     creations: TokenPaces,
+    writes: TokenPaces,
+    /// The free space that uploads leave alone; 0: nobody looks.
+    reserve_bytes: u64,
+    /// What the uploads that run may still need.
+    needed: Arc<Mutex<Needed>>,
     files_to_remove: Notify,
-    failures: LogSampler,
+    /// One for each sort of error at each occasion.
+    failures: Mutex<BTreeMap<(&'static str, &'static str), LogSampler>>,
+    too_full: LogSampler,
     left_out: LogSampler,
 }
 
@@ -229,8 +289,12 @@ impl Hosting {
             copy_memory: Arc::default(),
             publishing: Mutex::default(),
             creations: TokenPaces::new(CREATION_PACE),
+            writes: TokenPaces::new(WRITE_PACE),
+            reserve_bytes: DEFAULT_RESERVE_BYTES,
+            needed: Arc::default(),
             files_to_remove: Notify::new(),
-            failures: LogSampler::new(LOG_INTERVAL),
+            failures: Mutex::default(),
+            too_full: LogSampler::new(LOG_INTERVAL),
             left_out: LogSampler::new(LOG_INTERVAL),
         }
     }
@@ -239,6 +303,13 @@ impl Hosting {
     #[must_use]
     pub const fn with_upload_limits(mut self, uploads: UploadLimits) -> Self {
         self.uploads = uploads;
+        self
+    }
+
+    /// The same with this many bytes of free space that uploads leave alone; 0: they fill the disk.
+    #[must_use]
+    pub const fn with_reserve(mut self, bytes: u64) -> Self {
+        self.reserve_bytes = bytes;
         self
     }
 
@@ -315,9 +386,57 @@ impl Hosting {
             .map_err(Problem::site_rate)
     }
 
-    /// Forgets the accounts that made no site for a while.
-    pub(crate) fn sweep_creations(&self, now: i64) {
+    /// Counts a change that the account asks for, also one that is refused later or only tried.
+    ///
+    /// # Errors
+    ///
+    /// 429 when it asked for too many ([`WRITE_PACE`]).
+    pub(crate) fn admit_write(&self, user_id: i64, write: Write, now: i64) -> Result<(), Problem> {
+        self.writes
+            .admit_cost(user_id, now, write.cost_ms())
+            .map_err(Problem::site_write_rate)
+    }
+
+    /// Forgets the accounts that made or changed no site for a while.
+    pub(crate) fn sweep_paces(&self, now: i64) {
         let _idle = self.creations.sweep(now);
+        let _idle = self.writes.sweep(now);
+    }
+
+    /// Whether the disk has room for `needs` and for what the uploads that run may still need, without the reserve. The room is
+    /// taken until the answer is dropped. What of an upload has arrived counts twice for that time, so a disk that is nearly
+    /// full refuses early rather than late.
+    ///
+    /// # Errors
+    ///
+    /// 503 (`storage-unavailable`) when it has not, or cannot say.
+    pub(crate) async fn begin_room(&self, needs: SiteUsage) -> Result<Room, Problem> {
+        let room = Room::take(&self.needed, needs);
+        if self.reserve_bytes == 0 {
+            return Ok(room);
+        }
+        let free = self.files()?.free().await.map_err(|error| {
+            self.note_failure("asking for the free space", &error);
+            storage_problem(&error, &Limits::NONE)
+        })?;
+        let needed = *lock(&self.needed);
+        if leaves_reserve(&free, self.reserve_bytes, needed) {
+            return Ok(room);
+        }
+        if let Some(suppressed) = self.too_full.admit() {
+            tracing::error!(
+                target: "stuffcloud::hosting",
+                free_bytes = free.bytes,
+                free_files = free.entries,
+                reserve_bytes = self.reserve_bytes,
+                suppressed,
+                "the disk of STUFFCLOUD_SITES_DIR is nearly full: uploads are refused until more than STUFFCLOUD_SITES_RESERVE_MB is free again"
+            );
+        }
+        Err(Problem::with_detail(
+            ProblemKind::StorageUnavailable,
+            "the disk of the server is nearly full, so it takes no files at the moment. Publishing and deleting still work; its operator has to make room",
+        ))
     }
 
     /// A place for an upload of the account, given back when it is dropped.
@@ -404,9 +523,26 @@ impl Hosting {
         }
     }
 
-    /// Logs that the store failed, at most once a minute.
+    /// Logs that the store failed, at most once a minute for each sort of error at each occasion: one that happens often
+    /// hides no other. What a client causes is no failure and only there for debugging.
     pub(crate) fn note_failure(&self, doing: &'static str, error: &StorageError) {
-        if let Some(suppressed) = self.failures.admit() {
+        let (sort, by_client) = sort(error);
+        let admitted = lock(&self.failures)
+            .entry((doing, sort))
+            .or_insert_with(|| LogSampler::new(LOG_INTERVAL))
+            .admit();
+        let Some(suppressed) = admitted else {
+            return;
+        };
+        if by_client {
+            tracing::debug!(
+                target: "stuffcloud::hosting",
+                doing,
+                error = %error,
+                suppressed,
+                "the storage of the sites refused something"
+            );
+        } else {
             tracing::error!(
                 target: "stuffcloud::hosting",
                 doing,
@@ -416,6 +552,81 @@ impl Hosting {
                 "the storage of the sites failed"
             );
         }
+    }
+}
+
+/// The sort of an error for [`Hosting::note_failure`], and whether a client can cause it at will: with a request at the wrong
+/// moment, such as a list of files during a publish, or with files that are too many.
+const fn sort(error: &StorageError) -> (&'static str, bool) {
+    match error {
+        StorageError::DraftNotFound => ("no draft", true),
+        StorageError::SiteNotFound => ("no site", true),
+        StorageError::FileNotFound => ("no file", true),
+        StorageError::Collision { .. } => ("collision", true),
+        StorageError::Limit(_) => ("limit", true),
+        StorageError::Source(_) => ("source", true),
+        StorageError::DraftExists => ("draft exists", false),
+        StorageError::Full => ("full", false),
+        StorageError::Foreign { .. } => ("foreign", false),
+        StorageError::Missing { .. } => ("missing", false),
+        StorageError::InUse => ("in use", false),
+        StorageError::Io { .. } => ("io", false),
+        _ => ("other", false),
+    }
+}
+
+/// What the uploads that run may still need on the disk.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Needed {
+    bytes: u64,
+    entries: u64,
+}
+
+impl Needed {
+    fn of(usage: SiteUsage) -> Self {
+        Self {
+            bytes: usage.storage(),
+            entries: usage.files.saturating_add(usage.folders),
+        }
+    }
+}
+
+/// Whether the reserve is still there after `needed` was written. What the file system does not say is no reason to refuse.
+fn leaves_reserve(free: &Free, reserve_bytes: u64, needed: Needed) -> bool {
+    let enough = |free: Option<u64>, reserve: u64, needed: u64| {
+        free.is_none_or(|free| free >= reserve.saturating_add(needed))
+    };
+    let reserve_files = reserve_bytes.div_euclid(BYTES_PER_FREE_FILE);
+    enough(free.bytes, reserve_bytes, needed.bytes)
+        && enough(free.entries, reserve_files, needed.entries)
+}
+
+/// See [`Hosting::begin_room`].
+#[derive(Debug)]
+pub(crate) struct Room {
+    needed: Arc<Mutex<Needed>>,
+    own: Needed,
+}
+
+impl Room {
+    fn take(needed: &Arc<Mutex<Needed>>, needs: SiteUsage) -> Self {
+        let own = Needed::of(needs);
+        let mut all = lock(needed);
+        // Each is within the storage of an account, and there are few.
+        all.bytes = all.bytes.saturating_add(own.bytes);
+        all.entries = all.entries.saturating_add(own.entries);
+        Self {
+            needed: Arc::clone(needed),
+            own,
+        }
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        let mut all = lock(&self.needed);
+        all.bytes = all.bytes.saturating_sub(self.own.bytes);
+        all.entries = all.entries.saturating_sub(self.own.entries);
     }
 }
 

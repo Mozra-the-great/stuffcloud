@@ -4,6 +4,7 @@
 //! does it for the file system. Nothing here may use what only one backend has.
 
 use std::io;
+use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -53,6 +54,7 @@ macro_rules! contract {
             drafts_and_sites_are_listed
             long_and_deep_paths_work
             many_files_work
+            a_page_is_a_piece_of_the_list
             a_sweep_takes_nothing_that_is_used
         );
     };
@@ -803,6 +805,44 @@ pub(crate) async fn many_files_work(backend: Backend) {
     assert_eq!(backend.list(&tree).await.unwrap().len(), 400);
     backend.remove(&key).await.unwrap();
     backend.sweep().await.unwrap();
+}
+
+pub(crate) async fn a_page_is_a_piece_of_the_list(backend: Backend) {
+    let names = ["b/a", "a", "b.txt", "Z", "b/c/d"];
+    let files: Vec<(&str, &[u8])> = names.iter().map(|name| (*name, &b"xy"[..])).collect();
+    let id = filled(&backend, &files).await;
+    let key = site("site");
+    let live = filled(&backend, &files).await;
+    let _done = backend.publish(&live, &key, Limits::NONE).await.unwrap();
+    for tree in [Tree::Draft(id), Tree::Site(key)] {
+        let list = backend.list(&tree).await.unwrap();
+        assert_eq!(list.len(), 5);
+        for limit in 1..=6 {
+            let limit = NonZeroUsize::new(limit).unwrap();
+            let mut seen = Vec::new();
+            let mut after: Option<String> = None;
+            // One round more than there are files: a page that does not move on fails instead of running for ever.
+            for _ in 0..=list.len() {
+                let page = backend.page(&tree, after.as_deref(), limit).await.unwrap();
+                assert!(page.files.len() <= limit.get());
+                after = page.files.last().map(|file| file.path.as_str().to_owned());
+                seen.extend(page.files);
+                assert_eq!(page.more, seen.len() < list.len());
+                if !page.more {
+                    break;
+                }
+            }
+            assert_eq!(seen, list, "{limit}");
+        }
+        let one = NonZeroUsize::MIN;
+        let page = backend.page(&tree, Some("b/b"), one).await.unwrap();
+        assert_eq!(page.files[0].path.as_str(), "b/c/d");
+    }
+    let one = NonZeroUsize::MIN;
+    let missing = backend.page(&Tree::Draft(draft()), None, one).await;
+    assert!(matches!(missing, Err(StorageError::DraftNotFound)));
+    let missing = backend.page(&Tree::Site(site("none")), None, one).await;
+    assert!(matches!(missing, Err(StorageError::SiteNotFound)));
 }
 
 pub(crate) async fn a_sweep_takes_nothing_that_is_used(backend: Backend) {

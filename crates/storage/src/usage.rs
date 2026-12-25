@@ -40,6 +40,16 @@ pub struct Limits {
     pub folders: u64,
 }
 
+/// What the file system of a backend has left for the app, whoever fills it. `None`: the backend cannot tell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Free {
+    /// Bytes.
+    pub bytes: Option<u64>,
+    /// Files and directories. Many file systems have a fixed number of them (inodes), which small files use up long before
+    /// the bytes.
+    pub entries: Option<u64>,
+}
+
 /// Which of the [`Limits`] was reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LimitKind {

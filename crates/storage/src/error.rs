@@ -36,7 +36,7 @@ pub enum StorageError {
     /// The stream with the content failed.
     #[error("the content could not be read to its end")]
     Source(#[source] io::Error),
-    /// The storage has no space left.
+    /// The storage has no space left. A [`put`](crate::StorageBackend::put) that answers this has changed nothing.
     #[error("the storage is full")]
     Full,
     /// The store holds something it never writes: a link, a device, a pipe, or a name no upload can have.

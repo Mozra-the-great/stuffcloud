@@ -23,8 +23,10 @@ mod index;
 mod key;
 mod usage;
 
-pub use backend::{BoxFuture, FileEntry, Object, Published, Source, StorageBackend, Stored, Tree};
+pub use backend::{
+    BoxFuture, FileEntry, FilePage, Object, Published, Source, StorageBackend, Stored, Tree,
+};
 pub use error::StorageError;
 pub use fs::{DEFAULT_GRACE, FsStorage, Unsettled};
 pub use key::{DraftId, KeyError, MAX_SITE_BASE_BYTES, SiteKey};
-pub use usage::{Changed, LimitKind, Limits, Usage};
+pub use usage::{Changed, Free, LimitKind, Limits, Usage};

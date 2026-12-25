@@ -13,15 +13,26 @@ use rusqlite::{Connection, Transaction, params};
 use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::lifetime::{End, Lifetime};
 use stuffcloud_core::site_state::{Event, Moment, Refusal, SiteState};
-use stuffcloud_core::site_text::{NextText, TextRecord};
+use stuffcloud_core::site_text::{NextText, PageForm, TextRecord};
+use stuffcloud_core::text_settings::TextSettings;
 
 use crate::account_limits::quotas_of;
 use crate::site_life::{
     SiteBatch, SiteStep, close, grace_clock, grant, hosting_usage, site_of, step, stored,
 };
-use crate::sites::{Site, SiteOwner, SiteUsage, Whose, lifetimes, select_readable};
+use crate::sites::{Site, SiteOwner, SiteUsage, Whose, lifetimes, select_readable, text_settings};
 use crate::store::{Change, Preconditions, WriteContext, finish};
 use crate::{Database, DbError};
+
+/// 1 when the admin allows pictures in texts (the settings group `texts`), as a part of a statement: what the web server does and what the
+/// documents say come from the same words. A group that was never written allows them, and one that cannot be read does not.
+macro_rules! pictures_allowed {
+    () => {
+        "coalesce((SELECT CASE WHEN json_valid(body) THEN json_extract(body, '$.pictures') IS 1 ELSE 0 END
+                   FROM resources WHERE kind = 'settings' AND key = 'texts'), 1)"
+    };
+}
+pub(crate) use pictures_allowed;
 
 /// A text that somebody wants to have as a site.
 #[derive(Debug, Clone, Copy)]
@@ -34,8 +45,8 @@ pub struct NewText<'a> {
     pub draft: &'a str,
     /// The text.
     pub record: &'a TextRecord,
-    /// The version of the renderer that wrote its page.
-    pub renderer: u32,
+    /// How its page is written.
+    pub page: PageForm,
     /// What its files use, the page included.
     pub usage: SiteUsage,
     /// The end of the site from now on. `None`: it keeps the one it has, and gets the default one when it has none or is over.
@@ -78,10 +89,16 @@ pub(crate) fn publish_text(tx: &Transaction<'_>, site: &Site) -> Result<(), DbEr
         return Ok(());
     };
     let _rows = tx.execute(
-        "INSERT INTO site_texts (site_id, record, renderer) VALUES (?1, ?2, ?3)
+        "INSERT INTO site_texts (site_id, record, renderer, pictures) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT (site_id) DO UPDATE
-         SET record = excluded.record, renderer = excluded.renderer, rewrite_failed_at = NULL",
-        params![site.id, text.record.to_json(), text.renderer],
+         SET record = excluded.record, renderer = excluded.renderer, pictures = excluded.pictures,
+             rewrite_failed_at = NULL",
+        params![
+            site.id,
+            text.record.to_json(),
+            text.page.renderer,
+            text.page.pictures
+        ],
     )?;
     Ok(())
 }
@@ -206,7 +223,7 @@ impl Database {
         }
         let next = NextText {
             record: new.record.clone(),
-            renderer: new.renderer,
+            page: new.page,
             rewrite: false,
         };
         insert(&tx, (site.id, new.draft), &next, &new.usage, ctx.now)?;
@@ -261,7 +278,30 @@ impl Database {
         close(tx, step, ctx)
     }
 
-    /// The texts whose page another renderer wrote than `renderer`, by the ids of their sites and after the site `after`. Left out are
+    /// The settings group `texts`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] when it cannot be read, or [`DbError::Poisoned`].
+    pub fn text_settings(&self) -> Result<TextSettings, DbError> {
+        text_settings(&*self.lock()?)
+    }
+
+    /// Whether the admin allows pictures in texts; not while the group cannot be read.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn pictures_allowed(&self) -> Result<bool, DbError> {
+        Ok(self
+            .lock()?
+            .query_row(concat!("SELECT ", pictures_allowed!()), [], |row| {
+                row.get(0)
+            })?)
+    }
+
+    /// The texts whose page `renderer` would write in another way, because another one wrote it, or because it shows pictures and
+    /// should not, or the other way round. By the ids of their sites and after the site `after`. Left out are
     /// those that have a new version, those that are over (a new end brings them back here), and those for which it failed
     /// after `tried_since`.
     ///
@@ -277,10 +317,16 @@ impl Database {
     ) -> Result<SiteBatch, DbError> {
         let (sites, unreadable) = select_readable(
             &*self.lock()?,
-            "WHERE s.id IN (SELECT site_id FROM site_texts WHERE renderer <> ?1)
+            concat!(
+                "WHERE t.site_id IS NOT NULL
+                   AND (t.renderer <> ?1
+                        OR t.pictures <> (coalesce(json_extract(t.record, '$.pictures'), 0) AND ",
+                pictures_allowed!(),
+                "))
                    AND s.state IN ('published', 'unpublished') AND s.grace_from IS NULL AND d.site_id IS NULL
                    AND (t.rewrite_failed_at IS NULL OR t.rewrite_failed_at <= ?2) AND s.id > ?3
-             ORDER BY s.id LIMIT ?4",
+             ORDER BY s.id LIMIT ?4"
+            ),
             params![renderer, tried_since, after, limit.get()],
         )?;
         Ok(SiteBatch { sites, unreadable })
@@ -296,7 +342,7 @@ impl Database {
         &self,
         id: i64,
         draft: &str,
-        (record, renderer): (&TextRecord, u32),
+        (record, page): (&TextRecord, PageForm),
         usage: &SiteUsage,
         now: i64,
     ) -> Result<SiteStep, DbError> {
@@ -314,7 +360,7 @@ impl Database {
         }
         let next = NextText {
             record: record.clone(),
-            renderer,
+            page,
             rewrite: true,
         };
         insert(&tx, (id, draft), &next, usage, now)?;
@@ -342,7 +388,7 @@ impl Database {
     }
 
     /// Notes when the app tried in vain to write the page of the text `record` of a site again; `None`: it never did. `false`: there is nothing to
-    /// note, because the site is gone, has another text by now, or a page of `renderer`.
+    /// note, because the site is gone, has another text by now, or a page of this form.
     ///
     /// # Errors
     ///
@@ -350,7 +396,7 @@ impl Database {
     pub fn note_rewrite(
         &self,
         id: i64,
-        (record, renderer): (&TextRecord, u32),
+        (record, page): (&TextRecord, PageForm),
         failed_at: Option<i64>,
     ) -> Result<bool, DbError> {
         let mut conn = self.lock()?;
@@ -358,8 +404,8 @@ impl Database {
         let rows = tx.execute(
             // The tag and not the whole record: another version of the app wrote it in another form, and it is the same text.
             "UPDATE site_texts SET rewrite_failed_at = ?4
-             WHERE site_id = ?1 AND json_extract(record, '$.etag') = ?2 AND renderer <> ?3",
-            params![id, record.etag, renderer, failed_at],
+             WHERE site_id = ?1 AND json_extract(record, '$.etag') = ?2 AND (renderer <> ?3 OR pictures <> ?5)",
+            params![id, record.etag, page.renderer, failed_at, page.pictures],
         )?;
         tx.commit()?;
         Ok(rows > 0)

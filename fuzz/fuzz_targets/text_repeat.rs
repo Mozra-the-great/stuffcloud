@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use libfuzzer_sys::fuzz_target;
-use stuffcloud_text::{NewFile, Text};
+use stuffcloud_text::{NewFile, Pictures, Text};
 
 /// Bytes of each half.
 const HALF: usize = 100_000;
@@ -38,7 +38,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let text = Text::new("", vec![file]).unwrap();
     let start = Instant::now();
-    let page = text.page();
+    let page = text.page(Pictures::Shown);
     let took = start.elapsed();
     assert!(took < LONGEST, "{took:?}: {a:?} {m:?} {b:?} {d:?}");
     assert!(page.len() <= (2 * HALF + ADDRESS + 8 + m.len()) * 8 + 2_500_000);

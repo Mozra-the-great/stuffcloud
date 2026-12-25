@@ -256,7 +256,48 @@ offline use through a service worker, `SharedArrayBuffer`, embedding the site or
 that checks the referrer needs `referrerpolicy="strict-origin-when-cross-origin"` on its frame. **Works:** exports of common
 generators, inline scripts, modules, WebAssembly, workers, CDN scripts, web fonts, embedded maps.
 
-Reasons for the other headers of both site classes:
+#### Texts of an account
+
+stuffcloud writes the page of a text (#51, [ADR 0064](../adr/0064-the-page-of-a-text.md)), so its headers can forbid what the page never does. The page has a policy of its own as well, with the hash of its one
+style sheet. Both have to allow something.
+
+```http headers:site-text
+Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors {frame_ancestors}
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: same-origin
+Origin-Agent-Cluster: ?1
+Permissions-Policy: bluetooth=(), camera=(), display-capture=(), geolocation=(), hid=(), identity-credentials-get=(), local-network-access=(), microphone=(), midi=(), otp-credentials=(), payment=(), publickey-credentials-create=(), publickey-credentials-get=(), serial=(), usb=()
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000
+X-Content-Type-Options: nosniff
+X-Robots-Tag: noindex
+Cache-Control: private, no-cache
+```
+
+When its owner wants pictures and the admin allows them ([ADR 0068](../adr/0068-pictures-in-texts.md)):
+
+```http headers:site-text-pictures
+Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src https:; base-uri 'none'; form-action 'none'; frame-ancestors {frame_ancestors}
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: same-origin
+Origin-Agent-Cluster: ?1
+Permissions-Policy: bluetooth=(), camera=(), display-capture=(), geolocation=(), hid=(), identity-credentials-get=(), local-network-access=(), microphone=(), midi=(), otp-credentials=(), payment=(), publickey-credentials-create=(), publickey-credentials-get=(), serial=(), usb=()
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000
+X-Content-Type-Options: nosniff
+X-Robots-Tag: noindex
+Cache-Control: private, no-cache
+```
+
+| Directive | Reason |
+|---|---|
+| `default-src 'none'` | No scripts, frames, fonts, media or requests, also when a mistake in the renderer lets something through |
+| `style-src 'unsafe-inline'` | The style sheet is in the page, whose own policy allows only that one. A hash here would have to change with every version of the renderer, also for the pages that are not written again yet |
+| `img-src https:` | **A picture tells the server that it is on the network address of every reader**, and when somebody read the page. It gets no referrer, so not the address of the page. That is why both the admin and the owner have to agree, and why it is off for every text at first |
+
+Files of a text are served as those of an anonymous site (section 7).
+
+Reasons for the other headers of all sites:
 
 | Header | Reason |
 |---|---|

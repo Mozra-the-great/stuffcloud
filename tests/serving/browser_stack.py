@@ -25,8 +25,10 @@ SITES = {
     "leaflet": "internal-anonymous",
     "public": "public-account",
 }
-# The site of a text with every attack (crates/text/tests/attack_suite.rs). It is one that may run scripts.
+# The site of a text with every attack (crates/text/tests/attack_suite.rs).
 TEXT = "text"
+# The same with the pictures it names, and once more on a site whose headers forbid nothing: what the page itself keeps.
+PICTURES = {"pictures": "internal-text-pictures", "forbidden": "internal-text", "unguarded": "internal-account"}
 ATTACKS = REPO / "tests/serving/attack_site"
 
 PAGE = b"""<!DOCTYPE html>
@@ -81,7 +83,10 @@ def main() -> None:
                 ("sw.js", WORKER),
             ):
                 stack.file(name, path, content)
-        stack.site(TEXT, "internal-account")
+        stack.site(TEXT, "internal-text")
+        for name, kind in PICTURES.items():
+            stack.site(name, kind)
+            stack.file(name, "index.html", (ATTACKS / "pictures.html").read_bytes())
         for path in ATTACKS.rglob("*"):
             if path.is_file():
                 stack.file(TEXT, path.relative_to(ATTACKS).as_posix(), path.read_bytes())

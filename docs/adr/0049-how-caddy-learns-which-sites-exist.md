@@ -138,3 +138,8 @@ of the client. So `edge` got `/authorize%2f..%2f.stuffcloud/report` as it was, a
 found another route in it. Now Caddy writes the path out before it passes the request on: `edge` gets exactly `/.stuffcloud/report`, `/.stuffcloud/unlock`
 or `/.stuffcloud/view`, with the query of the client. `/authorize` was a fixed path before; the path of the visitor is in `X-Forwarded-Uri`, unchanged, and is
 data there, not a route.
+
+## Addendum: texts have kinds of their own (2026-12-25, #51)
+
+The kind of decision 2 can also be `text` or `text-pictures` in the place of `anonymous` or `account`: a text of an account, which has headers of its own
+([ADR 0068](0068-pictures-in-texts.md)). Where two files are left for one site, the stricter headers count after visibility and protection. A request costs up to 14 lookups for the route.

@@ -6,6 +6,7 @@ import {
   quotas,
   reservedNames,
   signup,
+  texts,
   tokenLimits,
 } from '../src/admin/groups.ts';
 import { oidc } from '../src/admin/oidc.ts';
@@ -253,6 +254,7 @@ describe('the requests of the groups', () => {
       },
     ],
     ['lifetimes', lifetimes, { default_lifetime: '7d', max_days: 40, grace_days: 2 }],
+    ['texts', texts, { max_files: 5, file_kilobytes: 6, text_kilobytes: 7, pictures: false }],
     ['appearance', appearance, { season: 'winter' }],
     ['signup', signup, { mode: 'open' }],
     [

@@ -90,6 +90,26 @@ impl fmt::Debug for Text {
     }
 }
 
+/// How large a text may be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextLimits {
+    /// How many files it may have.
+    pub files: usize,
+    /// How many bytes each of them.
+    pub file_bytes: usize,
+    /// How many bytes all of them together.
+    pub text_bytes: usize,
+}
+
+impl TextLimits {
+    /// The largest text that can be shown.
+    pub const LARGEST: Self = Self {
+        files: MAX_FILES,
+        file_bytes: MAX_FILE_BYTES,
+        text_bytes: MAX_TEXT_BYTES,
+    };
+}
+
 fn invalid(pointer: JsonPointer, detail: impl Into<String>) -> FieldError {
     FieldError::new(pointer, FieldErrorCode::InvalidValue, detail)
 }
@@ -115,12 +135,30 @@ pub fn raw_path_of(name: &str) -> Option<SafeRelPath> {
 }
 
 impl Text {
-    /// Checks a text.
+    /// Checks a text that may be as large as a text can be.
+    ///
+    /// # Errors
+    ///
+    /// As [`Text::within`].
+    pub fn new(title: &str, files: Vec<NewFile>) -> Result<Self, Vec<FieldError>> {
+        Self::within(TextLimits::LARGEST, title, files)
+    }
+
+    /// Checks a text, which may be as large as `limits` say and never larger than [`TextLimits::LARGEST`].
     ///
     /// # Errors
     ///
     /// Every field that breaks a rule, with its place in a document `{"title", "files": [{"name", "language", "content"}]}`.
-    pub fn new(title: &str, files: Vec<NewFile>) -> Result<Self, Vec<FieldError>> {
+    pub fn within(
+        limits: TextLimits,
+        title: &str,
+        files: Vec<NewFile>,
+    ) -> Result<Self, Vec<FieldError>> {
+        let most = TextLimits {
+            files: limits.files.min(MAX_FILES),
+            file_bytes: limits.file_bytes.min(MAX_FILE_BYTES),
+            text_bytes: limits.text_bytes.min(MAX_TEXT_BYTES),
+        };
         let mut errors = Vec::new();
         let title = title.trim();
         if title.chars().count() > MAX_TITLE_CHARS {
@@ -139,22 +177,23 @@ impl Text {
             errors.push(invalid(list, "a text has at least one file"));
             return Err(errors);
         }
-        if files.len() > MAX_FILES {
+        if files.len() > most.files {
             errors.push(FieldError::new(
                 list,
                 FieldErrorCode::TooMany,
-                format!("a text has at most {MAX_FILES} files"),
+                format!("a text has at most {} files", most.files),
             ));
             return Err(errors);
         }
         let bytes = files
             .iter()
             .fold(0_usize, |sum, file| sum.saturating_add(file.content.len()));
-        if bytes > MAX_TEXT_BYTES {
+        if bytes > most.text_bytes {
             errors.push(invalid(
                 list.clone(),
                 format!(
-                    "the files have {bytes} bytes together, a text has at most {MAX_TEXT_BYTES}"
+                    "the files have {bytes} bytes together, a text has at most {}",
+                    most.text_bytes
                 ),
             ));
         }
@@ -162,12 +201,13 @@ impl Text {
         let mut checked = Vec::with_capacity(files.len());
         for (index, file) in files.into_iter().enumerate() {
             let at = list.index(index);
-            if file.content.len() > MAX_FILE_BYTES {
+            if file.content.len() > most.file_bytes {
                 errors.push(invalid(
                     at.key("content"),
                     format!(
-                        "the file has {} bytes, one has at most {MAX_FILE_BYTES}",
-                        file.content.len()
+                        "the file has {} bytes, one has at most {}",
+                        file.content.len(),
+                        most.file_bytes
                     ),
                 ));
             }

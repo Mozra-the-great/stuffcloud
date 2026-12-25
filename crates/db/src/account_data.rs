@@ -371,9 +371,10 @@ pub const TABLES: &[StoredTable] = &[
         columns: &[
             ("site_id", Internal),
             ("record", Shown),
-            // Which version of the app wrote the page, and when it failed to write it again.
+            // How the app wrote the page, and when it failed to write it again. Whether its owner wants pictures is in the record.
             ("renderer", Internal),
             ("rewrite_failed_at", Internal),
+            ("pictures", Internal),
         ],
         rows: Some("site_id IN (SELECT id FROM sites WHERE owner_id = ?1)"),
     },

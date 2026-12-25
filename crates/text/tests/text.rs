@@ -19,8 +19,8 @@ use stuffcloud_core::hosting::SiteClass;
 use stuffcloud_text::limits::{
     MAX_FILE_BYTES, MAX_FILES, MAX_NAME_BYTES, MAX_TEXT_BYTES, MAX_TITLE_CHARS,
 };
-use stuffcloud_text::page::POLICY;
-use stuffcloud_text::{NewFile, Text, raw_path_of};
+use stuffcloud_text::page::{POLICY, POLICY_WITH_PICTURES};
+use stuffcloud_text::{NewFile, Pictures, Text, TextLimits, raw_path_of};
 
 fn file(name: &str, language: Option<&str>, content: &str) -> NewFile {
     NewFile {
@@ -164,6 +164,72 @@ fn the_size_of_a_file_and_of_all() {
 }
 
 #[test]
+fn the_limits_can_be_lower_and_not_higher() {
+    let limits = TextLimits {
+        files: 2,
+        file_bytes: 3,
+        text_bytes: 5,
+    };
+    let files = |contents: &[&str]| {
+        (0..)
+            .zip(contents)
+            .map(|(number, content)| file(&format!("{number}"), None, content))
+            .collect::<Vec<_>>()
+    };
+    let said = |contents: &[&str]| {
+        Text::within(limits, "", files(contents))
+            .map(|_text| ())
+            .map_err(|errors| {
+                errors
+                    .into_iter()
+                    .map(|error| (error.pointer.to_string(), error.detail))
+                    .collect::<Vec<_>>()
+            })
+    };
+    assert_eq!(said(&["abc", "de"]), Ok(()));
+    let error = |pointer: &str, detail: &str| Err(vec![(pointer.to_owned(), detail.to_owned())]);
+    assert_eq!(
+        said(&["", "", ""]),
+        error("/files", "a text has at most 2 files")
+    );
+    assert_eq!(
+        said(&["abcd"]),
+        error(
+            "/files/0/content",
+            "the file has 4 bytes, one has at most 3"
+        )
+    );
+    assert_eq!(
+        said(&["abc", "def"]),
+        error(
+            "/files",
+            "the files have 6 bytes together, a text has at most 5"
+        )
+    );
+    // Whatever they say, the largest text stays the largest.
+    let limits = TextLimits {
+        files: usize::MAX,
+        file_bytes: usize::MAX,
+        text_bytes: usize::MAX,
+    };
+    for contents in [
+        vec![""; MAX_FILES + 1],
+        vec![&*"a".repeat(MAX_FILE_BYTES + 1)],
+        vec![
+            &*"a".repeat(MAX_FILE_BYTES),
+            &*"b".repeat(MAX_FILE_BYTES),
+            "c",
+        ],
+    ] {
+        assert_eq!(
+            Text::within(limits, "", files(&contents)).map(|_text| ()),
+            Text::new("", files(&contents)).map(|_text| ())
+        );
+        assert!(Text::new("", files(&contents)).is_err());
+    }
+}
+
+#[test]
 fn a_name_is_one_that_every_file_system_takes() {
     let of = |name: &str| error("", vec![file(name, None, "")]);
     let bad = |detail: &str| is("/files/0/name", FieldErrorCode::InvalidValue, detail);
@@ -304,7 +370,7 @@ fn the_page_has_every_file_in_its_order() {
         ],
     )
     .unwrap();
-    let html = text.page();
+    let html = text.page(Pictures::AsLinks);
     let page = strict::read(&html).unwrap();
     assert_eq!((page.title.as_str(), page.heading.as_str()), ("Two", "Two"));
     let seen: Vec<_> = page
@@ -346,7 +412,9 @@ fn the_page_has_every_file_in_its_order() {
 
 #[test]
 fn one_file_needs_no_list() {
-    let html = Text::new("", vec![file("a", None, "")]).unwrap().page();
+    let html = Text::new("", vec![file("a", None, "")])
+        .unwrap()
+        .page(Pictures::AsLinks);
     assert!(!html.contains("<nav"));
 }
 
@@ -358,7 +426,7 @@ fn markdown_that_needs_too_much_is_shown_as_it_was_written() {
         vec![file("a.md", None, &source), file("b.rs", None, "if")],
     )
     .unwrap();
-    let page = strict::read(&text.page()).unwrap();
+    let page = strict::read(&text.page(Pictures::AsLinks)).unwrap();
     assert!(!page.sections[0].markdown);
     assert_eq!(page.sections[0].text, source);
     // It took nothing from the file after it.
@@ -371,7 +439,9 @@ fn markdown_that_needs_too_much_is_shown_as_it_was_written() {
 /// No script and no style of a text can count, even if one got into the page.
 #[test]
 fn the_policy_allows_the_styles_of_the_page_and_nothing_else() {
-    let html = Text::new("", vec![file("a", None, "")]).unwrap().page();
+    let html = Text::new("", vec![file("a", None, "")])
+        .unwrap()
+        .page(Pictures::AsLinks);
     let page = strict::read(&html).unwrap();
     let hash = base64::Engine::encode(
         &base64::prelude::BASE64_STANDARD,
@@ -384,6 +454,15 @@ fn the_policy_allows_the_styles_of_the_page_and_nothing_else() {
         )
     );
     assert_eq!(page.policy, POLICY);
+    // With pictures there is one thing more that it allows, and the rest of the page is the same.
+    let shown = Text::new("", vec![file("a", None, "")])
+        .unwrap()
+        .page(Pictures::Shown);
+    assert_eq!(
+        POLICY_WITH_PICTURES,
+        POLICY.replace(" base-uri", " img-src https:; base-uri")
+    );
+    assert_eq!(shown, html.replace(POLICY, POLICY_WITH_PICTURES));
     // It counts for what comes after it.
     let policy = html.find("Content-Security-Policy").unwrap();
     assert!(policy < html.find("<title>").unwrap() && policy < html.find("<style>").unwrap());
@@ -418,7 +497,9 @@ fn contrast(one: [f64; 3], other: [f64; 3]) -> f64 {
 
 #[test]
 fn every_colour_can_be_read_on_every_ground() {
-    let html = Text::new("", vec![file("a", None, "")]).unwrap().page();
+    let html = Text::new("", vec![file("a", None, "")])
+        .unwrap()
+        .page(Pictures::AsLinks);
     let style = strict::read(&html).unwrap().style;
     let (light, dark) = style
         .split_once("@media (prefers-color-scheme: dark)")

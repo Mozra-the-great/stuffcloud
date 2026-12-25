@@ -21,6 +21,7 @@ use crate::line::{
     underline,
 };
 use crate::link::{Definitions, To, is_allowed, plain};
+use crate::page::Pictures;
 use crate::text::TextFile;
 
 /// Bytes that an element adds to a page apart from its growth ([`MARKDOWN_GROWTH`]).
@@ -31,7 +32,12 @@ const NESTED: usize = MAX_DEPTH.saturating_sub(6);
 
 /// `source` as HTML, or `None` when that needs more elements or bytes than the page may have. `budget` is then as it was.
 /// A link to the name of one of `files` leads to its place on the page.
-pub(crate) fn render(source: &str, files: &[TextFile], budget: &mut Budget) -> Option<String> {
+pub(crate) fn render(
+    source: &str,
+    files: &[TextFile],
+    pictures: Pictures,
+    budget: &mut Budget,
+) -> Option<String> {
     let before = *budget;
     let definitions = Definitions::of(source, |raw| target(raw, files));
     let mut renderer = Renderer {
@@ -39,6 +45,7 @@ pub(crate) fn render(source: &str, files: &[TextFile], budget: &mut Budget) -> O
             html: String::with_capacity(source.len()),
             source: source.len(),
             files,
+            pictures,
             budget,
             before,
         },
@@ -72,11 +79,25 @@ fn target(raw: &str, files: &[TextFile]) -> Option<String> {
     is_allowed(&address).then_some(address)
 }
 
+/// The address that a picture is loaded from: only one with `https:`, so nobody on the way sees or changes it.
+fn source_of(to: To<'_>, page: &Page<'_>) -> Option<String> {
+    let address = match (page.pictures, to) {
+        (Pictures::AsLinks, _) | (_, To::Nowhere) => return None,
+        (Pictures::Shown, To::Written(raw)) => target(raw, page.files)?,
+        (Pictures::Shown, To::Defined(to)) => to.to_owned(),
+    };
+    address
+        .get(..8)
+        .is_some_and(|start| start.eq_ignore_ascii_case("https://"))
+        .then_some(address)
+}
+
 /// What is written, and how much that may be.
 struct Page<'t> {
     html: String,
     source: usize,
     files: &'t [TextFile],
+    pictures: Pictures,
     budget: &'t mut Budget,
     before: Budget,
 }
@@ -114,6 +135,14 @@ struct Link {
     outside: usize,
     start: usize,
     address: String,
+}
+
+/// A picture that is open. Its words are written into an attribute, so nothing in it is an element.
+struct Picture {
+    /// How many links and pictures are around it.
+    outside: usize,
+    /// Where its words start.
+    start: usize,
 }
 
 /// A block that has other blocks in it.
@@ -538,6 +567,7 @@ impl Renderer<'_> {
             flat: 0,
             links: 0,
             link: None,
+            picture: None,
         };
         let mut at = 0_usize;
         for (number, mark) in all.iter().enumerate() {
@@ -548,7 +578,11 @@ impl Renderer<'_> {
             match mark.kind {
                 Kind::Text => push_text(&mut self.page.html, source),
                 Kind::Char(c) => push_text(&mut self.page.html, c.encode_utf8(&mut [0; 4])),
+                Kind::Break if writer.picture.is_some() => self.page.html.push('\n'),
                 Kind::Break => self.page.element("<br>\n")?,
+                Kind::Code(code) if writer.picture.is_some() => {
+                    push_text(&mut self.page.html, code);
+                }
                 Kind::Code(code) => {
                     self.page.element("<code>")?;
                     push_text(&mut self.page.html, &code.replace('\n', " "));
@@ -585,14 +619,20 @@ struct Inline {
     room: usize,
     /// Elements that would be nested deeper. They are the innermost ones, and nothing is written for them.
     flat: usize,
-    /// How many links are open, also those that lead nowhere.
+    /// How many links and pictures are open, also those that lead nowhere.
     links: usize,
     /// The one of them that is written. There is none in another one.
     link: Option<Link>,
+    /// The picture whose words are being written.
+    picture: Option<Picture>,
 }
 
 impl Inline {
     fn begin(&mut self, page: &mut Page<'_>, style: Style) -> Option<()> {
+        // Emphasis ends on the same side of a picture as it begins.
+        if self.picture.is_some() {
+            return Some(());
+        }
         let Some(room) = self.room.checked_sub(1) else {
             self.flat = self.flat.saturating_add(1);
             return Some(());
@@ -606,6 +646,9 @@ impl Inline {
     }
 
     fn end(&mut self, page: &mut Page<'_>, style: Style) {
+        if self.picture.is_some() {
+            return;
+        }
         if let Some(flat) = self.flat.checked_sub(1) {
             self.flat = flat;
             return;
@@ -619,6 +662,22 @@ impl Inline {
     }
 
     fn open(&mut self, page: &mut Page<'_>, image: bool, to: To<'_>) -> Option<()> {
+        let outside = self.links;
+        self.links = outside.saturating_add(1);
+        if self.picture.is_some() {
+            return Some(());
+        }
+        if image && let Some(source) = source_of(to, page) {
+            // Loaded when a reader comes near it. The page says that no address of it is sent along.
+            page.element("<img loading=\"lazy\" src=\"")?;
+            push_text(&mut page.html, &source);
+            page.html.push_str("\" alt=\"");
+            self.picture = Some(Picture {
+                outside,
+                start: page.html.len(),
+            });
+            return Some(());
+        }
         let address = match to {
             _ if self.link.is_some() => None,
             To::Written(raw) => target(raw, page.files),
@@ -629,22 +688,33 @@ impl Inline {
             page.link(address)?;
         }
         if image {
-            // A picture from elsewhere would tell its server who reads the text, so there is a link to it.
+            // A picture from elsewhere tells its server who reads the text, so there is a link to it unless its owner wants the picture.
             page.html.push_str("🖼 ");
         }
         if let Some(address) = address {
             self.link = Some(Link {
-                outside: self.links,
+                outside,
                 start: page.html.len(),
                 address,
             });
         }
-        self.links = self.links.saturating_add(1);
         Some(())
     }
 
     fn close(&mut self, page: &mut Page<'_>) {
         self.links = self.links.saturating_sub(1);
+        if self.picture.is_some() {
+            if let Some(picture) = self.picture.take_if(|it| it.outside == self.links) {
+                // A link needs words, and without any the picture has them.
+                if picture.start == page.html.len()
+                    && let Some(link) = &self.link
+                {
+                    push_text(&mut page.html, &link.address);
+                }
+                page.html.push_str("\">");
+            }
+            return;
+        }
         if let Some(link) = self.link.take_if(|link| link.outside == self.links) {
             if link.start == page.html.len() {
                 push_text(&mut page.html, &link.address);
@@ -654,7 +724,7 @@ impl Inline {
     }
 
     fn address(&self, page: &mut Page<'_>, email: bool, to: &str) -> Option<()> {
-        let linked = self.link.is_some();
+        let linked = self.link.is_some() || self.picture.is_some();
         if !linked {
             page.link(&format!("{}{to}", if email { "mailto:" } else { "" }))?;
         }

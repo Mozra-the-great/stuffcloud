@@ -2,7 +2,7 @@
 //!
 //! - **One file after the other** goes from the store to the client. Neither a second copy on the disk nor a whole file in memory;
 //!   what stays is the directory of the archive, a line for each file, and the list of the files that are being sent. One archive has
-//!   a limit, and all of them share one ([`CopyLimits`]).
+//!   a limit, and all of them share one ([`CopyLimits`](crate::hosting::CopyLimits)).
 //! - **The document comes last**, so it says what is really in the archive: for every site the folder of its files, or why
 //!   they are left out. The same document without files is [`crate::account_data`].
 //! - **One site does not stop the others.** Before the first byte of a site is sent the copy can still go on without it: when its files

@@ -144,6 +144,9 @@ only what it has itself (A-08, ADR 0023, ADR 0046).
 | DELETE | `/api/v1/settings/smtp` | `admin:settings:write` with step-up |
 | GET | `/api/v1/settings/smtp` | `admin:settings:read` |
 | PUT | `/api/v1/settings/smtp` | `admin:settings:write` with step-up |
+| DELETE | `/api/v1/settings/texts` | `admin:settings:write` |
+| GET | `/api/v1/settings/texts` | `admin:settings:read` |
+| PUT | `/api/v1/settings/texts` | `admin:settings:write` |
 | DELETE | `/api/v1/settings/tokens` | `admin:settings:write` |
 | GET | `/api/v1/settings/tokens` | public |
 | PUT | `/api/v1/settings/tokens` | `admin:settings:write` |

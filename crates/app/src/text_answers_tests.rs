@@ -142,7 +142,7 @@ fn hold_at(answers: &TextAnswers, user_id: i64, time: Duration, now: Instant) {
         user_id,
         Held {
             at: now,
-            time: before + time,
+            time: before.saturating_add(time),
         },
     );
 }

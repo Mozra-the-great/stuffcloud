@@ -25,21 +25,22 @@ use axum::response::{IntoResponse, Response};
 use serde::de::{Deserializer, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use stuffcloud_core::api_token::DAY_MS;
-use stuffcloud_core::body::{MAX_FIELD_ERRORS, Writable, canonical};
+use stuffcloud_core::body::{MAX_FIELD_ERRORS, Writable};
 use stuffcloud_core::lean::parse_lean;
 use stuffcloud_core::lifetime::Lifetime;
 use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::settings::BYTES_PER_ENTRY;
 use stuffcloud_core::site_request::TextQuery;
 use stuffcloud_core::site_state::Refusal;
-use stuffcloud_core::site_text::{TextFileRecord, TextRecord};
+use stuffcloud_core::site_text::{PageForm, TextFileRecord, TextRecord};
+use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_db::{
     Change, NewText, Preconditions, Site, SiteStep, SiteUsage, TextStart, Whose, WriteContext,
     etag_for, moves_on,
 };
 use stuffcloud_storage::{DraftId, LimitKind, Limits, SiteKey, StorageBackend, StorageError, Tree};
 use stuffcloud_text::limits::{MAX_FILE_BYTES, MAX_FILES, MAX_TEXT_BYTES};
-use stuffcloud_text::{NewFile, RENDERER, Text, raw_path_of};
+use stuffcloud_text::{NewFile, Pictures, RENDERER, Text, TextLimits, raw_path_of};
 use tokio::io::AsyncReadExt as _;
 use utoipa::ToSchema;
 
@@ -108,9 +109,15 @@ pub struct TextSpec {
     /// The title of the page, 200 characters at most. Empty: the name of the first file.
     #[schema(example = "Tomatoes in May")]
     pub title: String,
-    /// The files, in the order of the page: 1 to 50, each 1 000 000 bytes at most and 2 000 000 together.
+    /// The files, in the order of the page: 1 to 50, each 1 000 000 bytes at most and 2 000 000 together. The admin can allow less
+    /// (`texts` in `GET /api/v1/hosting`), which does not count for files that are stored already.
     #[serde(deserialize_with = "few_files")]
     pub files: Vec<TextFileSpec>,
+    /// Whether the page shows the pictures that Markdown names with an `https:` address. `false`: there is a link to each. **A picture is
+    /// loaded from the server that it is on, and that server learns the network address of everybody who reads the page**, but neither
+    /// the address of the page nor anything in it. When the admin allows no pictures, the choice is kept and the page has links
+    /// (`meta.pictures_shown`).
+    pub pictures: bool,
 }
 
 /// Reads the list of the files, and of those that are too many only one: enough to say so.
@@ -151,7 +158,7 @@ pub fn parse_text(bytes: &[u8]) -> Result<TextSpec, Problem> {
 
 // The rules are those of `stuffcloud_text::Text::new`, which takes the content over instead of copying it.
 impl Writable for TextSpec {
-    const FIELDS: &'static [&'static str] = &["title", "files"];
+    const FIELDS: &'static [&'static str] = &["title", "files", "pictures"];
 }
 
 /// The read-only facts of a text.
@@ -166,6 +173,9 @@ pub struct TextMeta {
     pub raw: Vec<String>,
     /// The entity tag of the text, as in the `ETag` header.
     pub etag: String,
+    /// Whether the page shows its pictures now. Not when the admin allows none, and for a moment after a change of that also while the
+    /// page is still to be written again.
+    pub pictures_shown: bool,
     /// When the server tried in vain to write the page again after an update (RFC 3339, UTC); for a moment also while it tries. Absent: nothing
     /// failed.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -186,6 +196,7 @@ pub struct TextDocument {
 struct Rendered {
     text: Text,
     page: String,
+    form: PageForm,
     record: TextRecord,
     usage: SiteUsage,
 }
@@ -194,15 +205,70 @@ fn length(bytes: usize) -> u64 {
     u64::try_from(bytes).unwrap_or(u64::MAX)
 }
 
+/// What the entity tag of a text is made from. Without pictures it is what it was before there was a choice, because the raw files
+/// of every text are compared with its tag.
+#[derive(Serialize)]
+struct Tagged<'a> {
+    title: &'a str,
+    files: &'a [TextFileSpec],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pictures: Option<bool>,
+}
+
 /// The entity tag of a text of the site `site`.
-fn tag(site: i64, spec: &TextSpec) -> String {
-    etag_for(TEXT_KIND, &site.to_string(), &canonical(spec))
+fn tag(site: i64, title: &str, files: &[TextFileSpec], pictures: bool) -> String {
+    let tagged = Tagged {
+        title,
+        files,
+        pictures: pictures.then_some(true),
+    };
+    // Nothing of it can fail to become JSON. Should it, no text would be the one of an empty document.
+    let document = serde_json::to_string(&tagged).unwrap_or_default();
+    etag_for(TEXT_KIND, &site.to_string(), &document)
+}
+
+/// What the admin allows, for a text that somebody sends.
+struct Allowed {
+    settings: TextSettings,
+    /// The text that the site has.
+    before: Option<TextRecord>,
+}
+
+impl Allowed {
+    /// How large the text may be. Files that the site has already may stay whatever the admin says now, so that somebody can still correct
+    /// the title of such a text, or switch its pictures off.
+    fn limits(&self, site: i64, files: &[TextFileSpec]) -> TextLimits {
+        let bytes = |bytes: u64| usize::try_from(bytes).unwrap_or(usize::MAX);
+        let limits = TextLimits {
+            files: usize::try_from(self.settings.max_files).unwrap_or(usize::MAX),
+            file_bytes: bytes(self.settings.file_bytes()),
+            text_bytes: bytes(self.settings.text_bytes()),
+        };
+        let is_there = limits != TextLimits::LARGEST
+            && self.before.as_ref().is_some_and(|before| {
+                tag(site, &before.title, files, before.pictures) == before.etag
+            });
+        if is_there {
+            TextLimits::LARGEST
+        } else {
+            limits
+        }
+    }
 }
 
 /// Checks a text and renders its page.
-fn render(site: i64, mut spec: TextSpec) -> Result<Rendered, Problem> {
+fn render(
+    site: i64,
+    mut spec: TextSpec,
+    limits: TextLimits,
+    pictures_allowed: bool,
+) -> Result<Rendered, Problem> {
     // As the page has it, so a `GET` shows what was stored.
     spec.title = spec.title.trim().to_owned();
+    let form = PageForm {
+        renderer: RENDERER,
+        pictures: spec.pictures && pictures_allowed,
+    };
     let record = TextRecord {
         title: spec.title.clone(),
         files: spec
@@ -213,7 +279,8 @@ fn render(site: i64, mut spec: TextSpec) -> Result<Rendered, Problem> {
                 language: file.language.clone(),
             })
             .collect(),
-        etag: tag(site, &spec),
+        pictures: spec.pictures,
+        etag: tag(site, &spec.title, &spec.files, spec.pictures),
     };
     let files = spec
         .files
@@ -224,11 +291,15 @@ fn render(site: i64, mut spec: TextSpec) -> Result<Rendered, Problem> {
             content: file.content,
         })
         .collect();
-    let text = Text::new(&spec.title, files).map_err(|mut errors| {
+    let text = Text::within(limits, &spec.title, files).map_err(|mut errors| {
         errors.truncate(MAX_FIELD_ERRORS);
         Problem::validation(errors)
     })?;
-    let page = text.page();
+    let page = text.page(if form.pictures {
+        Pictures::Shown
+    } else {
+        Pictures::AsLinks
+    });
     let raw = text.files().iter().fold(0, |sum: u64, file| {
         sum.saturating_add(length(file.content().len()))
     });
@@ -240,6 +311,7 @@ fn render(site: i64, mut spec: TextSpec) -> Result<Rendered, Problem> {
     Ok(Rendered {
         text,
         page,
+        form,
         record,
         usage,
     })
@@ -376,6 +448,30 @@ fn no_room(most: u64, used: u64, needed: u64) -> Problem {
     )
 }
 
+/// Reads the text out of a body, checks it by what the admin allows, and renders its page.
+async fn checked(
+    state: &AppState,
+    site: i64,
+    host: &Host,
+    body: Vec<u8>,
+) -> Result<Rendered, Problem> {
+    let whose = host.whose();
+    let allowed = run(state, move |db| {
+        let before = db.site_by_id(site, whose).map_err(failed)?;
+        Ok(Allowed {
+            settings: db.text_settings().map_err(failed)?,
+            before: before.and_then(|site| Some(site.text?.record)),
+        })
+    })
+    .await?;
+    let work = blocking(move || {
+        let spec = parse_text(&body)?;
+        let limits = allowed.limits(site, &spec.files);
+        render(site, spec, limits, allowed.settings.pictures)
+    });
+    watched(site, HANGS, work).await
+}
+
 /// The whole of a `PUT`, in the task that goes on when the request goes away. With the entity tag of the text after it.
 async fn replace(
     state: AppState,
@@ -390,15 +486,7 @@ async fn replace(
         Some(alone(&hosting, site).await?)
     };
     let _rendering = hosting.begin_rendering().await?;
-    let body = wanted.body;
-    let rendered = Arc::new(
-        watched(
-            site,
-            HANGS,
-            blocking(move || render(site, parse_text(&body)?)),
-        )
-        .await?,
-    );
+    let rendered = Arc::new(checked(&state, site, &wanted.host, wanted.body).await?);
     let etag = format!("\"{}\"", rendered.record.etag);
     let (host, lifetime, ctx, key) = (wanted.host, wanted.lifetime, wanted.ctx, wanted.key);
     let draft = new_draft()?;
@@ -420,7 +508,7 @@ async fn replace(
                 preconditions: &preconditions,
                 draft: &version,
                 record: &rendered.record,
-                renderer: RENDERER,
+                page: rendered.form,
                 usage: rendered.usage,
                 lifetime,
             };
@@ -601,6 +689,7 @@ async fn read_text(
     let mut spec = TextSpec {
         title: record.title.clone(),
         files: Vec::with_capacity(record.files.len()),
+        pictures: record.pictures,
     };
     for file in &record.files {
         let content = read_raw(files, &tree, &file.name)
@@ -616,7 +705,11 @@ async fn read_text(
         });
     }
     let (id, etag) = (site.id, record.etag.clone());
-    blocking(move || Ok((tag(id, &spec) == etag).then_some(spec))).await
+    blocking(move || {
+        let found = tag(id, &spec.title, &spec.files, spec.pictures);
+        Ok((found == etag).then_some(spec))
+    })
+    .await
 }
 
 /// The text of a site as its owner gets it.
@@ -639,6 +732,7 @@ async fn read(state: AppState, key: SiteKeyPath, host: Host) -> Result<TextDocum
                     address: site.address.clone(),
                     raw: raw.map(|path| path.as_str().to_owned()).collect(),
                     etag: format!("\"{}\"", saved.record.etag),
+                    pictures_shown: saved.shows_pictures,
                     rewrite_failed_at: saved.rewrite_failed_at.map(rfc3339).transpose()?,
                 },
                 text,
@@ -695,7 +789,7 @@ async fn get_inner(state: &AppState, key: SiteKeyPath, parts: &Parts) -> Result<
         (status = 403, description = "The token lacks the permission sites:read", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site, or it is not a text", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "This instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many requests for files or answers with a text at once, of the account or in all; see Retry-After. A place is free again when the client has taken its answer", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests for files or answers with a text at once, of the account or in all, or the account took its answers too slowly or read too many in a short time; see Retry-After. A place is free again when the client has taken its answer", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used, or the files are not those of the text", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -720,12 +814,12 @@ enum Rewrite {
     NoRoom,
 }
 
-/// Writes the page of one text again. The caller has the site for itself.
+/// Writes the page of one text again, in the form `form`. The caller has the site for itself.
 async fn rewrite(
     state: &AppState,
     files: &dyn StorageBackend,
     site: &Site,
-    record: &TextRecord,
+    (record, form): (&TextRecord, PageForm),
 ) -> Result<Rewrite, Problem> {
     let hosting = state.hosting();
     // Never waited for: the store keeper has more to do than this.
@@ -735,7 +829,7 @@ async fn rewrite(
     // Before the work: a text that ends the whole process must not do it again at the next start.
     let (id, tried, now) = (site.id, record.clone(), state.now_millis());
     let there = state
-        .db(move |db| db.note_rewrite(id, (&tried, RENDERER), Some(now)))
+        .db(move |db| db.note_rewrite(id, (&tried, form), Some(now)))
         .await?;
     if !there {
         return Ok(Rewrite::Overtaken);
@@ -746,14 +840,16 @@ async fn rewrite(
             "the raw files are not those of the text",
         ));
     };
-    let rendered = watched(id, HANGS, blocking(move || render(id, spec))).await?;
+    // What an admin allows now is a rule for new texts.
+    let work = blocking(move || render(id, spec, TextLimits::LARGEST, form.pictures));
+    let rendered = watched(id, HANGS, work).await?;
     let Ok(_room) = hosting.begin_room(rendered.usage).await else {
         return Ok(Rewrite::NoRoom);
     };
     let (draft, now) = (new_draft()?, state.now_millis());
     let (version, record, usage) = (draft.as_str().to_owned(), record.clone(), rendered.usage);
     let started = state
-        .db(move |db| db.start_rewrite(id, &version, (&record, RENDERER), &usage, now))
+        .db(move |db| db.start_rewrite(id, &version, (&record, form), &usage, now))
         .await?;
     if !matches!(started, SiteStep::Done(..)) {
         return Ok(Rewrite::Overtaken);
@@ -817,7 +913,7 @@ pub(crate) async fn drop_lost_texts(state: &AppState) -> Result<(), Problem> {
     }
 }
 
-/// Writes the pages of a few texts again that another renderer wrote. A page that cannot be written stays the old one, which the
+/// Writes the pages of a few texts again that another renderer wrote, or that show pictures and should not, or the other way round. A page that cannot be written stays the old one, which the
 /// document of its site and the log say, and is tried again a day later.
 ///
 /// # Errors
@@ -828,6 +924,7 @@ pub(crate) async fn rewrite_texts(
     files: &dyn StorageBackend,
 ) -> Result<(), Problem> {
     let (mut after, mut tried, mut done) = (0, 0_usize, 0_usize);
+    let allowed = state.db(stuffcloud_db::Database::pictures_allowed).await?;
     'pass: loop {
         let tried_since = state.now_millis().saturating_sub(RETRY_MS);
         let batch = state
@@ -857,7 +954,11 @@ pub(crate) async fn rewrite_texts(
                 continue;
             };
             let (record, before) = (saved.record.clone(), saved.rewrite_failed_at);
-            let outcome = rewrite(state, files, &site, &record).await;
+            let form = PageForm {
+                renderer: RENDERER,
+                pictures: record.pictures && allowed,
+            };
+            let outcome = rewrite(state, files, &site, (&record, form)).await;
             // Without a failure it is as it was before the try, which had noted itself: an older failure is still one.
             let failed_at = if outcome.is_err() {
                 Some(state.now_millis())
@@ -865,7 +966,7 @@ pub(crate) async fn rewrite_texts(
                 before
             };
             let noted = state
-                .db(move |db| db.note_rewrite(id, (&record, RENDERER), failed_at))
+                .db(move |db| db.note_rewrite(id, (&record, form), failed_at))
                 .await?;
             match outcome {
                 Ok(Rewrite::Done) => done = done.saturating_add(1),
@@ -874,7 +975,7 @@ pub(crate) async fn rewrite_texts(
                 Ok(Rewrite::NoRoom) => break 'pass,
                 // Not when the text is gone meanwhile: then there was nothing to write.
                 Err(problem) if noted => {
-                    tracing::error!(target: "stuffcloud::hosting", site = id, reason = problem.kind().slug(), "the page of a text could not be written again, so it is still the one of an older version of the app; the next try is a day later");
+                    tracing::error!(target: "stuffcloud::hosting", site = id, reason = problem.kind().slug(), "the page of a text could not be written again, so it is still the old one; the next try is a day later");
                 }
                 Err(_gone) => {}
             }
@@ -882,7 +983,7 @@ pub(crate) async fn rewrite_texts(
         }
     }
     if done > 0 {
-        tracing::info!(target: "stuffcloud::hosting", pages = done, "pages of texts written again by the renderer of this version");
+        tracing::info!(target: "stuffcloud::hosting", pages = done, "pages of texts written again, for this version of the app or because pictures were allowed or forbidden");
     }
     Ok(())
 }

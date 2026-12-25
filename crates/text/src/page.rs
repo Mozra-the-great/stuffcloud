@@ -7,14 +7,28 @@ use crate::highlight::{Budget, push_code};
 use crate::markdown::render;
 use crate::text::{Text, TextFile};
 
+/// Whether the page shows the pictures that Markdown names.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Pictures {
+    /// There is a link to each. The page loads nothing.
+    #[default]
+    AsLinks,
+    /// It shows those with an `https:` address. **Their servers learn the network address of everybody who reads the page.** The page
+    /// tells them nothing else: neither its own address nor anything in it.
+    Shown,
+}
+
 /// The policy that the page brings along, next to the one in the headers of its site; a browser obeys both. Nothing runs,
 /// nothing is loaded and nothing is sent, and the only styles are those of `STYLE`, by their hash.
-pub const POLICY: &str = "default-src 'none'; style-src 'sha256-IjQjbapz5X/5IjA8TQrx80NutjSvCcQx3iHt1F3Lt3I='; base-uri 'none'; form-action 'none'";
+pub const POLICY: &str = "default-src 'none'; style-src 'sha256-8lbZSOCXISyZ/2wt4OrYVArN3dg7yrXbHUsMFwsb1NE='; base-uri 'none'; form-action 'none'";
+
+/// The same for [`Pictures::Shown`].
+pub const POLICY_WITH_PICTURES: &str = "default-src 'none'; style-src 'sha256-8lbZSOCXISyZ/2wt4OrYVArN3dg7yrXbHUsMFwsb1NE='; img-src https:; base-uri 'none'; form-action 'none'";
 
 /// Which renderer this is. `app` keeps it with each page and writes the pages of another one again from their raw files, so a mistake that
 /// was repaired does not live on in old pages (ADR 0067). **Raise it with every change of what a page looks like**; the
 /// test `the_number_of_the_renderer_changes_with_its_pages` notices one that was forgotten.
-pub const RENDERER: u32 = 1;
+pub const RENDERER: u32 = 2;
 
 /// The styles. Each colour has a contrast of at least 4.5 to 1 on its ground (a test counts). Long lines wrap, so nothing on
 /// the page has to be scrolled sideways.
@@ -39,6 +53,7 @@ pre { margin: 0; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; 
 .md pre, .md :not(pre) > code { background: var(--panel); border-radius: 4px }
 .md :not(pre) > code { padding: 0.1em 0.3em }
 .md li > p { margin: 0.25rem 0 }
+img { max-width: 100%; height: auto }
 blockquote { margin: 1rem 0; padding: 0 1rem; border-left: 4px solid var(--line) }
 table { border-collapse: collapse }
 td, th { border: 1px solid var(--line); padding: 0.3rem 0.6rem; text-align: start }
@@ -54,12 +69,15 @@ td, th { border: 1px solid var(--line); padding: 0.3rem 0.6rem; text-align: star
 impl Text {
     /// The page: `index.html` of the site. (Writing to a `String` cannot fail.)
     #[must_use]
-    pub fn page(&self) -> String {
+    pub fn page(&self, pictures: Pictures) -> String {
         let mut html = String::from(
             "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"Content-Security-Policy\" content=\"",
         );
-        html.push_str(POLICY);
-        html.push_str("\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>");
+        html.push_str(match pictures {
+            Pictures::AsLinks => POLICY,
+            Pictures::Shown => POLICY_WITH_PICTURES,
+        });
+        html.push_str("\">\n<meta name=\"referrer\" content=\"no-referrer\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>");
         push_text(&mut html, self.heading());
         html.push_str("</title>\n<style>");
         html.push_str(STYLE);
@@ -72,7 +90,7 @@ impl Text {
         html.push_str("<main>\n");
         let mut budget = Budget::new();
         for (file, number) in self.files().iter().zip(1_usize..) {
-            self.push_file(&mut html, file, number, &mut budget);
+            self.push_file(&mut html, (file, number), pictures, &mut budget);
         }
         html.push_str("</main>\n</body>\n</html>\n");
         html
@@ -88,7 +106,13 @@ impl Text {
         html.push_str("</ul>\n</nav>\n");
     }
 
-    fn push_file(&self, html: &mut String, file: &TextFile, number: usize, budget: &mut Budget) {
+    fn push_file(
+        &self,
+        html: &mut String,
+        (file, number): (&TextFile, usize),
+        pictures: Pictures,
+        budget: &mut Budget,
+    ) {
         let language = file.language();
         let _ = write!(
             html,
@@ -106,7 +130,7 @@ impl Text {
         let content = one_line_end(file.content());
         let rendered = language
             .is_markdown()
-            .then(|| render(&content, self.files(), budget))
+            .then(|| render(&content, self.files(), pictures, budget))
             .flatten();
         if let Some(rendered) = rendered {
             html.push_str("<div class=\"md\" dir=\"auto\">\n");

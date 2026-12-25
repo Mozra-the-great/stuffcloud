@@ -24,7 +24,11 @@ fn path(site: &str) -> String {
 
 /// A text with one Markdown file.
 fn notes(content: &str) -> Value {
-    json!({"title": "Notes", "files": [{"name": "notes.md", "language": null, "content": content}]})
+    json!({
+        "title": "Notes",
+        "files": [{"name": "notes.md", "language": null, "content": content}],
+        "pictures": false,
+    })
 }
 
 fn sent(who: &Browser, path: &str, body: impl Into<Body>) -> Request<Body> {
@@ -99,6 +103,7 @@ async fn a_text_is_stored_read_and_replaced() {
             {"name": "notes.md", "content": "# In May\r\n\u{e4}"},
             {"name": "main.rs", "language": "text", "content": "fn main() {}"},
         ],
+        "pictures": false,
     });
 
     let tried = hosted.put_text(GARDEN, &text).await;
@@ -122,7 +127,7 @@ async fn a_text_is_stored_read_and_replaced() {
             "example.org/garden/raw/notes.md.txt"
         ]
     );
-    assert_eq!(hosted.routes(), ["example.org/garden.internal-account"]);
+    assert_eq!(hosted.routes(), ["example.org/garden.internal-text"]);
     assert_eq!(
         hosted.on_disk("garden/raw/notes.md.txt"),
         "# In May\r\n\u{e4}"
@@ -140,10 +145,12 @@ async fn a_text_is_stored_read_and_replaced() {
                 {"name": "notes.md", "language": null, "content": "# In May\r\n\u{e4}"},
                 {"name": "main.rs", "language": "text", "content": "fn main() {}"},
             ],
+            "pictures": false,
             "meta": {
                 "address": "garden.example.org",
                 "raw": ["raw/notes.md.txt", "raw/main.rs.txt"],
                 "etag": etag,
+                "pictures_shown": false,
             },
         })
     );
@@ -249,22 +256,33 @@ async fn what_is_no_text_is_refused_and_leaves_nothing() {
         .await
         .assert_problem(400, "malformed-body");
     for (text, pointer) in [
-        (json!({"title": "x"}), "/files"),
-        (json!({"title": "x", "files": []}), "/files"),
+        (json!({"pictures": false, "title": "x"}), "/files"),
         (
-            json!({"title": "x", "files": [{"name": "../x", "content": ""}]}),
+            json!({"pictures": false, "title": "x", "files": []}),
+            "/files",
+        ),
+        (
+            json!({"title": "x", "files": [{"name": "x", "content": ""}]}),
+            "/pictures",
+        ),
+        (
+            json!({"pictures": "yes", "title": "x", "files": [{"name": "x", "content": ""}]}),
+            "/pictures",
+        ),
+        (
+            json!({"pictures": false, "title": "x", "files": [{"name": "../x", "content": ""}]}),
             "/files/0/name",
         ),
         (
-            json!({"title": "x", "files": [{"name": "x", "content": "", "language": "klingon"}]}),
+            json!({"pictures": false, "title": "x", "files": [{"name": "x", "content": "", "language": "klingon"}]}),
             "/files/0/language",
         ),
         (
-            json!({"title": "x".repeat(201), "files": [{"name": "x", "content": ""}]}),
+            json!({"pictures": false, "title": "x".repeat(201), "files": [{"name": "x", "content": ""}]}),
             "/title",
         ),
         (
-            json!({"title": "x", "files": [{"name": "x", "content": "x".repeat(1_000_001)}]}),
+            json!({"pictures": false, "title": "x", "files": [{"name": "x", "content": "x".repeat(1_000_001)}]}),
             "/files/0/content",
         ),
     ] {
@@ -275,7 +293,10 @@ async fn what_is_no_text_is_refused_and_leaves_nothing() {
     // Never more errors than an answer has room for.
     let files = vec![json!({"name": "", "content": ""}); 50];
     let reply = hosted
-        .put_text(GARDEN, &json!({"title": "", "files": files}))
+        .put_text(
+            GARDEN,
+            &json!({"pictures": false, "title": "", "files": files}),
+        )
         .await;
     assert!(reply.json()["errors"].as_array().unwrap().len() <= 50);
 
@@ -318,7 +339,7 @@ async fn the_largest_text_arrives_however_it_is_escaped() {
     hosted.create(GARDEN).await;
     let half = "\\u00e4".repeat(500_000);
     let body = format!(
-        r#"{{"title": "", "files": [{{"name": "a", "content": "{half}"}}, {{"name": "b", "content": "{half}"}}]}}"#
+        r#"{{"pictures": false, "title": "", "files": [{{"name": "a", "content": "{half}"}}, {{"name": "b", "content": "{half}"}}]}}"#
     );
     let reply = hosted
         .app
@@ -866,7 +887,10 @@ async fn admins_see_that_a_site_is_a_text_and_not_which() {
         let reply = hosted.ask(&hosted.root, method.clone(), &path, None).await;
         assert_eq!(reply.status, 200, "{}", reply.text());
         let text = reply.text();
-        assert!(text.contains(r#"{"files":1}"#), "{method} {path}: {text}");
+        assert!(
+            text.contains(r#"{"files":1,"pictures_shown":false}"#),
+            "{method} {path}: {text}"
+        );
         assert!(!text.contains("Notes") && !text.contains("title"), "{text}");
         assert!(
             !text.contains(etag.as_str().unwrap().trim_matches('"')),
@@ -881,18 +905,18 @@ async fn an_answer_does_not_repeat_the_body() {
     hosted.create(GARDEN).await;
     let long = "x".repeat(3_000_000);
     for body in [
-        json!({"title": "", "files": long}),
-        json!({"title": "", "files": [{"name": long, "content": ""}]}),
-        json!({"title": "", "files": [{"name": "a", "content": "", "language": long}]}),
-        json!({"title": "", "files": [{"name": "a", "content": "", (long.clone()): 1}]}),
-        json!({"title": "", "files": [], (long.clone()): 1}),
+        json!({"pictures": false, "title": "", "files": long}),
+        json!({"pictures": false, "title": "", "files": [{"name": long, "content": ""}]}),
+        json!({"pictures": false, "title": "", "files": [{"name": "a", "content": "", "language": long}]}),
+        json!({"pictures": false, "title": "", "files": [{"name": "a", "content": "", (long.clone()): 1}]}),
+        json!({"pictures": false, "title": "", "files": [], (long.clone()): 1}),
     ] {
         let reply = hosted.put_text(GARDEN, &body).await;
         assert_eq!(reply.status, 422);
         assert!(reply.text().len() < 2000, "{}", reply.text().len());
     }
     let reply = hosted
-        .put_text(GARDEN, &json!({"title": "", "files": 1}))
+        .put_text(GARDEN, &json!({"pictures": false, "title": "", "files": 1}))
         .await;
     assert_eq!(
         reply.json()["errors"][0]["detail"],
@@ -902,7 +926,10 @@ async fn an_answer_does_not_repeat_the_body() {
     let mut files = vec![json!({"name": "a", "content": ""}); 51];
     files.push(json!("not even a file"));
     let reply = hosted
-        .put_text(GARDEN, &json!({"title": "", "files": files}))
+        .put_text(
+            GARDEN,
+            &json!({"pictures": false, "title": "", "files": files}),
+        )
         .await;
     assert_eq!(
         reply.json()["errors"][0]["detail"],
@@ -1179,6 +1206,7 @@ async fn a_text_is_read_as_a_whole_or_not_at_all() {
     let read = reading.await.unwrap();
     assert_eq!(read.status(), 200);
     let etag = read.headers()["etag"].to_str().unwrap().to_owned();
+    drop(read);
     assert_eq!(
         hosted.get(&garden).await.header("etag"),
         Some(etag.as_str())
@@ -1280,8 +1308,10 @@ async fn a_text_in_another_form_is_written_again() {
     hosted.text(GARDEN, "one").await;
     let page = hosted.on_disk("garden/index.html");
     let etag = hosted.meta(GARDEN).await["text"]["etag"].clone();
-    // With a space that no version writes.
-    hosted.tamper(r#"UPDATE site_texts SET record = replace(record, '"files"', ' "files"')"#);
+    // As the version before pictures wrote it, and with a space that no version writes.
+    hosted.tamper(
+        r#"UPDATE site_texts SET record = replace(json_remove(record, '$.pictures'), '"files"', ' "files"')"#,
+    );
     hosted.make_old();
     hosted.store.fail("create", Fault::Broken(When::Before));
     hosted.keep_store().await;
@@ -1315,7 +1345,7 @@ async fn a_page_that_cannot_be_written_again_stays_and_says_so() {
         hosted.store.fail(operation, Fault::Broken(When::Before));
         hosted.keep_store().await;
         assert_eq!(hosted.on_disk("garden/index.html"), "an old page");
-        assert_eq!(hosted.routes(), ["example.org/garden.internal-account"]);
+        assert_eq!(hosted.routes(), ["example.org/garden.internal-text"]);
         let now = hosted.app.state.now_millis();
         let noted = stuffcloud_app::resource::rfc3339(now).unwrap();
         assert_eq!(failed_at(&hosted).await, noted, "{operation}");
@@ -1415,4 +1445,197 @@ async fn a_page_is_not_written_again_over_a_new_text() {
     assert_eq!(hosted.served(), [""; 0]);
     assert_eq!(hosted.unserved(), [""; 0]);
     assert_eq!(hosted.logged("could not be written again"), 0);
+}
+
+const PICTURE: &str = "![A tree](https://pictures.example/tree.png)";
+
+/// [`notes`] whose owner wants its pictures shown.
+fn with_pictures() -> Value {
+    let mut text = notes(PICTURE);
+    text["pictures"] = json!(true);
+    text
+}
+
+fn settings(max_files: u32, sizes: (u32, u32), pictures: bool) -> Value {
+    json!({
+        "max_files": max_files, "file_kilobytes": sizes.0, "text_kilobytes": sizes.1, "pictures": pictures
+    })
+}
+
+impl Hosted {
+    /// The admin writes the settings group `texts`, or deletes it.
+    async fn admin_sets(&self, settings: Option<Value>) {
+        let method = if settings.is_some() {
+            Method::PUT
+        } else {
+            Method::DELETE
+        };
+        let path = "/api/v1/settings/texts";
+        let reply = self.ask(&self.root, method, path, settings).await;
+        assert!(reply.status.is_success(), "{}", reply.text());
+    }
+
+    /// Whether the garden shows pictures: what its page has, what its route opens, and what the documents say to its owner and to an admin.
+    async fn pictures(&self) -> (bool, bool, Value, Value) {
+        let mine = self.meta(GARDEN).await["text"]["pictures_shown"].clone();
+        let site = format!(
+            "/api/v1/admin/sites/{}",
+            self.number("SELECT id FROM sites")
+        );
+        let admins = self.ask(&self.root, Method::GET, &site, None).await;
+        let seen = self.get(&path(GARDEN)).await.json()["meta"]["pictures_shown"].clone();
+        assert_eq!(seen, mine);
+        (
+            self.on_disk("garden/index.html").contains("<img "),
+            self.routes() == ["example.org/garden.internal-text-pictures"],
+            mine,
+            admins.json()["meta"]["text"]["pictures_shown"].clone(),
+        )
+    }
+}
+
+/// Without pictures a text has the entity tag that it had before there was a choice: every raw file is compared with it.
+#[tokio::test]
+async fn the_tag_of_a_text_without_pictures_is_the_old_one() {
+    let hosted = Hosted::new().await;
+    hosted.text(GARDEN, "one").await;
+    let etag = hosted.meta(GARDEN).await["text"]["etag"].clone();
+    let old = r#"{"title":"Notes","files":[{"name":"notes.md","language":null,"content":"one"}]}"#;
+    let id = hosted.number("SELECT id FROM sites").to_string();
+    let expected = stuffcloud_db::etag_for("site-text", &id, old);
+    assert_eq!(etag, format!("\"{expected}\""));
+    // A record of that time is read as one without pictures.
+    hosted.tamper("UPDATE site_texts SET record = json_remove(record, '$.pictures')");
+    let read = hosted.get(&path(GARDEN)).await;
+    assert_eq!(read.status, 200, "{}", read.text());
+    assert_eq!(read.json()["pictures"], false);
+}
+
+#[tokio::test]
+async fn pictures_need_the_owner_and_the_admin() {
+    let hosted = Hosted::new().await;
+    hosted.text(GARDEN, PICTURE).await;
+    let (no, yes) = (json!(false), json!(true));
+    let none = (false, false, no.clone(), no.clone());
+    assert_eq!(hosted.pictures().await, none);
+    let plain = hosted.meta(GARDEN).await["text"]["etag"].clone();
+    let link = r#"href="https://pictures.example/tree.png""#;
+    assert!(hosted.on_disk("garden/index.html").contains(link));
+
+    let reply = hosted.put_text(GARDEN, &with_pictures()).await;
+    assert_eq!(reply.json()["result"], "updated");
+    assert_ne!(reply.header("etag"), plain.as_str());
+    let all = (true, true, yes.clone(), yes);
+    assert_eq!(hosted.pictures().await, all);
+    let etag = hosted.meta(GARDEN).await["text"]["etag"].clone();
+
+    // The admin forbids them. With the answer the web server loads none, and the page follows.
+    let rows = hosted.actors("site.published").len();
+    hosted
+        .admin_sets(Some(settings(50, (1000, 2000), false)))
+        .await;
+    let shut = (true, false, no.clone(), no.clone());
+    assert_eq!(hosted.pictures().await, shut);
+    hosted.keep_store().await;
+    assert_eq!(hosted.pictures().await, none);
+    let read = hosted.get(&path(GARDEN)).await;
+    assert_eq!(read.json()["pictures"], true, "the choice is kept");
+    assert_eq!(read.header("etag"), etag.as_str());
+    let _calls = hosted.store.calls();
+    hosted.keep_store().await;
+    let calls = hosted.store.calls();
+    assert!(!calls.contains(&"create"), "{calls:?}");
+
+    // A new text with them is stored, and shows links.
+    let mut text = with_pictures();
+    text["title"] = json!("Trees");
+    let reply = hosted.put_text(GARDEN, &text).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(hosted.pictures().await, none);
+
+    // Without the group the default counts, and the page gets them back.
+    hosted.admin_sets(None).await;
+    assert_eq!(hosted.pictures().await, none);
+    hosted.keep_store().await;
+    assert_eq!(hosted.pictures().await, all);
+    assert_eq!(hosted.actors("site.published").len(), rows + 1);
+
+    // The owner takes them away.
+    text["pictures"] = json!(false);
+    assert_eq!(hosted.put_text(GARDEN, &text).await.status, 200);
+    assert_eq!(hosted.pictures().await, none);
+}
+
+#[tokio::test]
+async fn the_admin_sets_how_large_a_text_can_be() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let sized = |sizes: &[usize]| {
+        let files: Vec<Value> = (0..)
+            .zip(sizes)
+            .map(
+                |(number, size)| json!({"name": format!("{number}"), "content": "x".repeat(*size)}),
+            )
+            .collect();
+        json!({"title": "", "files": files, "pictures": false})
+    };
+    let large = sized(&[3000, 1000, 1000]);
+    assert_eq!(hosted.put_text(GARDEN, &large).await.status, 201);
+    let page = hosted.on_disk("garden/index.html");
+
+    hosted.admin_sets(Some(settings(2, (2, 3), true))).await;
+    let options = hosted.get("/api/v1/hosting").await.json();
+    assert_eq!(
+        options["texts"],
+        json!({"files": 2, "file_bytes": 2000, "bytes": 3000, "pictures": true})
+    );
+    for (sizes, detail) in [
+        (&[1, 1, 1][..], "a text has at most 2 files"),
+        (&[2001], "one has at most 2000"),
+        (&[1501, 1500], "a text has at most 3000"),
+    ] {
+        let reply = hosted.put_text(GARDEN, &sized(sizes)).await;
+        assert_eq!(reply.status, 422, "{}", reply.text());
+        let errors = reply.json()["errors"].to_string();
+        assert!(errors.contains(detail), "{errors}");
+    }
+
+    // What is there stays: it can be read, its page is written again, and its owner can change what is not about its size.
+    assert_eq!(hosted.first_file(GARDEN).await, "x".repeat(3000));
+    hosted.make_old();
+    hosted.keep_store().await;
+    assert_eq!(hosted.on_disk("garden/index.html"), page);
+    let mut titled = large.clone();
+    titled["title"] = json!("Large");
+    titled["pictures"] = json!(true);
+    assert_eq!(hosted.put_text(GARDEN, &titled).await.status, 200);
+    titled["files"][2]["content"] = json!("y");
+    assert_eq!(hosted.put_text(GARDEN, &titled).await.status, 422);
+    assert_eq!(
+        hosted.put_text(GARDEN, &sized(&[2000, 1000])).await.status,
+        200
+    );
+    assert_eq!(hosted.put_text(GARDEN, &large).await.status, 422);
+}
+
+/// Settings that cannot be read are no reason to allow what the admin may have forbidden.
+#[tokio::test]
+async fn settings_of_texts_that_cannot_be_read_allow_nothing() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    assert_eq!(hosted.put_text(GARDEN, &with_pictures()).await.status, 201);
+    hosted
+        .admin_sets(Some(settings(50, (1000, 2000), true)))
+        .await;
+    hosted.tamper("UPDATE resources SET body = '{}' WHERE key = 'texts'");
+    let reply = hosted.put_text(GARDEN, &notes("two")).await;
+    assert!(reply.status.is_server_error(), "{}", reply.text());
+    assert_eq!(hosted.meta(GARDEN).await["text"]["pictures_shown"], false);
+    hosted.keep_store().await;
+    assert!(!hosted.on_disk("garden/index.html").contains("<img "));
+    // Whatever they say, a new write of them helps.
+    hosted
+        .admin_sets(Some(settings(50, (1000, 2000), true)))
+        .await;
+    assert_eq!(hosted.put_text(GARDEN, &notes("two")).await.status, 200);
 }

@@ -243,7 +243,138 @@ fn row(visibility: &str, owned: bool) -> SiteRow {
         visibility: visibility.to_owned(),
         owned,
         password: None,
+        text: None,
     }
+}
+
+/// One site with files, two texts whose pages have pictures, and one without.
+fn texts() -> (tempfile::TempDir, Database) {
+    let (dir, db) = db();
+    put(&db, "example.org", &open_zone(), false);
+    let user_id = db
+        .create_user("alice", UserKind::Person, Role::User, None, 1)
+        .unwrap()
+        .id;
+    let host = SiteHost::Session { user_id };
+    for (name, visibility) in [
+        ("files", Visibility::Public),
+        ("home", Visibility::Internal),
+        ("notes", Visibility::Public),
+        ("plain", Visibility::Public),
+    ] {
+        site(
+            &db,
+            "example.org",
+            SiteName::Chosen(&chosen(name)),
+            visibility,
+            &host,
+        );
+    }
+    db.lock()
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO site_texts (site_id, record, renderer, pictures)
+         SELECT id, '{}', 1, name <> 'plain' FROM sites WHERE name <> 'files'",
+        )
+        .unwrap();
+    (dir, db)
+}
+
+/// A text has a kind of its own, and one that loads pictures another one, which it has only while the admin allows them.
+#[test]
+fn a_text_loads_pictures_while_the_admin_allows_them() {
+    let (_dir, db) = texts();
+    let run = |sql: &str| db.lock().unwrap().execute_batch(sql).unwrap();
+    let open = [one(
+        "example.org",
+        &[
+            "files.public-account",
+            "home.internal-text-pictures",
+            "notes.public-text-pictures",
+            "plain.public-text",
+        ],
+    )];
+    let closed = [one(
+        "example.org",
+        &[
+            "files.public-account",
+            "home.internal-text",
+            "notes.public-text",
+            "plain.public-text",
+        ],
+    )];
+    assert_eq!(listed(&db), open);
+    assert!(db.pictures_allowed().unwrap());
+
+    // The answer to a write of the group promises that the web server does what it says.
+    let any = Preconditions::default();
+    let group = |pictures: bool, dry_run: bool| {
+        let settings = TextSettings {
+            pictures,
+            ..TextSettings::default()
+        };
+        let body = stuffcloud_core::body::canonical(&settings);
+        let _written = db
+            .put("settings", TextSettings::GROUP, &body, &any, &ctx(dry_run))
+            .unwrap();
+    };
+    assert_eq!(told(|| group(false, true)), (0, 0));
+    assert_eq!(listed(&db), open);
+    assert_eq!(told(|| group(false, false)), (1, 1));
+    assert_eq!(listed(&db), closed);
+    assert!(!db.pictures_allowed().unwrap());
+    assert_eq!(told(|| group(false, false)), (0, 1));
+    assert_eq!(told(|| group(true, false)), (1, 1));
+    assert_eq!(listed(&db), open);
+    let other = || {
+        let _written = db
+            .put("settings", "appearance", "{}", &any, &ctx(false))
+            .unwrap();
+    };
+    assert_eq!(told(other), (0, 0));
+
+    // One that cannot be read allows nothing.
+    for broken in [
+        "",
+        "null",
+        "{}",
+        r#"{"pictures":"yes"}"#,
+        r#"{"pictures":null}"#,
+        r#"{"pictures":2}"#,
+    ] {
+        run(&format!(
+            "UPDATE resources SET body = '{broken}' WHERE key = 'texts'"
+        ));
+        assert_eq!(listed(&db), closed, "{broken}");
+        assert!(!db.pictures_allowed().unwrap());
+    }
+    // Without the group the default counts.
+    let delete = |dry_run| {
+        let _deleted = db
+            .delete("settings", TextSettings::GROUP, &any, &ctx(dry_run))
+            .unwrap();
+    };
+    assert_eq!(told(|| delete(true)), (0, 0));
+    assert_eq!(told(|| delete(false)), (1, 1));
+    assert_eq!(told(|| delete(false)), (0, 1));
+    assert_eq!(listed(&db), open);
+}
+
+#[test]
+fn a_text_with_pictures_keeps_the_rules_of_a_site() {
+    let (_dir, db) = texts();
+    let run = |sql: &str| db.lock().unwrap().execute_batch(sql).unwrap();
+    run(
+        "UPDATE sites SET password_hash = 'x', password_version = zeroblob(16) WHERE name = 'notes'",
+    );
+    assert_eq!(listed(&db)[0].1[2], "notes.public-text-pictures-protected");
+    run("UPDATE sites SET state = 'unpublished' WHERE name = 'home'");
+    assert_eq!(listed(&db)[0].1.len(), 3);
+    // Nobody's text is a site of nobody.
+    let mut nobodys = row("internal", false);
+    nobodys.text = Some(true);
+    let (_name, kind) = route_of(&nobodys, true).unwrap();
+    assert_eq!(kind.suffix(), "internal-anonymous");
 }
 
 #[test]

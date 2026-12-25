@@ -24,6 +24,15 @@ const USAGE: SiteUsage = SiteUsage {
     files: 3,
     folders: 1,
 };
+/// The page of the first renderer, and that of the next one.
+const PLAIN: PageForm = PageForm {
+    renderer: 1,
+    pictures: false,
+};
+const NEWER: PageForm = PageForm {
+    renderer: 2,
+    pictures: false,
+};
 const ANYTHING: Preconditions = Preconditions {
     if_match: None,
     if_none_match: None,
@@ -55,6 +64,7 @@ fn record(etag: &str) -> TextRecord {
             name: "notes.md".to_owned(),
             language: None,
         }],
+        pictures: false,
         etag: etag.to_owned(),
     }
 }
@@ -155,7 +165,7 @@ impl Scene {
             preconditions,
             draft: &draft(number),
             record: &record(etag),
-            renderer: 1,
+            page: PLAIN,
             usage: USAGE,
             lifetime,
         };
@@ -215,13 +225,13 @@ impl Scene {
     /// A pass of renderer 2 notes a try.
     fn noted(&self, site: i64, etag: &str, failed_at: Option<i64>) -> bool {
         self.db
-            .note_rewrite(site, (&record(etag), 2), failed_at)
+            .note_rewrite(site, (&record(etag), NEWER), failed_at)
             .unwrap()
     }
 
     fn rewrite(&self, site: i64, number: i64, etag: &str, now: i64) -> SiteStep {
         self.db
-            .start_rewrite(site, &draft(number), (&record(etag), 2), &USAGE, now)
+            .start_rewrite(site, &draft(number), (&record(etag), NEWER), &USAGE, now)
             .unwrap()
     }
 }
@@ -278,8 +288,8 @@ fn a_text_comes_with_its_version_and_not_before() {
     assert_eq!(version.usage, USAGE);
     let text = version.text.clone().unwrap();
     assert_eq!(
-        (&text.record, text.renderer, text.rewrite),
-        (&record("one"), 1, false)
+        (&text.record, text.page, text.rewrite),
+        (&record("one"), PLAIN, false)
     );
     assert!(!version.is_rewrite());
     let used = scene.db.hosting_usage(scene.alice.user_id()).unwrap();
@@ -289,7 +299,7 @@ fn a_text_comes_with_its_version_and_not_before() {
     assert_eq!((begun.state, etag_of(&begun)), (SiteState::Draft, None));
     let site = scene.finish(id, 1, NOW + 1);
     let saved = scene.site(id).text.unwrap();
-    assert_eq!((saved.record, saved.renderer), (record("one"), 1));
+    assert_eq!((saved.record, saved.page), (record("one"), PLAIN));
     assert_eq!(saved.rewrite_failed_at, None);
     assert_eq!((site.state, site.version), (SiteState::Published, None));
     assert_eq!(site.expires_at, Some(NOW + LIFETIME));
@@ -469,7 +479,7 @@ fn a_text_needs_the_owner_the_zone_and_the_room() {
         preconditions: &ANYTHING,
         draft: "",
         record: etag,
-        renderer: 1,
+        page: PLAIN,
         usage: USAGE,
         lifetime: None,
     };
@@ -531,7 +541,7 @@ fn the_room_of_the_account_is_enough_or_not() {
             preconditions: &ANYTHING,
             draft: &draft(1),
             record: &record("one"),
-            renderer: 1,
+            page: PLAIN,
             usage,
             lifetime: None,
         };
@@ -550,7 +560,7 @@ fn the_room_of_the_account_is_enough_or_not() {
         preconditions: &ANYTHING,
         draft: &draft(2),
         record: &record("two"),
-        renderer: 1,
+        page: PLAIN,
         usage: SiteUsage {
             bytes: most - entries,
             ..USAGE
@@ -624,6 +634,87 @@ fn pages_of_another_renderer_are_found() {
     assert_eq!(scene.to_rewrite(2, NOW), [two, down, over]);
 }
 
+/// The page follows what its owner wants and what the admin allows, in both directions.
+#[test]
+fn a_page_with_the_wrong_pictures_is_found() {
+    let scene = Scene::new();
+    let (id, plain) = (scene.new_site("garden"), scene.new_site("plain"));
+    let _site = scene.text(plain, (1, "plain"), NOW);
+    let wanted = TextRecord {
+        pictures: true,
+        ..record("one")
+    };
+    let pictured = PageForm {
+        pictures: true,
+        ..PLAIN
+    };
+    let new = NewText {
+        site: id,
+        preconditions: &ANYTHING,
+        draft: &draft(2),
+        record: &wanted,
+        page: pictured,
+        usage: USAGE,
+        lifetime: None,
+    };
+    let started = scene.db.start_text(&new, &scene.alice, &ctx(NOW)).unwrap();
+    assert!(matches!(started, TextStart::Started(..)));
+    let _begun = done(Ok(scene.begin(id, 2, None, NOW)));
+    let _site = scene.finish(id, 2, NOW);
+    let shown = || {
+        let text = scene.site(id).text.unwrap();
+        (text.page, text.record.pictures, text.shows_pictures)
+    };
+    assert_eq!(shown(), (pictured, true, true));
+    assert_eq!(scene.to_rewrite(1, NOW), [0; 0]);
+
+    let allow = |allowed: bool| {
+        let settings = TextSettings {
+            pictures: allowed,
+            ..TextSettings::default()
+        };
+        let body = stuffcloud_core::body::canonical(&settings);
+        let _written = scene
+            .db
+            .put("settings", TextSettings::GROUP, &body, &ANYTHING, &ctx(NOW))
+            .unwrap();
+        assert_eq!(scene.db.text_settings().unwrap(), settings);
+    };
+    allow(false);
+    // It says so before the page is written again.
+    assert_eq!(shown(), (pictured, true, false));
+    assert_eq!(scene.to_rewrite(1, NOW), [id]);
+    let noted = |page, failed_at| {
+        scene
+            .db
+            .note_rewrite(id, (&wanted, page), failed_at)
+            .unwrap()
+    };
+    assert!(!noted(pictured, Some(NOW)), "that is what it is");
+    assert!(noted(PLAIN, Some(NOW)));
+    assert_eq!(scene.to_rewrite(1, NOW - 1), [0; 0]);
+    let again = scene
+        .db
+        .start_rewrite(id, &draft(3), (&wanted, PLAIN), &USAGE, NOW);
+    let _site = done(again);
+    let _site = done(scene.db.begin_rewrite(id, &draft(3), NOW));
+    let _site = scene.finish(id, 3, NOW);
+    assert_eq!(shown(), (PLAIN, true, false));
+    assert_eq!(scene.to_rewrite(1, NOW), [0; 0]);
+
+    allow(true);
+    assert_eq!(shown(), (PLAIN, true, false));
+    assert_eq!(scene.to_rewrite(1, NOW), [id]);
+    // A record of the time before pictures wants none.
+    scene.sql("UPDATE site_texts SET record = json_remove(record, '$.pictures')");
+    assert_eq!(scene.to_rewrite(1, NOW), [0; 0]);
+    scene.sql("UPDATE resources SET body = 'x' WHERE key = 'texts'");
+    assert!(matches!(
+        scene.db.text_settings(),
+        Err(DbError::Corrupt("the settings group texts cannot be read"))
+    ));
+}
+
 #[test]
 fn a_page_is_written_again_in_silence() {
     let scene = Scene::new();
@@ -658,7 +749,7 @@ fn a_page_is_written_again_in_silence() {
             (before.state, before.expires_at)
         );
         let text = after.text.unwrap();
-        assert_eq!((text.record, text.renderer), (record("one"), 2));
+        assert_eq!((text.record, text.page), (record("one"), NEWER));
         assert_eq!(text.rewrite_failed_at, None);
         assert_eq!(scene.audit(), rows, "nobody has changed anything");
     }
@@ -721,6 +812,9 @@ fn a_try_is_noted_only_for_the_text_it_was_about() {
     // Its page is a new one already.
     scene.sql("UPDATE site_texts SET renderer = 2");
     assert!(!scene.noted(id, "one", Some(NOW)));
+    // The form in which another version of the app wrote the record makes no difference.
+    scene.sql("UPDATE site_texts SET renderer = 1, record = json_remove(record, '$.pictures')");
+    assert!(scene.noted(id, "one", Some(NOW)));
 }
 
 #[test]

@@ -220,7 +220,7 @@ test('a site that is not public is not there through the tunnel', async ({ page,
 });
 
 test('nothing in a text runs, loads or sends', async ({ page, serving }) => {
-  // The site of an account: its headers would let a script run. Every payload sets the title.
+  // Every payload sets the title.
   const site = `${serving.lan('text')}/`;
   await page.goto(`${serving.lan('garden')}/attacks.html`);
   await expect(page).toHaveTitle('attacked');
@@ -296,3 +296,51 @@ test('the raw files of a text are shown as text, whatever they are called', asyn
     await expect(page.locator('body')).toContainText('<script>');
   }
 });
+
+for (const { site, shown } of [
+  { site: 'pictures', shown: true },
+  { site: 'forbidden', shown: false },
+  { site: 'unguarded', shown: true },
+] as const) {
+  test(`a text loads pictures from https and nothing else (${site})`, async ({ page, serving }) => {
+    const address = `${serving.lan(site)}/`;
+    const picture = '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>';
+    const asked: { type: string; url: string; referrer: string | undefined }[] = [];
+    // No request leaves the test: every server it may ask is this one.
+    await page.route(
+      (url) => url.origin !== new URL(address).origin,
+      async (route) => {
+        const request = route.request();
+        const headers = await request.allHeaders();
+        asked.push({
+          type: request.resourceType(),
+          url: request.url(),
+          referrer: headers['referer'],
+        });
+        await route.fulfill({ contentType: 'image/svg+xml', body: picture });
+      },
+    );
+    await page.goto(address);
+    const images = page.locator('main img');
+    expect(await images.count()).toBeGreaterThan(0);
+    for (const image of await images.all()) {
+      await expect(image).toHaveAttribute('src', /^https:/);
+      await expect(image).toHaveAttribute('loading', 'lazy');
+      await image.scrollIntoViewIfNeeded();
+      // Loaded or refused, it is done.
+      await expect
+        .poll(() => image.evaluate((element) => (element as HTMLImageElement).complete))
+        .toBe(true);
+      expect(
+        await image.evaluate((element) => (element as HTMLImageElement).naturalWidth > 0),
+      ).toBe(shown);
+    }
+    expect(asked.length > 0).toBe(shown);
+    for (const { type, url, referrer } of asked) {
+      expect(type).toBe('image');
+      expect(url).toMatch(/^https:/);
+      expect(referrer).toBeUndefined();
+    }
+    await expect(page).not.toHaveTitle('attacked');
+  });
+}

@@ -15,6 +15,10 @@ pub enum HeaderSet {
     SiteAnonymous,
     /// A site of an account: loads from anywhere, sends only to itself (ADR 0032).
     SiteAccount,
+    /// A text of an account: nothing runs and nothing is loaded. Its styles are in the page, which has a policy with their hash.
+    SiteText,
+    /// The same with pictures from anywhere (ADR 0068).
+    SiteTextPictures,
     /// A page stuffcloud writes on a site address, without a form.
     Page,
     /// The same with a form (password, burn confirmation, report).
@@ -25,6 +29,8 @@ pub enum HeaderSet {
 
 const CSP_SITE_ANONYMOUS: &str = "default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self'; frame-src 'self'; connect-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors {frame_ancestors}";
 const CSP_SITE_ACCOUNT: &str = "default-src 'self' https: data: blob:; script-src 'self' https: blob: 'unsafe-inline' 'unsafe-eval'; style-src 'self' https: data: blob: 'unsafe-inline'; connect-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors {frame_ancestors}";
+const CSP_SITE_TEXT: &str = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors {frame_ancestors}";
+const CSP_SITE_TEXT_PICTURES: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src https:; base-uri 'none'; form-action 'none'; frame-ancestors {frame_ancestors}";
 const CSP_PAGE: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const CSP_PAGE_FORM: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 const CSP_APP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob:; worker-src 'self'; manifest-src 'self'; frame-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -49,9 +55,11 @@ pub const NO_STORE: (&str, &str) = ("Cache-Control", "no-store");
 
 impl HeaderSet {
     /// Every set.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::SiteAnonymous,
         Self::SiteAccount,
+        Self::SiteText,
+        Self::SiteTextPictures,
         Self::Page,
         Self::PageForm,
         Self::App,
@@ -63,6 +71,8 @@ impl HeaderSet {
         match self {
             Self::SiteAnonymous => "site-anonymous",
             Self::SiteAccount => "site-account",
+            Self::SiteText => "site-text",
+            Self::SiteTextPictures => "site-text-pictures",
             Self::Page => "page",
             Self::PageForm => "page-form",
             Self::App => "app",
@@ -75,6 +85,8 @@ impl HeaderSet {
         let (policy, permissions, referrer) = match self {
             Self::SiteAnonymous => (CSP_SITE_ANONYMOUS, PERMISSIONS_NONE, "no-referrer"),
             Self::SiteAccount => (CSP_SITE_ACCOUNT, PERMISSIONS_NONE, "no-referrer"),
+            Self::SiteText => (CSP_SITE_TEXT, PERMISSIONS_NONE, "no-referrer"),
+            Self::SiteTextPictures => (CSP_SITE_TEXT_PICTURES, PERMISSIONS_NONE, "no-referrer"),
             Self::Page => (CSP_PAGE, PERMISSIONS_NONE, "no-referrer"),
             // Under `no-referrer` a form sends `Origin: null`, which `edge` could not check.
             Self::PageForm => (CSP_PAGE_FORM, PERMISSIONS_NONE, "same-origin"),
@@ -91,7 +103,9 @@ impl HeaderSet {
             ("X-Content-Type-Options", "nosniff"),
         ];
         set.extend_from_slice(match self {
-            Self::SiteAnonymous | Self::SiteAccount => &[NO_INDEX, REVALIDATE],
+            Self::SiteAnonymous | Self::SiteAccount | Self::SiteText | Self::SiteTextPictures => {
+                &[NO_INDEX, REVALIDATE]
+            }
             Self::Page | Self::PageForm => &[NO_FRAME, NO_INDEX, NO_STORE],
             Self::App => &[NO_FRAME],
         });
@@ -164,10 +178,7 @@ mod tests {
                 .headers()
                 .iter()
                 .any(|(_, value)| value.contains(FRAME_ANCESTORS));
-            assert_eq!(
-                open,
-                matches!(set, HeaderSet::SiteAnonymous | HeaderSet::SiteAccount)
-            );
+            assert_eq!(open, set.id().starts_with("site-"), "{}", set.id());
         }
     }
 }

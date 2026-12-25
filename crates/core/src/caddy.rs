@@ -18,7 +18,12 @@ pub fn serving() -> String {
     let mut text = String::from(HEAD);
     text.push_str(&app());
     text.push_str(&platform_pages());
-    for class in [SiteClass::Anonymous, SiteClass::Account] {
+    for class in [
+        SiteClass::Anonymous,
+        SiteClass::Account,
+        SiteClass::Text,
+        SiteClass::PicturedText,
+    ] {
         text.push_str(&files(class));
     }
     text.push_str(EDGE);
@@ -58,6 +63,8 @@ const fn class_name(class: SiteClass) -> &'static str {
     match class {
         SiteClass::Anonymous => "anonymous",
         SiteClass::Account => "account",
+        SiteClass::Text => "text",
+        SiteClass::PicturedText => "text_pictures",
     }
 }
 
@@ -223,6 +230,8 @@ fn files(class: SiteClass) -> String {
     let set = match class {
         SiteClass::Anonymous => HeaderSet::SiteAnonymous,
         SiteClass::Account => HeaderSet::SiteAccount,
+        SiteClass::Text => HeaderSet::SiteText,
+        SiteClass::PicturedText => HeaderSet::SiteTextPictures,
     };
     let mut types = String::new();
     for rule in CONTENT_RULES {

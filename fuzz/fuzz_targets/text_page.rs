@@ -5,7 +5,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use stuffcloud_text::language::LANGUAGES;
-use stuffcloud_text::{NewFile, Text};
+use stuffcloud_text::{NewFile, Pictures, Text};
 
 #[path = "../../crates/text/tests/strict/mod.rs"]
 mod strict;
@@ -18,13 +18,18 @@ fn file(name: &str, language: &str, content: &str) -> NewFile {
     }
 }
 
-/// The page of a text, and what the strict reader makes of it.
+/// The pages of a text, and what the strict reader makes of the one without pictures.
 fn read(text: &Text) -> strict::Page {
-    let html = text.page();
-    let bytes: usize = text.files().iter().map(|file| file.content().len()).sum();
-    // Eight times the text, 24 bytes for each of 100 000 elements, and the frame of the page.
-    assert!(html.len() <= bytes * 8 + 2_400_000 + 20_000);
-    strict::read(&html).unwrap()
+    let [page, pictured] = [Pictures::AsLinks, Pictures::Shown].map(|pictures| {
+        let html = text.page(pictures);
+        let bytes: usize = text.files().iter().map(|file| file.content().len()).sum();
+        // Eight times the text, 24 bytes for each of 100 000 elements, and the frame of the page.
+        assert!(html.len() <= bytes * 8 + 2_400_000 + 20_000);
+        strict::read(&html).unwrap()
+    });
+    assert!(page.sections.iter().all(|section| section.pictures.is_empty()));
+    assert_eq!(page.sections.len(), pictured.sections.len());
+    page
 }
 
 fuzz_target!(|data: &[u8]| {

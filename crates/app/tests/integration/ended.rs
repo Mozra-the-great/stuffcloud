@@ -162,7 +162,9 @@ fn site_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value
         ),
         ("/api/v1/sites/{domain}/{name}/text", "PUT") => (
             Some("/api/v1/sites/example.net/garden/text"),
-            Some(json!({"title": "", "files": [{"name": "a.md", "content": ""}]})),
+            Some(
+                json!({"title": "", "files": [{"name": "a.md", "content": ""}], "pictures": false}),
+            ),
         ),
         ("/api/v1/sites/{domain}/{name}/password", "PUT") => (
             Some("/api/v1/sites/example.net/garden/password"),
@@ -284,6 +286,9 @@ fn settings_document(path: &str) -> Value {
         "/api/v1/settings/lifetimes" => {
             json!({"default_lifetime": "7d", "max_days": 90, "grace_days": 3})
         }
+        "/api/v1/settings/texts" => json!({
+            "max_files": 10, "file_kilobytes": 100, "text_kilobytes": 200, "pictures": true
+        }),
         "/api/v1/settings/quotas" => json!({
             "sites_per_account": 5,
             "site_megabytes": 200,

@@ -29,13 +29,21 @@ pub struct SiteKind {
 
 impl SiteKind {
     /// Every kind there is. Where two files are left for one site, the stricter kind comes first: `edge` is asked
-    /// before nobody is, and the LAN alone gets it before the internet does.
-    pub const ALL: [Self; 6] = [
+    /// before nobody is, the LAN alone gets it before the internet does, and what its pages may do comes last.
+    pub const ALL: [Self; 14] = [
+        Self::of(Visibility::Internal, SiteClass::Text, true),
+        Self::of(Visibility::Internal, SiteClass::PicturedText, true),
         Self::of(Visibility::Internal, SiteClass::Anonymous, true),
         Self::of(Visibility::Internal, SiteClass::Account, true),
+        Self::of(Visibility::Public, SiteClass::Text, true),
+        Self::of(Visibility::Public, SiteClass::PicturedText, true),
         Self::of(Visibility::Public, SiteClass::Account, true),
+        Self::of(Visibility::Internal, SiteClass::Text, false),
+        Self::of(Visibility::Internal, SiteClass::PicturedText, false),
         Self::of(Visibility::Internal, SiteClass::Anonymous, false),
         Self::of(Visibility::Internal, SiteClass::Account, false),
+        Self::of(Visibility::Public, SiteClass::Text, false),
+        Self::of(Visibility::Public, SiteClass::PicturedText, false),
         Self::of(Visibility::Public, SiteClass::Account, false),
     ];
 
@@ -78,14 +86,24 @@ impl SiteKind {
     /// The last part of the file name.
     #[must_use]
     pub const fn suffix(self) -> &'static str {
+        use SiteClass::{Account, Anonymous, PicturedText, Text};
+        use Visibility::{Internal, Public};
         match (self.visibility, self.class, self.protected) {
-            (Visibility::Internal, SiteClass::Anonymous, false) => "internal-anonymous",
-            (Visibility::Internal, SiteClass::Anonymous, true) => "internal-anonymous-protected",
-            (Visibility::Internal, SiteClass::Account, false) => "internal-account",
-            (Visibility::Internal, SiteClass::Account, true) => "internal-account-protected",
+            (Internal, Anonymous, false) => "internal-anonymous",
+            (Internal, Anonymous, true) => "internal-anonymous-protected",
+            (Internal, Account, false) => "internal-account",
+            (Internal, Account, true) => "internal-account-protected",
+            (Internal, Text, false) => "internal-text",
+            (Internal, Text, true) => "internal-text-protected",
+            (Internal, PicturedText, false) => "internal-text-pictures",
+            (Internal, PicturedText, true) => "internal-text-pictures-protected",
+            (Public, Text, false) => "public-text",
+            (Public, Text, true) => "public-text-protected",
+            (Public, PicturedText, false) => "public-text-pictures",
+            (Public, PicturedText, true) => "public-text-pictures-protected",
             // `new` makes no public site without an owner.
-            (Visibility::Public, _, false) => "public-account",
-            (Visibility::Public, _, true) => "public-account-protected",
+            (Public, Account | Anonymous, false) => "public-account",
+            (Public, Account | Anonymous, true) => "public-account-protected",
         }
     }
 
@@ -101,14 +119,24 @@ impl SiteKind {
         Self::ALL.into_iter().find(|kind| kind.suffix() == suffix)
     }
 
-    /// How far a kind opens a site: the internet counts more than a missing password.
-    const fn openness(self) -> (bool, bool) {
+    /// How far a kind opens a site: the internet counts more than a missing password, and both more than what its pages may do.
+    const fn openness(self) -> Openness {
+        let pages = match self.class {
+            SiteClass::Text => 0,
+            SiteClass::PicturedText => 1,
+            SiteClass::Anonymous => 2,
+            SiteClass::Account => 3,
+        };
         (
             matches!(self.visibility, Visibility::Public),
             !self.protected,
+            pages,
         )
     }
 }
+
+/// See [`SiteKind::openness`].
+type Openness = (bool, bool, u8);
 
 /// One label of a host name as the web server looks it up: wider than [`Subdomain`], because a file that no
 /// site can have would be served all the same.
@@ -132,9 +160,9 @@ enum Subject<'a> {
     Site(&'a str),
 }
 
-fn parsed(file: &str) -> Option<(Subject<'_>, (bool, bool))> {
+fn parsed(file: &str) -> Option<(Subject<'_>, Openness)> {
     if file == NO_INTERSTITIAL {
-        return Some((Subject::Interstitial, (true, true)));
+        return Some((Subject::Interstitial, (true, true, 0)));
     }
     let (name, suffix) = file.split_once('.')?;
     let kind = SiteKind::of_suffix(suffix)?;
@@ -199,8 +227,16 @@ mod tests {
                 "internal-account-protected",
                 "internal-anonymous",
                 "internal-anonymous-protected",
+                "internal-text",
+                "internal-text-pictures",
+                "internal-text-pictures-protected",
+                "internal-text-protected",
                 "public-account",
                 "public-account-protected",
+                "public-text",
+                "public-text-pictures",
+                "public-text-pictures-protected",
+                "public-text-protected",
             ]
         );
     }
@@ -218,6 +254,14 @@ mod tests {
                 kind.class() == SiteClass::Anonymous
             );
             assert_eq!(suffix.ends_with("-protected"), kind.protected());
+            assert_eq!(
+                suffix.contains("-text"),
+                matches!(kind.class(), SiteClass::Text | SiteClass::PicturedText)
+            );
+            assert_eq!(
+                suffix.contains("-pictures"),
+                kind.class() == SiteClass::PicturedText
+            );
         }
     }
 
@@ -233,11 +277,14 @@ mod tests {
 
     #[test]
     fn the_stricter_kind_comes_first() {
-        let order: Vec<(bool, bool)> = SiteKind::ALL
+        let order: Vec<_> = SiteKind::ALL
             .iter()
-            .map(|kind| (!kind.protected(), kind.visibility() == Visibility::Public))
+            .map(|kind| {
+                let (public, open, pages) = kind.openness();
+                (open, public, pages)
+            })
             .collect();
-        assert!(order.is_sorted());
+        assert!(order.is_sorted_by(|one, next| one < next));
     }
 
     #[test]
@@ -369,11 +416,19 @@ mod tests {
             change.extra,
             [
                 "a.public-account",
+                "a.public-text-pictures",
+                "a.public-text",
                 "a.public-account-protected",
+                "a.public-text-pictures-protected",
+                "a.public-text-protected",
                 "a.internal-account",
                 "a.internal-anonymous",
+                "a.internal-text-pictures",
+                "a.internal-text",
                 "a.internal-account-protected",
                 "a.internal-anonymous-protected",
+                "a.internal-text-pictures-protected",
+                "a.internal-text-protected",
             ]
         );
     }

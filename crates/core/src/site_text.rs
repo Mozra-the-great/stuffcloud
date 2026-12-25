@@ -21,6 +21,9 @@ pub struct TextRecord {
     pub title: String,
     /// The files, in the order of their sender.
     pub files: Vec<TextFileRecord>,
+    /// Whether its owner wants its pictures shown. A text of the time before pictures says nothing about it.
+    #[serde(default)]
+    pub pictures: bool,
     /// The entity tag of the whole text, content included. So it also says whether the raw files are those of this record.
     pub etag: String,
 }
@@ -32,13 +35,24 @@ impl fmt::Debug for TextRecord {
     }
 }
 
+/// How a page was written. When this is not how it would be written now, the app writes it again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageForm {
+    /// The version of the renderer.
+    pub renderer: u32,
+    /// Whether the page loads pictures from elsewhere.
+    #[serde(default)]
+    pub pictures: bool,
+}
+
 /// The text of a version that is on its way in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NextText {
     /// The text.
     pub record: TextRecord,
-    /// The version of the renderer that wrote its page.
-    pub renderer: u32,
+    /// How its page is written.
+    #[serde(flatten)]
+    pub page: PageForm,
     /// The app writes the page of the same text again; nobody has changed it.
     pub rewrite: bool,
 }
@@ -48,8 +62,10 @@ pub struct NextText {
 pub struct SavedText {
     /// The text.
     pub record: TextRecord,
-    /// The version of the renderer that wrote its page.
-    pub renderer: u32,
+    /// How its page was written.
+    pub page: PageForm,
+    /// Whether the page shows its pictures now: it was written so, and the admin allows it.
+    pub shows_pictures: bool,
     /// When the app tried in vain to write the page with the renderer it has now (Unix milliseconds). The page is the old one
     /// until it succeeds.
     pub rewrite_failed_at: Option<i64>,
@@ -100,6 +116,7 @@ mod tests {
                     language: Some("rust".to_owned()),
                 },
             ],
+            pictures: false,
             etag: "abc".to_owned(),
         }
     }
@@ -109,15 +126,28 @@ mod tests {
         let record = record();
         assert_eq!(
             record.to_json(),
-            r#"{"title":"Tomatoes","files":[{"name":"notes.md","language":null},{"name":"plan","language":"rust"}],"etag":"abc"}"#
+            r#"{"title":"Tomatoes","files":[{"name":"notes.md","language":null},{"name":"plan","language":"rust"}],"pictures":false,"etag":"abc"}"#
         );
         assert_eq!(TextRecord::parse(&record.to_json()), Some(record.clone()));
         let next = NextText {
             record,
-            renderer: 7,
+            page: PageForm {
+                renderer: 7,
+                pictures: true,
+            },
             rewrite: true,
         };
+        assert!(
+            next.to_json()
+                .ends_with(r#""etag":"abc"},"renderer":7,"pictures":true,"rewrite":true}"#),
+            "{}",
+            next.to_json()
+        );
         assert_eq!(NextText::parse(&next.to_json()), Some(next.clone()));
+        // As the first version with texts wrote it.
+        let old = r#"{"record":{"title":"","files":[],"etag":"a"},"renderer":1,"rewrite":false}"#;
+        let old = NextText::parse(old).unwrap();
+        assert!(!old.record.pictures && !old.page.pictures);
         for wrong in ["", "{}", "[]", "null"] {
             assert_eq!(TextRecord::parse(wrong), None);
             assert_eq!(NextText::parse(wrong), None);
@@ -125,7 +155,7 @@ mod tests {
         // Neither the title nor a name gets into a log.
         assert_eq!(
             format!("{next:?}"),
-            "NextText { record: TextRecord(abc, 2 files), renderer: 7, rewrite: true }"
+            "NextText { record: TextRecord(abc, 2 files), page: PageForm { renderer: 7, pictures: true }, rewrite: true }"
         );
     }
 }

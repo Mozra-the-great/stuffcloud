@@ -598,7 +598,9 @@ Rules
    Editing is selectable per paste: *anyone with the edit link* or *only the
    logged-in creator*. Anonymous pastes use a secret edit token shown once.
    The server writes the page when the text is saved: one page with everything, without scripts and without
-   anything from elsewhere ([ADR 0064](adr/0064-the-page-of-a-text.md)). At most 50 files, 1 MB a file and 2 MB a text.
+   anything from elsewhere ([ADR 0064](adr/0064-the-page-of-a-text.md)). At most 50 files, 1 MB a file and 2 MB a text; the admin can
+   allow less (settings group `texts`: `max_files`, `file_kilobytes`, `text_kilobytes`, `pictures`). A picture in Markdown is a link, unless the admin allows pictures (on at first) and the
+   owner wants them for this text (off at first): it is loaded from its own server, which learns the network address of every reader ([ADR 0068](adr/0068-pictures-in-texts.md)).
    A text is a site with one request for its whole version, `GET`/`PUT .../{name}/text`, and an update of the renderer writes its page again
    ([ADR 0067](adr/0067-texts-as-sites.md)). Until #54 only an account can send one, and only its owner changes it.
 2. **Code upload**: individual files or folders by drag and drop (the browser
@@ -742,7 +744,7 @@ configuration can be managed as code.
 - Every configurable object is a resource with a stable natural key: zone by domain, site by
   zone and name, user by login name, passkey by account and id, role by name (the four roles are read-only),
   token by owner and name, blocklist entry by hash or pattern, settings
-  groups by name (`signup`, `oidc`, `smtp`, `quotas`, `lifetimes`, `tools`, `reserved-names`, `legal`,
+  groups by name (`signup`, `oidc`, `smtp`, `quotas`, `lifetimes`, `texts`, `tools`, `reserved-names`, `legal`,
   `appearance`).
   Keys are immutable (a rename is an explicit action); internal IDs are returned but never
   needed.
@@ -803,7 +805,7 @@ configuration can be managed as code.
   account that is deleted leaves the lists. The lists are sets: another order is no change.
 - A site's visibility is a field of the site resource and passes the same `core` policy as
   in the UI; anonymous sites stay internal (section 5.3).
-- Instance-wide settings (sign-up mode, OIDC, SMTP, quota defaults, lifetimes of sites, tool toggles, reserved
+- Instance-wide settings (sign-up mode, OIDC, SMTP, quota defaults, lifetimes of sites, limits and pictures of texts, tool toggles, reserved
   names, legal and abuse contact) are the settings groups of section 10.2.
 
 ### 10.4 Tokens and service accounts

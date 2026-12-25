@@ -19,6 +19,7 @@ use stuffcloud_core::etag::{Condition, EntityTag};
 
 use crate::identities::{LostLogins, lost_logins};
 use crate::migrate::hex;
+use crate::routes::moves_routes;
 use crate::secrets::{self, SecretEffect, SecretRefusal, SecretWrite, StoredSecret};
 use crate::sites::{self, StrandedSites};
 use crate::{Database, DbError};
@@ -458,6 +459,7 @@ impl Database {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let Some(previous) = read(&tx, kind, key)? else {
+            moves_routes((kind, key), false, ctx);
             return Ok(DeleteOutcome::NotFound);
         };
         if !preconditions.allow(previous.entity_tag().as_ref()) {
@@ -470,6 +472,7 @@ impl Database {
         // The mark goes with the row, and that has its row like every change of it (#414).
         audit_managed(&tx, ctx, previous.managed, false, (kind, key))?;
         finish(tx, ctx.dry_run)?;
+        moves_routes((kind, key), true, ctx);
         Ok(DeleteOutcome::Deleted {
             previous,
             lost_logins,

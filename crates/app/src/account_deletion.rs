@@ -7,6 +7,9 @@
 //! - `?dry_run=true` answers with what would go, and with the entity tag of the account.
 //! - The owner's route deletes only with that tag in `If-Match`. It has no name of the account in its path, so
 //!   the tag is what says which one was confirmed: the browser can have another session by then.
+//! - While hosting is switched off nobody deletes files, so an account that has any stays (`site-files-remain`, #527). The
+//!   setting is fixed for the life of the process, and each request looks at it, not only the dry run. The host command
+//!   goes by the variables that it is started with.
 //! - `forget` takes what the process remembers of the account (open ceremonies and provider logins, known addresses, counts) and
 //!   sends the last mail, in the job of the deletion, so a client that hangs up changes nothing about it. The
 //!   host command is another process: there these things run out by themselves, and no mail is sent.
@@ -20,7 +23,7 @@ use serde::Serialize;
 use stuffcloud_core::account::{Email, Login};
 use stuffcloud_core::etag::Condition;
 use stuffcloud_db::{
-    Database, DbError, DeletedPerson, PersonDeletion, Preconditions, WriteContext,
+    Database, DbError, DeletedPerson, PersonDeletion, Preconditions, SiteFiles, WriteContext,
 };
 use utoipa::ToSchema;
 
@@ -135,6 +138,14 @@ fn document(
     })
 }
 
+/// 409: files of sites of the account would stay behind for good. The same for a person and for a service account.
+pub(crate) fn files_remain() -> Problem {
+    Problem::with_detail(
+        ProblemKind::SiteFilesRemain,
+        "files of sites of this account are still on the server, and hosting is switched off, so nobody would delete them; nothing was changed. The operator switches hosting on again (STUFFCLOUD_SITES_DIR), then the account can be deleted; docs/ACCOUNT-DATA.md says how, also when the files are lost",
+    )
+}
+
 /// The answer to `outcome`, after `done` was told of a deletion that really happened.
 fn answer(
     outcome: Result<PersonDeletion, DbError>,
@@ -168,6 +179,7 @@ fn answer(
             "nobody deletes their own account as an admin; its owner does, with DELETE /api/v1/account",
         )
         .refused_by(OWN_ACCOUNT)),
+        PersonDeletion::FilesRemain => Err(files_remain()),
     }
 }
 
@@ -177,17 +189,18 @@ fn answer(
 /// # Errors
 ///
 /// 404 (also for a service account), 409 (the last usable admin, the caller's own account; both are
-/// marked for the audit log), 412, 500.
+/// marked for the audit log; files that nobody would delete), 412, 500.
 pub fn delete_person(
     db: &Database,
     login: &str,
     own_id: Option<i64>,
     preconditions: &Preconditions,
+    files: SiteFiles,
     ctx: &WriteContext,
     done: impl FnOnce(&DeletedPerson),
 ) -> Result<AccountDeleted, Problem> {
     let outcome = match Login::parse(login) {
-        Ok(parsed) => db.delete_person(&parsed, own_id, preconditions, ctx),
+        Ok(parsed) => db.delete_person(&parsed, own_id, preconditions, files, ctx),
         Err(_not_a_login) => Ok(PersonDeletion::NotFound),
     };
     answer(outcome, login, Reader::Admin, ctx.dry_run, done)
@@ -254,7 +267,8 @@ async fn delete_own_inner(state: &AppState, request: Request<Body>) -> Result<Re
     let preconditions = naming_the_account(preconditions(&parts.headers)?, dry_run)?;
     let in_job = state.clone();
     let deleted = write(state, &parts, move |db| {
-        let outcome = db.delete_own_account(user.id, &preconditions, &ctx);
+        let outcome =
+            db.delete_own_account(user.id, &preconditions, in_job.hosting().site_files(), &ctx);
         answer(
             outcome,
             &user.login,
@@ -291,7 +305,7 @@ async fn delete_own_inner(state: &AppState, request: Request<Body>) -> Result<Re
         (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The account is the last usable admin (last-admin)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The account is the last usable admin (last-admin), or files of its sites are still on the server while hosting is switched off (site-files-remain); nothing was deleted", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match is about another account, or this one has another role or state now; nothing was deleted", body = ProblemBody, content_type = "application/problem+json"),
         (status = 428, description = "Not a dry run, and If-Match does not say which account (precondition-required); nothing was deleted", body = ProblemBody, content_type = "application/problem+json"),
     ),
@@ -314,7 +328,8 @@ async fn delete_user_inner(
     let in_job = state.clone();
     let deleted = write(state, &parts, move |db| {
         let done = |deleted: &DeletedPerson| forget(&in_job, deleted, ctx.now);
-        delete_person(db, &login, Some(own_id), &preconditions, &ctx, done)
+        let files = in_job.hosting().site_files();
+        delete_person(db, &login, Some(own_id), &preconditions, files, &ctx, done)
     })
     .await?;
     Ok(Json(deleted).into_response())
@@ -338,7 +353,7 @@ async fn delete_user_inner(
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account lacks the permission admin:users:write, the session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "No person has this login name", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "It is the last usable admin (last-admin), or the caller's own account (own-account)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "It is the last usable admin (last-admin), the caller's own account (own-account), or files of its sites are still on the server while hosting is switched off (site-files-remain); nothing was deleted", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -422,7 +437,7 @@ mod tests {
                 panic!("the account was not created");
             };
             let PersonDeletion::Deleted(gone) = db
-                .delete_own_account(user.id, &Preconditions::default(), &ctx)
+                .delete_own_account(user.id, &Preconditions::default(), SiteFiles::Go, &ctx)
                 .unwrap()
             else {
                 panic!("the account was not deleted");

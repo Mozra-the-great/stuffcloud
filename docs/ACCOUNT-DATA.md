@@ -25,6 +25,24 @@ about somebody else (the address in an invitation).
 The last admin who can log in cannot be deleted. Service accounts are nobody's and stay, also those a deleted admin made; the
 answer names those to look at.
 
+## While hosting is switched off
+
+Without `STUFFCLOUD_SITES_DIR` nobody deletes files. So an account that has any stays, whoever wants to delete it, also in a dry run: the
+answer is `site-files-remain`, and nothing changes. It has files while one of its sites was ever published or has a new version, or while files
+of its deleted sites or dropped versions still wait. Every other account is deleted as always. A service account stays the same way.
+The command on the host goes by the variables it is started with, so run it in the container of the app.
+
+To delete such an account:
+
+1. Set `STUFFCLOUD_SITES_DIR` to the directory of the sites again and restart the app.
+2. Delete the account.
+3. Wait until `stuffcloud_site_removals_waiting` in `/metrics` is 0, and two minutes more: the last files leave the trash of the storage.
+4. Take the variable away again and restart the app.
+
+**When the files are lost**, or you have deleted the directory, use an empty directory instead. Make the empty file `.work/hand-over` in it, as the user of the app, before
+step 1. That tells the app that this is now the directory of this database ([SPEC 11](SPEC.md#11-operations)). It uses it when no other account has a published
+site any more: until then the log says so, step 3 does not end, and the account can be deleted all the same.
+
 ## The tables
 
 "Until" is the time it is stored without a deletion. A deletion takes it at once.
@@ -77,7 +95,7 @@ What is over is removed every 10 minutes.
 | Free space of the database file, write-ahead log | old pages | rewritten about 10 minutes after a deletion while the app runs, and again after the files of its sites are gone or a held name of it is free, or 10 minutes after its next start. The file is rebuilt at most once an hour, so it is up to about 70 minutes when another account was deleted shortly before. Later while another program reads the database (the app warns in its log) or when the rebuild fails, for example on a full disk |
 | A temporary file next to the database | a copy of the database while it is rebuilt | seconds; on Linux it has no name, so a crash leaves none |
 | The disk below | the file system and an SSD can keep old blocks | nothing the app can do: encrypt the disk |
-| **Files of its sites** (`STUFFCLOUD_SITES_DIR`) | what it uploaded, published or not. They are in the copy with `files=true` | the version is replaced or dropped, or the site is deleted; the app then deletes them, normally within two minutes. A new version that nobody touches is dropped after 7 days. The same after the deletion of the account. While the storage cannot be used they stay, and go when it can be used again. While hosting is switched off they stay, also those of deleted accounts: `stuffcloud_site_removals_waiting` counts what waits, and without hosting the operator deletes the directory |
+| **Files of its sites** (`STUFFCLOUD_SITES_DIR`) | what it uploaded, published or not. They are in the copy with `files=true` | the version is replaced or dropped, or the site is deleted; the app then deletes them, normally within two minutes. A new version that nobody touches is dropped after 7 days. The same after the deletion of the account. While the storage cannot be used they stay, and go when it can be used again. While hosting is switched off they stay, and with them [the account](#while-hosting-is-switched-off). Files of accounts that were deleted before go when it is on again; `stuffcloud_site_removals_waiting` counts what waits |
 | The file of `edge` (`edge.sqlite3` in `STUFFCLOUD_EDGE_DIR`, ADR 0063) | for each site with a password that is online: its address, whether it is public, the hash of its password. No account | the site goes offline or is deleted, or its password is replaced or removed: `app` replaces the file before it answers. Deleting an account does the same for all of its sites |
 | Memory of the app | how fast the account makes sites, and how many uploads and copies with files it has running. Numbers only | they mean nothing after 20 minutes; the uploads and copies, until they end |
 | Server log | no login name, no address of an account, no name of a site or file. One exception: a publish that the operator has to repair is written with the directory of the site | the operator's rules |

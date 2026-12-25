@@ -722,6 +722,25 @@ describe('service accounts', () => {
     expect(text()).toContain('backup-bot still has 1 site, so it was not deleted.');
   });
 
+  it('does not delete one with files that nobody would delete', async () => {
+    const opened = await list((server) => {
+      const files = (): Response => problem(409, 'site-files-remain');
+      // The second time hosting is switched off while the question is open.
+      server.on(`DELETE ${PATH}`, files(), json({ dry_run: true }), files());
+    }, accounts('user'));
+    const why = /^backup-bot was not deleted: files of its sites are still on this server/;
+    await press(opened.user, 'Delete backup-bot');
+    await said(why);
+    expect(document.activeElement).toBe(await heading('Service accounts'));
+    await press(opened.user, 'Delete backup-bot');
+    await heading('Delete backup-bot?');
+    expect(alertText()).toBe('');
+    await press(opened.user, 'Delete');
+    await said(why);
+    expect(document.activeElement).toBe(await heading('Service accounts'));
+    expect(rows()).toHaveLength(1);
+  });
+
   it('says so when the question about sites has no answer', async () => {
     const opened = await list((server) => {
       server.on(`DELETE ${PATH}`, 'lost');

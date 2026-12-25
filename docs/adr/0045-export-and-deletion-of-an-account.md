@@ -156,3 +156,31 @@ An account can have sites now, and their files are as personal as the rest.
   are gone from there.
 - **The traces**: the note about a deleted site has its name, without the account, until its files are gone. That is after the clean-up of decision 11 as a rule, so the
   last such note asks for another one, and so does the end of a held name. The limit of one rebuild an hour stays.
+
+## Addendum: no account goes whose files nobody would delete (2026-12-25, #527)
+
+Decided by the owner. While `STUFFCLOUD_SITES_DIR` is not set, nobody deletes files. An account could be deleted all the same, and its files stayed on the disk, perhaps
+for ever, with nobody left who could ask for them.
+
+- **While hosting is switched off, an account that has files stays**: `409`, `site-files-remain`, for its owner, for an admin and on the host, also for a dry run. The answer
+  says what helps. Nothing changes, and the session goes on.
+- **What counts as files is what the deletion would write down for removal.** The transaction of the deletion writes its notes for the store keeper (`site_removals`), looks whether any has
+  the number of the account, and is given up if so. So there is no second rule that could disagree with the first, and nothing slips in between. It
+  is known from the database alone and errs on the safe side: a site that was ever published counts, and so do a new version without a file and a site that cannot be read. A site that is only a name does not.
+- **Deleting the sites first is no way around.** Their files wait with the number of the account until they are gone.
+- **The other rules come first** (step-up, `If-Match`, own account, last admin). The person can do something about them; this one needs the operator.
+- **A service account** is not deleted while it has sites (ADR 0052). Now it also stays while files of its deleted sites wait and hosting is off.
+- **Only switched off counts.** A storage that is configured and cannot be used at the moment makes the removal later, as before: it is tried every minute.
+- **Each request looks at the setting**, not only the dry run. It is fixed for the life of a process, so when hosting is switched off between the question and the answer, the
+  new process refuses. When it is switched off after the deletion and before the files are gone, they wait and are counted, as before this. The same holds
+  for up to two minutes after that: the store keeps removed files for 10 seconds, and then the next pass deletes them.
+- **The host command goes by its own variables.** The app does not write its setting into the database, because a value from the last start says nothing about the next one. Without the variable the
+  command refuses, which is the safe side. With one that the app does not have, it deletes the account and the files wait.
+- **The way out is to switch hosting on once**, also when the files are lost: with an empty directory that the operator hands over (ADR 0057, second addendum). The steps are in
+  [ACCOUNT-DATA.md](../ACCOUNT-DATA.md#while-hosting-is-switched-off). There is no switch that says "the files are gone": it would be believed when it is wrong.
+- **What was left behind before this** still goes when hosting is on again.
+
+What it costs: a person cannot have their account deleted until the operator acts. An operator who switches hosting off for good deletes the sites and their files first.
+
+Alternatives: counting the bytes and files in the rows (an upload that was cut off leaves them wrong, and a dropped version has none); asking the disk (it is what is
+missing); deleting everything but the login name (then the person would believe that all of it is gone).

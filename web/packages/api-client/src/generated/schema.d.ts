@@ -4739,7 +4739,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The account is the last usable admin (last-admin) */
+            /** @description The account is the last usable admin (last-admin), or files of its sites are still on the server while hosting is switched off (site-files-remain); nothing was deleted */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -6703,7 +6703,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The account still has sites (stranded-sites, with the list of them); delete them first */
+            /** @description The account still has sites (stranded-sites, with the list of them): delete them first. Or files of its deleted sites are still on the server while hosting is switched off (site-files-remain) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -7428,7 +7428,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description It is the last usable admin (last-admin), or the caller's own account (own-account) */
+            /** @description It is the last usable admin (last-admin), the caller's own account (own-account), or files of its sites are still on the server while hosting is switched off (site-files-remain); nothing was deleted */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;

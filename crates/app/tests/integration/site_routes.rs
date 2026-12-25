@@ -25,7 +25,7 @@ struct Scene {
 
 impl Scene {
     fn new() -> Self {
-        let mut app = TestApp::frozen(Policy::Production);
+        let mut app = TestApp::frozen(Policy::Production).hosting_on();
         let directory = app.dir.path().join("routes");
         std::fs::create_dir(&directory).unwrap();
         let routes = SiteRoutes::new(Some(directory), app.dir.path().join("routes.lock"));

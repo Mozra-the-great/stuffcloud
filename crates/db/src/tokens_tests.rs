@@ -1320,7 +1320,7 @@ fn service_accounts_are_resources_keyed_by_login() {
     assert_eq!(db.service_account(&login("alice")).unwrap(), None);
     assert_eq!(db.service_accounts().unwrap(), std::slice::from_ref(&admin));
     assert_eq!(
-        db.delete_service_account(&login("alice"), &none, &ctx(NOW, false))
+        db.delete_service_account(&login("alice"), &none, SiteFiles::Go, &ctx(NOW, false))
             .unwrap(),
         ServiceDelete::NotFound
     );
@@ -1394,7 +1394,7 @@ fn a_tag_does_not_fit_the_next_service_account_with_the_name() {
         if_none_match: None,
     };
     assert!(matches!(
-        db.delete_service_account(&robot, &tag, &ctx(NOW + 1, false))
+        db.delete_service_account(&robot, &tag, SiteFiles::Go, &ctx(NOW + 1, false))
             .unwrap(),
         ServiceDelete::Deleted { .. }
     ));
@@ -1406,7 +1406,7 @@ fn a_tag_does_not_fit_the_next_service_account_with_the_name() {
         ServiceWrite::PreconditionFailed
     );
     assert_eq!(
-        db.delete_service_account(&robot, &tag, &ctx(NOW + 3, false))
+        db.delete_service_account(&robot, &tag, SiteFiles::Go, &ctx(NOW + 3, false))
             .unwrap(),
         ServiceDelete::PreconditionFailed
     );
@@ -1430,12 +1430,12 @@ fn deleting_a_service_account_revokes_its_tokens() {
         NOW,
     );
     assert_eq!(
-        db.delete_service_account(&robot, &if_match("0"), &ctx(NOW, false))
+        db.delete_service_account(&robot, &if_match("0"), SiteFiles::Go, &ctx(NOW, false))
             .unwrap(),
         ServiceDelete::PreconditionFailed
     );
     assert_eq!(
-        db.delete_service_account(&robot, &none, &ctx(NOW, true))
+        db.delete_service_account(&robot, &none, SiteFiles::Go, &ctx(NOW, true))
             .unwrap(),
         ServiceDelete::Deleted(account.clone())
     );
@@ -1444,7 +1444,7 @@ fn deleting_a_service_account_revokes_its_tokens() {
         TokenLookup::Active(_)
     ));
     assert_eq!(
-        db.delete_service_account(&robot, &none, &ctx(NOW + 1, false))
+        db.delete_service_account(&robot, &none, SiteFiles::Go, &ctx(NOW + 1, false))
             .unwrap(),
         ServiceDelete::Deleted(account.clone())
     );
@@ -1455,7 +1455,7 @@ fn deleting_a_service_account_revokes_its_tokens() {
     assert_eq!(db.service_account(&robot).unwrap(), None);
     assert_eq!(db.user(account.id).unwrap(), None);
     assert_eq!(
-        db.delete_service_account(&robot, &none, &ctx(NOW + 2, false))
+        db.delete_service_account(&robot, &none, SiteFiles::Go, &ctx(NOW + 2, false))
             .unwrap(),
         ServiceDelete::NotFound
     );
@@ -2380,7 +2380,12 @@ fn deleting_a_service_account_takes_what_its_tokens_made_for_others() {
     );
     let _ = put(&db, &alice, "own", &fields(&["sites:read"], None), 3, NOW);
     let _ = db
-        .delete_service_account(&robot, &none, &ctx_as(NOW + 1, "user:1/session", false))
+        .delete_service_account(
+            &robot,
+            &none,
+            SiteFiles::Go,
+            &ctx_as(NOW + 1, "user:1/session", false),
+        )
         .unwrap();
     assert!(!live(&db, 1, NOW + 1));
     assert!(

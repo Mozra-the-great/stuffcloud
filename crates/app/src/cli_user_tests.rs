@@ -473,6 +473,37 @@ fn the_operator_deletes_an_account() {
     }
 }
 
+/// #527: the command goes by its own variables. Without the directory of the sites it leaves an account with files alone.
+#[test]
+fn the_operator_deletes_no_account_with_files_while_hosting_is_off() {
+    let (_dir, env, db) = migrated();
+    let _ = db.bootstrap(&[], None, 1).unwrap();
+    person(&db, "root", Role::Admin);
+    crate::stranded::tests::with_a_published_site(&db);
+    let delete = ["user", "delete", "alice"];
+    for args in [&delete[..], &[&delete[..], &["--dry-run"]].concat()] {
+        let refused = failed(args, &env);
+        assert!(
+            refused.starts_with("Files of sites remain (409): files of sites of this account"),
+            "{refused}"
+        );
+        assert!(refused.contains("STUFFCLOUD_SITES_DIR"), "{refused}");
+        assert!(refused.contains("docs/ACCOUNT-DATA.md"), "{refused}");
+    }
+    assert!(
+        db.person(&Login::parse("alice").unwrap())
+            .unwrap()
+            .is_some()
+    );
+    let sites = tempfile::tempdir().unwrap();
+    let env = env.with("STUFFCLOUD_SITES_DIR", sites.path().to_str().unwrap());
+    let (code, out, _warning) = call(&delete, &env);
+    assert_eq!(code, EXIT_OK);
+    let gone: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(gone["deleted"]["sites"], 1);
+    assert_eq!(db.waiting_removals().unwrap().count, 1);
+}
+
 /// Every operation on the accounts of persons, and the host command that does it.
 const PARITY: [(&str, &str); 7] = [
     ("deleteUser", "user delete <login>"),

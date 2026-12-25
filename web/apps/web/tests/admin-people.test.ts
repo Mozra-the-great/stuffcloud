@@ -39,6 +39,21 @@ const BOB = 'GET /admin/users/bob';
 const PUT = 'PUT /admin/users/bob';
 const CREATED = '2026-12-20T12:00:00Z';
 const STEP_UP = problem(403, 'step-up-required');
+/** What goes with an account that has nothing but a password. */
+const GOES = {
+  password: true,
+  authenticator_app: false,
+  recovery_codes: 0,
+  passkeys: 0,
+  identities: 0,
+  sessions: 0,
+  tokens: 0,
+  invitations: 0,
+  reset_links: 0,
+  sign_in_changes: 0,
+  sites: 0,
+  held_names: 0,
+};
 const NOTHING = { sessions: 0, tokens: 0, invitations: 0, reset_links: 0 };
 
 const account = (
@@ -815,20 +830,7 @@ describe('changing an account on the page', () => {
   });
 
   it('does not call a deletion done while a site of the account stays', async () => {
-    const deleted = {
-      password: true,
-      authenticator_app: false,
-      recovery_codes: 0,
-      passkeys: 0,
-      identities: 0,
-      sessions: 0,
-      tokens: 0,
-      invitations: 0,
-      reset_links: 0,
-      sign_in_changes: 0,
-      sites: 1,
-      held_names: 0,
-    };
+    const deleted = { ...GOES, sites: 1 };
     const opened = await page(
       (server) => {
         server.on(
@@ -847,6 +849,35 @@ describe('changing an account on the page', () => {
     expect(status()).toBe('');
     expect(document.activeElement).toBe(await heading('Accounts'));
     expect(screen.queryByText('bob')).toBeNull();
+  });
+
+  it('says that files are in the way of a deletion, before the question and after it', async () => {
+    const files = (): Response => problem(409, 'site-files-remain');
+    const deleted = { ...GOES, sites: 1 };
+    const opened = await page(
+      (server) => {
+        // The second time hosting is switched off while the question is open.
+        server.on(
+          'DELETE /admin/users/bob',
+          files(),
+          json({ dry_run: true, login: 'bob', deleted }),
+          files(),
+        );
+      },
+      people([account('bob')]),
+    );
+    const why = /^bob was not deleted: files of its sites are still on this server/;
+    await press(opened.user, 'Delete bob');
+    await said(why);
+    expect(document.activeElement).toBe(await heading('Accounts'));
+    await press(opened.user, 'Delete bob');
+    await opened.user.type(await screen.findByLabelText(/enter the login name bob/), 'bob');
+    await press(opened.user, 'Delete the account for good');
+    await said(why);
+    expect(document.activeElement).toBe(await heading('Accounts'));
+    expect(rows()).toHaveLength(1);
+    i18n.setLocale('de');
+    await said(/^bob wurde nicht gelöscht: Dateien seiner Seiten liegen noch auf diesem Server/);
   });
 
   it.each([

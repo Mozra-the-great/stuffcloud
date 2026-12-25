@@ -42,6 +42,9 @@ stuffcloud-app user export <login>              # one JSON document, without the
 stuffcloud-app user delete <login> --dry-run    # what would go; without --dry-run it goes for good
 ```
 
+While hosting is switched off, an account with files of sites is not deleted;
+[what to do then](ACCOUNT-DATA.md#while-hosting-is-switched-off).
+
 Check first that it is really the owner who asks. The host command sends no mail; a deletion on the page or over the API
 sends a last one.
 

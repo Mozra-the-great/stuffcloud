@@ -1453,8 +1453,8 @@ async fn the_store_of_the_tests_counts_its_calls() {
         store.calls(),
         [
             "sites",
-            "is_handed_over",
             "id",
+            "is_handed_over",
             "drafts",
             "set_id",
             "drafts"

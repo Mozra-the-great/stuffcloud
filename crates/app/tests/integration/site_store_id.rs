@@ -193,28 +193,146 @@ async fn an_older_database_finds_its_store() {
     assert_eq!(ended.ids(), (before.clone(), before));
 }
 
-/// It ends between the two writes, also when nobody has sent a file yet.
+/// It ends after the directory has its id and before the database has it: with a site, when nobody has sent a file yet, and when
+/// the last site was just deleted and its files are still there.
 #[tokio::test]
 async fn ids_that_were_half_written_are_completed() {
-    for with_site in [false, true] {
+    for (with_site, deleted) in [(false, false), (true, false), (true, true)] {
         let hosted = Hosted::new().await;
         if with_site {
             hosted.publish(GARDEN, b"one").await;
         }
+        if deleted {
+            let gone = hosted.ask(&hosted.alice, Method::DELETE, GARDEN, None);
+            assert_eq!(gone.await.status, 200);
+        }
         let ended = Ended::of(hosted);
         ended.without_ids();
-        tamper(
-            &ended.app,
-            "CREATE TRIGGER broken BEFORE INSERT ON instance_state BEGIN SELECT RAISE(ABORT, 'broken'); END",
-        );
+        // Not even the first of the three writes works: the directory gets nothing.
+        let broken = |only: &str| {
+            let sql = format!(
+                "CREATE TRIGGER broken BEFORE INSERT ON instance_state {only} BEGIN SELECT RAISE(ABORT, 'broken'); END"
+            );
+            tamper(&ended.app, &sql);
+        };
+        broken("");
+        assert!(!open_store(&ended.app.state).await);
+        assert_eq!(ended.ids(), (None, None));
+        tamper(&ended.app, "DROP TRIGGER broken");
+        broken("WHEN NEW.name = 'site_store_id'");
         assert!(!open_store(&ended.app.state).await);
         let (written, database) = ended.ids();
         assert!(written.is_some() && database.is_none());
+        assert_eq!(ended.app.db.next_store_id().unwrap(), written);
         tamper(&ended.app, "DROP TRIGGER broken");
-        assert!(open_store(&ended.app.state).await);
+        keep_store(&ended.app.state, true, &mut Vec::new())
+            .await
+            .unwrap();
         assert_eq!(ended.ids(), (written.clone(), written));
-        assert_eq!(ended.refusals(), 0);
+        assert_eq!(ended.app.db.next_store_id().unwrap(), None);
+        assert_eq!((ended.refusals(), ended.removals()), (0, 0));
     }
+}
+
+/// An id that never got to a directory opens none later on.
+#[tokio::test]
+async fn an_id_on_its_way_is_forgotten_with_the_right_directory() {
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    let ended = Ended::of(hosted);
+    let before = ended.ids();
+    let next = "0123456789abcdef0123456789abcdef";
+    ended.app.db.begin_store_id(next).unwrap();
+    assert!(open_store(&ended.app.state).await);
+    assert_eq!(ended.ids(), before);
+    assert_eq!(ended.app.db.next_store_id().unwrap(), None);
+    let ended = Ended {
+        app: again(ended.app),
+        ..ended
+    };
+    std::fs::write(ended.work("store-id"), next).unwrap();
+    assert!(!open_store(&ended.app.state).await);
+}
+
+/// The database is lost, or the variable names some other directory: a new instance takes nothing that it does not know.
+#[tokio::test]
+async fn unknown_files_are_nobodys_until_they_are_handed_over() {
+    for site in ["example.org/other", "example.org/garden"] {
+        let hosted = Hosted::new().await;
+        hosted.publish(GARDEN, b"one").await;
+        let gone = hosted.ask(&hosted.alice, Method::DELETE, GARDEN, None);
+        assert_eq!(gone.await.status, 200);
+        let ended = Ended::of(hosted);
+        ended.without_ids();
+        let page = ended.app.sites_dir().join(site).join("index.html");
+        std::fs::create_dir_all(page.parent().unwrap()).unwrap();
+        std::fs::write(&page, "mine").unwrap();
+        let known = site.ends_with("garden");
+        assert_eq!(open_store(&ended.app.state).await, known);
+        assert_eq!(ended.refusals(), usize::from(!known));
+        if known {
+            continue;
+        }
+        assert!(page.exists());
+        assert_eq!(ended.ids(), (None, None));
+        std::fs::write(ended.work("hand-over"), "").unwrap();
+        assert!(open_store(&ended.app.state).await);
+        assert!(page.exists() && !ended.work("hand-over").exists());
+    }
+}
+
+/// A word that is none keeps nobody out and changes no id.
+#[tokio::test]
+async fn a_directory_hands_nothing_over() {
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    let ended = Ended::of(hosted);
+    let word = ended.work("hand-over");
+    std::fs::create_dir(&word).unwrap();
+    let before = ended.ids();
+    assert!(open_store(&ended.app.state).await);
+    assert_eq!(ended.ids(), before);
+    assert!(ended.log.text().contains("which must be an empty file"));
+    let ended = Ended {
+        app: again(ended.app),
+        ..ended
+    };
+    std::fs::write(ended.work("store-id"), "0123456789abcdef0123456789abcdef").unwrap();
+    for _ in 0..2 {
+        assert!(!open_store(&ended.app.state).await);
+    }
+    assert_eq!(ended.refusals(), 2);
+    assert_eq!(ended.ids().1, before.1);
+    assert_eq!(ended.app.db.next_store_id().unwrap(), None);
+}
+
+/// Nobody needs the word when the directory is the right one, and left there it would open the directory to others.
+#[tokio::test]
+async fn a_hand_over_that_is_not_needed_goes() {
+    const GOES: &str = "is not needed and goes";
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    let ended = Ended::of(hosted);
+    std::fs::write(ended.work("hand-over"), "").unwrap();
+    let before = ended.ids();
+    assert!(!ended.log.text().contains(GOES));
+    assert!(open_store(&ended.app.state).await);
+    assert!(ended.log.text().contains(GOES));
+    assert!(!ended.work("hand-over").exists());
+    assert_eq!(ended.ids(), before);
+}
+
+/// It cannot be removed: that is in the log, and the sites are online all the same.
+#[tokio::test]
+async fn a_hand_over_that_stays_keeps_nobody_out() {
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    let ended = Ended::of(hosted);
+    std::fs::write(ended.work("hand-over"), "").unwrap();
+    std::fs::create_dir(ended.work("store-id.new")).unwrap();
+    assert!(open_store(&ended.app.state).await);
+    assert!(ended.work("hand-over").exists());
+    assert!(ended.log.text().contains("removing .work/hand-over"));
 }
 
 /// The directory of another instance: refused, until the operator says on that disk that it is the right one.
@@ -254,8 +372,11 @@ async fn an_empty_directory_is_used_when_the_operator_says_so() {
     let _lost = ended.unmount();
     assert!(!open_store(&ended.app.state).await);
     std::fs::write(ended.work("hand-over"), "").unwrap();
-    // The database still knows sites with files.
+    // The database still knows sites with files. The log says why the word does not count.
+    let waits = "the file .work/hand-over does not count while";
+    assert!(!ended.log.text().contains(waits));
     assert!(!open_store(&ended.app.state).await);
+    assert!(ended.log.text().contains(waits) && ended.work("hand-over").exists());
     let headers = ended.alice.write_headers();
     let deleted = ended.app.call(Method::DELETE, GARDEN, &headers, None).await;
     assert_eq!(deleted.status, 200);
@@ -300,22 +421,39 @@ async fn a_blocked_publish_is_named_when_the_store_looks_empty() {
     assert!(site.join("index.html").exists());
 }
 
-/// It ends after the database has the new id and before the directory has it: the word of the operator still holds.
+/// It ends before the directory has the new id: the old one is still right for the database, and the word of the operator holds.
 #[tokio::test]
 async fn a_hand_over_that_was_cut_off_is_repeated() {
     let hosted = Hosted::new().await;
     hosted.publish(GARDEN, b"one").await;
     let ended = Ended::of(hosted);
     std::fs::write(ended.work("hand-over"), "").unwrap();
+    let foreign = "0123456789abcdef0123456789abcdef";
+    std::fs::write(ended.work("store-id"), foreign).unwrap();
     // A directory in the place of the new id cannot be removed as a file.
     let blocked = ended.work("store-id.new");
     std::fs::create_dir(&blocked).unwrap();
-    let (before, _) = ended.ids();
+    let (_, before) = ended.ids();
     assert!(!open_store(&ended.app.state).await);
-    let (directory, database) = ended.ids();
-    assert!(directory == before && database != before);
+    assert_eq!(ended.ids(), (Some(foreign.to_owned()), before.clone()));
+    assert!(ended.work("hand-over").exists());
     std::fs::remove_dir(&blocked).unwrap();
     assert!(open_store(&ended.app.state).await);
     let (directory, database) = ended.ids();
-    assert!(directory == database && directory != before);
+    assert!(directory == database && database != before);
+    assert!(directory.as_deref() != Some(foreign) && !ended.work("hand-over").exists());
+}
+
+/// A file that is no id: the word of the operator helps here too.
+#[tokio::test]
+async fn a_broken_id_is_replaced_by_a_hand_over() {
+    let hosted = Hosted::new().await;
+    hosted.publish(GARDEN, b"one").await;
+    let ended = Ended::of(hosted);
+    std::fs::write(ended.work("store-id"), "broken").unwrap();
+    assert!(!open_store(&ended.app.state).await);
+    std::fs::write(ended.work("hand-over"), "").unwrap();
+    assert!(open_store(&ended.app.state).await);
+    let (directory, database) = ended.ids();
+    assert!(directory.is_some() && directory == database);
 }

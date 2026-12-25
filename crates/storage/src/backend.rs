@@ -216,6 +216,8 @@ pub trait StorageBackend: Send + Sync {
 
     /// Whether the operator wants the store to be taken as it is, whatever its id says. True until the next
     /// [`set_id`](Self::set_id).
+    ///
+    /// Errors: [`StorageError::Foreign`] when something stands in the place of this word that is none.
     fn is_handed_over(&self) -> BoxFuture<'_, bool>;
 
     /// Gives the store its id. The caller has made sure that it belongs to the database that has the same.

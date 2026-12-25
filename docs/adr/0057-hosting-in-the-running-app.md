@@ -155,18 +155,25 @@ as done, although the files were still on the disk that was not mounted, and the
 1. **The database and the store have the same id**: 16 random bytes, in `instance_state` (`site_store_id`) and in `.work/store-id`. When the database has one, only a directory with the
    same one is used. A directory without an id is refused too, **also an empty one**, because that is what the place of a disk looks like that is not mounted.
 2. **While the database has none** (after an update, with a new instance, or after a backup from before the ids) the files speak for the store: at least half of the published sites and of the versions that are not online
-   yet have to be there. When the database expects nothing, an empty directory is taken unless files wait to be deleted, and one with unknown files unless it has the id of somebody
-   else. Then both get the id. So an update needs no hand, and neither does an older database that is restored with its store.
+   yet have to be there. When the database expects nothing, an empty directory is taken unless files wait to be deleted. One with files is taken only when it has no id and
+   everything in it waits to be deleted: anything else is the store of a database that was lost, or no store at all, and a publish would replace what lies there. Then both get the id. So an update needs no hand, and neither does an older database that is restored with its store.
 3. **In the run in which they meet nothing unknown is deleted.** The next start does that as before.
-4. **The directory gets the id before the database.** After a crash between the two the database has none and rule 2 decides again.
+4. **The database knows the new id before the directory has it** (`site_store_id_next`), and takes it for its own only afterwards. A directory with exactly this id is the right one, so a crash or a failed write
+   between the steps never needs the operator, also when the files of a site that was just deleted are all there is.
 5. **The operator says it on the disk itself.** An empty file `.work/hand-over` in the directory means: this database takes this directory as it is. Both get a *new* id, so neither the instance it
    came from nor an older directory fits any more, and the file is gone afterwards. The app looks every minute, so no restart is needed. The log names the file whenever it
-   refuses a directory.
+   refuses a directory. Only a regular file counts; a directory of that name is logged and changes nothing. It is asked only when the ids differ. In a directory with the right id the file is not needed, so it is
+   removed with a warning: left there, it would open the directory to any other database. While rule 6 refuses the directory it stays, and the log says that it does not count yet.
 6. **The old check stays**: a store without any site is not used while the database knows sites with files, whatever the ids say. When the files are lost, the operator deletes these sites first.
 7. **A row that cannot be read stops nobody else.** An admin (and `stuffcloud-app site delete`) can delete such a site, and its files go with it. Its owner can delete the account, and
    gets a copy without this site that says so (`unreadable_sites`). Every pass that leaves such a row alone logs its id. A zone that cannot be read is left out of
    `GET /api/v1/hosting` and logged.
 8. **An interrupted publish is logged before the start gives up**: when something foreign stands in the place of the only site, the store looks empty, and the line that names the reason did not appear.
+
+9. **A second name for `.work/store-id` is no error**, because a backup made of hard links (`cp -al`, `rsnapshot`) gives it one. The file is never changed in place, so a new id does not reach the copy.
+   Content with a second name is still refused.
+10. **At the start the trash goes first**, before anything is made: on a full disk that is what gives room. A disk so full that the swap of two directories cannot be tried is no reason not to
+   start; until the next start a publish then takes two steps (ADR 0048).
 
 Alternatives for 5:
 

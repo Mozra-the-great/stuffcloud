@@ -316,6 +316,8 @@ struct Found {
     empty: bool,
     /// Whether the database has files that wait to be deleted.
     removals: bool,
+    /// Whether the store has a site or a version that does not wait to be deleted.
+    others: bool,
 }
 
 /// Whether the store belongs to the database (ADR 0057, addendum). Once the database has an id, only the same one will do: a
@@ -331,7 +333,9 @@ fn belong_together(directory: Option<&str>, database: Option<&str>, found: Found
         // Nothing to delete and nothing to delete it from. With deletions that wait the files are somewhere else.
         return !found.removals;
     }
-    directory.is_none()
+    // Only what waits to be deleted may lie there. Anything else is the store of a database that was lost, or no store at all,
+    // and a publish would replace it.
+    directory.is_none() && !found.others
 }
 
 /// Compares what the store has with what the database expects.
@@ -351,11 +355,19 @@ fn look_for(expected: &ExpectedFiles, sites: &[SiteKey], drafts: &[DraftId]) -> 
             drafts_there.contains(draft.as_str()) || place.as_ref().is_some_and(is_there)
         })
         .count();
+    let leaving_sites: BTreeSet<(&str, &str)> = expected
+        .leaving_sites
+        .iter()
+        .map(|(base, name)| (base.as_str(), name.as_str()))
+        .collect();
+    let leaving_drafts: BTreeSet<&str> =
+        expected.leaving_drafts.iter().map(String::as_str).collect();
     Found {
         known: expected.sites.len().saturating_add(expected.versions.len()),
         there: published.saturating_add(versions),
         empty: sites.is_empty() && drafts.is_empty(),
-        removals: expected.removals,
+        removals: !(leaving_sites.is_empty() && leaving_drafts.is_empty()),
+        others: !(sites_there.is_subset(&leaving_sites) && drafts_there.is_subset(&leaving_drafts)),
     }
 }
 
@@ -380,21 +392,37 @@ async fn recognise(
         let id = id.as_str().to_owned();
         state.db(move |db| db.set_store_id(&id)).await
     };
-    if files.is_handed_over().await.map_err(failed)? {
-        tracing::warn!(target: "stuffcloud::hosting", "the operator handed the directory of STUFFCLOUD_SITES_DIR over to this database: it is used as it is and gets a new id");
-        // A new one: neither the database it had before nor another directory of this one fits any more. The database first,
-        // because the store forgets the word of the operator with its new id.
-        let id = new_store_id()?;
-        write_database(&id).await?;
+    // The database knows the new id before the store has it, and takes it for its own only afterwards. Wherever this ends,
+    // either the old id still fits or the one on its way does.
+    let give_both = async |id: StoreId| {
+        let next = id.as_str().to_owned();
+        state.db(move |db| db.begin_store_id(&next)).await?;
         files.set_id(&id).await.map_err(failed)?;
+        write_database(&id).await
+    };
+    let directory = files.id().await;
+    let database = state.db(Database::store_id).await?;
+    let next = state.db(Database::next_store_id).await?;
+    if let Ok(Some(id)) = &directory {
+        let has = |known: &Option<String>| known.as_deref() == Some(id.as_str());
+        let same = has(&database);
+        if same || has(&next) {
+            // It also forgets an id that never got to its store.
+            if next.is_some() {
+                write_database(id).await?;
+            }
+            forget_hand_over(state, files, id).await;
+            return Ok(same);
+        }
+    }
+    if is_handed_over(state, files).await {
+        tracing::warn!(target: "stuffcloud::hosting", "the operator handed the directory of STUFFCLOUD_SITES_DIR over to this database: it is used as it is and gets a new id");
+        // A new one: neither the database it had before nor another directory of this one fits any more.
+        give_both(new_store_id()?).await?;
         return Ok(false);
     }
-    let directory = files.id().await.map_err(failed)?;
+    let directory = directory.map_err(failed)?;
     let known = directory.as_ref().map(StoreId::as_str);
-    let database = state.db(Database::store_id).await?;
-    if known.is_some() && known == database.as_deref() {
-        return Ok(true);
-    }
     let drafts = files.drafts().await.map_err(failed)?;
     let expected = state.db(Database::expected_files).await?;
     let found = look_for(&expected, sites, &drafts);
@@ -405,21 +433,44 @@ async fn recognise(
             database_has_id = database.is_some(),
             expected = found.known,
             found = found.there,
-            "the directory of STUFFCLOUD_SITES_DIR is not the one of this database: maybe a disk is not mounted. Nothing in it is used, and nothing is dropped. If it is to be used all the same, make the file .work/hand-over in it (docs/SPEC.md, section 11)"
+            "the directory of STUFFCLOUD_SITES_DIR is not the one of this database: maybe a disk is not mounted. Nothing in it is used, and nothing is dropped. If it is to be used all the same, make the empty file .work/hand-over in it (docs/SPEC.md, section 11)"
         );
         return Err(Problem::new(ProblemKind::StorageUnavailable));
     }
-    // The directory first. When it ends here, the database has no id yet and the files speak for the store as before; the other
-    // way round the store would look like the wrong one.
-    let id = if let Some(id) = directory {
-        id
+    if let Some(id) = directory {
+        write_database(&id).await?;
     } else {
-        let id = new_store_id()?;
-        files.set_id(&id).await.map_err(failed)?;
-        id
-    };
-    write_database(&id).await?;
+        give_both(new_store_id()?).await?;
+    }
     Ok(false)
+}
+
+/// Whether the operator hands the directory over. What is no regular file does not count, and the log says so.
+async fn is_handed_over(state: &AppState, files: &dyn StorageBackend) -> bool {
+    match files.is_handed_over().await {
+        Ok(handed_over) => handed_over,
+        Err(error) => {
+            state.hosting().note_failure(
+                "looking for .work/hand-over, which must be an empty file",
+                &error,
+            );
+            false
+        }
+    }
+}
+
+/// Removes the word of the operator from a directory that has the id of this database. Left there, it would open the
+/// directory to any other database that finds it.
+async fn forget_hand_over(state: &AppState, files: &dyn StorageBackend, id: &StoreId) {
+    if !is_handed_over(state, files).await {
+        return;
+    }
+    tracing::warn!(target: "stuffcloud::hosting", "the directory of STUFFCLOUD_SITES_DIR is the one of this database, so .work/hand-over in it is not needed and goes");
+    if let Err(error) = files.set_id(id).await {
+        state
+            .hosting()
+            .note_failure("removing .work/hand-over", &error);
+    }
 }
 
 fn new_store_id() -> Result<StoreId, Problem> {
@@ -439,6 +490,9 @@ async fn compare(state: &AppState, files: &dyn StorageBackend) -> Result<(), Pro
             target: "stuffcloud::hosting",
             "the directory of STUFFCLOUD_SITES_DIR has no site, but the database knows sites with files: maybe a disk is not mounted. Nothing in it is used until the files are back or these sites are deleted"
         );
+        if is_handed_over(state, files).await {
+            tracing::warn!(target: "stuffcloud::hosting", "the file .work/hand-over does not count while the database knows sites with files. It stays and counts as soon as they are deleted; remove it if this is the wrong directory");
+        }
         return Err(Problem::new(ProblemKind::StorageUnavailable));
     }
     let recognised = recognise(state, files, &sites).await?;
@@ -629,6 +683,7 @@ mod tests {
             there,
             empty,
             removals: false,
+            others: !empty,
         };
         let (all, none) = (found(4, 4, false), found(4, 0, true));
         // Once the database has an id, nothing else counts.
@@ -651,14 +706,15 @@ mod tests {
                 ..empty
             }));
         }
-        // Files that nobody knows: leftovers from before there were ids, or the store of somebody else.
-        for removals in [true, false] {
-            let unknown = Found {
+        // The database expects nothing: only what waits to be deleted may be there, and no id of somebody else.
+        for (removals, others) in [(true, true), (true, false), (false, true)] {
+            let left = Found {
                 removals,
+                others,
                 ..found(0, 0, false)
             };
-            assert!(belong_together(None, None, unknown));
-            assert!(!belong_together(Some("a"), None, unknown));
+            assert_eq!(belong_together(None, None, left), !others);
+            assert!(!belong_together(Some("a"), None, left));
         }
     }
 
@@ -676,7 +732,8 @@ mod tests {
                 (text(3), Some(place("three"))),
                 (text(4), Some(place("four"))),
             ],
-            removals: true,
+            leaving_sites: vec![place("gone")],
+            leaving_drafts: vec![text(7)],
         };
         let there = look_for(
             &expected,
@@ -690,10 +747,24 @@ mod tests {
                 there: 4,
                 empty: false,
                 removals: true,
+                others: true,
             }
         );
         assert!(look_for(&expected, &[], &[]).empty);
         assert!(!look_for(&expected, &[], &[draft(9)]).empty);
         assert!(!look_for(&expected, &[site("x")], &[]).empty);
+        let others =
+            |sites: &[SiteKey], drafts: &[DraftId]| look_for(&expected, sites, drafts).others;
+        assert!(!others(&[site("gone")], &[draft(7)]) && !others(&[], &[]));
+        assert!(others(&[site("gone"), site("x")], &[draft(7)]));
+        assert!(others(&[site("gone")], &[draft(7), draft(9)]));
+        // One of the two is enough to know that something is to be deleted.
+        let mut expected = expected.clone();
+        expected.leaving_sites.clear();
+        assert!(look_for(&expected, &[], &[]).removals);
+        expected.leaving_drafts.clear();
+        assert!(!look_for(&expected, &[], &[]).removals);
+        expected.leaving_sites.push(place("gone"));
+        assert!(look_for(&expected, &[], &[]).removals);
     }
 }

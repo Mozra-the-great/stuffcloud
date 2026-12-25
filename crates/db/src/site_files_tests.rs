@@ -594,6 +594,16 @@ fn the_database_knows_its_store_and_what_should_be_in_it() {
         db.set_store_id(&id).unwrap();
         assert_eq!(db.store_id().unwrap(), Some(id));
     }
+    // One on its way changes nothing yet, the last one counts, and it is gone as soon as there is an id.
+    assert_eq!(db.next_store_id().unwrap(), None);
+    for id in [draft(3), draft(4)] {
+        db.begin_store_id(&id).unwrap();
+        assert_eq!(db.next_store_id().unwrap(), Some(id));
+        assert_eq!(db.store_id().unwrap(), Some(draft(2)));
+    }
+    db.set_store_id(&draft(4)).unwrap();
+    assert_eq!(db.store_id().unwrap(), Some(draft(4)));
+    assert_eq!(db.next_store_id().unwrap(), None);
     let _name = scene.site("name", &scene.alice, NOW);
     let (filling, publishing) = (
         scene.uploading("filling", &scene.alice),
@@ -607,7 +617,8 @@ fn the_database_knows_its_store_and_what_should_be_in_it() {
     let mut nothing_online = ExpectedFiles {
         sites: Vec::new(),
         versions: vec![(draft(filling), None), (draft(publishing), None)],
-        removals: false,
+        leaving_sites: Vec::new(),
+        leaving_drafts: Vec::new(),
     };
     assert_eq!(expected(), nothing_online);
 
@@ -626,12 +637,17 @@ fn the_database_knows_its_store_and_what_should_be_in_it() {
     };
     done(db.finish_publish(publishing, &version, &usage, &ctx));
     done(db.delete_site(filling, Whose::Everybody, &ctx));
-    let online = ExpectedFiles {
-        sites: vec![place],
+    let mut left = ExpectedFiles {
+        sites: vec![place.clone()],
         versions: Vec::new(),
-        removals: true,
+        leaving_sites: Vec::new(),
+        leaving_drafts: vec![draft(filling)],
     };
-    assert_eq!(expected(), online);
+    assert_eq!(expected(), left);
+    done(db.delete_site(publishing, Whose::Everybody, &ctx));
+    left.sites.clear();
+    left.leaving_sites.push(place);
+    assert_eq!(expected(), left);
 }
 
 /// #503: a pass that began before an entry was written does not see it.

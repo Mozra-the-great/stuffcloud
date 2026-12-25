@@ -121,8 +121,10 @@ pub struct ExpectedFiles {
     /// The versions that are not online yet. One that is being published has its files there, or already in the place of its
     /// site, which is the second part.
     pub versions: Vec<(String, Option<(String, String)>)>,
-    /// Whether files wait to be deleted.
-    pub removals: bool,
+    /// The sites whose files wait to be deleted.
+    pub leaving_sites: Vec<(String, String)>,
+    /// The versions that wait to be deleted.
+    pub leaving_drafts: Vec<String>,
 }
 
 /// What [`Database::delete_empty_sites`] did.
@@ -136,6 +138,9 @@ pub struct EmptySites {
 
 /// In `instance_state`: which store belongs to this database.
 const STORE_ID: &str = "site_store_id";
+
+/// The id that a store is about to get. Until the store has it, [`STORE_ID`] is still right.
+const NEXT_STORE_ID: &str = "site_store_id_next";
 
 impl Database {
     /// Reserves room for a file in the new version of a site of `owner`: it counts for the account at once.
@@ -358,12 +363,18 @@ impl Database {
             let place = (row.get(2)?, row.get(3)?);
             Ok((row.get(0)?, (!filling).then_some(place)))
         })?;
+        let mut leaving_sites = conn.prepare(
+            "SELECT site_base, name FROM site_removals WHERE name IS NOT NULL ORDER BY id",
+        )?;
+        let mut leaving_drafts =
+            conn.prepare("SELECT draft FROM site_removals WHERE draft IS NOT NULL ORDER BY id")?;
+        let gone = leaving_sites.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let dropped = leaving_drafts.query_map([], |row| row.get(0))?;
         Ok(ExpectedFiles {
+            leaving_sites: gone.collect::<Result<_, _>>()?,
+            leaving_drafts: dropped.collect::<Result<_, _>>()?,
             sites: sites.collect::<Result<_, _>>()?,
             versions: versions.collect::<Result<_, _>>()?,
-            removals: conn.query_row("SELECT EXISTS (SELECT 1 FROM site_removals)", [], |row| {
-                row.get(0)
-            })?,
         })
     }
 
@@ -373,28 +384,60 @@ impl Database {
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn store_id(&self) -> Result<Option<String>, DbError> {
+        self.instance_text(STORE_ID)
+    }
+
+    /// The id that the store was about to get when the server ended ([`Self::begin_store_id`]).
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn next_store_id(&self) -> Result<Option<String>, DbError> {
+        self.instance_text(NEXT_STORE_ID)
+    }
+
+    fn instance_text(&self, name: &str) -> Result<Option<String>, DbError> {
         Ok(self
             .lock()?
             .query_row(
                 "SELECT value FROM instance_state WHERE name = ?1",
-                [STORE_ID],
+                [name],
                 |row| row.get(0),
             )
             .optional()?)
     }
 
-    /// Notes the id of the store that belongs to this database.
+    /// Notes the id that the store gets now, before the store has it: when it ends in between, the store with this id is
+    /// still the right one.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn begin_store_id(&self, id: &str) -> Result<(), DbError> {
+        self.write_store_id(NEXT_STORE_ID, id)
+    }
+
+    /// Notes the id of the store that belongs to this database. No other is on its way after that.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn set_store_id(&self, id: &str) -> Result<(), DbError> {
+        self.write_store_id(STORE_ID, id)
+    }
+
+    /// Notes an id under this name. An older one that was on its way is gone then.
+    fn write_store_id(&self, name: &str, id: &str) -> Result<(), DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let _rows = tx.execute(
+            "DELETE FROM instance_state WHERE name = ?1",
+            [NEXT_STORE_ID],
+        )?;
+        let _rows = tx.execute(
             "INSERT INTO instance_state (name, value) VALUES (?1, ?2)
              ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-            [STORE_ID, id],
+            [name, id],
         )?;
         tx.commit()?;
         Ok(())

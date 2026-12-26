@@ -256,3 +256,14 @@ async fn an_account_may_take_its_time_with_an_answer() {
     let _answer = place.answer(Body::from("answer").into_response(), None);
     assert_eq!(requests.table().strangers.line.len(), 0);
 }
+
+#[tokio::test]
+async fn a_body_on_its_way_says_how_long_it_is() {
+    let requests = requests(NEVER);
+    let place = requests.begin(Who::Stranger).unwrap();
+    let body = place.receive(Request::new(Body::from("0123456789")));
+    assert_eq!(body.body().size_hint().exact(), Some(10));
+    assert!(!body.body().is_end_stream());
+    let none = place.receive(Request::new(Body::empty()));
+    assert!(none.body().is_end_stream());
+}

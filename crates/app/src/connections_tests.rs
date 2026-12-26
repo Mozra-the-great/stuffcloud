@@ -493,3 +493,68 @@ async fn a_stop_does_not_wait_forever() {
     assert_eq!(server.turned_away.connections().get(), 0);
     server.ends().await;
 }
+
+/// A stream that is at its end and notes what it is asked for.
+#[derive(Debug, Default)]
+struct Ended {
+    vectored: bool,
+    asked: Vec<&'static str>,
+}
+
+impl AsyncRead for Ended {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        _buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncWrite for Ended {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.asked.push("write");
+        Poll::Ready(Ok(bytes.len()))
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.asked.push("flush");
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.asked.push("shutdown");
+        Poll::Ready(Ok(()))
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.vectored
+    }
+}
+
+#[tokio::test]
+async fn a_watched_stream_is_the_stream() {
+    let (connections, _) = table(2);
+    for vectored in [true, false] {
+        let connection = connections.open().unwrap();
+        assert!(connection.enter(Phase::Busy) && connection.enter(Phase::Idle));
+        let stream = Ended {
+            vectored,
+            ..Ended::default()
+        };
+        let mut watched = Watched::new(stream, Arc::clone(&connection));
+        assert_eq!(watched.is_write_vectored(), vectored);
+        assert_eq!(watched.write(b"abc").await.unwrap(), 3);
+        assert_eq!(watched.taken, 3);
+        watched.flush().await.unwrap();
+        watched.shutdown().await.unwrap();
+        assert_eq!(watched.stream.asked, ["write", "flush", "shutdown"]);
+        // The end of the stream is no part of a head.
+        assert_eq!(watched.read(&mut [0; 8]).await.unwrap(), 0);
+        assert_eq!(lock(&connection.standing).phase, Phase::Idle);
+    }
+}

@@ -231,6 +231,12 @@ impl Service {
         }
     }
 
+    /// Reads the file once at the start, so the log says at once when it cannot be used. `app` may write it later, so that is no reason
+    /// to stop.
+    pub async fn look(&self) {
+        let _said = self.find(String::new()).await;
+    }
+
     /// Asks the file about a host.
     async fn find(&self, host: String) -> Result<Option<Protection>, ()> {
         let (directory, side) = (self.directory.clone(), self.side);

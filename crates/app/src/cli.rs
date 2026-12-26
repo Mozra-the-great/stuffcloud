@@ -164,7 +164,7 @@ use crate::accounts::Accounts;
 use crate::auth::AuthSettings;
 use crate::config::{self, Config, Environment, ProcessEnvironment};
 use crate::connections::{self, ConnectionLimits, Connections};
-use crate::edge_file::lacks_edge;
+use crate::edge_file::{lacks_edge, lends_own_group};
 use crate::hosting::Hosting;
 use crate::invitations::{Issued, issue_reset_link};
 use crate::mail::{Delivery, Mailer, QUEUE_CAPACITY};
@@ -528,6 +528,7 @@ fn start_routes(config: &Config, db: &Database) -> Arc<SiteRoutes> {
     let routes = config.site_routes();
     if routes.enabled() {
         let _said = routes.apply(db);
+        let _warned = warn_about_group_of_edge(config.edge_dir.as_deref());
         if lacks_edge(&routes, db) {
             tracing::warn!(
                 target: "stuffcloud::routes",
@@ -538,6 +539,18 @@ fn start_routes(config: &Config, db: &Database) -> Arc<SiteRoutes> {
         let _warned = warn_about_zones_without_routes(db);
     }
     Arc::new(routes)
+}
+
+/// Logs a warning when `edge` has no group of its own (docs/EDGE.md). Returns whether it did.
+fn warn_about_group_of_edge(directory: Option<&Path>) -> bool {
+    let lent = directory.is_some_and(lends_own_group);
+    if lent {
+        tracing::warn!(
+            target: "stuffcloud::routes",
+            "the directory of STUFFCLOUD_EDGE_DIR belongs to the group of app itself, so edge has to run with it: give the directory to a group of its own, and app that group as an additional one (docs/EDGE.md)"
+        );
+    }
+    lent
 }
 
 /// Logs a warning when there are zones and nowhere to write their routes. Returns whether it did.
@@ -1317,6 +1330,16 @@ mod tests {
         let routes = start_routes(&config::from_env(&env).unwrap(), &db);
         assert!(routes.enabled() && routes.standing().is_unsafe());
         assert!(!missing.exists(), "a mount that is missing is not made up");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_edge_without_a_group_of_its_own_is_worth_a_warning() {
+        assert!(!warn_about_group_of_edge(None));
+        let dir = tempfile::tempdir().unwrap();
+        assert!(warn_about_group_of_edge(Some(dir.path())));
+        // It belongs to root.
+        assert!(!warn_about_group_of_edge(Some(Path::new("/"))));
     }
 
     /// #492: a command that knows no directory of the routes says that it changed the database only, and nothing else

@@ -1,6 +1,6 @@
 # ADR 0063: The password of a site, and how `app` writes the file for `edge`
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0072](0072-a-group-of-its-own-for-edge.md) (the group in decision 8)
 - Date: 2026-12-25
 - Decided in: issues [#53](https://github.com/Mozra-the-great/stuffcloud/issues/53) (first and third task) and [#104](https://github.com/Mozra-the-great/stuffcloud/issues/104),
   part 2. The owner has not confirmed the numbers of decisions 2 and 5 yet

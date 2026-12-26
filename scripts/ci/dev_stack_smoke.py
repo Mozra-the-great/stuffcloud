@@ -410,7 +410,28 @@ def site_password(name: str, page: bytes, put: Callable[[str, dict[str, str]], R
     }
     reached = in_connector("curl", "--silent", "--max-time", "5", "http://edge:8001/healthz")
     check("edge is in a network of its own", reached.returncode == 6, f"curl {reached.returncode}")
+    everything = readable_as("65532:65532")
+    places = ("/data/", "/sites/", "/routes/", "/edge/")
+    check("the app has files in each volume", all(any(path.startswith(place) for path in everything) for place in places), str(everything))
+    mine = readable_as("65531:65531")
+    check("the group of edge can read its file and nothing else of the app", mine == ["/edge/edge.sqlite3"], str(mine))
     check("edge runs as a user of its own", "65531" in users["edge"] and "65531" not in users["app"], str(users))
+
+
+def readable_as(user: str) -> list[str]:
+    """The files in the volumes of the app that `user` could read with all of them. `edge` gets one volume only; its rights alone have
+    to be enough too (#104)."""
+    volumes = {"app-data": "/data", "site-files": "/sites", "site-routes": "/routes", "edge-file": "/edge"}
+    mounts = [part for name, target in volumes.items() for part in ("--volume", f"stuffcloud-dev_{name}:{target}:ro")]
+    look = 'find "$@" -type f 2>/dev/null | while read -r file; do if [ -r "$file" ]; then echo "$file"; fi; done'
+    done = subprocess.run(
+        [
+            "docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+            "--user", user, *mounts, "--entrypoint", "sh", "stuffcloud-dev-caddy:local", "-c", look, "look", *volumes.values(),
+        ],
+        check=False, capture_output=True, text=True, timeout=60,
+    )
+    return sorted(done.stdout.split()) if done.returncode == 0 else [f"error: {done.stderr}"]
 
 
 def cookies() -> None:

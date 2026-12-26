@@ -94,6 +94,26 @@ fn the_dockerfile_builds_with_the_pinned_toolchain() {
     );
 }
 
+/// #104: `edge` has a user and a group of its own, and `app` makes the directory for that group.
+#[test]
+fn the_images_give_edge_a_group_of_its_own() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let has = |name: &str, line: &str| {
+        let text = std::fs::read_to_string(root.join(name)).unwrap();
+        assert!(text.lines().any(|found| found.trim() == line), "{line}");
+    };
+    has("docker/edge/Dockerfile", "USER 65531:65531");
+    has(
+        "docker/edge/Dockerfile",
+        "COPY --from=build --chown=65531:65531 /out/edge /edge",
+    );
+    has("docker/app/Dockerfile", "USER 65532:65532");
+    has(
+        "docker/app/Dockerfile",
+        "COPY --from=build --chown=65532:65531 /out/edge /edge",
+    );
+}
+
 #[cfg(unix)]
 mod lifecycle {
     use std::collections::HashMap;
@@ -127,6 +147,55 @@ mod lifecycle {
         let mut status = [0_u8; 12];
         stream.read_exact(&mut status).unwrap();
         String::from_utf8(status.to_vec()).unwrap()
+    }
+
+    /// The first thing that `edge` says after its address, with a directory whose rights are `mode`.
+    fn said_at_the_start(directory: &Path, mode: u32) -> serde_json::Value {
+        use std::os::unix::fs::PermissionsExt as _;
+        let rights = |mode| {
+            std::fs::set_permissions(directory, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        rights(mode);
+        let mut running = Running(
+            command()
+                .env("STUFFCLOUD_EDGE_DIR", directory)
+                .env("STUFFCLOUD_EDGE_LAN_LISTEN", "127.0.0.1:0")
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let mut lines = BufReader::new(running.0.stdout.take().unwrap()).lines();
+        let mut next = || -> serde_json::Value {
+            serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap()
+        };
+        let first = next();
+        let message = first.pointer("/fields/message").unwrap();
+        assert_eq!(message, "listening");
+        let said = next();
+        rights(0o700);
+        said
+    }
+
+    /// Nobody has to ask first: an operator who forgot the group reads it in the log of the start.
+    #[test]
+    fn a_file_that_cannot_be_read_is_reported_at_the_start() {
+        let directory = tempfile::tempdir().unwrap();
+        let said = said_at_the_start(directory.path(), 0o700);
+        assert_eq!(said["level"], "ERROR");
+        assert_eq!(
+            said["fields"]["message"],
+            "the file of the app cannot be read: nobody gets into a site with a password"
+        );
+        assert_eq!(
+            said["fields"]["error"],
+            "there is no file; app writes it at its start"
+        );
+        let said = said_at_the_start(directory.path(), 0o050);
+        let error = said["fields"]["error"].as_str().unwrap();
+        assert!(
+            error.starts_with("no permission to read it: the directory belongs to the group "),
+            "{error}"
+        );
     }
 
     #[test]

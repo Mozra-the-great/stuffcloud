@@ -41,6 +41,10 @@ pub(crate) trait Files: Send + Sync + fmt::Debug {
     fn write(&self, directory: &Path, contents: &Contents) -> Result<(), EdgeDbError>;
     fn settle(&self, directory: &Path) -> io::Result<()>;
     fn remove(&self, directory: &Path) -> io::Result<()>;
+    /// Whether `edge` gets the file through the group of the directory.
+    fn has_its_group(&self, directory: &Path) -> bool {
+        stuffcloud_edge_db::has_its_group(directory)
+    }
 }
 
 #[derive(Debug)]
@@ -204,6 +208,8 @@ impl EdgeFile {
         if let Some(old) = known
             && old.sites == wanted
             && old.keys == keys
+            // An operator gave the directory to another group: the same once more, so that `edge` can read it.
+            && self.files.has_its_group(&self.directory)
         {
             let settled = EdgeMarks { last, next: None };
             // The last writer was cut off, or could not finish.
@@ -267,6 +273,22 @@ impl EdgeFile {
                 closed: wanted.len(),
             },
         }
+    }
+}
+
+/// Whether `edge` can only read its file with the group of `app`: the directory has no other one, as before #104. Then nothing but the
+/// mounts keeps `edge` from whatever else that group may read.
+pub(crate) fn lends_own_group(directory: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::metadata(directory)
+            .is_ok_and(|found| found.gid() == rustix::process::getegid().as_raw())
+    }
+    #[cfg(not(unix))]
+    {
+        let _no_groups = directory;
+        false
     }
 }
 

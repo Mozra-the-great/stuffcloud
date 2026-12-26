@@ -20,7 +20,7 @@
 #            reset mail, A-10) to `mailpit:1025`: the `smtp` group of docker/app/bootstrap.dev.json
 #   edge     asks for the password of a site (crates/edge, docker/edge/Dockerfile, ADR 0060). Only Caddy talks to it. It can read
 #            the volume `edge-file`, where `app` writes the file with the sites that have a password, and no other
-#            one. It runs as a user of its own with the group of `app`, so it can read that file and never change it
+#            one. It runs as a user and with a group of its own: `app` gives the file to that group, so it can read it and never change it
 #
 # Every service is hardened the same way and CI enforces it for every service in this file
 # and every Dockerfile in the repository (scripts/ci/check_container_hardening.py):
@@ -172,6 +172,9 @@ services:
       context: .
       dockerfile: docker/app/Dockerfile
     image: stuffcloud-dev-app:local
+    # The group of `edge`, only to give it its file. The hardening gate allows that to `app` alone.
+    group_add:
+      - "65531"
     environment:
       STUFFCLOUD_APP_URL: http://${STUFFCLOUD_APP_HOST:-stuff.localhost}:${STUFFCLOUD_HTTP_PORT:-8080}
       STUFFCLOUD_LISTEN: 0.0.0.0:8000
@@ -213,8 +216,8 @@ services:
 
   edge:
     <<: *hardened
-    # A user of its own, in the group of `app` (ADR 0063): the file is 0640, so it is read here and never changed.
-    user: "65531:65532"
+    # A user and a group of its own (ADR 0072): the file is 0640 and for this group, so it is read here and never changed.
+    user: "65531:65531"
     build:
       context: .
       dockerfile: docker/edge/Dockerfile

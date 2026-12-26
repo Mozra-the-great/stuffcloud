@@ -39,7 +39,8 @@ COPY --from=build /out/stuffcloud-app /usr/local/bin/stuffcloud-app
 COPY --from=build --chown=65532:65532 /out/data /data
 COPY --from=build --chown=65532:65532 /out/sites /sites
 COPY --from=build --chown=65532:65532 /out/routes /routes
-COPY --from=build --chown=65532:65532 /out/edge /edge
+# For the group of `edge`. The container needs that group as an additional one (`group_add: ["65531"]`), to give it the file.
+COPY --from=build --chown=65532:65531 /out/edge /edge
 
 # MALLOC_ARENA_MAX is for glibc: with a heap for each of up to 8 threads a core, large texts leave holes in all of them, and the
 # process keeps several times the memory that is in use (ADR 0067, decision 5).

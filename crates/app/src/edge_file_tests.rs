@@ -582,6 +582,43 @@ fn new_keys_that_are_asked_for_during_a_pass_are_not_lost() {
     assert!(!keys.contains(&instance.contents().keys[0]));
 }
 
+/// #104: an operator gives the directory to the group of `edge`. The next pass gives the file to it too, with the same keys, so nobody has to give
+/// the password again.
+#[cfg(unix)]
+#[test]
+fn another_group_of_the_directory_is_given_to_the_file() {
+    use std::os::unix::fs::MetadataExt as _;
+    let instance = Instance::new();
+    let garden = instance.site("garden", Visibility::Internal);
+    instance.set(garden, 1);
+    let edge = EdgeFile::new(instance.edge());
+    assert_eq!(instance.follow(&edge), Left::default());
+    let before = instance.contents();
+    assert!(lends_own_group(&instance.edge()));
+    assert!(!lends_own_group(&instance.dir.path().join("gone")));
+
+    let group = |path: &Path| std::fs::metadata(path).unwrap().gid();
+    let own = group(&instance.edge());
+    let said = std::process::Command::new("id").arg("-G").output().unwrap();
+    let other = String::from_utf8(said.stdout)
+        .unwrap()
+        .split_whitespace()
+        .map(|group| group.parse().unwrap())
+        .find(|group| *group != own)
+        .expect("whoever runs this test has to be in a second group");
+    std::os::unix::fs::chown(instance.edge(), None, Some(other)).unwrap();
+    assert!(!lends_own_group(&instance.edge()));
+    let file = instance.edge().join(FILE_NAME);
+    assert_eq!(group(&file), own);
+    assert_eq!(instance.follow(&edge), Left::default());
+    assert_eq!(group(&file), other);
+    let after = instance.contents();
+    assert_eq!((&after.sites, &after.keys), (&before.sites, &before.keys));
+    // Once is enough.
+    assert_eq!(instance.follow(&edge), Left::default());
+    assert_eq!(instance.contents(), after);
+}
+
 /// The tests of the passes have steps of their own. The real one brings the directory to the disk, so it needs one.
 #[test]
 fn settling_really_looks_at_the_directory() {

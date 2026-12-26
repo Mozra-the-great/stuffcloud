@@ -638,7 +638,7 @@ fn the_time_to_wait_is_in_whole_seconds() {
         (999, "1"),
         (1_000, "1"),
         (1_001, "2"),
-        (60_000, "60"),
+        (600_000, "600"),
     ] {
         let answer = answer::too_many_attempts(ms);
         assert_eq!(answer.headers()[RETRY_AFTER], seconds, "{ms}");

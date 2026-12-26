@@ -163,7 +163,7 @@ fn the_app_reads_what_it_wrote() {
     by_host.sites.reverse();
     assert_eq!(read(dir.path()).unwrap(), by_host);
     remove(dir.path()).unwrap();
-    assert!(matches!(read(dir.path()), Err(EdgeDbError::Sqlite(_))));
+    assert!(matches!(read(dir.path()), Err(EdgeDbError::Missing)));
     remove(dir.path()).unwrap();
     assert_eq!(names(dir.path()), Vec::<String>::new());
 }
@@ -224,7 +224,7 @@ fn a_file_that_cannot_be_used_is_an_error() {
         EdgeDbError::Sqlite(_)
     ));
     let dir = directory();
-    assert!(matches!(check(dir.path()), Err(EdgeDbError::Sqlite(_))));
+    assert!(matches!(check(dir.path()), Err(EdgeDbError::Missing)));
     assert_eq!(
         names(dir.path()),
         Vec::<String>::new(),
@@ -314,6 +314,92 @@ fn the_group_reads_the_file_and_nobody_else() {
     assert_eq!(mode & 0o777, 0o640);
 }
 
+#[cfg(unix)]
+fn group_of(path: &Path) -> u32 {
+    use std::os::unix::fs::MetadataExt as _;
+    fs::metadata(path).unwrap().gid()
+}
+
+/// A group that whoever runs the tests is in, other than the one of new files. Without root there is no other way to get one.
+#[cfg(unix)]
+fn another_group() -> u32 {
+    let own = group_of(directory().path());
+    let said = std::process::Command::new("id").arg("-G").output().unwrap();
+    String::from_utf8(said.stdout)
+        .unwrap()
+        .split_whitespace()
+        .map(|group| group.parse().unwrap())
+        .find(|group| *group != own)
+        .expect("whoever runs this test has to be in a second group")
+}
+
+/// #104: the file is for the group of its directory, which is the one of `edge` and not the one of `app`.
+#[cfg(unix)]
+#[test]
+fn the_file_gets_the_group_of_its_directory() {
+    let dir = directory();
+    let path = dir.path().join(FILE_NAME);
+    assert!(!has_its_group(dir.path()), "there is none");
+    write(dir.path(), &contents()).unwrap();
+    assert!(has_its_group(dir.path()));
+    let other = another_group();
+    std::os::unix::fs::chown(dir.path(), None, Some(other)).unwrap();
+    assert!(!has_its_group(dir.path()));
+    write(dir.path(), &contents()).unwrap();
+    assert_eq!(group_of(&path), other);
+    assert!(has_its_group(dir.path()));
+}
+
+/// `/` belongs to root, and whoever runs the tests is not in that group.
+#[cfg(unix)]
+#[test]
+fn a_group_that_the_writer_is_not_in_is_named() {
+    let dir = directory();
+    let file = fs::File::create(dir.path().join("file")).unwrap();
+    let error = share(&file, Path::new("/")).unwrap_err();
+    assert!(matches!(error, EdgeDbError::ForeignGroup(0)));
+    assert_eq!(
+        error.to_string(),
+        "its directory belongs to the group 0, and app is not in that group: give app this group as an additional one (docs/EDGE.md)"
+    );
+    assert!(matches!(
+        share(&file, &dir.path().join("gone")),
+        Err(EdgeDbError::Io(_))
+    ));
+}
+
+/// What an operator sees who did not give `edge` its group: which one it needs.
+#[cfg(unix)]
+#[test]
+fn a_file_that_nobody_lets_us_read_says_whose_it_is() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = directory();
+    write(dir.path(), &contents()).unwrap();
+    let file = dir.path().join(FILE_NAME);
+    let mode = |path: &Path, bits| {
+        fs::set_permissions(path, fs::Permissions::from_mode(bits)).unwrap();
+    };
+    let group = group_of(dir.path());
+    let hint = "edge has to run with the group of the directory, and app gives it to the file at its start (docs/EDGE.md)";
+    mode(&file, 0o040);
+    mode(dir.path(), 0o750);
+    assert_eq!(
+        check(dir.path()).unwrap_err().to_string(),
+        format!(
+            "no permission to read it: the directory belongs to the group {group} (mode 750), the file to the group {group} (mode 040). {hint}"
+        )
+    );
+    mode(dir.path(), 0o050);
+    let hidden = check(dir.path());
+    mode(dir.path(), 0o700);
+    assert_eq!(
+        hidden.unwrap_err().to_string(),
+        format!(
+            "no permission to read it: the directory belongs to the group {group} (mode 050), the file to a group that cannot be seen from here. {hint}"
+        )
+    );
+}
+
 /// `edge` has its directory from a mount that it cannot write to, and `app` may be down.
 #[cfg(unix)]
 #[test]
@@ -331,6 +417,10 @@ fn a_directory_without_write_permission_is_enough_for_a_reader() {
 #[test]
 fn the_messages_name_no_site() {
     assert_eq!(EdgeDbError::NoKey.to_string(), "the file has no key");
+    assert_eq!(
+        EdgeDbError::Missing.to_string(),
+        "there is no file; app writes it at its start"
+    );
     assert_eq!(
         EdgeDbError::Format(4).to_string(),
         "the file has format 4, this build reads 2"

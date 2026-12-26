@@ -153,8 +153,9 @@ reruns the Vitest tests that cover that line; a mutant that no test notices fail
   the PR changes, in four legs for `apps/web`, split by file size, and one for `packages/tools`. It uses no
   report of an earlier run (`--incremental`), because such a report can hide a survivor (ADR 0007). It never skips
   itself: a leg without a file runs its steps and passes with nothing to do.
-  `thresholds.break: 100` fails the job on any survivor, on a mutant that no test covers and on a
-  run that mutated nothing. The full run of every file is the job `web-mutants-full` in `deep-tests.yml`
+  `thresholds.break: 100` fails the job on any survivor and on a mutant that no test covers. After it,
+  `scripts/ci/web_mutation_gate.py` reads the report and fails on what that score leaves out: a `RuntimeError` (see below), a mutant
+  that was not tested, a status it does not know, no report, and, in the nightly run, a report without any mutant. The full run of every file is the job `web-mutants-full` in `deep-tests.yml`
   (8 shards of `apps/web` and one of `packages/tools`, sharded by file size, HTML and JSON reports as
   artifacts). It runs nightly (and on demand): the last survivor of the progress list in #162 is closed, so a
   red night means a mutant that a changed test or helper let live; treat it like a red PR.
@@ -170,6 +171,10 @@ reruns the Vitest tests that cover that line; a mutant that no test notices fail
 - **Code that runs while a file loads:** a mutant in it is *static*. Stryker then runs the whole suite for it,
   with the time limit of the whole suite. So call the code under test inside `it`, not in the body of `describe` or
   at the top of a test file: one such call made `json.ts` take 53 minutes (#381).
+- **`RuntimeError`:** the mutant kept the test runner from working, and no test failed. There are two usual causes. An error while
+  a module loads stops every test file that imports it before its first test: load that module within a test, as
+  `web/apps/web/tests/modules-load.test.ts` does. An error in a promise that nobody waits for belongs to no test: await
+  the promise in a test. A loop that fills the memory ends this way too: change the code so that the mutant cannot stand still (#551).
 - **Stryker itself** is a `devDependency` of both packages (`@stryker-mutator/core`, `vitest-runner`),
   in the lockfile and the npm license gate like every other dev tool. It brings in `caniuse-lite`
   (CC-BY-4.0, browser support data, never shipped), which is in `[dev_only]` of

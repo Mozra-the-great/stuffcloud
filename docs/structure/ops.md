@@ -57,6 +57,8 @@
 - `requirements-mutmut.txt`, `requirements-mutmut.in`: the pinned mutmut
 - `test_*.py`: tests of the helpers, and checks of workflows, compose files and `docs/structure/`
 - `third_party.py`: `THIRD-PARTY.md` generator
+- `web_mutation_gate.py`: mutation gate of `web/`: reads the report of StrykerJS and fails on what its score leaves out;
+  ADR 0007
 
 ## `tests/serving/`
 

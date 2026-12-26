@@ -271,6 +271,25 @@ next merge cancelled it, so on a day with many merges it hardly ever finished, a
 - **Alternatives considered:** 48 shards on each push, 12 at once (tried in #511: nothing is tested less, but the run still did not
   finish between two merges); the lines of the push only (rejected: the pull request has tested them).
 
+## Addendum: a mutant that breaks the test runner is no pass (2026-12-26, #553)
+
+The score of StrykerJS is "caught" divided by "caught and alive". A mutant that ends as `RuntimeError` is in neither, so
+`thresholds.break: 100` did not see it, and the run was green although no test had noticed the mutant. Ten mutants ended
+that way in every nightly run, and 45 mutants of the SQL tokenizer could fill the memory of the runner for hours unnoticed (#467).
+
+- **Gate:** `scripts/ci/web_mutation_gate.py` reads `mutation.json` after `stryker run`, in every leg of `web-mutants` and
+  `web-mutants-full`. `Killed` and `Timeout` are caught, and `Ignored` is counted (it needs its proof, as before). `Survived`,
+  `NoCoverage`, `RuntimeError`, `CompileError`, `Pending` and every status it does not know fail, and so does a missing or
+  unreadable report. It is tested and mutated like the other helpers.
+- **A report without any mutant** fails in the nightly run. In `web-mutants` it passes, because a pull request may change only files that
+  have none (types). "Gate" in the addendum on the TypeScript logic says that Stryker fails a run that mutated nothing. That is so only for a scope that
+  matches no file: with files but no mutant it has no score and passes.
+- **The ten mutants** are caught by tests now, and the code stays as it is. Eight of them were errors while a module loads, so
+  `tests/modules-load.test.ts` loads these modules within a test. Two were errors in promises that nobody waits for.
+- **What it does not see:** a leg that loses its runner writes no report and runs no further step. It is red by itself.
+- **Alternatives considered:** counting `RuntimeError` as caught (rejected: Stryker cannot tell whether a test would fail); a list of known
+  exceptions (rejected: it hides the next one); building the tables at the first call (rejected: more code for the same result).
+
 ## Links
 
 - [SPEC 4](../SPEC.md#4-architecture-overview), [14](../SPEC.md#14-quality-ci-and-testing), [15](../SPEC.md#15-phases)

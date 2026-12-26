@@ -117,6 +117,26 @@ describe('a write that did not work', () => {
   });
 });
 
+describe('without a heading', () => {
+  // The pages do not wait for these promises: an error in one would fail no test there, so it is awaited here.
+  it('leaves the focus where it is when the list goes away', async () => {
+    const { desk } = make(read('a'), LOST);
+    desk.heading = undefined;
+    expect(await desk.load()).toBe(true);
+    await expect(desk.load()).resolves.toBe(false);
+    await expect(desk.arrive()).resolves.toBeUndefined();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('ends the work without an error', async () => {
+    const { desk } = make();
+    desk.heading = undefined;
+    await expect(desk.run(() => Promise.resolve())).resolves.toBeUndefined();
+    expect(desk.working).toBe(false);
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
 describe('one thing at a time', () => {
   it('does not start a second one', async () => {
     const { desk } = make();

@@ -1,8 +1,9 @@
 //! `edge`: the only process of stuffcloud that the internet can reach (H-19, ADR 0006, ADR 0060).
 //!
-//! It does one thing so far: it asks visitors for the password of a site. Caddy asks it before each request to such a site
-//! (`forward_auth`) and passes the form of the password on to it. Reports and burn-after-reading come later; until
-//! then their paths are unknown here.
+//! It does two things so far. It asks visitors for the password of a site: Caddy asks it before each request to such a site
+//! (`forward_auth`) and passes the form of the password on to it. And it hands a text that can be read once to the first
+//! visitor who confirms (ADR 0074): Caddy gets the page that asks from it, passes the form on, and sends the text only
+//! after its yes. Reports come later; until then their paths are unknown here.
 //!
 //! - [`config`]: the environment.
 //! - [`server`]: one TCP listener per listener of Caddy, with limits of time, size and connections.

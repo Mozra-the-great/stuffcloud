@@ -80,6 +80,7 @@ mod cli_zones;
 pub mod config;
 pub mod connections;
 pub mod edge_file;
+pub mod edit_links;
 pub mod health;
 pub mod held_names;
 mod held_time;

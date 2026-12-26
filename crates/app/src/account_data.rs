@@ -395,6 +395,8 @@ pub struct ExportedText {
     pub files: Vec<ExportedTextFile>,
     /// Whether its pictures were wanted on the page.
     pub pictures: bool,
+    /// Since when it has an edit link, with which others can change it; null: it has none. The link itself is stored nowhere.
+    pub edit_link_since: Option<String>,
 }
 
 /// A file of a text.
@@ -407,9 +409,9 @@ pub struct ExportedTextFile {
     pub language: Option<String>,
 }
 
-impl From<SavedText> for ExportedText {
-    fn from(text: SavedText) -> Self {
-        Self {
+impl ExportedText {
+    fn new(text: SavedText, edit_link_at: Option<i64>) -> Result<Self, Problem> {
+        Ok(Self {
             title: text.record.title,
             files: text
                 .record
@@ -421,7 +423,8 @@ impl From<SavedText> for ExportedText {
                 })
                 .collect(),
             pictures: text.record.pictures,
-        }
+            edit_link_since: time(edit_link_at)?,
+        })
     }
 }
 
@@ -590,7 +593,10 @@ fn site((site, files): (Site, SiteFiles)) -> Result<ExportedSite, Problem> {
         name_held_until: time(site.name_held_until)?,
         state: site.state.as_str().to_owned(),
         has_password: site.password.is_some(),
-        text: site.text.map(Into::into),
+        text: site
+            .text
+            .map(|text| ExportedText::new(text, site.edit_link_at))
+            .transpose()?,
         expires_at: time(site.expires_at)?,
         usage: site.usage.into(),
         files: files.published,

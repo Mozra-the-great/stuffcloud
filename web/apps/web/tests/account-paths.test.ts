@@ -32,6 +32,7 @@ describe('the addresses of the account pages', () => {
       '/account/tokens',
       '/account/data',
       '/account/upload',
+      '/account/texts',
       '/account/usage',
       '/admin',
       '/admin/season',

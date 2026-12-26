@@ -94,6 +94,8 @@ pub struct Site {
     pub password: Option<PasswordVersion>,
     /// The published version is this text; `None`: it is not one, or nothing was published.
     pub text: Option<SavedText>,
+    /// When the edit link of the text was made; `None`: it has none, and only its owner changes it ([`crate::edit_links`]).
+    pub edit_link_at: Option<i64>,
 }
 
 /// What the files of a site or of a draft use, as the store counts it.
@@ -468,9 +470,9 @@ const SELECT_SITE: &str = "SELECT s.id, z.dns_name, z.site_base, s.name, s.chose
             d.bytes, d.files, d.folders, d.created_at, d.updated_at,
             d.sets_end, d.ends_at, s.password_version,
             EXISTS (SELECT 1 FROM instance_state i WHERE i.name = 'site_archive:' || d.draft),
-            d.text, t.record, t.renderer, t.pictures, t.rewrite_failed_at
+            d.text, t.record, t.renderer, t.pictures, t.rewrite_failed_at, l.created_at
      FROM sites s JOIN zones z ON z.id = s.zone_id LEFT JOIN site_drafts d ON d.site_id = s.id
-          LEFT JOIN site_texts t ON t.site_id = s.id";
+          LEFT JOIN site_texts t ON t.site_id = s.id LEFT JOIN site_edit_links l ON l.site_id = s.id";
 
 struct RawSite {
     id: i64,
@@ -494,6 +496,7 @@ struct RawSite {
     next_text: Option<String>,
     /// That of the published text, and the rest of [`SavedText`].
     text: Option<RawText>,
+    edit_link_at: Option<i64>,
 }
 
 struct RawText {
@@ -576,6 +579,7 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawSite> {
             }),
             None => None,
         },
+        edit_link_at: row.get(34)?,
     })
 }
 
@@ -638,6 +642,7 @@ impl RawSite {
             }),
             password: self.password,
             text,
+            edit_link_at: self.edit_link_at,
         })
     }
 }

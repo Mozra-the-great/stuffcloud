@@ -251,7 +251,10 @@ fn whoever_is_long_at_sending_texts_has_to_pause() {
         .body()
         .detail
         .unwrap();
-    assert!(refused.contains("sent its texts too slowly"), "{refused}");
+    assert!(
+        refused.contains("this account sent texts too slowly"),
+        "{refused}"
+    );
     assert!(hosting.begin_text_body(2, usual, Shares::ONE).is_ok());
 
     // 10 MB at 1 Mbit/s are 80 seconds, for five shares, and that is free too.
@@ -302,7 +305,7 @@ fn archives_have_places_of_their_own() {
     assert!(full.starts_with("8 archives are running, and the server takes 8 at once"));
     drop(all.pop());
     let own = said(hosting.begin_archive(1, &settings));
-    assert!(own.starts_with("1 archives of this account are running, and it can have 1 at once"));
+    assert!(own.starts_with("1 archives of this account are running, and 1 can at once"));
     assert!(hosting.begin_archive(9, &settings).is_ok());
     // Uploads of single files go on.
     assert!(hosting.begin_upload(1).is_ok());
@@ -546,6 +549,12 @@ fn who_made_no_site_for_a_while_is_forgotten() {
     assert_eq!(hosting.writes.len(), 1);
     hosting.sweep_paces(1000 + 30_000, 1000 + 30_000);
     assert_eq!(hosting.writes.len(), 0);
+    // What the edit links write goes by the clock that only passes too.
+    hosting.count_entries(Holder::Links(1), 1000, 1);
+    hosting.sweep_paces(i64::MAX, 1000 + 100 - 1);
+    assert_eq!(hosting.link_file_writes.len(), 1);
+    hosting.sweep_paces(0, 1000 + 100);
+    assert_eq!(hosting.link_file_writes.len(), 0);
 }
 
 /// #503: files have a pace of their own, so however many there are, a change of a site only waits for other changes.
@@ -656,6 +665,28 @@ fn the_overdraft_holds_all_that_never_waits() {
     assert_eq!(hosting.file_writes.check(1, 0), Err(86_060_500));
     hosting.count_entries(1, 0, u64::MAX);
     assert_eq!(hosting.file_writes.check(1, 0), Err(86_060_500));
+}
+
+/// What the edit links of an account write is counted, for itself, and never comes to where the pace would refuse something.
+#[test]
+fn what_edit_links_write_is_counted_apart_from_the_account() {
+    let hosting = Hosting::default();
+    let burst = u64::try_from(FILE_PACE.burst).unwrap();
+    hosting.count_entries(Holder::Links(1), 0, burst);
+    assert_eq!(hosting.link_file_writes.check(1, 0), Err(100));
+    assert_eq!(hosting.link_file_writes.check(2, 0), Ok(()));
+    assert_eq!(hosting.file_writes.len(), 0);
+    hosting.check_archive(1, 0).unwrap();
+    // And the other way round.
+    hosting.count_entries(Holder::Account(2), 0, burst);
+    assert_eq!(hosting.file_writes.check(2, 0), Err(100));
+    assert_eq!(hosting.link_file_writes.check(2, 0), Ok(()));
+
+    // All that the pace of changes lets through at once fits the burst, and after that less comes than is given back.
+    let text = i64::from(MOST_FILES) + 2;
+    assert_eq!(WRITE_PACE.burst * text, 60_600);
+    assert!(WRITE_PACE.burst * text < FILE_PACE.burst);
+    assert!(text * FILE_PACE.interval_ms < WRITE_PACE.interval_ms);
 }
 
 const NOTHING: Needed = Needed {

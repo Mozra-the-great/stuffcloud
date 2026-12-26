@@ -2,6 +2,7 @@ import {
   ACCOUNT_PATH,
   ADMIN_PATH,
   DATA_PATH,
+  EDIT_PATH,
   LINKS_PATH,
   LOGIN_PATH,
   PASSKEYS_PATH,
@@ -10,6 +11,7 @@ import {
   REGISTER_PATH,
   RESET_PATH,
   SECOND_FACTOR_PATH,
+  TEXTS_PATH,
   TOKENS_PATH,
   UPLOAD_PATH,
   USAGE_PATH,
@@ -91,6 +93,12 @@ export function buildRoutes(
         path: UPLOAD_PATH,
         load: () => import('../account/upload/Upload.svelte'),
       },
+      {
+        id: 'account-texts',
+        path: TEXTS_PATH,
+        load: () => import('../account/texts/Texts.svelte'),
+      },
+      { id: 'edit', path: EDIT_PATH, load: () => import('../account/texts/Edit.svelte') },
       { id: 'admin', path: ADMIN_PATH, load: loadAdmin },
       { id: 'admin-page', path: `${ADMIN_PATH}/:page`, load: loadAdmin },
       {

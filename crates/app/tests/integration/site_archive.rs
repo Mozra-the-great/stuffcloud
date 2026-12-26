@@ -1063,7 +1063,7 @@ async fn places_for_archives_are_a_setting() {
     put_settings(&hosted, [100, 1, 1]).await;
     let detail = refused(&hosted.alice, shed).await;
     assert!(
-        detail.starts_with("2 archives of this account are running, and it can have 1 at once"),
+        detail.starts_with("2 archives of this account are running, and 1 can at once"),
         "{detail}"
     );
     let mut number = 2;

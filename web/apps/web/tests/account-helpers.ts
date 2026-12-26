@@ -18,6 +18,8 @@ export interface Seen {
   readonly body: string;
   /** The version a write is based on: `If-Match`, or `new` for `If-None-Match: *`. */
   readonly based: string | undefined;
+  /** The header `Authorization`: only a page of a link sends one. */
+  readonly authorization: string | undefined;
 }
 
 export function json(
@@ -118,6 +120,7 @@ export function fakeServer(): FakeServer {
       based:
         request.headers.get('if-match') ??
         (request.headers.get('if-none-match') === '*' ? 'new' : undefined),
+      authorization: request.headers.get('authorization') ?? undefined,
     });
     const queue = steps.get(operation);
     const step = queue !== undefined && queue.length > 1 ? queue.shift() : queue?.[0];

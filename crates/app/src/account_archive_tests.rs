@@ -26,6 +26,7 @@ fn site(address: &str) -> Site {
         version: None,
         password: None,
         text: None,
+        edit_link_at: None,
     }
 }
 

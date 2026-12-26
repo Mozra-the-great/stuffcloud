@@ -341,6 +341,16 @@ pub const TABLES: &[StoredTable] = &[
         ],
         rows: Some("site_id IN (SELECT id FROM sites WHERE owner_id = ?1)"),
     },
+    // The copy says that a text has one, and since when.
+    StoredTable {
+        name: "site_edit_links",
+        columns: &[
+            ("site_id", Internal),
+            ("token_hash", Secret),
+            ("created_at", Shown),
+        ],
+        rows: Some("site_id IN (SELECT id FROM sites WHERE owner_id = ?1)"),
+    },
     // The rows of an account go; the name stays held for a while, for nobody (ADR 0047).
     StoredTable {
         name: "site_name_holds",

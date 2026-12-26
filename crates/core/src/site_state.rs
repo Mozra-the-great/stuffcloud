@@ -174,6 +174,8 @@ pub enum Refusal {
     Text,
     /// The site has files of its own, so it cannot become a text.
     Files,
+    /// The site is no text, so there is nothing that an edit link could open.
+    NoText,
 }
 
 impl fmt::Display for Refusal {
@@ -193,6 +195,7 @@ impl fmt::Display for Refusal {
                 "the site is a text: it takes no files, and is replaced as a whole at its address with /text",
             ),
             Self::Files => f.write_str("the site has files of its own, so it cannot become a text"),
+            Self::NoText => f.write_str("the site is not a text, so it can have no edit link"),
         }
     }
 }

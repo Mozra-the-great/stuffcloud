@@ -9,6 +9,9 @@
 //! - **What a client can keep in memory is bounded**: its body and its answer have places that others do not need for the store, and a client that is too
 //!   slow with either is cut off. How many places there are, and how many a text takes, follows the sizes that the admin allows
 //!   ([`crate::text_shares`]).
+//! - **Whoever has the edit link of a text** (ADR 0069) reads and replaces its title and files at `/api/v1/edit-link/text`, by the same steps, with the
+//!   rights and limits of the account of the site, and with places of its own. Pictures stay as the owner wants them, and no answer says
+//!   anything about the site or the account that the text does not say.
 //! - Titles, names and contents are in the answers to their owner, and in no log line and no metric.
 
 use std::fmt;
@@ -21,24 +24,26 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG};
 use axum::http::request::Parts;
-use axum::http::{HeaderValue, Request};
+use axum::http::{HeaderValue, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use hyper::body::Body as _;
 use serde::de::{Deserializer, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use stuffcloud_core::api_token::DAY_MS;
 use stuffcloud_core::body::{MAX_FIELD_ERRORS, Writable};
+use stuffcloud_core::etag::{Condition, EntityTag};
 use stuffcloud_core::lean::parse_lean;
 use stuffcloud_core::lifetime::Lifetime;
 use stuffcloud_core::path::SafeRelPath;
+use stuffcloud_core::scope::{Area, Level, Permission, Scopes};
 use stuffcloud_core::settings::BYTES_PER_ENTRY;
 use stuffcloud_core::site_request::TextQuery;
 use stuffcloud_core::site_state::Refusal;
 use stuffcloud_core::site_text::{PageForm, SavedText, TextFileRecord, TextRecord};
 use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_db::{
-    Change, NewText, Preconditions, Site, SiteStep, SiteUsage, TextStart, Whose, WriteContext,
-    etag_for, moves_on,
+    Change, Database, NewText, Preconditions, Site, SiteOwner, SiteStep, SiteUsage, TextStart,
+    Whose, WriteContext, etag_for, moves_on,
 };
 use stuffcloud_storage::{DraftId, LimitKind, Limits, SiteKey, StorageBackend, StorageError, Tree};
 use stuffcloud_text::limits::MAX_FILES;
@@ -48,20 +53,28 @@ use utoipa::ToSchema;
 
 use crate::account_archive::send_bytes;
 use crate::account_data::body;
+use crate::auth::{Authentication, EditCaller, edit_link_refused};
+use crate::held_time::Holder;
 use crate::hosting::{Hosting, PublishPlace, site_limits, storage_problem};
 use crate::incoming::{Broken, Incoming};
 use crate::middleware::within;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
-use crate::resource::{not_a_document, preconditions, require_json, rfc3339};
+use crate::resource::{
+    WriteChange, not_a_document, precondition_failed, preconditions, require_json, rfc3339,
+    write_query,
+};
 use crate::site_files::to_the_end;
 use crate::site_work::{BATCH, by_itself, carry_out, note_unreadable};
 use crate::sites::{Host, SiteKeyPath, SiteWritten, View, failed, find, stepped, written};
 use crate::state::AppState;
 use crate::text_shares::{Room, Shares, body_bytes, size_of, stored_size, usual_settings};
-use crate::token_api::{run, write, write_context_with, written_response};
+use crate::token_api::{run, with_etag, write, write_context_with, written_response};
 
 /// The text of a site, below `/api/v1`.
 pub const SITE_TEXT_PATH: &str = "/sites/{domain}/{name}/text";
+
+/// The text that an edit link opens, below `/api/v1`. It names no site, because the link says which it is.
+pub const LINKED_TEXT_PATH: &str = "/edit-link/text";
 
 /// How often one looks whether another task is done with the site, and how long one waits in between: five seconds in all. Writing a page
 /// again takes less.
@@ -160,6 +173,195 @@ pub fn parse_text(bytes: &[u8]) -> Result<TextSpec, Problem> {
 // The rules are those of `stuffcloud_text::Text::new`, which takes the content over instead of copying it.
 impl Writable for TextSpec {
     const FIELDS: &'static [&'static str] = &["title", "files", "pictures"];
+}
+
+/// `PUT /api/v1/edit-link/text`: what whoever has the edit link of a text can change of it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LinkedTextSpec {
+    /// The title of the page, 200 characters at most. Empty: the name of the first file.
+    #[schema(example = "Tomatoes in May")]
+    pub title: String,
+    /// The files, in the order of the page, with the limits that the owner of the text has too.
+    #[serde(deserialize_with = "few_files")]
+    pub files: Vec<TextFileSpec>,
+}
+
+impl Writable for LinkedTextSpec {
+    const FIELDS: &'static [&'static str] = &["title", "files"];
+}
+
+/// The read-only facts of a text for whoever has its edit link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct LinkedTextMeta {
+    /// Where its page is.
+    #[schema(example = "garden.example.org")]
+    pub address: String,
+    /// The entity tag of the text, as in the `ETag` header. A `PUT` has to send it as `If-Match`.
+    pub etag: String,
+    /// Whether the page shows the pictures that Markdown names. Each is loaded from the server that it is on, which learns the network address of
+    /// every reader. Only the owner of the text switches that.
+    pub pictures_shown: bool,
+}
+
+/// A text as `GET /api/v1/edit-link/text` returns it: the writable shape plus `meta`.
+#[derive(Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct LinkedTextDocument {
+    /// What can be changed.
+    #[serde(flatten)]
+    pub text: LinkedTextSpec,
+    /// Read-only facts; ignored when the document is sent back with `PUT`.
+    pub meta: LinkedTextMeta,
+}
+
+impl From<TextDocument> for LinkedTextDocument {
+    fn from(document: TextDocument) -> Self {
+        let TextDocument { text, meta } = document;
+        Self {
+            text: LinkedTextSpec {
+                title: text.title,
+                files: text.files,
+            },
+            meta: LinkedTextMeta {
+                address: meta.address,
+                etag: meta.etag,
+                pictures_shown: meta.pictures_shown,
+            },
+        }
+    }
+}
+
+/// The answer to a `PUT` with an edit link.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct LinkedTextWritten {
+    /// `updated`, or `unchanged` when the site showed this very text already.
+    pub result: WriteChange,
+    /// Whether this was a dry run (then nothing was changed).
+    pub dry_run: bool,
+    /// The entity tag of the text after it, as in the `ETag` header.
+    pub etag: String,
+}
+
+/// Who is at a text, and at which.
+#[derive(Debug, Clone)]
+enum Editor {
+    /// The account that the site belongs to.
+    Owner(Host, SiteKeyPath),
+    /// Whoever has the edit link, with what a link can use of the rights of the owner.
+    Link(EditCaller, Scopes),
+}
+
+impl Editor {
+    fn link(link: EditCaller) -> Self {
+        let scopes = Scopes::of([Permission::new(Area::Sites, Level::Write)]);
+        Self::Link(link, scopes)
+    }
+
+    /// Whether what the caller has read is the text that is there, for whoever has a link: such a request is to cost next to nothing when it is
+    /// not. The transaction that writes looks again, and only that one counts.
+    fn up_to_date(
+        &self,
+        before: Option<&TextRecord>,
+        wanted: &Preconditions,
+    ) -> Result<(), Problem> {
+        let tag = before.and_then(|text| EntityTag::strong(&text.etag).ok());
+        match self {
+            Self::Link(..) if !wanted.allow(tag.as_ref()) => Err(precondition_failed()),
+            _ => Ok(()),
+        }
+    }
+
+    /// The account whose limits count.
+    const fn user_id(&self) -> i64 {
+        match self {
+            Self::Owner(host, _key) => host.user_id(),
+            Self::Link(link, _scopes) => link.owner_id,
+        }
+    }
+
+    /// Whose places it takes.
+    const fn holder(&self) -> Holder {
+        match self {
+            Self::Owner(host, _key) => Holder::Account(host.user_id()),
+            Self::Link(link, _scopes) => Holder::Links(link.owner_id),
+        }
+    }
+
+    /// Whose right to host there counts.
+    const fn owner(&self) -> SiteOwner<'_> {
+        match self {
+            Self::Owner(host, _key) => host.owner(),
+            // Not a session: a service account has none, and its texts can have a link too.
+            Self::Link(link, scopes) => SiteOwner::Token {
+                user_id: link.owner_id,
+                scopes,
+            },
+        }
+    }
+
+    const fn whose(&self) -> Whose {
+        Whose::Account(self.user_id())
+    }
+
+    /// The answer when the site is not there, or not for this caller.
+    fn unknown(&self) -> Problem {
+        match self {
+            Self::Owner(_host, key) => key.unknown(),
+            Self::Link(..) => edit_link_refused(),
+        }
+    }
+
+    /// The site as it is at `now`, when a link has to open it still.
+    fn find(&self, db: &Database, now: i64) -> Result<Site, Problem> {
+        match self {
+            Self::Owner(host, key) => find(db, key, host.whose()),
+            Self::Link(link, _scopes) => {
+                let open = db.find_edit_link(&link.token_hash, now).map_err(failed)?;
+                let id = open.ok_or_else(|| self.unknown())?.site;
+                db.site_by_id(id, self.whose())
+                    .map_err(failed)?
+                    .ok_or_else(|| self.unknown())
+            }
+        }
+    }
+
+    /// The text out of a body. Whoever has a link does not say whether there are pictures, so it stays as `before` has it.
+    fn parse(&self, body: &[u8], before: Option<&TextRecord>) -> Result<TextSpec, Problem> {
+        match self {
+            Self::Owner(..) => parse_text(body),
+            Self::Link(..) => {
+                let text: LinkedTextSpec = parse_lean(body).map_err(not_a_document)?;
+                Ok(TextSpec {
+                    title: text.title,
+                    files: text.files,
+                    pictures: before.is_some_and(|before| before.pictures),
+                })
+            }
+        }
+    }
+}
+
+/// What whoever has an edit link is told instead of `problem`: nothing of the account, its other sites or what it may do.
+fn for_link(problem: Problem) -> Problem {
+    let ask = |kind, reason: &str| {
+        Problem::with_detail(
+            kind,
+            format!("{reason}. Whoever gave you the edit link can change that"),
+        )
+    };
+    match problem.kind() {
+        ProblemKind::LimitReached => ask(
+            ProblemKind::LimitReached,
+            "the site of the text has no room for this much",
+        ),
+        ProblemKind::Forbidden => ask(
+            ProblemKind::Forbidden,
+            "the text cannot be changed at the moment",
+        ),
+        // The account was disabled, or the site deleted, while the request ran.
+        ProblemKind::InvalidCredentials | ProblemKind::NotFound => edit_link_refused(),
+        _ => problem,
+    }
 }
 
 /// The read-only facts of a text.
@@ -421,8 +623,7 @@ async fn abandon(state: &AppState, files: &dyn StorageBackend, site: i64, draft:
 /// A text that somebody sends.
 struct Wanted {
     parts: Parts,
-    host: Host,
-    key: SiteKeyPath,
+    editor: Editor,
     preconditions: Preconditions,
     lifetime: Option<Lifetime>,
     ctx: WriteContext,
@@ -450,8 +651,7 @@ fn no_room(most: u64, used: u64, needed: u64) -> Problem {
 }
 
 /// What the admin allows now, and what the site has.
-async fn allowed(state: &AppState, site: i64, host: &Host) -> Result<Allowed, Problem> {
-    let whose = host.whose();
+async fn allowed(state: &AppState, site: i64, whose: Whose) -> Result<Allowed, Problem> {
     run(state, move |db| {
         let before = db.site_by_id(site, whose).map_err(failed)?;
         Ok(Allowed {
@@ -465,12 +665,12 @@ async fn allowed(state: &AppState, site: i64, host: &Host) -> Result<Allowed, Pr
 /// Reads the text out of a body, checks it by what is `allowed`, and renders its page.
 async fn checked(
     site: i64,
-    body: Vec<u8>,
+    (editor, body): (Editor, Vec<u8>),
     allowed: Allowed,
     shares: Shares,
 ) -> Result<Rendered, Problem> {
     let work = blocking(move || {
-        let spec = parse_text(&body)?;
+        let spec = editor.parse(&body, allowed.before.as_ref())?;
         let limits = allowed.limits(site, &spec.files);
         render(site, spec, limits, allowed.settings.pictures)
     });
@@ -493,24 +693,28 @@ async fn replace(
     };
     // The room and the check are about the same settings, so no text is larger than what is reserved for it. The setting may have changed since the
     // body began. How large the text is nobody knows before it is read, but no larger than its body.
-    let allowed = allowed(&state, site, &wanted.host).await?;
+    let allowed = allowed(&state, site, wanted.editor.whose()).await?;
+    // Somebody else may have been first while this one waited.
+    wanted
+        .editor
+        .up_to_date(allowed.before.as_ref(), &wanted.preconditions)?;
     let room = Room::of(&allowed.settings, allowed.before.as_ref());
     let shares = Shares::of_text(length(body.len())).min(room.largest());
     let _rendering = hosting.begin_rendering(room, shares).await?;
-    let rendered = Arc::new(checked(site, body, allowed, shares).await?);
+    let rendered = Arc::new(checked(site, (wanted.editor.clone(), body), allowed, shares).await?);
     let etag = format!("\"{}\"", rendered.record.etag);
-    let (host, lifetime, ctx, key) = (wanted.host, wanted.lifetime, wanted.ctx, wanted.key);
+    let (editor, lifetime, ctx) = (wanted.editor, wanted.lifetime, wanted.ctx);
     let draft = new_draft()?;
     let (before, start, limits) = {
-        let (host, ctx, key) = (host.clone(), ctx.clone(), key.clone());
+        let (editor, ctx) = (editor.clone(), ctx.clone());
         let (rendered, version) = (Arc::clone(&rendered), draft.as_str().to_owned());
         let preconditions = wanted.preconditions;
         write(&state, &wanted.parts, move |db| {
             let before = db
-                .site_by_id(site, host.whose())
+                .site_by_id(site, editor.whose())
                 .map_err(failed)?
-                .ok_or_else(|| key.unknown())?;
-            let limits = site_limits(&db.quotas_for(Some(host.user_id())).map_err(failed)?);
+                .ok_or_else(|| editor.unknown())?;
+            let limits = site_limits(&db.quotas_for(Some(editor.user_id())).map_err(failed)?);
             if let Some(kind) = exceeded(&rendered.usage, &limits) {
                 return Err(storage_problem(&StorageError::Limit(kind), &limits));
             }
@@ -523,7 +727,7 @@ async fn replace(
                 usage: rendered.usage,
                 lifetime,
             };
-            let start = db.start_text(&new, &host.owner(), &ctx).map_err(failed)?;
+            let start = db.start_text(&new, &editor.owner(), &ctx).map_err(failed)?;
             Ok((before, start, limits))
         })
         .await?
@@ -538,7 +742,7 @@ async fn replace(
         }
         TextStart::Started(change, _site) => change,
         TextStart::Stopped(step) => {
-            let (change, site) = stepped(step, || key.unknown())?;
+            let (change, site) = stepped(step, || editor.unknown())?;
             return Ok((answer(change, &site)?, etag));
         }
         TextStart::StorageFull { most, used } => {
@@ -549,22 +753,22 @@ async fn replace(
         let _room = hosting.begin_room(rendered.usage).await?;
         // Counted and never refused: a text can always be changed (ADR 0057).
         let entries = rendered.usage.files.saturating_add(rendered.usage.folders);
-        hosting.count_entries(host.user_id(), state.steady_millis(), entries);
+        hosting.count_entries(editor.holder(), state.steady_millis(), entries);
         fill(files, &draft, &rendered, limits)
             .await
             .map_err(|error| {
                 hosting.note_failure("storing a text", &error);
                 storage_problem(&error, &limits)
             })?;
-        let (version, by) = (draft.as_str().to_owned(), ctx.clone());
+        let (version, by, who) = (draft.as_str().to_owned(), ctx.clone(), editor.clone());
         let step = write(&state, &wanted.parts, move |db| {
-            db.begin_text(site, &version, lifetime, &host.owner(), &by)
+            db.begin_text(site, &version, lifetime, &who.owner(), &by)
                 .map_err(failed)
         })
         .await?;
-        let (_change, begun) = stepped(step, || key.unknown())?;
+        let (_change, begun) = stepped(step, || editor.unknown())?;
         let step = carry_out(&state, files, &begun, draft.as_str()).await?;
-        stepped(step, || key.unknown())
+        stepped(step, || editor.unknown())
     };
     match publish.await {
         Ok((_change, site)) => Ok((answer(change, &site)?, etag)),
@@ -576,17 +780,56 @@ async fn replace(
 }
 
 /// The site, and how much memory there is for texts now, with room for the one that it has.
-async fn found(state: &AppState, key: &SiteKeyPath, host: &Host) -> Result<(Site, Room), Problem> {
-    let (key, whose) = (key.clone(), host.whose());
+async fn found(state: &AppState, editor: &Editor) -> Result<(Site, Room), Problem> {
+    let (editor, now) = (editor.clone(), state.now_millis());
     run(state, move |db| {
-        let site = find(db, &key, whose)?;
+        let site = editor.find(db, now)?;
         let room = Room::read(db, &site).map_err(failed)?;
         Ok((site, room))
     })
     .await
 }
 
+/// Receives a text and lets the site have it. With its entity tag after it.
 async fn put_inner(
+    state: &AppState,
+    wanted: Wanted,
+    body: Body,
+) -> Result<(SiteWritten, String), Problem> {
+    let hosting = state.hosting();
+    let _files = hosting.files()?;
+    let holder = wanted.editor.holder();
+    let (site, room) = found(state, &wanted.editor).await?;
+    let before = site.text.as_ref().map(|text| &text.record);
+    wanted.editor.up_to_date(before, &wanted.preconditions)?;
+    let most = body_bytes(room.bytes());
+    // Whoever does not say how much comes gets a place for the most.
+    let shares = Shares::of_body(
+        body.size_hint()
+            .exact()
+            .map_or(most, |bytes| bytes.min(most)),
+    );
+    let body_place = hosting.begin_text_body(holder, room, shares)?;
+    // A larger body has more time, so a line that is fast enough for the usual one is fast enough for this one too.
+    let limit = state.limits().request_timeout;
+    let work = async {
+        // It ends with the body, also when that does not arrive.
+        let sending = hosting.begin_sending(holder, room, shares);
+        let body = receive(body, most, hosting).await?;
+        drop(sending);
+        // Only now: whoever sends slowly keeps nobody from the store.
+        let place = hosting.begin_call(holder)?;
+        let state = state.clone();
+        to_the_end(async move {
+            let _places = (place, body_place);
+            replace(state, site.id, wanted, body).await
+        })
+        .await
+    };
+    within(limit.saturating_mul(shares.times()), work).await?
+}
+
+async fn put_own(
     state: &AppState,
     key: SiteKeyPath,
     request: Request<Body>,
@@ -601,48 +844,60 @@ async fn put_inner(
     let ctx = write_context_with(state, &parts, query.dry_run)?;
     let preconditions = preconditions(&parts.headers)?;
     require_json(&parts.headers)?;
-    let hosting = state.hosting();
-    let _files = hosting.files()?;
-    let (site, room) = found(state, &key, &host).await?;
-    let most = body_bytes(room.bytes());
-    // Whoever does not say how much comes gets a place for the most.
-    let shares = Shares::of_body(
-        body.size_hint()
-            .exact()
-            .map_or(most, |bytes| bytes.min(most)),
-    );
-    let body_place = hosting.begin_text_body(host.user_id(), room, shares)?;
     let wanted = Wanted {
         parts,
-        host,
-        key,
+        editor: Editor::Owner(host, key),
         preconditions,
         lifetime: query.lifetime,
         ctx,
     };
-    // A larger body has more time, so a line that is fast enough for the usual one is fast enough for this one too.
-    let limit = state.limits().request_timeout;
-    let work = async {
-        // It ends with the body, also when that does not arrive.
-        let sending = hosting.begin_sending(wanted.host.user_id(), room, shares);
-        let body = receive(body, most, hosting).await?;
-        drop(sending);
-        // Only now: whoever sends slowly keeps nobody from the store.
-        let place = hosting.begin_call(wanted.host.user_id())?;
-        let state = state.clone();
-        to_the_end(async move {
-            let _places = (place, body_place);
-            replace(state, site.id, wanted, body).await
-        })
-        .await
-    };
-    let (written, etag) = within(limit.saturating_mul(shares.times()), work).await??;
+    let (written, etag) = put_inner(state, wanted, body).await?;
     Ok(written_response(
         written.result,
         written.dry_run,
         Some(etag),
         written,
     ))
+}
+
+/// The link of a request. The guard lets only requests with one in.
+fn link_of(parts: &Parts) -> Result<EditCaller, Problem> {
+    match Authentication::of(parts) {
+        Authentication::EditLink(link) => Ok(link),
+        _ => Err(edit_link_refused()),
+    }
+}
+
+async fn put_linked(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
+    let (parts, body) = request.into_parts();
+    let link = link_of(&parts)?;
+    state
+        .hosting()
+        .admit_link_write(link.owner_id, state.now_millis())?;
+    let ctx = write_context_with(state, &parts, write_query(&parts)?.dry_run)?;
+    let preconditions = preconditions(&parts.headers)?;
+    // Several people may be at the text, and nobody asked the owner.
+    if !matches!(preconditions.if_match, Some(Condition::Tags(_))) {
+        return Err(Problem::with_detail(
+            ProblemKind::PreconditionRequired,
+            "send the etag of the text that you have changed as If-Match, so that nobody undoes the change of somebody else without knowing",
+        ));
+    }
+    require_json(&parts.headers)?;
+    let wanted = Wanted {
+        parts,
+        editor: Editor::link(link),
+        preconditions,
+        lifetime: None,
+        ctx,
+    };
+    let (written, etag) = put_inner(state, wanted, body).await?;
+    let written = LinkedTextWritten {
+        result: written.result,
+        dry_run: written.dry_run,
+        etag,
+    };
+    Ok(with_etag(StatusCode::OK, &written, &written.etag))
 }
 
 /// `PUT /api/v1/sites/{domain}/{name}/text`.
@@ -681,8 +936,43 @@ pub async fn put_site_text(
     Path(key): Path<SiteKeyPath>,
     request: Request<Body>,
 ) -> Response {
-    put_inner(&state, key, request)
+    put_own(&state, key, request)
         .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `PUT /api/v1/edit-link/text`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/edit-link/text",
+    tag = "edit-link",
+    operation_id = "putLinkedText",
+    params(
+        ("Authorization" = String, Header, description = "`EditLink`, a space, and the secret of the edit link: the 64 characters after `#text=`"),
+        ("If-Match" = String, Header, description = "The ETag of the text that was changed. `*` is refused"),
+        ("dry_run" = Option<bool>, Query, description = "Validate, change nothing"),
+        ("X-CSRF-Token" = String, Header, description = "The CSRF token from GET /api/v1/auth/session"),
+    ),
+    request_body(content = LinkedTextSpec, description = "The title and all files; a `meta` member is ignored. The body may be larger than that of other requests"),
+    responses(
+        (status = 200, description = "The site shows this text, or did already (or a dry run). Its end, its name, who may see it, and whether it shows pictures stay as they are", body = LinkedTextWritten, headers(("ETag" = String, description = "The entity tag of the text"))),
+        (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "The link opens no text: it is wrong, was withdrawn or replaced, or the text is not online. The answer does not say which", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The owner of the text may not host it there any more (forbidden), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The text is being published (conflict), there is no room for it (limit-reached), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "Somebody has changed the text meanwhile", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 428, description = "No If-Match with an entity tag", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests or changes through the edit links of the same account, or too many texts at once; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The storage of the sites failed or has no room to spare (storage-unavailable), or the text came too slowly (timeout)", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn put_linked_text(State(state): State<AppState>, request: Request<Body>) -> Response {
+    put_linked(&state, request)
+        .await
+        .map_err(for_link)
         .unwrap_or_else(IntoResponse::into_response)
 }
 
@@ -757,14 +1047,13 @@ async fn read_text(
 /// more.
 async fn read(
     state: AppState,
-    key: SiteKeyPath,
-    host: Host,
+    editor: &Editor,
     shares: Shares,
 ) -> Result<Option<TextDocument>, Problem> {
     let hosting = Arc::clone(state.hosting());
     let files = hosting.files()?;
     for _read in 0..READS {
-        let (site, _room) = found(&state, &key, &host).await?;
+        let (site, _room) = found(&state, editor).await?;
         let saved = saved(&site)?;
         if needs(saved) > shares {
             return Ok(None);
@@ -806,13 +1095,12 @@ fn needs(saved: &SavedText) -> Shares {
     Shares::of_text(stored_size(&saved.record))
 }
 
-async fn get_inner(state: &AppState, key: SiteKeyPath, parts: &Parts) -> Result<Response, Problem> {
-    let host = Host::of(parts)?;
+async fn get_inner(state: &AppState, editor: &Editor) -> Result<Response, Problem> {
     let _files = state.hosting().files()?;
     for _read in 0..READS {
-        let (site, room) = found(state, &key, &host).await?;
+        let (site, room) = found(state, editor).await?;
         let shares = needs(saved(&site)?);
-        if let Some(response) = answer(state, &key, &host, (room, shares)).await? {
+        if let Some(response) = answer(state, editor, (room, shares)).await? {
             return Ok(response);
         }
     }
@@ -822,25 +1110,29 @@ async fn get_inner(state: &AppState, key: SiteKeyPath, parts: &Parts) -> Result<
 /// The answer to a `GET`, in `shares` of `room`. `None`: the text needs more by now.
 async fn answer(
     state: &AppState,
-    key: &SiteKeyPath,
-    host: &Host,
+    editor: &Editor,
     (room, shares): (Room, Shares),
 ) -> Result<Option<Response>, Problem> {
     let answers = &state.hosting().text_answers;
-    let answer_place = answers.begin(host.user_id(), room, shares).await?;
-    let place = state.hosting().begin_call(host.user_id())?;
+    let answer_place = answers.begin(editor.holder(), room, shares).await?;
+    let place = state.hosting().begin_call(editor.holder())?;
     let patience = answers.limits.patience;
-    let (state, key, host) = (state.clone(), key.clone(), host.clone());
+    let (state, editor) = (state.clone(), editor.clone());
     // The place of the answer goes along: a request that goes away leaves this running.
     let made = to_the_end(async move {
         let _place = place;
-        let Some(text) = read(state, key, host, shares).await? else {
+        let Some(text) = read(state, &editor, shares).await? else {
             return Ok(None);
         };
         let etag = text.meta.etag.clone();
-        let bytes =
-            blocking(move || serde_json::to_vec(&text).map_err(|error| Problem::internal(&error)))
-                .await?;
+        let bytes = blocking(move || {
+            match editor {
+                Editor::Owner(..) => serde_json::to_vec(&text),
+                Editor::Link(..) => serde_json::to_vec(&LinkedTextDocument::from(text)),
+            }
+            .map_err(|error| Problem::internal(&error))
+        })
+        .await?;
         Ok(Some((etag, bytes, answer_place)))
     })
     .await?;
@@ -883,9 +1175,39 @@ pub async fn get_site_text(
     request: Request<Body>,
 ) -> Response {
     let (parts, _body) = request.into_parts();
-    get_inner(&state, key, &parts)
-        .await
-        .unwrap_or_else(IntoResponse::into_response)
+    let editor = Host::of(&parts).map(|host| Editor::Owner(host, key));
+    match editor {
+        Ok(editor) => get_inner(&state, &editor).await,
+        Err(problem) => Err(problem),
+    }
+    .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `GET /api/v1/edit-link/text`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/edit-link/text",
+    tag = "edit-link",
+    operation_id = "getLinkedText",
+    params(
+        ("Authorization" = String, Header, description = "`EditLink`, a space, and the secret of the edit link: the 64 characters after `#text=`"),
+    ),
+    responses(
+        (status = 200, description = "The text that the link opens. A client that takes it too slowly is cut off", body = LinkedTextDocument, headers(("ETag" = String, description = "The entity tag of the text"))),
+        (status = 401, description = "The link opens no text: it is wrong, was withdrawn or replaced, or the text is not online. The answer does not say which", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "This instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests through the edit links of the same account, too slow ones, or too many texts at once; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The storage of the sites cannot be used, or the files are not those of the text", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_linked_text(State(state): State<AppState>, request: Request<Body>) -> Response {
+    let (parts, _body) = request.into_parts();
+    match link_of(&parts) {
+        Ok(link) => get_inner(&state, &Editor::link(link)).await,
+        Err(problem) => Err(problem),
+    }
+    .map_err(for_link)
+    .unwrap_or_else(IntoResponse::into_response)
 }
 
 /// What became of a page that should be written again.

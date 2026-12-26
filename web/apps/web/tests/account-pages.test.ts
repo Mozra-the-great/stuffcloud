@@ -671,7 +671,9 @@ describe('the account page', () => {
     const button = screen.getByRole('button', { name: 'Sign out everywhere' });
     expect(
       document.getElementById(must(button.getAttribute('aria-describedby')))?.textContent,
-    ).toBe('Ends the sessions of all your browsers and devices. API tokens stay valid.');
+    ).toBe(
+      'Ends the sessions of all your browsers and devices. API tokens stay valid, and so do the edit links of your texts.',
+    );
     await user.click(button);
     await waitFor(() => {
       expect(navigations).toEqual([['/login', { replace: true }]]);

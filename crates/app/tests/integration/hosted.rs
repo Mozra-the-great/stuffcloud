@@ -67,7 +67,7 @@ pub(crate) enum Fault {
     Instead(fn() -> StorageError),
 }
 
-/// A call that waits.
+/// A call, or a body, that waits.
 #[derive(Clone)]
 pub(crate) struct Gate {
     arrived: Arc<Semaphore>,
@@ -75,6 +75,13 @@ pub(crate) struct Gate {
 }
 
 impl Gate {
+    pub(crate) fn new() -> Self {
+        Self {
+            arrived: Arc::new(Semaphore::new(0)),
+            open: Arc::new(Semaphore::new(0)),
+        }
+    }
+
     /// Waits until the call is there. One that never comes fails the test instead of holding it up.
     pub(crate) async fn arrived(&self) {
         let arrived = tokio::time::timeout(Duration::from_secs(20), self.arrived.acquire());
@@ -192,10 +199,7 @@ impl Flaky {
 
     /// The next call of `operation` waits before or after its work until the test opens the gate.
     pub(crate) fn hold(&self, operation: &'static str, when: When) -> Gate {
-        let gate = Gate {
-            arrived: Arc::new(Semaphore::new(0)),
-            open: Arc::new(Semaphore::new(0)),
-        };
+        let gate = Gate::new();
         self.fail(operation, Fault::Wait(when, gate.clone()));
         gate
     }
@@ -371,6 +375,8 @@ pub(crate) enum Piece {
     Data(&'static [u8]),
     /// Nothing comes for this long.
     Pause(Duration),
+    /// Nothing comes until the test opens the gate. It has arrived when the server wants to have the rest.
+    Held(Gate),
     /// The client is gone.
     Broken,
 }
@@ -378,7 +384,7 @@ pub(crate) enum Piece {
 /// A body that arrives piece by piece.
 pub(crate) struct Script {
     pieces: VecDeque<Piece>,
-    pause: Option<Pin<Box<tokio::time::Sleep>>>,
+    pause: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
 }
 
 impl Script {
@@ -412,6 +418,9 @@ impl hyper::body::Body for Script {
                     return Poll::Ready(Some(Err(std::io::Error::other("connection reset"))));
                 }
                 Some(Piece::Pause(time)) => self.pause = Some(Box::pin(tokio::time::sleep(time))),
+                Some(Piece::Held(gate)) => {
+                    self.pause = Some(Box::pin(async move { gate.wait().await }));
+                }
             }
         }
     }
@@ -568,6 +577,16 @@ impl Hosted {
     pub(crate) async fn with_answers(answers: AnswerLimits) -> Self {
         Self::with_limits(Bounds {
             answers,
+            ..Bounds::default()
+        })
+        .await
+    }
+
+    /// The same, where a request may take as long as it needs.
+    pub(crate) async fn with_answers_in_no_hurry(answers: AnswerLimits) -> Self {
+        Self::with_limits(Bounds {
+            answers,
+            request: Some(Duration::from_mins(10)),
             ..Bounds::default()
         })
         .await

@@ -19,7 +19,9 @@
 //!    as if it had no `Authorization` header: browsers attach those credentials on their own,
 //!    also to cross-site form posts (a proxy in front of the app may ask for them), so they
 //!    prove nothing about who started the request (#134). A malformed `Bearer` header or
-//!    several `Authorization` headers are refused with 401, never read as anonymous.
+//!    several `Authorization` headers are refused with 401, never read as anonymous. The scheme
+//!    `EditLink` carries the edit link of a text (ADR 0069): it passes step 2 like a browser, is looked up by the hash
+//!    of its secret, and the cookies count for nothing. One that opens no text is refused with 401.
 //! 2. Otherwise a state-changing request (any method other than `GET`, `HEAD`, `OPTIONS`) must
 //!    pass [`stuffcloud_core::csrf::check`]: `Origin` equal to the app origin, `Sec-Fetch-Site`
 //!    `same-origin` when present, and the `X-CSRF-Token` header equal to the CSRF cookie. This
@@ -70,8 +72,8 @@ use stuffcloud_core::session::Timeouts;
 use stuffcloud_core::token::{TOKEN_BYTES, Token, constant_time_eq};
 use stuffcloud_db::auth::{LOGIN_REFUSED, USER_KIND, actor, session_actor, token_actor};
 use stuffcloud_db::{
-    ActingSession, ActingToken, Credential, DbError, NewSession, PresentedSession, Rotation,
-    Session, SessionLookup, TokenHash, TokenLookup, User, token_hash,
+    ActingLink, ActingSession, ActingToken, Credential, DbError, NewSession, PresentedSession,
+    Rotation, Session, SessionLookup, TokenHash, TokenLookup, User, edit_link_actor, token_hash,
 };
 
 use crate::accounts::client_of;
@@ -104,6 +106,9 @@ pub const TOKEN_RATE: &str = "token_rate";
 
 /// The metric label of a request refused because its address sent too many unknown tokens.
 pub const TOKEN_GUESSES: &str = "token_guesses";
+
+/// The metric label of a request whose edit link opens no text.
+pub const INVALID_EDIT_LINK: &str = "invalid_edit_link";
 
 /// The metric label of a login refused for a service account.
 pub const SERVICE_LOGIN: &str = "service_login";
@@ -141,6 +146,17 @@ pub struct ApiCaller {
     pub token_hash: TokenHash,
 }
 
+/// An edit link that opens a text (ADR 0069). Never its secret, and nobody knows who has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EditCaller {
+    /// The site of the text.
+    pub site: i64,
+    /// The account of the site: its limits and rights count.
+    pub owner_id: i64,
+    /// The hash of the secret, which every write looks up again.
+    pub token_hash: TokenHash,
+}
+
 /// Who sent a request. Every request that passed [`authenticate`] carries one as an
 /// extension; a handler reads it with [`Authentication::of`], and the access policy turns it
 /// into a [`Subject`] ([`Authentication::subject`]).
@@ -153,6 +169,8 @@ pub enum Authentication {
     Session(Session),
     /// A valid API token (A-08).
     Token(ApiCaller),
+    /// The edit link of a text. A session that came along counts for nothing.
+    EditLink(EditCaller),
 }
 
 /// The account as the policy sees it.
@@ -176,7 +194,7 @@ impl Authentication {
     #[must_use]
     pub const fn session(&self) -> Option<&Session> {
         match self {
-            Self::Anonymous | Self::Token(_) => None,
+            Self::Anonymous | Self::Token(_) | Self::EditLink(_) => None,
             Self::Session(session) => Some(session),
         }
     }
@@ -185,7 +203,7 @@ impl Authentication {
     #[must_use]
     pub const fn user(&self) -> Option<&User> {
         match self {
-            Self::Anonymous => None,
+            Self::Anonymous | Self::EditLink(_) => None,
             Self::Session(session) => Some(&session.user),
             Self::Token(caller) => Some(&caller.owner),
         }
@@ -194,13 +212,14 @@ impl Authentication {
     /// The audit actor of a write by this request: the account and the credential it used,
     /// `user:<id>/session` for a browser session and `user:<id>/token:<token id>` for an API
     /// token (internal ids only), so a write of a leaked token can be told from the person's
-    /// own and traced to the token to revoke (#299). `None` for an anonymous request.
+    /// own and traced to the token to revoke (#299), and `site:<id>/edit-link` for the edit link of a text. `None` for an anonymous request.
     #[must_use]
     pub fn actor(&self) -> Option<String> {
         match self {
             Self::Anonymous => None,
             Self::Session(session) => Some(session_actor(session.user.id)),
             Self::Token(caller) => Some(token_actor(caller.owner.id, caller.token_id)),
+            Self::EditLink(caller) => Some(edit_link_actor(caller.site)),
         }
     }
 
@@ -212,6 +231,10 @@ impl Authentication {
     pub fn credential(&self, timeouts: &Timeouts) -> Option<Credential> {
         match self {
             Self::Anonymous => None,
+            Self::EditLink(caller) => Some(Credential::EditLink(ActingLink {
+                site: caller.site,
+                token_hash: caller.token_hash,
+            })),
             Self::Session(session) => Some(Credential::Session(ActingSession {
                 id: session.id,
                 token_hash: session.token_hash,
@@ -237,6 +260,7 @@ impl Authentication {
     pub fn subject(&self, now: i64) -> Subject<'_> {
         match self {
             Self::Anonymous => Subject::Anonymous,
+            Self::EditLink(_) => Subject::EditLink,
             Self::Session(session) => {
                 let account = account_of(&session.user);
                 if fresh_until(session.created_at, session.stepped_up_at, now).is_some() {
@@ -341,6 +365,8 @@ enum Presented {
     /// A well-formed bearer credential: an API client. `None` when it is no API token secret
     /// (refused like an unknown token).
     Token(Option<ApiSecret>),
+    /// The secret of an edit link. `None` when it has not the form of one (refused like an unknown one).
+    EditLink(Option<Token>),
     /// A broken bearer header or several headers: refused.
     Invalid,
 }
@@ -349,6 +375,7 @@ enum Presented {
 fn presented(headers: &HeaderMap) -> Presented {
     match classify(&values(headers, &AUTHORIZATION)) {
         Authorization::Bearer(credential) => Presented::Token(ApiSecret::parse(credential).ok()),
+        Authorization::EditLink(secret) => Presented::EditLink(Token::parse(secret).ok()),
         Authorization::Malformed => Presented::Invalid,
         // Absent, another scheme, or a verdict added later: the cookie and CSRF rules apply.
         _ => Presented::Nothing,
@@ -437,6 +464,35 @@ fn refuse_token(state: &AppState, method: &str) -> Response {
         "the bearer token is not a valid API token (unknown, revoked or expired)",
     )
     .into_response()
+}
+
+/// The answer to an edit link that opens nothing: unknown, withdrawn, replaced, of a text that is not online any more, or no secret at all. One
+/// answer for all of them, so it says nothing about which texts there are.
+fn refuse_edit_link(state: &AppState, method: &str) -> Response {
+    note_rejection(state, INVALID_EDIT_LINK, method);
+    edit_link_refused().into_response()
+}
+
+/// Looks up what an edit link opens. As for the session cookie there is no throttle ([`resolve`]): nobody guesses 256 bits, a wrong secret
+/// costs one read by a unique index, and whoever counts them per address holds up the honest ones behind it.
+///
+/// A site of nobody opens for nobody so far: whose limits count for it is a matter of #54.
+async fn resolve_edit_link(
+    state: &AppState,
+    secret: Option<&Token>,
+) -> Result<Option<EditCaller>, Problem> {
+    let Some(secret) = secret else {
+        return Ok(None);
+    };
+    let (hash, now) = (token_hash(secret), state.now_millis());
+    let open = state.db(move |db| db.find_edit_link(&hash, now)).await?;
+    Ok(open.and_then(|open| {
+        Some(EditCaller {
+            site: open.site,
+            owner_id: open.owner_id?,
+            token_hash: hash,
+        })
+    }))
 }
 
 /// What the lookup of a bearer token found.
@@ -620,6 +676,19 @@ pub async fn authenticate(State(state): State<AppState>, request: Request, next:
             let _previous = parts.extensions.insert(Authentication::Token(caller));
             return next.run(Request::from_parts(parts, body)).await;
         }
+        Presented::EditLink(secret) => {
+            // Only a Bearer token is free of this check, whoever sends it.
+            if let Err(refusal) = csrf_verdict(&parts, &state.auth().app_origin) {
+                return refuse(&state, refusal, parts.method.as_str());
+            }
+            let caller = match resolve_edit_link(&state, secret.as_ref()).await {
+                Ok(Some(caller)) => caller,
+                Ok(None) => return refuse_edit_link(&state, parts.method.as_str()),
+                Err(problem) => return problem.into_response(),
+            };
+            let _previous = parts.extensions.insert(Authentication::EditLink(caller));
+            return next.run(Request::from_parts(parts, body)).await;
+        }
         Presented::Invalid => return refuse_authorization(&state, parts.method.as_str()),
         Presented::Nothing => {}
     }
@@ -771,6 +840,14 @@ async fn refuse_service_login(state: &AppState, user_id: i64) {
             )
         })
         .await;
+}
+
+/// The answer to an edit link that opens no text, before the request or while it ran.
+pub(crate) fn edit_link_refused() -> Problem {
+    Problem::with_detail(
+        ProblemKind::Unauthenticated,
+        "this edit link opens no text: it is incomplete, was withdrawn or replaced, or its text is not online",
+    )
 }
 
 /// The answer to a request whose session ended while it was being handled (a logout in

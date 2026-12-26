@@ -153,6 +153,8 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
 - **Upload to a site** (`/account/upload`): a button each for files and for a folder does what dropping does. Each step (the choice, the upload under way, the version that waits, the
   end) has a heading that takes the focus. A status region says what is being done, once for each part and not for each percent, which the progress bar has; what went wrong is in the
   alert region, with the name of the file. "Cancel" is the only button while something is on its way, and the list of the sites is locked.
+- **Edit links of texts** (`/account/texts`, `/edit`): the first is built like the pages with a list, and the buttons of a row name the text. In the editor each file is a group with its number; a new one gets the
+  focus in its name, and after one was removed the button that adds one has it. Nobody is sent away with unsaved words: a refusal is in the alert region, what was typed stays, and a field that is wrong has the error and the focus.
 - **Admin area** (`/admin/...`): the question before a reset or before another issuer of the single sign-on is saved, the conflict with a change of somebody else and the way back to the
   form take each other's place, so the focus goes to the heading; a field the page or the server does not take gets the focus,
   and of a group of radio buttons the chosen one. "Saved" and the result of a preview are in the status region of the form while

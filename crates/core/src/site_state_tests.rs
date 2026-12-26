@@ -72,6 +72,10 @@ fn the_names() {
             Refusal::Files,
             "the site has files of its own, so it cannot become a text",
         ),
+        (
+            Refusal::NoText,
+            "the site is not a text, so it can have no edit link",
+        ),
     ] {
         assert_eq!(refusal.to_string(), text);
     }

@@ -17,7 +17,7 @@ use axum::http::{Method, Request as HttpRequest};
 use axum::middleware::{Next, from_fn};
 use serde_json::json;
 use stuffcloud_app::access::{Declared, operations, verify};
-use stuffcloud_app::auth::{ApiCaller, Authentication, start_session};
+use stuffcloud_app::auth::{ApiCaller, Authentication, EditCaller, start_session};
 use stuffcloud_app::request_body::Takes;
 use stuffcloud_app::server::{declared_routes, endpoints};
 use stuffcloud_app::state::Clock;
@@ -74,6 +74,8 @@ enum Caller {
         kind: UserKind,
         scopes: &'static [&'static str],
     },
+    /// Whoever has the edit link of a text.
+    EditLink,
 }
 
 /// What the matrix says should happen.
@@ -113,6 +115,8 @@ enum Fresh {
     /// A session that stepped up a short time ago, or a token with the permission (issuing
     /// tokens).
     Issue,
+    /// The edit link of a text, whoever has it; never an account.
+    EditLink,
 }
 
 /// The requirement of a route in the words of the hand-written matrix.
@@ -129,6 +133,7 @@ fn need(requirement: Requirement) -> Option<(bool, Option<String>, Fresh)> {
             Some((false, Some(permission.to_string()), Fresh::StepUp))
         }
         Requirement::Issue(permission) => Some((false, Some(permission.to_string()), Fresh::Issue)),
+        Requirement::EditLink => Some((false, None, Fresh::EditLink)),
     }
 }
 
@@ -136,9 +141,18 @@ fn expected(caller: &Caller, requirement: Requirement) -> Expected {
     let Some((session_route, permission, fresh_needed)) = need(requirement) else {
         return Expected::Allowed;
     };
+    // A link opens the routes for links and nothing else, and nobody else opens them.
+    let with_link = matches!(caller, Caller::EditLink);
+    if with_link || fresh_needed == Fresh::EditLink {
+        return if with_link && fresh_needed == Fresh::EditLink {
+            Expected::Allowed
+        } else {
+            Expected::Status(401)
+        };
+    }
     if session_route {
         return match caller {
-            Caller::Anonymous => Expected::Status(401),
+            Caller::Anonymous | Caller::EditLink => Expected::Status(401),
             Caller::Token { .. }
             | Caller::Session {
                 kind: UserKind::Service,
@@ -155,7 +169,7 @@ fn expected(caller: &Caller, requirement: Requirement) -> Expected {
     let (anonymous, lowest) = lowest_role(&permission);
     match caller {
         Caller::Anonymous if anonymous && fresh_needed != Fresh::Account => Expected::Allowed,
-        Caller::Anonymous => Expected::Status(401),
+        Caller::Anonymous | Caller::EditLink => Expected::Status(401),
         Caller::Session {
             kind: UserKind::Service,
             ..
@@ -203,7 +217,10 @@ const SCOPE_SETS: [&[&str]; 6] = [
 ];
 
 fn callers() -> Vec<(String, Caller)> {
-    let mut all = vec![("anonymous".to_owned(), Caller::Anonymous)];
+    let mut all = vec![
+        ("anonymous".to_owned(), Caller::Anonymous),
+        ("edit link".to_owned(), Caller::EditLink),
+    ];
     for kind in UserKind::ALL {
         for role in Role::ALL {
             for fresh in [true, false] {
@@ -256,6 +273,11 @@ fn authentication(caller: &Caller, id: i64, now: i64) -> Authentication {
             scopes: Scopes::parse(scopes.iter().copied()).unwrap(),
             token_id: id,
             expires_at: None,
+            token_hash: [0; 32].into(),
+        }),
+        Caller::EditLink => Authentication::EditLink(EditCaller {
+            site: 1,
+            owner_id: id,
             token_hash: [0; 32].into(),
         }),
     }
@@ -341,7 +363,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 144] = [
+const REQUIREMENTS: [(&str, &str, &str); 148] = [
     ("/api/v1/hosting", "GET", "sites:read"),
     ("/api/v1/sites", "GET", "sites:read"),
     // The matrix gives `sites:write` to everyone for the sites of #54; these belong to an account.
@@ -359,6 +381,18 @@ const REQUIREMENTS: [(&str, &str, &str); 144] = [
     ),
     ("/api/v1/sites/{domain}/{name}/files", "GET", "sites:read"),
     ("/api/v1/sites/{domain}/{name}/text", "GET", "sites:read"),
+    (
+        "/api/v1/sites/{domain}/{name}/text/edit-link",
+        "POST",
+        "sites:write (account)",
+    ),
+    (
+        "/api/v1/sites/{domain}/{name}/text/edit-link",
+        "DELETE",
+        "sites:write (account)",
+    ),
+    ("/api/v1/edit-link/text", "GET", "edit link"),
+    ("/api/v1/edit-link/text", "PUT", "edit link"),
     (
         "/api/v1/sites/{domain}/{name}/text",
         "PUT",
@@ -745,7 +779,7 @@ async fn the_matrix_every_caller_against_every_route() {
     let mut refused = 0;
     for (index, (name, caller)) in callers().into_iter().enumerate() {
         let (role, kind) = match &caller {
-            Caller::Anonymous => (Role::User, UserKind::Person),
+            Caller::Anonymous | Caller::EditLink => (Role::User, UserKind::Person),
             Caller::Session { role, kind, .. } | Caller::Token { role, kind, .. } => (*role, *kind),
         };
         let create = |suffix: &str| {
@@ -817,7 +851,7 @@ async fn the_matrix_every_caller_against_every_route() {
         }
     }
     assert_eq!(checked, callers().len() * declared.len());
-    assert_eq!(callers().len(), 49);
+    assert_eq!(callers().len(), 50);
     assert!(refused > 100, "only {refused} refusals");
 }
 

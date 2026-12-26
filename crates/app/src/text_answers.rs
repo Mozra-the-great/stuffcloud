@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::held_time::HeldTime;
+use crate::held_time::{HeldTime, Holder};
 use crate::hosting::{Patience, Place, Places};
 use crate::problem::Problem;
 use crate::text_shares::{Room, Shares};
@@ -92,23 +92,25 @@ impl TextAnswers {
     /// 429 when no place got free, when enough requests of the account wait already, or when it has held one for too long.
     pub(crate) async fn begin(
         &self,
-        user_id: i64,
+        holder: impl Into<Holder>,
         room: Room,
         shares: Shares,
     ) -> Result<AnswerPlace, Problem> {
+        let holder = holder.into();
         let began = Instant::now();
         let mut waits = None;
         loop {
             // Each time: another answer of this account may have ended meanwhile.
-            let pause = self.held.pause(user_id, Instant::now());
+            let pause = self.held.pause(holder, Instant::now());
             if !pause.is_zero() {
                 return Err(Problem::text_answer_rate(
+                    holder,
                     i64::try_from(pause.as_millis()).unwrap_or(i64::MAX),
                 ));
             }
             // As many for one account as this one takes, so it has no other.
             let taken = self.places.take_shares(
-                (user_id, shares),
+                (holder, shares),
                 (room.answers(self.limits.total), shares.count()),
                 "answers with a text",
             );
@@ -116,7 +118,7 @@ impl TextAnswers {
                 Ok(place) => {
                     return Ok(AnswerPlace {
                         _place: place,
-                        user_id,
+                        holder,
                         shares,
                         since: Instant::now(),
                         least: self.limits.least,
@@ -128,7 +130,7 @@ impl TextAnswers {
                 Err(problem) => {
                     if waits.is_none() {
                         let most = (usize::MAX, self.limits.waiting);
-                        let place = self.waiting.take(user_id, most, "waiting requests");
+                        let place = self.waiting.take(holder, most, "waiting requests");
                         waits = Some(place.map_err(|_enough| problem)?);
                     }
                     tokio::time::sleep(BETWEEN_LOOKS).await;
@@ -147,7 +149,7 @@ impl TextAnswers {
 #[derive(Debug)]
 pub(crate) struct AnswerPlace {
     _place: Place,
-    user_id: i64,
+    holder: Holder,
     shares: Shares,
     since: Instant,
     least: Duration,
@@ -163,7 +165,7 @@ impl AnswerPlace {
             .saturating_duration_since(self.since)
             .max(self.least)
             .saturating_mul(self.shares.times());
-        self.held.count(self.user_id, own, self.reserve, now);
+        self.held.count(self.holder, own, self.reserve, now);
     }
 }
 

@@ -31,7 +31,7 @@ use stuffcloud_storage::{
 };
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
-use crate::held_time::HeldTime;
+use crate::held_time::{HeldTime, Holder};
 use crate::problem::{Problem, ProblemKind};
 use crate::sampler::LogSampler;
 use crate::text_answers::{AnswerLimits, TextAnswers};
@@ -60,7 +60,8 @@ pub const WRITE_PACE: Pace = Pace {
 /// Every directory that is made counts like a file, because it costs the disk as much. An archive begins when one file could be sent, and
 /// is not stopped by the pace: what it takes beyond the burst is the overdraft, and nothing else is taken before that is made up for (#544).
 /// So it needs no number from the quotas, and the ten a second hold over the days, whatever is sent again, fails or is cancelled. The
-/// files of a text count too, and a text never waits for them: [`WRITE_PACE`] lets fewer of them through than ten a second.
+/// files of a text count too, and a text never waits for them: [`WRITE_PACE`] lets fewer of them through than ten a second. What the edit links
+/// of the texts of an account write is counted for itself, and is always less than the burst.
 ///
 /// The overdraft is the most that can come beyond the burst, so nothing is forgotten: as many archives as one account can have at once, each with
 /// the largest site that an admin can allow and the folder around it, and all texts that [`WRITE_PACE`] lets through at once.
@@ -318,7 +319,11 @@ pub struct Hosting {
     pub(crate) text_answers: TextAnswers,
     creations: TokenPaces,
     writes: TokenPaces,
+    /// The changes through the edit links of the texts of an account.
+    link_writes: TokenPaces,
     file_writes: TokenPaces,
+    /// What those changes write.
+    link_file_writes: TokenPaces,
     /// The free space that uploads leave alone; 0: nobody looks.
     reserve_bytes: u64,
     /// What the uploads that run may still need.
@@ -368,7 +373,9 @@ impl Hosting {
             text_answers: TextAnswers::default(),
             creations: TokenPaces::new(CREATION_PACE),
             writes: TokenPaces::new(WRITE_PACE),
+            link_writes: TokenPaces::new(WRITE_PACE),
             file_writes: TokenPaces::new(FILE_PACE),
+            link_file_writes: TokenPaces::new(FILE_PACE),
             reserve_bytes: DEFAULT_RESERVE_BYTES,
             needed: Arc::default(),
             files_to_remove: Notify::new(),
@@ -390,6 +397,7 @@ impl Hosting {
     #[must_use]
     pub fn with_file_pace(mut self, pace: Pace) -> Self {
         self.file_writes = TokenPaces::new(pace);
+        self.link_file_writes = TokenPaces::new(pace);
         self
     }
 
@@ -549,6 +557,18 @@ impl Hosting {
             .map_err(Problem::site_write_rate)
     }
 
+    /// Counts a change of a text through an edit link, for all links of the texts of the account `owner_id` together: the same pace, and one
+    /// of its own, so nobody with a link keeps the account from its sites.
+    ///
+    /// # Errors
+    ///
+    /// 429 when there were too many ([`WRITE_PACE`]).
+    pub(crate) fn admit_link_write(&self, owner_id: i64, now: i64) -> Result<(), Problem> {
+        self.link_writes
+            .admit(owner_id, now)
+            .map_err(Problem::edit_link_rate)
+    }
+
     /// The same for a file that the account sends or removes ([`FILE_PACE`]). `steady` is the time that only passes, here and below.
     ///
     /// # Errors
@@ -571,17 +591,23 @@ impl Hosting {
             .map_err(Problem::archive_rate)
     }
 
-    /// Counts files and directories that the store makes for the account, by work that has begun and goes on ([`FILE_PACE`]).
-    pub(crate) fn count_entries(&self, user_id: i64, steady: i64, entries: u64) {
+    /// Counts files and directories that the store makes for an account, by work that has begun and goes on ([`FILE_PACE`]). What comes through the
+    /// edit links of its texts is counted for itself, so nobody with a link makes the account wait for its files.
+    pub(crate) fn count_entries(&self, holder: impl Into<Holder>, steady: i64, entries: u64) {
         let entries = i64::try_from(entries).unwrap_or(i64::MAX);
-        self.file_writes.charge(user_id, steady, entries);
+        match holder.into() {
+            Holder::Account(user_id) => self.file_writes.charge(user_id, steady, entries),
+            Holder::Links(owner_id) => self.link_file_writes.charge(owner_id, steady, entries),
+        }
     }
 
     /// Forgets the accounts that made or changed no site for a while.
     pub(crate) fn sweep_paces(&self, now: i64, steady: i64) {
         let _idle = self.creations.sweep(now);
         let _idle = self.writes.sweep(now);
+        let _idle = self.link_writes.sweep(now);
         let _idle = self.file_writes.sweep(steady);
+        let _idle = self.link_file_writes.sweep(steady);
         self.text_answers.sweep(Instant::now());
         self.text_sending.sweep(Instant::now());
     }
@@ -661,9 +687,9 @@ impl Hosting {
     /// # Errors
     ///
     /// As [`Hosting::begin_upload`].
-    pub(crate) fn begin_call(&self, user_id: i64) -> Result<Place, Problem> {
+    pub(crate) fn begin_call(&self, holder: impl Into<Holder>) -> Result<Place, Problem> {
         self.calling.take(
-            user_id,
+            holder,
             (MAX_CALLS, MAX_CALLS_PER_ACCOUNT),
             "requests for files",
         )
@@ -781,25 +807,32 @@ impl Hosting {
     /// As [`Hosting::begin_upload`], and 429 when the account was at sending for too long.
     pub(crate) fn begin_text_body(
         &self,
-        user_id: i64,
+        holder: impl Into<Holder>,
         room: TextRoom,
         shares: Shares,
     ) -> Result<Place, Problem> {
-        let pause = self.text_sending.pause(user_id, Instant::now());
+        let holder = holder.into();
+        let pause = self.text_sending.pause(holder, Instant::now());
         if !pause.is_zero() {
             return Err(Problem::text_body_rate(
+                holder,
                 i64::try_from(pause.as_millis()).unwrap_or(i64::MAX),
             ));
         }
         self.text_bodies
-            .take_shares((user_id, shares), room.bodies(), "requests with a text")
+            .take_shares((holder, shares), room.bodies(), "requests with a text")
     }
 
     /// Counts the time until it is dropped for the account that sends a text, once for each of its `shares`. What the server
     /// needs for the text afterwards is no matter of the client.
-    pub(crate) fn begin_sending(&self, user_id: i64, room: TextRoom, shares: Shares) -> Sending {
+    pub(crate) fn begin_sending(
+        &self,
+        holder: impl Into<Holder>,
+        room: TextRoom,
+        shares: Shares,
+    ) -> Sending {
         Sending {
-            user_id,
+            holder: holder.into(),
             shares,
             reserve: self
                 .text_body_reserve
@@ -1012,7 +1045,7 @@ struct Taken {
 /// What runs of one kind, by account.
 #[derive(Debug, Default)]
 pub(crate) struct Places {
-    running: Mutex<BTreeMap<i64, Taken>>,
+    running: Mutex<BTreeMap<Holder, Taken>>,
 }
 
 /// Why there is no place.
@@ -1027,19 +1060,20 @@ impl Places {
     /// One place, of so many in all and for one account. Each is one of them, so a refusal can say how many there are.
     pub(crate) fn take(
         self: &Arc<Self>,
-        user_id: i64,
+        holder: impl Into<Holder>,
         (total, per_account): (usize, usize),
         what: &str,
     ) -> Result<Place, Problem> {
-        self.place((user_id, Shares::ONE), (total, per_account))
+        let holder = holder.into();
+        self.place((holder, Shares::ONE), (total, per_account))
             .map_err(|full| {
                 Problem::places(&match full {
                     Full::Own(own) => format!(
-                        "{own} {what} of this account are running, and it can have {per_account} at once"
+                        "{own} {what} of {holder} are running, and {per_account} can at once"
                     ),
-                    Full::All(all) => format!(
-                        "{all} {what} are running, and the server takes {total} at once"
-                    ),
+                    Full::All(all) => {
+                        format!("{all} {what} are running, and the server takes {total} at once")
+                    }
                 })
             })
     }
@@ -1047,14 +1081,15 @@ impl Places {
     /// The same for something that takes more than one of them. Those that run keep what they have, also when there are fewer now.
     pub(crate) fn take_shares(
         self: &Arc<Self>,
-        taker: (i64, Shares),
+        taker: (Holder, Shares),
         most: (usize, usize),
         what: &str,
     ) -> Result<Place, Problem> {
+        let holder = taker.0;
         self.place(taker, most).map_err(|full| {
             Problem::places(&match full {
                 Full::Own(own) => {
-                    format!("{own} {what} of this account are running, and no more can at once")
+                    format!("{own} {what} of {holder} are running, and no more can at once")
                 }
                 Full::All(_) => {
                     format!("as many {what} are running as the server takes at once")
@@ -1065,11 +1100,11 @@ impl Places {
 
     fn place(
         self: &Arc<Self>,
-        (user_id, shares): (i64, Shares),
+        (holder, shares): (Holder, Shares),
         (total, per_account): (usize, usize),
     ) -> Result<Place, Full> {
         let mut running = lock(&self.running);
-        let own = running.get(&user_id).copied().unwrap_or_default();
+        let own = running.get(&holder).copied().unwrap_or_default();
         let all = running
             .values()
             .fold(0_usize, |sum, taken| sum.saturating_add(taken.shares));
@@ -1083,11 +1118,11 @@ impl Places {
             count: own.count.saturating_add(1),
             shares: own.shares.saturating_add(shares.count()),
         };
-        let _before = running.insert(user_id, taken);
+        let _before = running.insert(holder, taken);
         drop(running);
         Ok(Place {
             places: Arc::clone(self),
-            user_id,
+            holder,
             shares,
         })
     }
@@ -1097,18 +1132,18 @@ impl Places {
 #[derive(Debug)]
 pub(crate) struct Place {
     places: Arc<Places>,
-    user_id: i64,
+    holder: Holder,
     shares: Shares,
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
         let mut running = lock(&self.places.running);
-        if let Some(own) = running.get_mut(&self.user_id) {
+        if let Some(own) = running.get_mut(&self.holder) {
             own.count = own.count.saturating_sub(1);
             own.shares = own.shares.saturating_sub(self.shares.count());
             if own.count == 0 {
-                let _none = running.remove(&self.user_id);
+                let _none = running.remove(&self.holder);
             }
         }
     }
@@ -1117,7 +1152,7 @@ impl Drop for Place {
 /// See [`Hosting::begin_sending`].
 #[derive(Debug)]
 pub(crate) struct Sending {
-    user_id: i64,
+    holder: Holder,
     shares: Shares,
     reserve: Duration,
     since: Instant,
@@ -1130,7 +1165,7 @@ impl Sending {
         let own = now
             .saturating_duration_since(self.since)
             .saturating_mul(self.shares.times());
-        self.time.count(self.user_id, own, self.reserve, now);
+        self.time.count(self.holder, own, self.reserve, now);
     }
 }
 

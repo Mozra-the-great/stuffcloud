@@ -52,6 +52,7 @@ pub mod app_addresses;
 pub mod audit_log;
 pub mod auth;
 pub mod caller;
+pub mod edit_links;
 pub mod files;
 pub mod held_names;
 pub mod identities;
@@ -100,6 +101,7 @@ pub use auth::{
     TokenHash, User, token_hash,
 };
 pub use caller::{ActingSession, Credential, CredentialKind};
+pub use edit_links::{ActingLink, EDIT_LINK_REMOVED, EDIT_LINK_SET, EditLink, edit_link_actor};
 pub use held_names::{
     APP_ADDRESS_KIND, HELD_NAME_KIND, HeldNamePage, NameRelease, NameReleased, OwnedHold, RELEASED,
 };
@@ -575,14 +577,14 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 32
+                expected: 33
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33
             ]
         );
         db.check_schema().unwrap();
@@ -670,6 +672,10 @@ pub(crate) mod tests {
         assert_eq!(
             DbError::CredentialEnded(CredentialKind::Token).to_string(),
             "the API token of the request has ended"
+        );
+        assert_eq!(
+            DbError::CredentialEnded(CredentialKind::EditLink).to_string(),
+            "the edit link of the request has ended"
         );
         assert_eq!(
             DbError::PermissionsReduced.to_string(),

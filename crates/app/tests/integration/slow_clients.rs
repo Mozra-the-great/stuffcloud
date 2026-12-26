@@ -12,6 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::common::{Policy, TestApp, bearer, csrf_headers};
+use crate::edit_links::{LINKED, linked, with_secret};
 use crate::hosted::Hosted;
 
 /// Longer than any test takes.
@@ -199,6 +200,58 @@ async fn an_upload_may_take_its_time() {
     let (status, text) = answer(upload).await;
     assert_eq!(status, 201, "{text}");
     until_counted(address, "stuffcloud_connections_open 1\n").await;
+}
+
+/// Whoever has the edit link of a text counts among strangers, not for the account of its owner. A text may take its time there too, and does
+/// not go when strangers need the places.
+#[tokio::test]
+async fn a_text_through_an_edit_link_may_take_its_time_and_no_place_of_the_owner() {
+    let hosted = Hosted::new().await;
+    let garden = crate::hosted::GARDEN;
+    hosted.text(garden, "one").await;
+    let secret = hosted.link(garden).await;
+    let read = hosted.read_with(&secret).await;
+    let etag = read.header("etag").unwrap().to_owned();
+    let limits = RequestLimits {
+        per_account: 1,
+        ..requests(Duration::from_millis(500))
+    };
+    let address = listen(&hosted.app, limits, 30).await;
+    let mut headers = json_headers(with_secret(&secret));
+    headers.push(("if-match".to_owned(), etag));
+    let text = linked("slow").to_string();
+    let (first, rest) = text.split_at(10);
+    let put = head("PUT", LINKED, &expecting(headers), text.len());
+    let mut held = Vec::new();
+    for _ in 0..2 {
+        let mut stream = asked_for_the_body(address, &put).await;
+        stream.write_all(first.as_bytes()).await.unwrap();
+        held.push(stream);
+    }
+    // Two of the four places are left for strangers, whose half logins go for one another.
+    let login = head("POST", LOGIN, &json_headers(csrf_headers()), 100);
+    let mut logins = Vec::new();
+    for _ in 0..8 {
+        logins.push(sends(address, &format!("{login}{{")).await);
+    }
+    for stream in logins {
+        let (status, answered) = answer(stream).await;
+        assert!([429, 503].contains(&status), "{answered}");
+    }
+    // The last of them waited for longer than a JSON document may. The one place of the owner is free all the time.
+    let own = hosted.alice.read_headers();
+    let (status, answered) = get(address, ACCOUNT, &own).await;
+    assert_eq!(status, 200, "{answered}");
+    let mut last = held.pop().unwrap();
+    last.write_all(rest.as_bytes()).await.unwrap();
+    let (status, answered) = answer(last).await;
+    assert_eq!(status, 200, "{answered}");
+    // The other one is only late: somebody was faster.
+    let mut first = held.pop().unwrap();
+    first.write_all(rest.as_bytes()).await.unwrap();
+    let (status, answered) = answer(first).await;
+    assert_eq!(status, 412, "{answered}");
+    assert_eq!(hosted.first_file(garden).await, "slow");
 }
 
 /// Sends `head`, which has to expect it, and waits until the server asks for the body: the request has its place by then.

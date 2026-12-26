@@ -20,6 +20,7 @@ use crate::archive_trial;
 use crate::cli::{CommandError, Opener, json, operator_context, problem_text};
 use crate::cli_user::arguments;
 use crate::config::DEFAULT_MAX_BODY_BYTES;
+use crate::edit_links::{host_remove, host_set};
 use crate::hosting::site_limits;
 use crate::password::Passwords;
 use crate::problem::Problem;
@@ -77,6 +78,16 @@ pub(crate) fn work(
             let step = HostStep::Remove(site_id(id).map_err(failed)?);
             let ctx = operator_context(dry_run);
             return json(&host_step(&(open.write)()?, &step, &ctx).map_err(failed)?);
+        }
+        (["set-edit-link", id], true, dry_run) => {
+            let id = site_id(id).map_err(failed)?;
+            let (db, app) = ((open.write)()?, (open.app)()?);
+            return json(&host_set(&db, id, &app, &operator_context(dry_run)).map_err(failed)?);
+        }
+        (["remove-edit-link", id], true, dry_run) => {
+            let id = site_id(id).map_err(failed)?;
+            let ctx = operator_context(dry_run);
+            return json(&host_remove(&(open.write)()?, id, &ctx).map_err(failed)?);
         }
         (["replace-keys"], true, dry_run) => {
             let _this_instance_has_them = passwords()?;

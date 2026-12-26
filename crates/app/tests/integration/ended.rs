@@ -167,6 +167,10 @@ fn site_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value
                 json!({"title": "", "files": [{"name": "a.md", "content": ""}], "pictures": false}),
             ),
         ),
+        ("/api/v1/sites/{domain}/{name}/text/edit-link", "POST" | "DELETE") => (
+            Some("/api/v1/sites/example.net/garden/text/edit-link"),
+            None,
+        ),
         ("/api/v1/sites/{domain}/{name}/password", "PUT") => (
             Some("/api/v1/sites/example.net/garden/password"),
             Some(json!({"password": "tomatoes in may"})),
@@ -613,7 +617,9 @@ fn refused_row(caller: &Authentication, rule: &str) -> (Option<String>, String, 
             format!("user:{}/token:{}", token.owner.id, token.token_id)
         }
         Authentication::Session(session) => format!("user:{}", session.user.id),
-        Authentication::Anonymous => panic!("nobody is refused by name"),
+        Authentication::Anonymous | Authentication::EditLink(_) => {
+            panic!("nobody is refused by name")
+        }
     };
     (Some(actor), "token".to_owned(), format!("use:{rule}"))
 }
@@ -980,7 +986,14 @@ async fn a_failed_audit_write_gives_the_minute_back_after_a_pause() {
 fn writes() -> Vec<Declared> {
     declared_routes()
         .into_iter()
-        .filter(|route| route.method != Method::GET && route.requirement != Requirement::Public)
+        .filter(|route| route.method != Method::GET)
+        // What a link may write is in `edit_links.rs`.
+        .filter(|route| {
+            !matches!(
+                route.requirement,
+                Requirement::Public | Requirement::EditLink
+            )
+        })
         .collect()
 }
 

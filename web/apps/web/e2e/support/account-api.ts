@@ -1,5 +1,6 @@
 import type { BrowserContext, Request, Route } from '@playwright/test';
 import type { components } from '@stuffcloud/api-client';
+import { MockTexts } from './mock-texts.ts';
 import { API_PREFIX, APPEARANCE_SETTING, TOOLS_SETTING } from './network.ts';
 import { answersCeremony, CEREMONY_MS, knownPasskey, type KnownPasskey } from './passkeys.ts';
 
@@ -308,6 +309,8 @@ export class AccountApi {
   readonly limitsUsed = new Map<string, Body<'LimitsUsed'>>();
   /** The sites of the own account, what is special about the disk, and how many accounts the server puts on a page of their usage. */
   ownSites: readonly MockOwnSite[] = [];
+  /** The texts of the own account, and their edit links; the list has them behind the other sites. */
+  readonly texts: MockTexts;
   disk: Partial<Body<'DiskUsage'>> = {};
   usagePerPage = 50;
   /** The accounts of people, and how many of them the server puts on a page. */
@@ -375,6 +378,7 @@ export class AccountApi {
 
   constructor(origin: string) {
     this.#origin = origin;
+    this.texts = new MockTexts(origin);
   }
 
   /** Who may register; `undefined` while no admin has written the setting (then `invite-only` holds). */
@@ -481,6 +485,10 @@ export class AccountApi {
     }
     if (/^[A-Z]+ \/tokens(?:\/|$)/.test(operation)) {
       return this.#ownTokens(operation, request);
+    }
+    const ofText = this.texts.answer(operation, request, this.signedIn);
+    if (ofText !== undefined) {
+      return ofText;
     }
     if (OWN_SITE.test(operation)) {
       return this.#ownSite(operation, request);
@@ -705,7 +713,7 @@ export class AccountApi {
       return problem(401, 'unauthenticated');
     }
     const after = Number(new URL(request.url()).searchParams.get('after') ?? 0);
-    const rest = this.ownSites
+    const rest = [...this.ownSites, ...(this.texts.metas() as readonly MockOwnSite[])]
       .map((site, index) => {
         const [name = '', ...zone] = site.address.split('.');
         return { ...site, id: index + 1, name, zone: zone.join('.') };

@@ -1,6 +1,7 @@
 ### Changed
 - Every directory that is made for a file or comes out of an archive counts like a file for the pace of an account (90 000 at once,
-  then 10 a second), because it costs the disk as much, and so do the files of a text (#544). A text never waits for that pace.
+  then 10 a second), because it costs the disk as much, and so do the files of a text (#544). A text never waits for that pace,
+  and what comes through edit links does not count for the account.
 
 ### Fixed
 - An archive that the quotas allow is no longer ended in the middle because the account sent too many files in a short time (#544).

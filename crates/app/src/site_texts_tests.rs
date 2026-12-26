@@ -52,3 +52,34 @@ async fn a_rendering_that_hangs_is_in_the_log() {
     assert_eq!(watched(1, Duration::from_millis(1), work(slow)).await, 7);
     assert_eq!(lines(), 1);
 }
+
+/// Whoever has an edit link hears nothing about the account behind the text.
+#[test]
+fn an_answer_to_a_link_says_nothing_of_the_owner() {
+    let secret = "the account has 3 of 3 sites";
+    for (kind, told) in [
+        (
+            ProblemKind::LimitReached,
+            "the site of the text has no room for this much. Whoever gave you the edit link can change that",
+        ),
+        (
+            ProblemKind::Forbidden,
+            "the text cannot be changed at the moment. Whoever gave you the edit link can change that",
+        ),
+    ] {
+        assert_eq!(
+            for_link(Problem::with_detail(kind, secret)),
+            Problem::with_detail(kind, told)
+        );
+    }
+    // The account was disabled, or the site deleted, meanwhile: the same answer as for a link that never opened anything.
+    for kind in [ProblemKind::InvalidCredentials, ProblemKind::NotFound] {
+        assert_eq!(
+            for_link(Problem::with_detail(kind, secret)),
+            edit_link_refused()
+        );
+    }
+    // The others are about the text, or about the server.
+    let conflict = Problem::with_detail(ProblemKind::Conflict, "a text is being published");
+    assert_eq!(for_link(conflict.clone()), conflict);
+}

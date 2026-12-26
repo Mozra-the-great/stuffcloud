@@ -39,6 +39,7 @@ use crate::accounts::account;
 use crate::authz::router_for;
 use crate::common::{Browser, EPOCH, Policy, TestApp, bearer, csrf_headers, publish};
 use crate::second_factor::{PASSPHRASE, STEP_MS, challenge_of, enrol, now_digits};
+use crate::session_list::id_of;
 
 const SESSION_ENDED: &str = "the session has ended";
 const TOKEN_ENDED: &str =
@@ -370,6 +371,13 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
             (Some("/api/v1/admin/users/bob/password-reset"), None)
         }
         ("/api/v1/admin/users/{login}", "DELETE") => (Some("/api/v1/admin/users/bob"), None),
+        ("/api/v1/admin/users/{login}/sessions", "DELETE") => {
+            (Some("/api/v1/admin/users/bob/sessions"), None)
+        }
+        ("/api/v1/account/sessions/{id}", "DELETE") => (
+            Some("/api/v1/account/sessions/0000000000000000000000000000000b"),
+            None,
+        ),
         ("/api/v1/admin/users/{login}/limits", "PUT") => (
             Some("/api/v1/admin/users/bob/limits"),
             Some(
@@ -450,7 +458,10 @@ async fn scene() -> Scene {
         )
         .unwrap();
     app.sql(
-        "INSERT INTO oidc_identities (user_id, issuer, subject, created_at)
+        "INSERT INTO sessions (token_hash, csrf_hash, user_id, created_at, last_seen_at, public_id)
+         SELECT randomblob(32), randomblob(32), id, 0, 0, '0000000000000000000000000000000b'
+         FROM users WHERE login = 'alice';
+         INSERT INTO oidc_identities (user_id, issuer, subject, created_at)
          SELECT id, 'http://localhost:1/', 'alice', 0 FROM users WHERE login = 'alice';
          INSERT INTO passkeys (user_id, public_id, credential_id, public_key, user_handle, rp_id,
              name, sign_count, backup_eligible, backed_up, transports, created_at, updated_at)
@@ -1470,6 +1481,9 @@ enum Ending {
     Logout,
     Rotation,
     Reset,
+    /// From another session of the account.
+    FromTheList,
+    ByAnAdmin,
 }
 
 /// The token of a new reset link for `alice`.
@@ -1491,6 +1505,18 @@ fn reset_link(app: &TestApp) -> Token {
 async fn end(app: &TestApp, alice: &Browser, ending: Ending) {
     let headers = alice.write_headers();
     let reply = match ending {
+        Ending::FromTheList => {
+            let path = format!("/api/v1/account/sessions/{}", id_of(app, alice).await);
+            let other = app.session_for(alice.session.user.id);
+            app.call(Method::DELETE, &path, &other.write_headers(), None)
+                .await
+        }
+        Ending::ByAnAdmin => {
+            let admin = app.login("root", Role::Admin);
+            let path = "/api/v1/admin/users/alice/sessions";
+            app.call(Method::DELETE, path, &admin.write_headers(), None)
+                .await
+        }
         Ending::Everywhere => {
             app.call(Method::DELETE, "/api/v1/auth/sessions", &headers, None)
                 .await
@@ -1536,6 +1562,8 @@ async fn a_held_request_of_an_ended_session_checks_no_password() {
         Ending::Logout,
         Ending::Rotation,
         Ending::Reset,
+        Ending::FromTheList,
+        Ending::ByAnAdmin,
     ] {
         let app = TestApp::frozen(Policy::Production);
         let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;

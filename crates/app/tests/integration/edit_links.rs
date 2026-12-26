@@ -977,6 +977,36 @@ async fn signing_out_everywhere_ends_the_links_when_asked() {
     assert_eq!(hosted.actors("site.edit_link_removed"), [actor]);
 }
 
+/// The same when an admin signs the person out (ADR 0075).
+#[tokio::test]
+async fn an_admin_who_signs_a_person_out_ends_the_links_when_asked() {
+    let mut hosted = Hosted::new().await;
+    hosted.text(GARDEN, "one").await;
+    let secret = hosted.link(GARDEN).await;
+    let bobs = link_of_bob(&hosted).await;
+    for (query, ended) in [
+        ("", 0),
+        ("?end_edit_links=false", 0),
+        ("?end_edit_links=true", 1),
+        ("?end_edit_links=true", 0),
+    ] {
+        let path = format!("/api/v1/admin/users/alice/sessions{query}");
+        let out = hosted.ask(&hosted.root, Method::DELETE, &path, None).await;
+        assert_eq!(
+            out.json(),
+            json!({"ended": 1, "revoked_tokens": 0, "ended_edit_links": ended}),
+            "{query}"
+        );
+        hosted.logins_again();
+        let status = hosted.read_with(&secret).await.status;
+        let over = query.ends_with("true");
+        assert_eq!(status, if over { 401 } else { 200 }, "{query}");
+    }
+    assert_eq!(hosted.read_with(&bobs).await.status, 200);
+    let actor = format!("user:{}/session", hosted.root.session.user.id);
+    assert_eq!(hosted.actors("site.edit_link_removed"), [actor]);
+}
+
 /// With the link from an admin. The answer says nothing about the edit links in any case.
 #[tokio::test]
 async fn a_password_reset_ends_the_links_when_asked() {

@@ -27,6 +27,7 @@ SQLite (rusqlite, WAL).
 - `passkeys.rs`: passkeys: counter, names, last way in; each write reads the passkey again
 - `second_factor.rs`: TOTP credential with replay guard, per-code salted recovery codes, sign-in challenges, step-up
   mark, pending enrolment bound to a session and expiring, wrong-code count
+- `sessions.rs`: the list of the sessions of a person, ending one or all; ADR 0075
 - `sign_in_changes.rs`: what the owner is told about a changed way to log in or API token: written in the transaction of
   the change, limits per kind, due mails and their retries, accounts take turns; ADR 0040, ADR 0042
 - `tokens.rs`: API tokens: hashed secrets, scopes, expiry, last use, rotation; service accounts

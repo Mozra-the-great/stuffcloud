@@ -15,12 +15,13 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 use stuffcloud_core::account_limits::AccountLimits;
-use stuffcloud_core::session::latest_start;
+use stuffcloud_core::session::{SignedInWith, latest_start};
 
 use crate::account_limits::own_limits;
 use crate::admin_accounts::read_details;
 use crate::audit_log::{AUDIT_PAGE_SPAN, AuditPage, COLUMNS, entry};
 use crate::auth::{USER_KIND, actor, audit, read_user};
+use crate::sessions::way_from;
 use crate::store::WriteContext;
 use crate::{
     AccountDetails, ApiToken, Database, DbError, HeldName, Passkey, RecordedChange,
@@ -310,6 +311,8 @@ pub const TABLES: &[StoredTable] = &[
             ("created_at", Shown),
             ("last_seen_at", Shown),
             ("stepped_up_at", Shown),
+            ("public_id", Internal),
+            ("signed_in_with", Shown),
         ],
         rows: Some("user_id = ?1"),
     },
@@ -484,6 +487,8 @@ pub struct SessionTimes {
     pub last_seen_at: i64,
     /// When its owner last confirmed it.
     pub stepped_up_at: Option<i64>,
+    /// How its owner logged in; `None` when that was not stored yet.
+    pub signed_in_with: Option<SignedInWith>,
 }
 
 /// An account at an identity provider that logs in to this one.
@@ -569,16 +574,22 @@ fn credential_times(
 
 fn sessions(conn: &Connection, user_id: i64) -> Result<Vec<SessionTimes>, DbError> {
     let mut statement = conn.prepare(
-        "SELECT created_at, last_seen_at, stepped_up_at FROM sessions WHERE user_id = ?1 ORDER BY id",
+        "SELECT created_at, last_seen_at, stepped_up_at, signed_in_with FROM sessions
+         WHERE user_id = ?1 ORDER BY id",
     )?;
     let rows = statement.query_map([user_id], |row| {
-        Ok(SessionTimes {
-            created_at: row.get(0)?,
-            last_seen_at: row.get(1)?,
-            stepped_up_at: row.get(2)?,
-        })
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
     })?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    rows.map(|row| {
+        let (created_at, last_seen_at, stepped_up_at, way) = row?;
+        Ok(SessionTimes {
+            created_at,
+            last_seen_at,
+            stepped_up_at,
+            signed_in_with: way_from(way)?,
+        })
+    })
+    .collect()
 }
 
 pub(crate) fn identities(conn: &Connection, user_id: i64) -> Result<Vec<LinkedIdentity>, DbError> {

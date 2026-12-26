@@ -56,7 +56,7 @@ site any more: until then the log says so, step 3 does not end, and the account 
 | `second_factor_challenges` | the hash of an open second step | 5 minutes | gone |
 | `passkeys` | public key, name, times, whether it is synced | removed | gone |
 | `oidc_identities` | the account at an identity provider: its address, the number it has there, when it was linked and last used | unlinked | gone |
-| `sessions` | hashes of the tokens, times; no address and no browser | the session ends: 8 hours without use, 7 days at most (the defaults of `STUFFCLOUD_SESSION_IDLE_MINUTES`, 5 minutes to 7 days, and `STUFFCLOUD_SESSION_ABSOLUTE_HOURS`, 1 hour to 90 days) | gone |
+| `sessions` | hashes of the tokens, a random id for the list of the sessions, times, whether the login was with a password, a passkey or the provider; no address and no browser | the session ends: 8 hours without use, 7 days at most (the defaults of `STUFFCLOUD_SESSION_IDLE_MINUTES`, 5 minutes to 7 days, and `STUFFCLOUD_SESSION_ABSOLUTE_HOURS`, 1 hour to 90 days) | gone |
 | `account_limits` | limits an admin set for this account alone (how many sites, how much storage, how large a site can be), when they were set | the admin takes them away | gone |
 | `api_tokens` | name, first 12 characters, hash, scopes, times | revoked or expired | gone, with the tokens they made |
 | `password_resets` | the hash of the link | used, or 60 minutes | gone, also those an admin made for others |

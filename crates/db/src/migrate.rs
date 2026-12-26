@@ -195,8 +195,13 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 34,
+        name: "session_list",
+        sql: include_str!("../migrations/0034_session_list.sql"),
+    },
+    Migration {
+        version: 35,
         name: "texts_read_once",
-        sql: include_str!("../migrations/0034_texts_read_once.sql"),
+        sql: include_str!("../migrations/0035_texts_read_once.sql"),
     },
 ];
 
@@ -615,7 +620,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             migrate(&mut conn, MIGRATIONS).unwrap().applied,
-            [27, 28, 29, 30, 31, 32, 33, 34]
+            [27, 28, 29, 30, 31, 32, 33, 34, 35]
         );
         let drafts: i64 = conn
             .query_row(
@@ -658,7 +663,7 @@ mod tests {
             report.applied,
             vec![
                 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
-                30, 31, 32, 33, 34
+                30, 31, 32, 33, 34, 35
             ]
         );
         let provenance: Option<i64> = conn
@@ -728,7 +733,7 @@ mod tests {
             report.applied,
             vec![
                 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
-                31, 32, 33, 34
+                31, 32, 33, 34, 35
             ]
         );
         let origins: Vec<(i64, String)> = {
@@ -906,6 +911,40 @@ mod tests {
         }
     }
 
+    /// Migration 34 on a database with sessions: each gets a name of its own, and how it began is not known.
+    #[test]
+    fn the_migration_of_the_session_list_names_every_session() {
+        let mut conn = memory();
+        assert_eq!(migrate(&mut conn, &MIGRATIONS[..33]).unwrap().version, 33);
+        conn.execute_batch(
+            "INSERT INTO users (login, kind, role, created_at, updated_at)
+                 VALUES ('alice', 'person', 'user', 1, 1);
+             INSERT INTO sessions (token_hash, csrf_hash, user_id, created_at, last_seen_at)
+                 VALUES (randomblob(32), randomblob(32), 1, 1, 1),
+                        (randomblob(32), randomblob(32), 1, 2, 2);",
+        )
+        .unwrap();
+        assert_eq!(migrate(&mut conn, &MIGRATIONS[..34]).unwrap().applied, [34]);
+        let (names, long, ways): (i64, i64, i64) = conn
+            .query_row(
+                "SELECT count(DISTINCT public_id), sum(length(public_id)), count(signed_in_with)
+                 FROM sessions",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((names, long, ways), (2, 64, 0));
+        for wrong in [
+            "public_id = 'abc'",
+            "public_id = '0000000000000000000000000000000G'",
+            "public_id = (SELECT public_id FROM sessions WHERE id = 2)",
+            "signed_in_with = 'magic'",
+        ] {
+            let update = format!("UPDATE sessions SET {wrong} WHERE id = 1");
+            assert!(conn.execute(&update, []).is_err(), "{wrong}");
+        }
+    }
+
     /// Without a link so far, the first one is number 1, and its number does not come back.
     #[test]
     fn the_first_link_after_the_identity_migration_is_number_one() {
@@ -933,7 +972,7 @@ mod tests {
     #[test]
     fn the_migration_to_texts_read_once_knows_the_file_of_edge() {
         let mut conn = memory();
-        let _report = migrate(&mut conn, &MIGRATIONS[..33]).unwrap();
+        let _report = migrate(&mut conn, &MIGRATIONS[..34]).unwrap();
         conn.execute_batch("UPDATE edge_file SET last = zeroblob(16), next = randomblob(16)")
             .unwrap();
         let _report = migrate(&mut conn, MIGRATIONS).unwrap();

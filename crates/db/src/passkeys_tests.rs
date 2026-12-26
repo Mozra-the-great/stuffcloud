@@ -5,7 +5,7 @@ use std::sync::{Arc, Barrier};
 use stuffcloud_core::etag::Condition;
 use stuffcloud_core::recovery::{CODE_BYTES, COUNT, RecoveryCode, set_from};
 use stuffcloud_core::second_factor::{CHALLENGE_TTL_MS, SecondFactor};
-use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_core::session::{Role, SignedInWith, UserKind};
 use stuffcloud_core::token::Token;
 use stuffcloud_core::totp::{Secret, code_at, step_at};
 
@@ -668,6 +668,8 @@ fn a_login_starts_a_session_and_records_the_use() {
     };
     assert_eq!(session.user.id, alice);
     assert!(alive(&db, 5));
+    let list = db.sessions_of(alice, &T, NOW + 9).unwrap();
+    assert_eq!(list[0].signed_in_with, Some(SignedInWith::Passkey));
     let after = db.passkey(alice, id(1)).unwrap().unwrap();
     assert_eq!(
         after,

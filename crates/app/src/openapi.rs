@@ -54,6 +54,7 @@ use crate::secrets::{
     SecretsStatus, Unavailable, UnavailableSecret,
 };
 use crate::secrets_api;
+use crate::session_list::{self, SessionEntry, SessionList};
 use crate::sessions::{self, EndedSessions, SessionState, SessionTimes, SessionUser};
 use crate::settings;
 use crate::sign_in_changes::{self, SignInChangeEntry, SignInChanges};
@@ -92,6 +93,7 @@ use stuffcloud_core::passkey::{
 };
 use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest};
 use stuffcloud_core::secret::SecretField;
+use stuffcloud_core::session::SignedInWith;
 use stuffcloud_core::sign_in_change::SignInChange;
 use stuffcloud_core::site_request::{
     LifetimeRequest, NewSiteRequest, PublishRequest, SitePasswordRequest, SiteSpec, ToFilesRequest,
@@ -115,6 +117,9 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         sessions::get_session,
         sessions::delete_session,
         sessions::delete_sessions,
+        session_list::list_sessions,
+        session_list::end_one_session,
+        session_list::end_user_sessions,
         accounts::login,
         accounts::register,
         accounts::reset_password,
@@ -293,6 +298,9 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         SessionState,
         SessionUser,
         SessionTimes,
+        SessionEntry,
+        SessionList,
+        SignedInWith,
         EndedSessions,
         LoginRequest,
         RegisterRequest,

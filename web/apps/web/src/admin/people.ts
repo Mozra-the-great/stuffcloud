@@ -161,6 +161,55 @@ export async function isThere(
   return stopOf(reply).kind === 'gone' ? false : undefined;
 }
 
+/** What goes along when somebody is signed out everywhere (#512). */
+export interface Along {
+  readonly tokens: boolean;
+  readonly links: boolean;
+}
+
+/** What has ended with the sessions of a person, as the server counts it. */
+export interface SignedOutPerson {
+  readonly kind: 'signed-out-person';
+  readonly sessions: number;
+  readonly tokens: number;
+  readonly links: number;
+}
+
+/** Ends every session of a person; the account stays as it is. */
+export async function signOutPerson(
+  session: SessionStore,
+  login: string,
+  { tokens, links }: Along,
+): Promise<SignedOutPerson | { readonly kind: 'own-account' } | Stop> {
+  const query = {
+    ...(tokens ? { revoke_tokens: true } : {}),
+    ...(links ? { end_edit_links: true } : {}),
+  };
+  const reply = await session.write((client) =>
+    client.DELETE('/api/v1/admin/users/{login}/sessions', { params: { path: { login }, query } }),
+  );
+  const data = isRecord(reply?.data) ? reply.data : {};
+  if (typeof data['ended'] === 'number') {
+    return {
+      kind: 'signed-out-person',
+      sessions: data['ended'],
+      tokens: count(data['revoked_tokens']),
+      links: count(data['ended_edit_links']),
+    };
+  }
+  return isProblem(reply?.error, 'own-account') ? { kind: 'own-account' } : stopOf(reply);
+}
+
+/** What the server ended, in words. */
+export function signedOutText(login: string, ended: SignedOutPerson): string {
+  const { sessions, tokens, links } = ended;
+  return [
+    t('admin.people.signOutDone', { login, count: sessions }),
+    ...(tokens === 0 ? [] : [t('admin.people.signOutTokensDone', { count: tokens })]),
+    ...(links === 0 ? [] : [t('admin.people.signOutLinksDone', { count: links })]),
+  ].join(' ');
+}
+
 /** What somebody wants to make of an account. */
 export interface Change {
   readonly person: Person;

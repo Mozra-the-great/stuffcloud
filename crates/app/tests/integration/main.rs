@@ -45,6 +45,7 @@ mod provider;
 mod second_factor;
 mod secrets;
 mod session_cookies;
+mod session_list;
 mod sign_in_changes;
 mod site_archive;
 mod site_conversions;

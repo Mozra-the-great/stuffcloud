@@ -1485,6 +1485,114 @@
         }
       }
     },
+    "/api/v1/account/sessions": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`GET /api/v1/account/sessions`.",
+        "operationId": "listSessions",
+        "responses": {
+          "200": {
+            "description": "The valid sessions of the account, the newest login first: when each began, when it was last used, how its owner logged in and whether it is this one. The server stores neither the browser nor the address",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "There is no session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A browser session is needed (not an API token)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/account/sessions/{id}": {
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "`DELETE /api/v1/account/sessions/{id}`.",
+        "operationId": "endSession",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The id of the session from GET /api/v1/account/sessions",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions; the generated client adds it when given `csrfToken`)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The session has ended: its next request, and every write it has not finished, gets a 401. When it was the one that asks, both cookies are deleted"
+          },
+          "401": {
+            "description": "There is no session",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The session needs a step-up (step-up-required; DELETE /api/v1/auth/session and DELETE /api/v1/auth/sessions need none), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The account has no session with this id: it has ended, belongs to somebody else or never was",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/account/sign-in-changes": {
       "get": {
         "tags": [
@@ -4292,6 +4400,118 @@
           },
           "404": {
             "description": "No account has this login name",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{login}/sessions": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "`DELETE /api/v1/admin/users/{login}/sessions`.",
+        "operationId": "endUserSessions",
+        "parameters": [
+          {
+            "name": "login",
+            "in": "path",
+            "description": "The person's login name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "revoke_tokens",
+            "in": "query",
+            "description": "`true`: also revoke every API token of the account and what they made (default: the tokens stay)",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "end_edit_links",
+            "in": "query",
+            "description": "`true`: also end every edit link of the texts of the account (default: the links stay)",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every session of the person has ended, with what was asked for along with them; none is fine. The account stays as it is, and the person can log in again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndedSessions"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed or unknown query parameter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account lacks the permission admin:users:write, the session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No person has this login name",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is the caller's own account (own-account): DELETE /api/v1/auth/sessions signs that out everywhere",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17253,7 +17473,7 @@
       },
       "EndedSessions": {
         "type": "object",
-        "description": "`DELETE /api/v1/auth/sessions`.",
+        "description": "`DELETE /api/v1/auth/sessions` and `DELETE /api/v1/admin/users/{login}/sessions`.",
         "required": [
           "ended",
           "revoked_tokens",
@@ -17263,7 +17483,7 @@
           "ended": {
             "type": "integer",
             "format": "int64",
-            "description": "How many sessions were ended (the current one included).",
+            "description": "How many sessions were ended (for the own account the current one included).",
             "minimum": 0
           },
           "ended_edit_links": {
@@ -18268,6 +18488,17 @@
           "last_seen_at": {
             "type": "string",
             "description": "Its last recorded use."
+          },
+          "signed_in_with": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignedInWith",
+                "description": "How its owner logged in; absent when that was not stored yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "stepped_up_at": {
             "type": [
@@ -21012,6 +21243,62 @@
           }
         }
       },
+      "SessionEntry": {
+        "type": "object",
+        "description": "A session of the account.",
+        "required": [
+          "id",
+          "created_at",
+          "last_used_at",
+          "current"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "When it began: the login (RFC 3339, UTC)."
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether it is the session that asks."
+          },
+          "id": {
+            "type": "string",
+            "description": "The id that ends it: random, and it stays the same as long as the session lives. It gives no access.",
+            "example": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+          },
+          "last_used_at": {
+            "type": "string",
+            "description": "When it was last used (RFC 3339, UTC). It is written down at most once a minute."
+          },
+          "signed_in_with": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignedInWith",
+                "description": "How its owner logged in. Absent for a session that began before this was stored."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "SessionList": {
+        "type": "object",
+        "description": "`GET /api/v1/account/sessions`.",
+        "required": [
+          "sessions"
+        ],
+        "properties": {
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionEntry"
+            },
+            "description": "Every valid session of the account, the newest login first."
+          }
+        }
+      },
       "SessionState": {
         "type": "object",
         "description": "`GET /api/v1/auth/session`.",
@@ -21192,6 +21479,15 @@
             "example": "public-key"
           }
         }
+      },
+      "SignedInWith": {
+        "type": "string",
+        "description": "What proved the person when a session began (ADR 0075): enough to tell the own logins apart, and nothing about the browser.",
+        "enum": [
+          "password",
+          "passkey",
+          "provider"
+        ]
       },
       "Signup": {
         "type": "object",

@@ -205,6 +205,33 @@ export interface MockPerson {
   readonly former?: boolean;
 }
 
+/** A session of the own account, as the list of its page shows it (#512). */
+export type MockSession = Body<'SessionEntry'>;
+
+/** The sessions of the account: the one of this browser, and two others. */
+export const SESSIONS: readonly MockSession[] = [
+  {
+    id: '0a'.repeat(16),
+    created_at: '2026-12-22T11:58:00Z',
+    last_used_at: '2026-12-22T12:00:00Z',
+    signed_in_with: 'password',
+    current: true,
+  },
+  {
+    id: '0b'.repeat(16),
+    created_at: '2026-12-21T07:15:00Z',
+    last_used_at: '2026-12-21T19:42:00Z',
+    signed_in_with: 'passkey',
+    current: false,
+  },
+  {
+    id: '0c'.repeat(16),
+    created_at: '2026-12-20T21:03:00Z',
+    last_used_at: '2026-12-20T21:09:00Z',
+    current: false,
+  },
+];
+
 /** The address of the app of the mock, as the zones see it. */
 const APP_HOST = 'stuff.example.org';
 
@@ -328,6 +355,8 @@ export class AccountApi {
     },
   ];
   peoplePerPage = 50;
+  /** The sessions of the own account. */
+  sessions: readonly MockSession[] = SESSIONS;
   /** The zones by domain, and the sites in them. */
   readonly zones = new Map<string, MockZone>();
   sites: MockSite[] = [];
@@ -494,6 +523,9 @@ export class AccountApi {
     }
     if (OWN_SITE.test(operation)) {
       return this.#ownSite(operation, request);
+    }
+    if (/^[A-Z]+ \/account\/sessions(?:\/|$)/.test(operation)) {
+      return this.#ownSessions(operation);
     }
     switch (operation) {
       case 'GET /auth/session':
@@ -695,6 +727,9 @@ export class AccountApi {
     }
     if (path.endsWith('/limits')) {
       return this.#limits(method, first, request);
+    }
+    if (area === 'users' && method === 'DELETE' && path.endsWith('/sessions')) {
+      return this.#signOutPerson(first, new URL(request.url()).searchParams);
     }
     if (area === 'users' && !path.includes('/tokens')) {
       return this.#person(method, first, request);
@@ -1144,6 +1179,56 @@ export class AccountApi {
         token: INVITATION,
         link: `${this.#origin}/register#invitation=${INVITATION}`,
       },
+    };
+  }
+
+  /** The list of the own sessions, and the end of one, which needs a fresh session (ADR 0075). */
+  #ownSessions(operation: string): Answer {
+    if (!this.signedIn) {
+      return problem(401, 'unauthenticated');
+    }
+    if (operation === 'GET /account/sessions') {
+      return {
+        status: 200,
+        body: { sessions: [...this.sessions] } satisfies Body<'SessionList'>,
+      };
+    }
+    if (!this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    const ended = this.sessions.find(({ id }) => operation === `DELETE /account/sessions/${id}`);
+    if (ended === undefined) {
+      return problem(404, 'not-found');
+    }
+    this.sessions = this.sessions.filter((one) => one !== ended);
+    return ended.current ? this.#leave({ status: 204 }) : { status: 204 };
+  }
+
+  /** Signs a person out everywhere, with the tokens and the edit links when the request says so. */
+  #signOutPerson(login: string, query: URLSearchParams): Answer {
+    if (!this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    if (login === ALICE.login) {
+      return problem(409, 'own-account');
+    }
+    const stored = this.people.find((one) => one.login === login);
+    if (stored === undefined) {
+      return problem(404, 'not-found');
+    }
+    this.people = this.people.map((one) => (one === stored ? { ...one, sessions: 0 } : one));
+    const tokens = query.get('revoke_tokens') === 'true';
+    const revoked = tokens ? this.tokens.filter(({ owner }) => owner === login).length : 0;
+    if (tokens) {
+      this.tokens = this.tokens.filter(({ owner }) => owner !== login);
+    }
+    return {
+      status: 200,
+      body: {
+        ended: stored.sessions,
+        revoked_tokens: revoked,
+        ended_edit_links: query.get('end_edit_links') === 'true' ? 1 : 0,
+      } satisfies Body<'EndedSessions'>,
     };
   }
 

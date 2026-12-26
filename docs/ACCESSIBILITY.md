@@ -142,6 +142,8 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
 - **Linked account of a provider** (`/account/provider`): built like the pages with a list of the admin area below. The button names the
   provider ("Unlink https://…"). The confirmation at the provider leaves the page, which its text says before; afterwards a toast that stays
   says to start the change again. The toasts of this way go when the session ends. A tab that keeps nothing does not leave: the alert region says why.
+- **Own sessions** (`/account/sessions`): built like the pages with a list of the admin area below. The button of an entry names the time of its login, the own
+  one has no button and says "This session". "Sign out everywhere" stays on the page below every step, and its description says what it ends.
 - **Own API tokens** (`/account/tokens`): built like the pages with a list of the admin area below. The buttons of a row name the token, the
   rights are words and not scopes, and what goes with a token is a table in the question.
 - **Own data** (`/account/data`): two parts with a heading each; giving up leads the focus back to the heading of the part. While the copy is

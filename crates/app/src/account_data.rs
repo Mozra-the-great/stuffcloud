@@ -31,7 +31,7 @@ use serde::Serialize;
 use stuffcloud_core::account::Login;
 use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::query::ExportQuery;
-use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_core::session::{Role, SignedInWith, UserKind};
 use stuffcloud_core::site_text::SavedText;
 use stuffcloud_db::auth::{USER_KIND, actor, session_actor};
 use stuffcloud_db::{
@@ -129,6 +129,9 @@ pub struct ExportedSession {
     pub last_seen_at: String,
     /// When its owner last confirmed it.
     pub stepped_up_at: Option<String>,
+    /// How its owner logged in; absent when that was not stored yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_in_with: Option<SignedInWith>,
 }
 
 /// A link that works until it ends.
@@ -682,6 +685,7 @@ fn describe(data: AccountData, files: Files, now: i64) -> Result<AccountExport, 
                     created_at: rfc3339(session.created_at)?,
                     last_seen_at: rfc3339(session.last_seen_at)?,
                     stepped_up_at: time(session.stepped_up_at)?,
+                    signed_in_with: session.signed_in_with,
                 })
             })
             .collect::<Result<_, Problem>>()?,

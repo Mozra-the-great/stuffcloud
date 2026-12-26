@@ -73,9 +73,9 @@ use stuffcloud_core::sign_in_change::SignInChange;
 use crate::accounts::{INVITATION_KIND, read_record};
 use crate::admin_accounts::{is_disabled, revoke_own_invitations};
 use crate::auth::{
-    USER_KIND, User, audit, audit_role, end_all, read_user, token_actor, touch_due, user_from,
+    USER_KIND, User, audit, audit_role, read_user, token_actor, touch_due, user_from,
 };
-use crate::edit_links::end_account_links;
+use crate::sessions::sign_out_in;
 use crate::sign_in_changes::record as record_change;
 use crate::site_life::restart_grace_of_account;
 use crate::sites::{StrandedSites, files_wait_of, stranded_by_account};
@@ -1377,8 +1377,8 @@ impl Database {
         Ok(TokenRevokeAll::Revoked(revoked))
     }
 
-    /// Ends every session of an account in one transaction with what goes `along`: "log out everywhere". `actor` is the audit actor of the
-    /// session events and `credential` the one of the revocations and of the links that ended (#299).
+    /// Ends every session of an account in one transaction with what goes `along`: "log out everywhere". `who` has the audit actor of the
+    /// session events and the one of the revocations and of the links that ended (#299).
     ///
     /// # Errors
     ///
@@ -1387,28 +1387,14 @@ impl Database {
         &self,
         user_id: i64,
         along: Along,
-        (actor, credential): (Option<&str>, Option<&str>),
+        who: (Option<&str>, Option<&str>),
         now: i64,
     ) -> Result<SignedOut, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let sessions = end_all(&tx, user_id, actor, "session.ended_all", now)?;
-        let tokens = if along.tokens {
-            revoke_account_tokens(&tx, user_id, credential, now)?
-        } else {
-            Vec::new()
-        };
-        let edit_links = if along.edit_links {
-            end_account_links(&tx, user_id, credential, now)?
-        } else {
-            0
-        };
+        let ended = sign_out_in(&tx, user_id, along, who, now)?;
         tx.commit()?;
-        Ok(SignedOut {
-            sessions,
-            tokens,
-            edit_links,
-        })
+        Ok(ended)
     }
 
     /// Looks a token up by the hash of its secret at `now`. A valid token's use is recorded at

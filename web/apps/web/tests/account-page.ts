@@ -30,6 +30,7 @@ export function open(
     | 'factor'
     | 'passkeys'
     | 'tokens'
+    | 'sessions'
     | 'data'
     | 'upload'
     | 'usage'

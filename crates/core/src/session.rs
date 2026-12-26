@@ -148,7 +148,47 @@ pub enum UserKind {
     Service,
 }
 
-/// A stored role or kind name that this build does not know.
+/// What proved the person when a session began (ADR 0075): enough to tell the own logins apart, and nothing about the browser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub enum SignedInWith {
+    /// The password, alone or with a code; also the registration with one.
+    Password,
+    /// A passkey, alone or after the password.
+    Passkey,
+    /// The account at the identity provider.
+    Provider,
+}
+
+impl SignedInWith {
+    /// Every way.
+    pub const ALL: [Self; 3] = [Self::Password, Self::Passkey, Self::Provider];
+
+    /// The stored and serialised name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Password => "password",
+            Self::Passkey => "passkey",
+            Self::Provider => "provider",
+        }
+    }
+
+    /// Parses a stored name.
+    ///
+    /// # Errors
+    ///
+    /// [`UnknownName`] for any other text.
+    pub fn parse(text: &str) -> Result<Self, UnknownName> {
+        Self::ALL
+            .into_iter()
+            .find(|way| way.as_str() == text)
+            .ok_or_else(|| UnknownName(text.to_owned()))
+    }
+}
+
+/// A stored role, kind or way of a login that this build does not know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownName(pub String);
 
@@ -251,6 +291,22 @@ mod tests {
         assert_eq!(T.evaluate(0, 0, 5000), SessionAge::AbsoluteExpired);
         assert!(!SessionAge::IdleExpired.is_active());
         assert!(!SessionAge::AbsoluteExpired.is_active());
+    }
+
+    #[test]
+    fn a_way_of_a_login_has_one_name() {
+        let names = ["password", "passkey", "provider"];
+        assert_eq!(SignedInWith::ALL.map(SignedInWith::as_str), names);
+        for way in SignedInWith::ALL {
+            assert_eq!(SignedInWith::parse(way.as_str()), Ok(way));
+            assert_eq!(serde_json::to_value(way).unwrap(), way.as_str());
+        }
+        for wrong in ["", "Password", "code"] {
+            assert_eq!(
+                SignedInWith::parse(wrong),
+                Err(UnknownName(wrong.to_owned()))
+            );
+        }
     }
 
     #[test]

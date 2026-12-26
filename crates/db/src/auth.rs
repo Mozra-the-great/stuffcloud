@@ -27,7 +27,9 @@ use rusqlite::types::{FromSql, FromSqlResult, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use stuffcloud_core::second_factor::{NO_PROOF, proof_is_ahead};
-use stuffcloud_core::session::{MINUTE_MS, Role, SessionAge, Timeouts, UserKind, latest_start};
+use stuffcloud_core::session::{
+    MINUTE_MS, Role, SessionAge, SignedInWith, Timeouts, UserKind, latest_start,
+};
 use stuffcloud_core::token::Token;
 
 use crate::admin_accounts::{is_disabled, revoke_own_invitations};
@@ -615,6 +617,7 @@ pub(crate) fn end_all(
 pub(crate) fn insert_session(
     tx: &Transaction<'_>,
     new: &NewSession,
+    way: SignedInWith,
     timeouts: &Timeouts,
     now: i64,
 ) -> Result<Session, DbError> {
@@ -644,9 +647,17 @@ pub(crate) fn insert_session(
         }
     }
     let _rows = tx.execute(
-        "INSERT INTO sessions (token_hash, csrf_hash, user_id, created_at, last_seen_at)
-         VALUES (?1, ?2, ?3, ?4, ?4)",
-        params![&new.token_hash[..], &new.csrf_hash[..], user.id, now],
+        // The generator of SQLite is seeded by the system, and the name is no secret.
+        "INSERT INTO sessions (token_hash, csrf_hash, user_id, created_at, last_seen_at,
+                               public_id, signed_in_with)
+         VALUES (?1, ?2, ?3, ?4, ?4, lower(hex(randomblob(16))), ?5)",
+        params![
+            &new.token_hash[..],
+            &new.csrf_hash[..],
+            user.id,
+            now,
+            way.as_str()
+        ],
     )?;
     let id = tx.last_insert_rowid();
     audit(
@@ -819,7 +830,8 @@ impl Database {
 
     /// Stores a new session after a successful login and ends the session the request
     /// presented ([`NewSession::replaces`]). The account's expired sessions are purged on the
-    /// way, and its oldest sessions beyond [`NewSession::max_per_user`] end.
+    /// way, and its oldest sessions beyond [`NewSession::max_per_user`] end. It counts as a login with the password, as after a
+    /// registration: the other ways have operations of their own.
     ///
     /// # Errors
     ///
@@ -835,7 +847,7 @@ impl Database {
     ) -> Result<Session, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let session = insert_session(&tx, new, timeouts, now)?;
+        let session = insert_session(&tx, new, SignedInWith::Password, timeouts, now)?;
         tx.commit()?;
         Ok(session)
     }

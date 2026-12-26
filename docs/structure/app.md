@@ -41,6 +41,8 @@ LAN API (axum) and command line, the binary `stuffcloud-app`.
 - `held_time.rs`: for how much of the time one account may hold the places that texts share; ADR 0067
 - `invitations.rs`: admin invitations + reset links
 - `password.rs`: Argon2id, dummy hash, offline breached list
+- `session_list.rs`: the list of the own sessions, ending one, ending all of a person, shared with `cli_sessions.rs`;
+  ADR 0075
 - `sessions.rs`: session endpoints
 - `sign_in_changes.rs`: what changed about the own login: route + CLI; the mails are sent by `mail.rs`
 - `text_answers.rs`: answers with a text: their places, how slow a client may be, and how long one account may hold one
@@ -118,6 +120,7 @@ with the OpenAPI document.
 - `secrets generate-key|status|rewrap`: `cli_secrets.rs`
 - `serve`: `cli.rs`
 - `service-account ...`: `cli.rs`, tests in `cli_token_tests.rs`
+- `session ...`: `cli_sessions.rs`, tests in `cli_sessions_tests.rs`
 - `settings get|put|delete <group>`: `cli_settings.rs`
 - `sign-in-changes`: `cli_sign_in_changes.rs`
 - `site ...`: `cli_sites.rs`
@@ -163,6 +166,7 @@ One test binary, `tests/integration/`:
 - `second_factor.rs`: the second factor end to end
 - `secrets.rs`: canary, rotation, missing key, races
 - `session_cookies.rs`: which answers clear the session cookie, #308
+- `session_list.rs`: the list of the sessions, ending one and all of a person, #512
 - `sign_in_changes.rs`: the list and the mails about a changed login
 - `site_archive.rs`: a site from an archive: the corpus, crashes and faults at every step
 - `site_conversions.rs`: a text becomes a site with files and back: types, races, crashes; ADR 0071

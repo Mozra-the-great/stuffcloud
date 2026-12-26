@@ -104,6 +104,100 @@ class UidTests(unittest.TestCase):
         self.assertIn("numeric", ch.uid_problem("root") or "")
 
 
+class GroupTests(unittest.TestCase):
+    def test_the_same_user_may_share_its_group(self) -> None:
+        self.assertEqual(ch.check_groups({"web": service(), "worker": service()}), [])
+
+    def test_every_user_has_a_group_of_its_own(self) -> None:
+        services = {"web": service(), "edge": service(user="65531:65531"), "app": service(group_add=["65531"])}
+        self.assertEqual(ch.check_groups(services), [])
+        services["edge"] = service(user="65531:65532")
+        self.assertEqual(
+            ch.check_groups(services),
+            [
+                "service edge: its group 65532 is that of app, which runs as another user",
+                "service web: its group 65532 is that of edge, which runs as another user",
+            ],
+        )
+
+    def test_a_user_without_a_group_is_in_that_of_root(self) -> None:
+        for user in ("65531", "65531:", "65531:0", "65531:00", "65531:staff"):
+            self.assertEqual(
+                ch.check_groups({"edge": service(user=user), "web": service()}),
+                ["service edge: user '65531' has no group; write `uid:gid` (without one it is that of root)"], user,
+            )
+
+    def test_each_service_is_compared_with_all_others(self) -> None:
+        services = {"a": service(user="1:2"), "b": service(user="3:4"), "c": service(user="5:2")}
+        self.assertEqual(ch.check_groups(services), ["service c: its group 2 is that of a, which runs as another user"])
+
+    def test_numbers_are_compared_and_not_their_texts(self) -> None:
+        services = {"a": service(user="65531:065532"), "b": service(user="65532:65532")}
+        self.assertEqual(ch.check_groups(services), ["service b: its group 65532 is that of a, which runs as another user"])
+        self.assertEqual(ch.check_groups({"a": service(user="065532:65532"), "b": service()}), [])
+        self.assertEqual(ch.added_groups("app", ["065531"]), [])
+        self.assertEqual(ch.added_groups("app", ["edge"]), ["the additional group 'edge' is not in ADDED_GROUPS"])
+
+    def test_edge_shares_its_user_with_nobody(self) -> None:
+        said = ", but one of the two is `edge`, which shares it with nobody"
+        self.assertEqual(
+            ch.check_groups({"app": service(), "edge": service(), "web": service()}),
+            [f"service edge: its user 65532 is that of app{said}", f"service web: its user 65532 is that of edge{said}"],
+        )
+        self.assertEqual(
+            ch.check_groups({"app": service(user="7:8"), "edge": service(user="7:9")}),
+            [f"service edge: its user 7 is that of app{said}"],
+        )
+
+    def test_edge_is_known_by_what_it_is_built_from(self) -> None:
+        for build in (
+            {"context": "/src", "dockerfile": "docker/edge/Dockerfile"},
+            {"context": "docker/edge", "dockerfile": "Dockerfile"},
+            {"context": "docker/edge"},
+            "./docker/edge",
+        ):
+            self.assertTrue(ch.is_edge("door", {"build": build}), build)
+        for build in ({"context": "/src", "dockerfile": "docker/app/Dockerfile"}, {"context": "docker/app"}, "./docker/app", None):
+            self.assertFalse(ch.is_edge("door", {"build": build}), build)
+            self.assertTrue(ch.is_edge("edge", {"build": build}), build)
+        self.assertEqual(
+            ch.check_groups({"app": service(), "door": service(build="docker/edge")}),
+            ["service door: its user 65532 is that of app, but one of the two is `edge`, which shares it with nobody"],
+        )
+
+    def test_a_missing_group_hides_nobody(self) -> None:
+        services = {"a": service(user="1"), "b": service(user="2:7"), "c": service(user="3:7")}
+        self.assertEqual(
+            ch.check_groups(services),
+            [
+                "service a: user '1' has no group; write `uid:gid` (without one it is that of root)",
+                "service c: its group 7 is that of b, which runs as another user",
+            ],
+        )
+
+    def test_a_missing_user_is_reported_once_and_hides_nobody(self) -> None:
+        services = {"a": service(user=None), "b": service(user="1:2"), "c": service(user="3:2")}
+        self.assertEqual(ch.check_groups(services), ["service c: its group 2 is that of b, which runs as another user"])
+        found = ch.check_compose({"services": {"a": service(user=None)}})
+        self.assertEqual(len(found), 1, found)
+
+    def test_additional_groups_are_reviewed(self) -> None:
+        self.assertEqual(ch.added_groups("app", None), [])
+        self.assertEqual(ch.added_groups("app", ["65531"]), [])
+        self.assertEqual(ch.added_groups("app", [65531]), [])
+        self.assertEqual(
+            ch.added_groups("app", ["65531", "0"]), ["the additional group '0' is not in ADDED_GROUPS"],
+        )
+        self.assertEqual(
+            ch.check_groups({"edge": service(group_add=["65531"])}),
+            ["service edge: the additional group '65531' is not in ADDED_GROUPS"],
+        )
+
+    def test_a_compose_file_is_checked_for_its_groups(self) -> None:
+        found = ch.check_compose({"services": {"a": service(user="1:5"), "b": service(user="2:5")}}, "x.yml")
+        self.assertEqual(found, ["x.yml: service b: its group 5 is that of a, which runs as another user"])
+
+
 class ServiceTests(unittest.TestCase):
     def test_good_service_has_no_findings(self) -> None:
         self.assertEqual(findings(), [])
@@ -414,6 +508,15 @@ class RuntimeTests(unittest.TestCase):
 
     def test_good_container(self) -> None:
         self.assertEqual(self.one(), [])
+
+    def test_the_additional_groups_are_those_of_the_service(self) -> None:
+        labels = {"com.docker.compose.service": "app"}
+        self.assertEqual(self.one(**{"Config.Labels": labels, "HostConfig.GroupAdd": ["65531"]}), [])
+        labels = {"com.docker.compose.service": "edge"}
+        self.assertEqual(
+            self.one(**{"Config.Labels": labels, "HostConfig.GroupAdd": ["65531"]}),
+            ["container edge: the additional group '65531' is not in ADDED_GROUPS"],
+        )
 
     def test_each_runtime_rule(self) -> None:
         cases = {

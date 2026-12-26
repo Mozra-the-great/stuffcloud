@@ -107,6 +107,7 @@ async fn run_sides(config: &Config) -> std::io::Result<()> {
         Some(address) => Some(listen(&internet, address).await?),
         None => None,
     };
+    lan.look().await;
     let lan_side = serve(lan_listener, lan, LIMITS, stopped.clone());
     let internet_side = async {
         if let Some(listener) = tunnel_listener {

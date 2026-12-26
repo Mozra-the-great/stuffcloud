@@ -386,12 +386,27 @@ fn unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Lets nobody but the app open the file of the lock: whoever can read it can hold the lock too, and then no route goes away. One from
+/// before #104 was readable for everybody. If the mode cannot be changed, the lock works all the same.
+fn keep_to_ourselves(file: &File) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _best_effort = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    let _the_directory_decides = file;
+}
+
 /// The lock of the routes, or why there is none to be had: the disk is full, or another process holds it too long.
 fn locked(path: &Path, patience: Duration) -> Result<File, String> {
     let failed = |error: io::Error| format!("the lock of the routes cannot be had: {error}");
     let mut options = File::options();
     let _same = options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    let _same = std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let file = options.open(path).map_err(failed)?;
+    keep_to_ourselves(&file);
     let start = Instant::now();
     loop {
         match file.try_lock() {

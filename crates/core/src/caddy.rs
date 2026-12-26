@@ -158,7 +158,7 @@ fn app() -> String {
 }
 
 /// A page as the body of a heredoc: Caddy takes this indentation off again.
-fn indented(page: &Page) -> String {
+fn indented(page: &Page<'_>) -> String {
     let mut text = String::new();
     for line in page.html().lines() {
         let _ = writeln!(text, "\t\t{line}");

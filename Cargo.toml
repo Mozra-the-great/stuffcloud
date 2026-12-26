@@ -90,7 +90,7 @@ serde_path_to_error = "0.1.20"
 sha2 = "0.11.1"
 # Files of hosted sites (H-04, ADR 0048): directories as handles, every name opened relative to one and never through a
 # link (openat style), on Linux and Windows. rustix adds what cap-std has no call for: exchanging two directories in
-# one step, and modes on an open handle.
+# one step, and modes on an open handle; `app` asks it for the group it runs with (#104).
 cap-std = "4.0.2"
 cap-fs-ext = "4.0.2"
 rustix = { version = "1.1.6", default-features = false, features = ["fs", "std"] }

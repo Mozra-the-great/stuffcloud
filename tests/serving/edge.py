@@ -23,6 +23,9 @@ FORMAT = re.findall(r"pub const FORMAT: i32 = (\d+);", (REPO / "crates/edge-db/s
 WORD = "open sesame"
 HASHED = (REPO / "tests/serving/password-hash.txt").read_text(encoding="ascii").strip()
 
+# The group of `edge`, which is not the one of the app (#104). Without root it can only be one that whoever runs the tests is in.
+GROUP = next((group for group in os.getgroups() if group != os.getgid()), os.getgid())
+
 COOKIE = "__Host-stuffcloud-site"
 
 
@@ -35,6 +38,9 @@ class Edge:
 
     def __init__(self, directory: pathlib.Path | None = None) -> None:
         self.directory = directory or pathlib.Path(tempfile.mkdtemp(prefix="stuffcloud-edge-"))
+        if directory is None:
+            os.chown(self.directory, -1, GROUP)
+            self.directory.chmod(0o750)
         self.lan, self.tunnel = free_ports(2)
         self.log = tempfile.TemporaryFile()  # noqa: SIM115
 
@@ -62,7 +68,7 @@ class Edge:
             return [os.environ.get("STUFFCLOUD_EDGE", str(REPO / "target/debug/stuffcloud-edge")), "serve"], environment
         options = [part for name, value in environment.items() for part in ("--env", f"{name}={value}")]
         return [
-            "docker", "run", "--rm", "--network", "host", "--user", f"{os.getuid()}:{os.getgid()}", "--read-only", "--cap-drop", "ALL",
+            "docker", "run", "--rm", "--network", "host", "--user", f"65531:{GROUP}", "--read-only", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges:true", "--volume", f"{self.directory}:{self.directory}:ro", *options, image, "serve",
         ], {}
 

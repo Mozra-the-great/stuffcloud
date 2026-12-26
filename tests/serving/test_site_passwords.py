@@ -13,7 +13,7 @@ import stat
 import threading
 import unittest
 
-from edge import COOKIE, Edge, host, unlock
+from edge import COOKIE, GROUP, Edge, host, unlock
 from harness import BASE, Answer, Listener, ask
 from hosting import App, Person
 
@@ -92,6 +92,26 @@ class SitePasswordTest(unittest.TestCase):
 
         self.person.expect(200, "DELETE", self.path("walk"))
         self.assert_open("walk")
+
+    def test_the_group_of_edge_can_read_its_file_and_nothing_else(self) -> None:
+        self.assertNotEqual(GROUP, os.getgid(), "whoever runs this test has to be in a second group")
+        self.person.publish("rights", PAGE)
+        self.set("rights", FIRST)
+        file = self.edge.directory / "edge.sqlite3"
+        found = file.stat()
+        self.assertEqual((found.st_gid, stat.S_IMODE(found.st_mode)), (GROUP, 0o640))
+        self.assertEqual([path.name for path in self.edge.directory.iterdir()], [file.name])
+        for directory in self.app.directories:
+            if directory == self.edge.directory:
+                continue
+            files = 0
+            for path in directory.rglob("*"):
+                found = path.stat()
+                self.assertNotEqual(found.st_gid, GROUP, path)
+                if path.is_file():
+                    files += 1
+                    self.assertEqual(stat.S_IMODE(found.st_mode) & stat.S_IRWXO, 0, path)
+            self.assertGreater(files, 0, directory)
 
     def test_a_site_with_a_password_is_closed_from_its_first_moment(self) -> None:
         self.person.expect(201, "PUT", f"/sites/{BASE}/early", {"visibility": "public"})

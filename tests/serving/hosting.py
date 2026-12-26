@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from edge import Edge
+from edge import GROUP, Edge
 from harness import APP_HOST, APP_ORIGIN, BASE, REPO, Answer, Stack, ask, free_ports
 
 ZONE: dict[str, object] = {
@@ -77,8 +77,8 @@ class App:
         if name:
             options += ["--name", name]
         return [
-            "docker", "run", "--rm", "--interactive", "--network", "host", "--user", f"{os.getuid()}:{os.getgid()}", "--read-only",
-            "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", *options, image, *arguments,
+            "docker", "run", "--rm", "--interactive", "--network", "host", "--user", f"{os.getuid()}:{os.getgid()}", "--group-add", str(GROUP),
+            "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", *options, image, *arguments,
         ]
 
     def host(self, *arguments: str, document: object = None) -> Any:

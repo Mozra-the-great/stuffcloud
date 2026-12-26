@@ -1119,3 +1119,19 @@ async fn the_keeper_compares_from_time_to_time() {
     keeper.abort();
     assert!(keeper.await.unwrap_err().is_cancelled());
 }
+
+/// #104: whoever can open the file can hold the lock.
+#[cfg(unix)]
+#[test]
+fn nobody_else_can_open_the_lock() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lock");
+    let mode = || std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    drop(locked(&path, Duration::ZERO).unwrap());
+    assert_eq!(mode(), 0o600);
+    // As it was made before.
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    drop(locked(&path, Duration::ZERO).unwrap());
+    assert_eq!(mode(), 0o600);
+}

@@ -4,9 +4,9 @@
 //! site under a random key of the process, so neither an address nor a name is kept.
 //!
 //! - **A client** (an IPv4 address, or a /64 of IPv6) has five wrong passwords for each site. After that it waits, one second
-//!   first and twice as long each time, a minute at most. It is slowed down, never locked out.
-//! - **A line** ([`line_of`]: an IPv4 address, or a /56 of IPv6, which has 256 clients in it) has twenty for each site, with the same waits, and one
-//!   attempt a second over all sites, 30 at once after a quiet time. This one counts right passwords too: somebody with a
+//!   first and twice as long each time, ten minutes at most. It is slowed down, never locked out.
+//! - **A line** ([`line_of`]: an IPv4 address, or a /56 of IPv6, which has 256 clients in it) has twenty for each site, with the same waits but a minute at most, because
+//!   strangers can share a /56, and one attempt a second over all sites, 30 at once after a quiet time. This one counts right passwords too: somebody with a
 //!   hundred sites of their own could keep all places busy with them.
 //! - **A network** ([`network_of`]: a /24 of IPv4, or a /48 of IPv6, which has 256 lines in it) has a quarter of what a site takes: one
 //!   attempt in two seconds, 15 at once after a quiet time. Over all sites it has five a second, 60 at once.
@@ -22,6 +22,7 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasher as _, RandomState};
 use std::net::IpAddr;
+use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -32,18 +33,25 @@ use stuffcloud_core::client_ip::{Bucket, line_of, network_of};
 use stuffcloud_core::throttle::{Failures, Pace, Rule};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+/// How long the wrong passwords of a client and of a line count after the last one. It decides how much guessing is possible: whoever pauses for
+/// that long starts anew (ADR 0073; a test has the numbers for a day).
+const FORGOTTEN_AFTER_MS: i64 = 900_000;
+
 /// Wrong passwords of one client for one site.
 pub const CLIENT_RULE: Rule = Rule {
     free: 5,
     base_ms: 1_000,
-    max_ms: 60_000,
-    window_ms: 900_000,
+    max_ms: 600_000,
+    window_ms: FORGOTTEN_AFTER_MS,
 };
 
-/// Wrong passwords of one line for one site.
+/// Wrong passwords of one line for one site. Its longest wait is not that of a client: some providers give each customer a /64 only, so
+/// strangers share a /56 and would keep each other out for ten minutes.
 pub const LINE_RULE: Rule = Rule {
     free: 20,
-    ..CLIENT_RULE
+    base_ms: 1_000,
+    max_ms: 60_000,
+    window_ms: FORGOTTEN_AFTER_MS,
 };
 
 /// Attempts of one line for all sites, right ones included.
@@ -59,8 +67,9 @@ pub const LINE_PACE: Pace = Pace {
 /// would take 300.
 pub const NETWORK_RULE: Rule = Rule {
     free: 3,
+    base_ms: 1_000,
+    max_ms: 60_000,
     window_ms: 21_600_000,
-    ..CLIENT_RULE
 };
 
 /// Attempts of one network for one site, right ones included: a quarter of what the site takes.
@@ -102,6 +111,7 @@ pub struct Attempt {
     /// The client, the line and the network at this site, and the last two alone.
     client: Option<Client>,
     site: u64,
+    number: Number,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,12 +123,78 @@ struct Client {
     network: u64,
 }
 
+/// So many attempts are remembered with their times: as many as can be undecided at a site, and the last one before them.
+const KEPT: usize = PER_SITE + 1;
+
+/// Which attempt it is. Its time does not tell: two can have the same, and [`Wrong::keep`] changes it.
+type Number = NonZeroU64;
+
+/// Wrong passwords, and attempts that nobody has decided yet.
+#[derive(Debug, Clone, Copy, Default)]
+struct Wrong {
+    count: u32,
+    /// The last ones with the time when they began, the latest first. Not empty as long as something is counted.
+    last: [Option<(Number, i64)>; KEPT],
+}
+
+impl Wrong {
+    fn failures(&self) -> Failures {
+        Failures {
+            count: self.count,
+            last_at: self
+                .last
+                .iter()
+                .flatten()
+                .next()
+                .map_or(0, |(_number, time)| *time),
+        }
+    }
+
+    /// Keeps what still counts at `now`; `false`: nothing does.
+    fn keep(&mut self, rule: Rule, now: i64) -> bool {
+        let current = rule.current(self.failures(), now);
+        // A clock that was set back, or a request that took longer to arrive than the one before.
+        for (_number, time) in self.last.iter_mut().flatten() {
+            *time = (*time).min(now);
+        }
+        current.count > 0
+    }
+
+    fn add(&mut self, number: Number, now: i64) {
+        self.count = self.count.saturating_add(1);
+        // Up to the first free place, or over the oldest one.
+        let free = self.last.iter().take_while(|one| one.is_some()).count();
+        let mut moved = Some((number, now));
+        for one in self.last.iter_mut().take(free.saturating_add(1)) {
+            moved = std::mem::replace(one, moved);
+        }
+    }
+
+    /// Attempt `number` was no wrong one. The wait begins at the one before it again, and not at another one that was decided meanwhile.
+    fn take_back(&mut self, number: Number) {
+        let known = self.last.iter().flatten().count();
+        let is_it =
+            |one: &&mut Option<(Number, i64)>| one.is_some_and(|(other, _)| other == number);
+        // One that is not known any more stays counted.
+        let Some(found) = self.last.iter_mut().find(is_it) else {
+            return;
+        };
+        self.count = self.count.saturating_sub(1);
+        // Without any time those that are left would be forgotten at once.
+        if self.count == 0 || known > 1 {
+            *found = None;
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Tables {
+    /// How many attempts there were.
+    attempts: u64,
     /// Wrong passwords of clients, of lines and of networks, for each site.
-    clients: HashMap<u64, Failures>,
-    lines_here: HashMap<u64, Failures>,
-    networks_here: HashMap<u64, Failures>,
+    clients: HashMap<u64, Wrong>,
+    lines_here: HashMap<u64, Wrong>,
+    networks_here: HashMap<u64, Wrong>,
     /// The paces of lines, of networks (at one site and over all), and of sites with their reserves.
     lines: HashMap<u64, i64>,
     network_paces: HashMap<u64, i64>,
@@ -128,6 +204,12 @@ struct Tables {
 }
 
 impl Tables {
+    /// The number of the next attempt. A `u64` does not run out.
+    fn number(&mut self) -> Number {
+        self.attempts = self.attempts.saturating_add(1);
+        Number::new(self.attempts).unwrap_or(Number::MIN)
+    }
+
     /// Forgets everybody who could start anew.
     fn forget(&mut self, now: i64) {
         forget_failures(&mut self.clients, CLIENT_RULE, now);
@@ -171,11 +253,13 @@ fn state<V: Copy + Default>(map: &HashMap<u64, V>, key: u64) -> V {
 }
 
 /// Forgets who has no failures left that count.
-fn forget_failures(map: &mut HashMap<u64, Failures>, rule: Rule, now: i64) {
-    map.retain(|_, failures| {
-        *failures = rule.current(*failures, now);
-        failures.count > 0
-    });
+fn forget_failures(map: &mut HashMap<u64, Wrong>, rule: Rule, now: i64) {
+    map.retain(|_, wrong| wrong.keep(rule, now));
+}
+
+/// What `key` has done so far; nothing at first.
+fn failures(map: &HashMap<u64, Wrong>, key: u64) -> Failures {
+    map.get(&key).map(Wrong::failures).unwrap_or_default()
 }
 
 /// Forgets who could start anew.
@@ -186,15 +270,15 @@ fn forget_idle(map: &mut HashMap<u64, i64>, pace: Pace, now: i64) {
     });
 }
 
-/// Takes one failure back.
-fn take_back(map: &mut HashMap<u64, Failures>, key: u64) {
-    if let Some(failures) = map.get_mut(&key) {
-        failures.count = failures.count.saturating_sub(1);
+/// Takes attempt `number` back.
+fn take_back(map: &mut HashMap<u64, Wrong>, key: u64, number: Number) {
+    if let Some(wrong) = map.get_mut(&key) {
+        wrong.take_back(number);
     }
 }
 
 /// Puts `value` into `map` and keeps it at `capacity` entries: the one with the smallest `age` goes.
-fn remember<V: Copy>(
+fn remember<V>(
     map: &mut HashMap<u64, V>,
     key: u64,
     value: V,
@@ -229,6 +313,9 @@ impl Attempts {
     ///
     /// The time to wait in milliseconds. Then nothing was counted.
     pub fn begin(&self, client: Option<IpAddr>, host: &str, now: i64) -> Result<Attempt, i64> {
+        let mut guard = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
+        // Its fields one by one, which a guard does not lend.
+        let tables = &mut *guard;
         let attempt = Attempt {
             client: client.map(|address| Client {
                 here: self.random.hash_one((Bucket::of(address), host)),
@@ -238,22 +325,18 @@ impl Attempts {
                 network: self.random.hash_one(network_of(address)),
             }),
             site: self.random.hash_one(host),
+            number: tables.number(),
         };
-        let mut guard = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
-        // Its fields one by one, which a guard does not lend.
-        let tables = &mut *guard;
         tables.forget(now);
         let capacity = self.capacity;
         let Some(client) = attempt.client else {
             tables.admit(attempt.site, true, now, capacity)?;
             return Ok(attempt);
         };
-        let failures = state(&tables.clients, client.here);
-        let line_failures = state(&tables.lines_here, client.line_here);
-        let network_failures = state(&tables.networks_here, client.network_here);
+        let network_failures = failures(&tables.networks_here, client.network_here);
         let waits = [
-            CLIENT_RULE.wait(failures, now),
-            LINE_RULE.wait(line_failures, now),
+            CLIENT_RULE.wait(failures(&tables.clients, client.here), now),
+            LINE_RULE.wait(failures(&tables.lines_here, client.line_here), now),
         ];
         if let Some(wait) = waits.into_iter().flatten().max() {
             return Err(wait);
@@ -272,23 +355,14 @@ impl Attempts {
         ] {
             remember(map, key, spent, capacity, |spent| *spent);
         }
-        for (map, key, rule, failures) in [
-            (&mut tables.clients, client.here, CLIENT_RULE, failures),
-            (
-                &mut tables.lines_here,
-                client.line_here,
-                LINE_RULE,
-                line_failures,
-            ),
-            (
-                &mut tables.networks_here,
-                client.network_here,
-                NETWORK_RULE,
-                network_failures,
-            ),
+        for (map, key) in [
+            (&mut tables.clients, client.here),
+            (&mut tables.lines_here, client.line_here),
+            (&mut tables.networks_here, client.network_here),
         ] {
-            let last = |failures: &Failures| failures.last_at;
-            remember(map, key, rule.fail(failures, now), capacity, last);
+            let mut wrong = map.remove(&key).unwrap_or_default();
+            wrong.add(attempt.number, now);
+            remember(map, key, wrong, capacity, |wrong| wrong.failures().last_at);
         }
         Ok(attempt)
     }
@@ -302,13 +376,17 @@ impl Attempts {
             .and_then(|client| tables.clients.remove(&client.here));
     }
 
-    /// It was no wrong password.
+    /// It was no wrong password, so whoever had waited long enough for it need not wait again.
     pub fn undo(&self, attempt: Attempt) {
         let mut tables = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(client) = attempt.client {
-            take_back(&mut tables.clients, client.here);
-            take_back(&mut tables.lines_here, client.line_here);
-            take_back(&mut tables.networks_here, client.network_here);
+            take_back(&mut tables.clients, client.here, attempt.number);
+            take_back(&mut tables.lines_here, client.line_here, attempt.number);
+            take_back(
+                &mut tables.networks_here,
+                client.network_here,
+                attempt.number,
+            );
         }
     }
 }

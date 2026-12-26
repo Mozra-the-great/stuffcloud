@@ -1,6 +1,7 @@
 # ADR 0060: The `edge` process and the file that `app` writes for it
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0072](0072-a-group-of-its-own-for-edge.md) (the group in decision 16) and
+  [ADR 0073](0073-ten-minutes-after-wrong-passwords-of-a-site.md) (the longest wait of a client in decision 8)
 - Date: 2026-12-25
 - Decided in: issue [#104](https://github.com/Mozra-the-great/stuffcloud/issues/104) (H-19), part 1. The owner has not confirmed the numbers of
   decisions 6 and 8 yet

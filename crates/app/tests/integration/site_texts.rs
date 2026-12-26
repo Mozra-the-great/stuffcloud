@@ -2005,8 +2005,8 @@ async fn the_largest_text_has_two_entries_beside_its_files() {
         .map(|index| json!({"name": format!("{index}.txt"), "language": null, "content": "x"}))
         .collect();
     let largest = json!({"title": "Many", "files": files, "pictures": false});
-    let changed = hosted.put_text(GARDEN, &largest).await;
-    assert_eq!(changed.status, 200, "{}", changed.text());
+    let made = hosted.put_text(GARDEN, &largest).await;
+    assert_eq!(made.status, 201, "{}", made.text());
     let usage = hosted.meta(GARDEN).await["usage"].clone();
     assert_eq!(
         (&usage["files"], &usage["folders"]),

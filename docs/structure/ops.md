@@ -23,7 +23,7 @@
 - `caddy/Dockerfile`: web build baked in
 - `caddy/serving.caddy`: generated: what Caddy serves and with which headers, ADR 0049
 - `caddy/sites/`: three made-up sites
-- `edge/Dockerfile`: distroless, non-root, writes nothing; ADR 0060
+- `edge/Dockerfile`: distroless, non-root, writes only empty marks into `STUFFCLOUD_EDGE_MARKS_DIR`, and has no directory for them in the image; ADR 0060, ADR 0074
 
 ## `.github/` and `.claude/`
 

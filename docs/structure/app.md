@@ -81,7 +81,7 @@ Operator guide: `docs/OIDC.md`.
 ## Hosting (`src/`)
 
 - `archive_trial.rs`: what is in an archive for a site, and whether a site can have it; ADR 0065
-- `edge_file.rs`: the file that tells `edge` which sites have a password, and its keys; ADR 0063
+- `edge_file.rs`: the file that tells `edge` which sites have a password, which texts can be read once, and its keys; ADR 0063, ADR 0074
 - `edit_links.rs`: the edit link of a text: making and withdrawing one, shared by the routes and `cli_sites.rs`; ADR 0069
 - `held_names.rs`: the names held after a deletion, shared with `cli_zones.rs`
 - `hosting.rs`: the open store, places for uploads and for other calls, paces, free room, what a store error means; ADR 0057
@@ -91,12 +91,12 @@ Operator guide: `docs/OIDC.md`.
 - `site_files.rs`: the routes of versions and files, the publish that outlives its request
 - `site_passwords.rs`: the password of a site and new keys, shared by the routes and `cli_sites.rs`; ADR 0063
 - `site_routes.rs`: keeps the route files as the database says; ADR 0050
-- `text_reads.rs`: what `edge` has noted: which texts were read that could be read once, and when nobody can know; ADR 0074
 - `site_texts.rs`: texts as sites: read, store and publish one, write old pages again; ADR 0067
 - `site_work.rs`: what the app does by itself: ends, deletions, cut-off publishes; the only place that deletes sites in
   the store
 - `sites.rs`: the routes of sites for owners and admins, shared with `cli_sites.rs`; ADR 0057
 - `stranded.rs`: the answer that lists sites in the way, the check of the app address at the start
+- `text_reads.rs`: what `edge` has noted: which texts were read that could be read once, and when nobody can know; ADR 0074
 - `zones.rs`: the zones, shared by the routes and `cli_zones.rs`; ADR 0047
 
 ## Command line (`src/`)
@@ -170,10 +170,10 @@ One test binary, `tests/integration/`:
 - `site_routes.rs`: the route files end to end
 - `site_store.rs`: crashes at each step, broken disks, slow and parallel uploads, the passes of the app
 - `site_store_id.rs`: which directory belongs to which database; a disk that is not mounted, the hand-over
-- `texts_once.rs`: texts that can be read once, through the API; ADR 0074
 - `site_texts.rs`: texts end to end: limits, broken disks, crashes, old pages
 - `sites.rs`: hosted sites end to end, limits, whose site it is
 - `slow_clients.rs`: clients that keep places, on a real socket; ADR 0070
+- `texts_once.rs`: texts that can be read once, through the API; ADR 0074
 - `tokens.rs`: API tokens end to end
 - `tool_switches.rs`: the settings group `tools`
 - `totp_secrets.rs`: encrypted TOTP secrets, #350

@@ -964,7 +964,8 @@ zones:
 - Containers: one static binary per service on a `distroless` (or `scratch`)
   base, no shell, non-root user, read-only root filesystem, all capabilities
   dropped, `no-new-privileges`; only the data directory and the directories of the sites are writable, and `edge`
-  writes nothing: it gets the directory of its own file read-only, and never the data directory (ADR 0060).
+  writes nothing but empty marks into the directory of `STUFFCLOUD_EDGE_MARKS_DIR`: it gets the directory of its own file read-only,
+  and never the data directory (ADR 0060, ADR 0074).
 - Backups: a documented data directory (SQLite + site files) picked up by the
   homelab Restic job; temporary sites may be excluded. The database and the site files belong together: restore both from the same
   moment, or a site can show, and a copy of an account can have, files of another account (ADR 0058). Without a secrets key the database holds

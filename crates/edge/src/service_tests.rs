@@ -670,7 +670,11 @@ async fn whoever_met_a_busy_process_gets_in_a_second_later() {
     let mut service = service(Side::Lan, fixture.directory.path(), Scheme::Https);
     let mut now = NOW;
     let mut waited = 0;
-    while waited < 600 {
+    // 16 wrong ones, and a refused one after each from the sixth on. A few more, so that this ends when nobody is ever refused.
+    for _attempt in 0..40 {
+        if waited == 600 {
+            break;
+        }
         let got = unlock(&service, now, OPEN, "wrong").await;
         if got.status == 429 {
             waited = got.header(&RETRY_AFTER).unwrap().parse().unwrap();
@@ -680,6 +684,7 @@ async fn whoever_met_a_busy_process_gets_in_a_second_later() {
             assert_eq!(got.status, 403);
         }
     }
+    assert_eq!(waited, 600, "the longest wait never came");
     let checks = std::mem::replace(&mut service.checks, Checks::new(0, MAX_WAIT));
     let got = unlock(&service, now, OPEN, RIGHT).await;
     assert_eq!((got.status, got.header(&RETRY_AFTER)), (429, Some("1")));

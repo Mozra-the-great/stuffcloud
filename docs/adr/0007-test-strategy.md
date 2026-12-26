@@ -267,6 +267,7 @@ next merge cancelled it, so on a day with many merges it hardly ever finished, a
   them, in 24 shards instead of 16. A push to `main` tests none. Decided by the maintainer.
 - **What it costs:** a gap that only two pull requests together open is found in the next night and not after some hours. The
   nightly run opens an issue when it is red.
+- **The number of shards follows the code:** 36 since 2026-12-26 (#467), after the 24 took 73 to 120 of their 120 minutes and one was cut off.
 - **Alternatives considered:** 48 shards on each push, 12 at once (tried in #511: nothing is tested less, but the run still did not
   finish between two merges); the lines of the push only (rejected: the pull request has tested them).
 

@@ -1,7 +1,10 @@
 //! `app`: the LAN API of stuffcloud (SPEC 4 and 10, ADR 0010).
 //!
 //! - [`config`]: configuration from the environment, every secret also as `_FILE`.
-//! - [`server`]: the axum router with its middleware ([`middleware`]) and graceful shutdown.
+//! - [`server`]: the axum router with its middleware ([`middleware`]) and the signal to stop.
+//! - [`connections`]: the HTTP server: connections, slow clients, the stop.
+//! - [`request_places`]: places for requests, and how slowly a JSON body may come.
+//! - [`turned_away`]: the count and the log line of clients that had to go.
 //! - [`resource`]: the resource conventions of ADR 0010 (idempotent `PUT`, `ETag` and
 //!   preconditions, dry runs with a diff), built once for every resource; [`settings`] are
 //!   the first resources that use them.

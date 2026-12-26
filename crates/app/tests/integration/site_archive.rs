@@ -1321,30 +1321,28 @@ async fn what_has_no_pace_goes_on_while_files_are_made_up_for() {
 /// #544: what an account has to make up for can take hours, so a clock that is set back must not make it more, nor one that is set forward less.
 #[tokio::test]
 async fn a_clock_that_is_set_changes_no_wait() {
-    let hosted = Hosted::with_file_pace(Pace {
+    let mut hosted = Hosted::with_file_pace(Pace {
         burst: 1,
         ..FILE_PACE
     })
     .await;
     hosted.create(GARDEN).await;
     let version = version_in(&unpack(&hosted, &files(200)).await);
-    // 201 files at ten a second.
-    let waits = async |seconds: &str| {
-        let refused = hosted.upload(&version, "more.txt", b"x").await;
-        assert_eq!(refused.header("retry-after"), Some(seconds));
-    };
-    waits("21").await;
-    // Not so far that the login is over, and further than the wait.
-    hosted.app.clock.set_back(HOUR);
-    waits("21").await;
-    hosted.app.clock.set_back(-HOUR);
-    hosted.app.clock.set_back(-60_000);
-    waits("21").await;
-    hosted.app.clock.advance(20_099);
-    waits("1").await;
-    hosted.app.clock.advance(1);
-    let sent = hosted.upload(&version, "more.txt", b"x").await;
-    assert_eq!(sent.status, 201, "{}", sent.text());
+    // 201 files at ten a second. Nobody is logged in any more after such a change of the clock.
+    for (back, passed, wait) in [
+        (0, 0, Some("21")),
+        (12 * HOUR, 0, Some("21")),
+        (-36 * HOUR, 0, Some("21")),
+        (0, 20_099, Some("1")),
+        (12 * HOUR, 1, None),
+    ] {
+        hosted.app.clock.set_back(back);
+        hosted.app.clock.advance(passed);
+        hosted.logins_again();
+        let sent = hosted.upload(&version, "more.txt", b"x").await;
+        assert_eq!(sent.header("retry-after"), wait, "{back} {passed}");
+        assert_eq!(sent.status, if wait.is_some() { 429 } else { 201 });
+    }
 }
 
 /// #544: directories count for single files as they do in an archive, and only those that are made.

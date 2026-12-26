@@ -42,7 +42,7 @@ use utoipa::openapi::OpenApi as Document;
 use crate::auth::{Authentication, note_rejection};
 use crate::problem::{Problem, ProblemKind};
 use crate::request_body::Takes;
-use crate::request_places::Who;
+use crate::request_places::{Credential, Sender, Who};
 use crate::sampler::Admission;
 use crate::state::AppState;
 
@@ -100,6 +100,22 @@ struct Guard {
     takes: Takes,
     /// It tells the operator how the app is.
     probe: bool,
+    /// It ends a session, a token or an edit link, so it finds a place when the account has no other.
+    revokes: bool,
+}
+
+/// Whose places a request takes.
+const fn who(authentication: &Authentication) -> Who {
+    let (user_id, credential) = match authentication {
+        Authentication::Session(session) => (session.user.id, Credential::Session(session.id)),
+        Authentication::Token(caller) => (caller.owner.id, Credential::Token(caller.token_id)),
+        // Whoever has the edit link of a text has no account (ADR 0069).
+        Authentication::Anonymous | Authentication::EditLink(_) => return Who::Stranger,
+    };
+    Who::Account(Sender {
+        user_id,
+        credential,
+    })
 }
 
 impl Endpoints {
@@ -168,12 +184,39 @@ impl Endpoints {
         self.add(route, path, requirement, Takes::Nothing, handler)
     }
 
+    /// Adds a `DELETE` route with which somebody signs out or withdraws what others use for the own account. It has places that nothing else can take
+    /// ([`crate::request_places::KeptPlaces`]), and never waits for the client, because it takes no body.
+    #[must_use]
+    pub fn revoke<H, T>(self, path: &str, requirement: Requirement, handler: H) -> Self
+    where
+        H: Handler<T, AppState>,
+        T: 'static,
+    {
+        let route = (Method::DELETE, MethodFilter::DELETE);
+        self.add_with(route, path, requirement, (Takes::Nothing, true), handler)
+    }
+
     fn add<H, T>(
+        self,
+        route: (Method, MethodFilter),
+        path: &str,
+        requirement: Requirement,
+        takes: Takes,
+        handler: H,
+    ) -> Self
+    where
+        H: Handler<T, AppState>,
+        T: 'static,
+    {
+        self.add_with(route, path, requirement, (takes, false), handler)
+    }
+
+    fn add_with<H, T>(
         mut self,
         (method, filter): (Method, MethodFilter),
         path: &str,
         requirement: Requirement,
-        takes: Takes,
+        (takes, revokes): (Takes, bool),
         handler: H,
     ) -> Self
     where
@@ -188,6 +231,7 @@ impl Endpoints {
                     requirement,
                     takes,
                     probe: !path.starts_with("/api/"),
+                    revokes,
                 },
                 enforce,
             )),
@@ -212,7 +256,7 @@ impl Endpoints {
 
 /// The guard in front of every route: decides, and refuses with a problem document. Whoever passes sends no more than the route takes.
 async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Response {
-    let (decision, refused) = {
+    let (decision, refused, who) = {
         let fallback = Authentication::Anonymous;
         let authentication = request
             .extensions()
@@ -224,16 +268,13 @@ async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Re
                 guard.requirement,
             ),
             Refused::of(authentication),
+            who(authentication),
         )
     };
     match decision {
         Decision::Allow => {
-            let who = if guard.probe {
-                Who::Probe
-            } else {
-                refused.map_or(Who::Stranger, |caller| Who::Account(caller.user_id))
-            };
-            let place = match guard.state.requests().begin(who) {
+            let who = if guard.probe { Who::Probe } else { who };
+            let place = match guard.state.requests().begin(who, guard.revokes) {
                 Ok(place) => place,
                 Err(problem) => return problem.into_response(),
             };

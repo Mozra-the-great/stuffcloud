@@ -5,8 +5,11 @@
 //!
 //! **When all connections are taken, the one goes that has been without a request for the longest**: one that says nothing, has sent half a head or is kept
 //! for the next request. A connection with a request never goes for another one. **A request is over here when the HTTP library has taken all of its answer**, and it takes one
-//! of one piece at once. So a connection whose client is still taking such an answer is one that can go; one whose answer is sent while it is made (a copy, a text) is not. So whoever opens connections and says nothing cannot keep the others out, wherever it comes from; behind a reverse proxy all of
+//! of one piece at once. So a connection whose client is still taking such an answer is one that can go; one whose answer is sent while it is made (a copy, a text) is not. Whoever opens connections and says nothing cannot keep the others out, wherever it comes from; behind a reverse proxy all of
 //! them have the same address anyway.
+//!
+//! **How slowly a client takes its answers counts for each answer.** Behind a proxy one connection has the requests of many people, and nobody pays for the one before. It
+//! begins anew with a request that comes when everything before is sent: whoever sends the next requests without taking the answer wins no time.
 //!
 //! How long a request may take is not the matter of this file.
 
@@ -121,6 +124,10 @@ struct Standing {
     phase: Phase,
     since: Instant,
     turn: Option<Turn>,
+    /// Not all of the answers so far is sent.
+    unsent: bool,
+    /// What is sent next belongs to another answer than what was sent before.
+    next_answer: bool,
 }
 
 /// One of them, until it is dropped.
@@ -181,6 +188,8 @@ impl Connections {
                 phase: Phase::First,
                 since: Instant::now(),
                 turn: Some(turn),
+                unsent: false,
+                next_answer: false,
             }),
         }))
     }
@@ -201,7 +210,9 @@ impl Connection {
         if standing.phase == Phase::SentAway {
             return false;
         }
-        if phase != Phase::Busy {
+        if phase == Phase::Busy {
+            standing.next_answer = !standing.unsent;
+        } else {
             standing.turn = Some(table.line.join((), Arc::clone(&self.signal)));
         }
         standing.phase = phase;
@@ -223,6 +234,18 @@ impl Connection {
         if standing.phase == Phase::Idle {
             standing.since = Instant::now();
         }
+    }
+
+    /// Something of an answer is about to be sent. `true`: it is the first of an answer, and nothing of the one before is left.
+    fn sends(&self) -> bool {
+        let mut standing = lock(&self.standing);
+        standing.unsent = true;
+        std::mem::take(&mut standing.next_answer)
+    }
+
+    /// The system has all that there was to send.
+    fn sent_all(&self) {
+        lock(&self.standing).unsent = false;
     }
 
     /// Until when the next bytes have to be here, and whether it is a head that is late then. `None`: that is the matter of the request.
@@ -263,7 +286,7 @@ struct Watched<S> {
     /// Ends the wait for a client that takes nothing.
     stalled: Pin<Box<Sleep>>,
     blocked_since: Option<Instant>,
-    /// How long the client has let us wait with answers in all, and how much it took.
+    /// How long the client has let us wait with this answer, and how much of it it took.
     waited: Duration,
     taken: u64,
 }
@@ -293,6 +316,9 @@ impl<S> Watched<S> {
         sent: Poll<io::Result<usize>>,
     ) -> Poll<io::Result<usize>> {
         let patience = self.connection.connections.limits.answers;
+        if self.connection.sends() {
+            (self.waited, self.taken) = (Duration::ZERO, 0);
+        }
         let Poll::Ready(sent) = sent else {
             if self.blocked_since.is_none() {
                 self.blocked_since = Some(Instant::now());
@@ -365,8 +391,9 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
         self.stream.is_write_vectored()
     }
 
-    // A socket keeps nothing back, and its end waits for nobody.
+    // A socket keeps nothing back, and its end waits for nobody. The HTTP library comes here when it has nothing left to write.
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.connection.sent_all();
         Pin::new(&mut self.stream).poll_flush(cx)
     }
 

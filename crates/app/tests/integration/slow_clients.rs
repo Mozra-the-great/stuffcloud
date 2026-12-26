@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::json;
 use stuffcloud_app::connections::{ConnectionLimits, Connections, serve};
-use stuffcloud_app::request_places::{BodyPace, RequestLimits};
+use stuffcloud_app::request_places::{BodyPace, KeptPlaces, RequestLimits};
 use stuffcloud_app::server::router;
 use stuffcloud_core::session::Role;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -29,6 +29,11 @@ fn requests(grace: Duration) -> RequestLimits {
         strangers: 4,
         accounts: 3,
         per_account: 2,
+        kept: KeptPlaces {
+            all: 3,
+            per_account: 2,
+            per_sender: 1,
+        },
         probes: 1,
         bodies: BodyPace {
             grace,
@@ -340,3 +345,101 @@ async fn an_account_has_so_many_requests_at_once() {
     let own = hosted.alice.read_headers();
     assert_eq!(get(address, ACCOUNT, &own).await.0, 200);
 }
+
+/// Whoever got hold of a session sends half requests with it all the time. What the owner sends from another session arrives, also when its body comes in two
+/// parts (#547).
+#[tokio::test]
+async fn a_session_with_many_half_requests_does_not_push_out_the_owner() {
+    let hosted = Hosted::new().await;
+    let thief = hosted.app.session_for(hosted.alice.session.user.id);
+    let limits = RequestLimits {
+        per_account: 8,
+        accounts: 16,
+        ..requests(NEVER)
+    };
+    let address = listen(&hosted.app, limits, 200).await;
+    let text = json!({"visibility": "internal"}).to_string();
+    let (first, rest) = text.split_at(5);
+    let put = |headers| {
+        let path = format!("{}?dry_run=true", crate::hosted::GARDEN);
+        head("PUT", &path, &expecting(json_headers(headers)), text.len())
+    };
+    let (own, stolen) = (
+        put(hosted.alice.write_headers()),
+        put(thief.write_headers()),
+    );
+    let mut held = Vec::new();
+    for _ in 0..8 {
+        held.push(asked_for_the_body(address, &stolen).await);
+    }
+    for _ in 0..3 {
+        let mut stream = asked_for_the_body(address, &own).await;
+        stream.write_all(first.as_bytes()).await.unwrap();
+        for _ in 0..12 {
+            held.push(asked_for_the_body(address, &stolen).await);
+        }
+        stream.write_all(rest.as_bytes()).await.unwrap();
+        let (status, text) = answer(stream).await;
+        assert_eq!(status, 200, "{text}");
+    }
+}
+
+/// The routes that find a place when the account has no other one: those that sign out or withdraw something, and not one more (#547). Here an account has none
+/// at all, so every other route says so.
+#[tokio::test]
+async fn only_what_ends_something_has_a_kept_place() {
+    let app = TestApp::new(Policy::Production);
+    let alice = app.login("alice", Role::Admin);
+    let limits = RequestLimits {
+        per_account: 0,
+        ..requests(NEVER)
+    };
+    let state = app.state.clone().with_request_limits(limits);
+    let mut kept = Vec::new();
+    let mut others = 0;
+    for declared in stuffcloud_app::server::endpoints(state.clone())
+        .into_parts()
+        .1
+    {
+        // The health check has places of its own, and whoever has an edit link has no account: a session is nothing there.
+        if !declared.path.starts_with("/api/") || declared.path == "/api/v1/edit-link/text" {
+            continue;
+        }
+        let path = declared
+            .path
+            .replace("{domain}", "example.org")
+            .replace(['{', '}'], "");
+        // A login that ended with the request before is of no use here.
+        let caller = app.session_for(alice.session.user.id);
+        let request = caller.write_headers();
+        let mut built = axum::http::Request::builder()
+            .method(declared.method.clone())
+            .uri(&path);
+        for (name, value) in request {
+            built = built.header(name, value);
+        }
+        let request = built.body(axum::body::Body::empty()).unwrap();
+        let answer = tower::ServiceExt::oneshot(router(state.clone()), request)
+            .await
+            .unwrap();
+        let body = axum::body::to_bytes(answer.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&body);
+        if text.contains("0 requests of this account are running") {
+            others += 1;
+        } else {
+            kept.push(format!("{} {}", declared.method, declared.path));
+        }
+    }
+    assert_eq!(kept, KEPT);
+    assert!(others > 100, "{others}");
+}
+
+const KEPT: [&str; 5] = [
+    "DELETE /api/v1/auth/session",
+    "DELETE /api/v1/auth/sessions",
+    "DELETE /api/v1/tokens",
+    "DELETE /api/v1/tokens/{name}",
+    "DELETE /api/v1/sites/{domain}/{name}/text/edit-link",
+];

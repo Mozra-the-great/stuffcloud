@@ -60,11 +60,16 @@ pub const WRITE_PACE: Pace = Pace {
 /// Every directory that is made counts like a file, because it costs the disk as much. An archive begins when one file could be sent, and
 /// is not stopped by the pace: what it takes beyond the burst is the overdraft, and nothing else is taken before that is made up for (#544).
 /// So it needs no number from the quotas, and the ten a second hold over the days, whatever is sent again, fails or is cancelled. The
-/// overdraft is what as many archives as one account can have at once take at most, each with the largest site that an admin can allow.
+/// files of a text count too, and a text never waits for them: [`WRITE_PACE`] lets fewer of them through than ten a second.
+///
+/// The overdraft is the most that can come beyond the burst, so nothing is forgotten: as many archives as one account can have at once, each with
+/// the largest site that an admin can allow and the folder around it, and all texts that [`WRITE_PACE`] lets through at once.
+///
+/// It goes by [`crate::state::AppState::steady_millis`]: with the time of the day, a clock that is set back would make an account wait for hours.
 pub const FILE_PACE: Pace = Pace {
     interval_ms: 100,
     burst: 90_000,
-    overdraft: 800_000,
+    overdraft: 860_604,
 };
 
 /// The free space that uploads leave alone when the operator says nothing: a thousand megabytes.
@@ -544,14 +549,14 @@ impl Hosting {
             .map_err(Problem::site_write_rate)
     }
 
-    /// The same for a file that the account sends or removes ([`FILE_PACE`]).
+    /// The same for a file that the account sends or removes ([`FILE_PACE`]). `steady` is the time that only passes, here and below.
     ///
     /// # Errors
     ///
     /// 429 when there were too many.
-    pub(crate) fn admit_file(&self, user_id: i64, now: i64) -> Result<(), Problem> {
+    pub(crate) fn admit_file(&self, user_id: i64, steady: i64) -> Result<(), Problem> {
         self.file_writes
-            .admit(user_id, now)
+            .admit(user_id, steady)
             .map_err(Problem::file_write_rate)
     }
 
@@ -560,23 +565,23 @@ impl Hosting {
     /// # Errors
     ///
     /// 429 while the account has to wait for its next file.
-    pub(crate) fn check_archive(&self, user_id: i64, now: i64) -> Result<(), Problem> {
+    pub(crate) fn check_archive(&self, user_id: i64, steady: i64) -> Result<(), Problem> {
         self.file_writes
-            .check(user_id, now)
+            .check(user_id, steady)
             .map_err(Problem::archive_rate)
     }
 
     /// Counts files and directories that the store makes for the account, by work that has begun and goes on ([`FILE_PACE`]).
-    pub(crate) fn count_entries(&self, user_id: i64, now: i64, entries: u64) {
+    pub(crate) fn count_entries(&self, user_id: i64, steady: i64, entries: u64) {
         let entries = i64::try_from(entries).unwrap_or(i64::MAX);
-        self.file_writes.charge(user_id, now, entries);
+        self.file_writes.charge(user_id, steady, entries);
     }
 
     /// Forgets the accounts that made or changed no site for a while.
-    pub(crate) fn sweep_paces(&self, now: i64) {
+    pub(crate) fn sweep_paces(&self, now: i64, steady: i64) {
         let _idle = self.creations.sweep(now);
         let _idle = self.writes.sweep(now);
-        let _idle = self.file_writes.sweep(now);
+        let _idle = self.file_writes.sweep(steady);
         self.text_answers.sweep(Instant::now());
         self.text_sending.sweep(Instant::now());
     }

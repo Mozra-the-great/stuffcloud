@@ -547,6 +547,9 @@ async fn replace(
     };
     let publish = async {
         let _room = hosting.begin_room(rendered.usage).await?;
+        // Counted and never refused: a text can always be changed (ADR 0057).
+        let entries = rendered.usage.files.saturating_add(rendered.usage.folders);
+        hosting.count_entries(host.user_id(), state.steady_millis(), entries);
         fill(files, &draft, &rendered, limits)
             .await
             .map_err(|error| {

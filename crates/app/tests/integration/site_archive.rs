@@ -11,7 +11,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Method, Request};
 use serde_json::{Value, json};
-use stuffcloud_app::hosting::UploadLimits;
+use stuffcloud_app::hosting::{FILE_PACE, UploadLimits};
 use stuffcloud_core::session::Role;
 use stuffcloud_core::throttle::Pace;
 use stuffcloud_storage::StorageError;
@@ -20,7 +20,7 @@ use tokio::io::AsyncWriteExt;
 use crate::common::{Browser, Reply, bearer};
 use crate::crafted::{Entry, LINK, archive, field, site};
 use crate::hosted::{
-    Fault, GARDEN, Hosted, MEADOW, Piece, Script, When, eventually, killed, runtime, send,
+    Fault, GARDEN, HOUR, Hosted, MEADOW, Piece, Script, When, eventually, killed, runtime, send,
 };
 
 static ZEROS: [u8; 1_000_000] = [0; 1_000_000];
@@ -1291,6 +1291,62 @@ async fn an_archive_that_fails_has_counted() {
     waits(&hosted, "10").await;
 }
 
+/// #544: whoever has much to make up for can take a site offline, publish, drop a version and delete, however often archives were refused meanwhile.
+#[tokio::test]
+async fn what_has_no_pace_goes_on_while_files_are_made_up_for() {
+    let hosted = Hosted::with_file_pace(slow(2)).await;
+    hosted.publish(GARDEN, b"one").await;
+    let version = version_in(&unpack(&hosted, &files(20)).await);
+    // More often than an account can change its sites.
+    for _ in 0..151 {
+        let path = format!("{GARDEN}/archive");
+        for query in ["", "?dry_run=true"] {
+            let request = request(&hosted.alice, &format!("{path}{query}"), &files(0));
+            let reply = hosted.app.send(request).await;
+            assert_eq!(reply.header("retry-after"), Some("21"), "{}", reply.text());
+        }
+    }
+    assert_eq!(publish(&hosted, &version).await.status, 200);
+    let down = hosted.post(&format!("{GARDEN}/take-down"), None).await;
+    assert_eq!(down.status, 200, "{}", down.text());
+    let version = hosted.start(GARDEN).await;
+    for path in [version.as_str(), GARDEN] {
+        let gone = hosted.ask(&hosted.alice, Method::DELETE, path, None).await;
+        assert_eq!(gone.status, 200, "{path}: {}", gone.text());
+    }
+    let refused = hosted.upload(&version, "more.txt", b"x").await;
+    assert_eq!(refused.header("retry-after"), Some("21"));
+}
+
+/// #544: what an account has to make up for can take hours, so a clock that is set back must not make it more, nor one that is set forward less.
+#[tokio::test]
+async fn a_clock_that_is_set_changes_no_wait() {
+    let hosted = Hosted::with_file_pace(Pace {
+        burst: 1,
+        ..FILE_PACE
+    })
+    .await;
+    hosted.create(GARDEN).await;
+    let version = version_in(&unpack(&hosted, &files(200)).await);
+    // 201 files at ten a second.
+    let waits = async |seconds: &str| {
+        let refused = hosted.upload(&version, "more.txt", b"x").await;
+        assert_eq!(refused.header("retry-after"), Some(seconds));
+    };
+    waits("21").await;
+    // Not so far that the login is over, and further than the wait.
+    hosted.app.clock.set_back(HOUR);
+    waits("21").await;
+    hosted.app.clock.set_back(-HOUR);
+    hosted.app.clock.set_back(-60_000);
+    waits("21").await;
+    hosted.app.clock.advance(20_099);
+    waits("1").await;
+    hosted.app.clock.advance(1);
+    let sent = hosted.upload(&version, "more.txt", b"x").await;
+    assert_eq!(sent.status, 201, "{}", sent.text());
+}
+
 /// #544: directories count for single files as they do in an archive, and only those that are made.
 #[tokio::test]
 async fn the_directories_of_a_file_count() {
@@ -1316,6 +1372,12 @@ async fn the_directories_of_a_file_count() {
     // Nobody knows how far a broken disk came, so all of them count.
     hosted.store.fail("put", Fault::Broken(When::Before));
     send("d/e/four.txt", 503, None).await;
+    send("three.txt", 429, Some("3")).await;
+    hosted.app.clock.advance(3000);
+    // Neither when it became full on the way.
+    let full = Fault::Instead(|| StorageError::Full);
+    hosted.store.fail("put", full);
+    send("f/g/five.txt", 503, None).await;
     send("three.txt", 429, Some("3")).await;
 }
 

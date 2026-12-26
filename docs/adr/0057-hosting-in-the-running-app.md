@@ -199,13 +199,19 @@ The app itself wrote 38 to 55 entries a second there, so 10 a second are a fifth
 sent such archives again and again: 1.5 million directories at once and then 14 million a day, where files ended at 0.86 million a day.
 
 1. **An archive begins when the account could send one file, and the pace never ends it.** What comes out of it is counted as it comes, also beyond the 90 000. Until that is made up for, at 10 a second, the account begins no archive and sends or removes no file.
-2. **So 10 a second hold over any longer time**, whatever is sent. In a time of `t` seconds an account makes at most 90 000 + 10 `t` files and directories, and once what its archives that run at the same time have in them. That comes once and not
-   with each archive, because none begins before the last is made up for. A property test says so.
+2. **So 10 a second hold over any longer time** for files, archives and texts. In a time of `t` seconds an account makes at most 90 000 + 10 `t` files and directories, and once the overdraft: what its archives that run at the same time have in them, and the
+   texts that the pace of changes lets through at once. That comes once and not with each archive, because none begins before the last is made up for. A property test says so for the rule. Not counted are the few directories that the store
+   has for itself (one for each version), and what goes when something is deleted.
 3. **What was made counts for good**: an archive that fails, breaks off or is dropped is not given back, because the disk has done the work. One that is refused before its first file counts nothing, and neither does a dry run.
 4. **Directories count like files**, in archives and with single files. Only those that are made count: a file in a directory that is there is one.
-5. **The rule has no number from the settings.** It needs no guess how much an archive will have, and a quota that changes while one is unpacked changes nothing. Only the end of the overdraft comes from the largest numbers that an admin can set: 4 archives at once with 100 000 files and
-   100 000 directories each, 800 000. A test compares it with them. It is only there for a clock that was set back, after which an account would otherwise wait until the clock has caught up.
-6. **The refusal comes before anything of the archive is read**, for a dry run too, and `Retry-After` is the time after which the archive begins, not the time to the next file of it.
+5. **The files of a text count, and a text never waits for them.** A change of a text writes 52 files and directories with the default limits and 202 at most: its files, its page and one directory. The pace of changes lets 300 through at once and then 2 a minute, which are
+   less than 7 files a second, so what has to be made up for shrinks all the same. A page that the app writes again by itself after an update does not count.
+6. **The rule has no number from the settings.** It needs no guess how much an archive will have, and a quota that changes while one is unpacked changes nothing. Only the end of the overdraft comes from the largest numbers that an admin can set: 4 archives at once with 100 000 files and
+   100 000 directories each, the folder around everything in each, and 300 of the largest texts, 860 604 together. A test compares it with them. What is beyond it would be forgotten.
+7. **The pace of files goes by a clock that only passes** (`Clock::steady_millis`) and not by the time of the day. With that one, a clock that is set back by hours would let an account wait for a day ([#337](https://github.com/Mozra-the-great/stuffcloud/issues/337)
+   was the same with waits of a second). The other paces have short waits and stay as they are.
+8. **The refusal comes before anything of the archive is read**, for a dry run too, and `Retry-After` is the time after which the archive begins, not the time to the next file of it.
+   It does not count as a change of a site, so whoever asks again and again can still publish. The same holds when there is no place for the archive.
 
 | Archives one after the other, each version dropped | Before | Now |
 |---|---|---|
@@ -220,6 +226,10 @@ Consequences:
 - Positive: which archive goes through no longer depends on how fast the disk is.
 - Negative: after a very large archive the account cannot change a single file for hours. It can publish, take offline, delete, drop versions and edit texts. Such sites need an admin who has raised the quotas twentyfold.
 - Negative: the paces are in memory. A restart forgets them, as before.
+- Negative: **what has to be made up for outlives the token that caused it.** When somebody sent archives with a stolen token, the account waits for its next file also after the token is revoked, up to a day at the worst. Only a restart of the app clears it. Publishing,
+  taking offline, deleting and texts go on.
+- Negative: the table of the paces has 50 000 accounts. When all of them are busy at the same time, the others share one pace, and one large archive among them makes all of these wait.
+- Negative: the directories of a single file are counted when it is stored, because nobody knows before which of them are there. So four uploads at once can go beyond the 90 000 by 31 directories each, 124 in all. They are made up for like the rest.
 - **Not solved:** an upload ends after an hour in all, and the time of the disk counts. At 40 files a second no archive with more than about 150 000 files and directories goes through, whatever the pace says.
 
 Alternatives:

@@ -3,8 +3,8 @@
 //! per-token rate limits of API clients.
 
 use std::fmt;
-use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use stuffcloud_core::api_token::DAY_MS;
 use stuffcloud_core::audit::DEFAULT_RETENTION_DAYS;
@@ -30,7 +30,13 @@ use crate::tokens::{LiveTokens, TOKEN_PACE, TokenPaces};
 pub trait Clock: Send + Sync + fmt::Debug {
     /// Unix time in milliseconds.
     fn now_millis(&self) -> i64;
+
+    /// Milliseconds since some moment of this process. Nobody can set this one back or forward, so a long wait is counted with it.
+    fn steady_millis(&self) -> i64;
 }
+
+/// Where [`SystemClock::steady_millis`] begins.
+static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 /// The system clock.
 #[derive(Debug, Clone, Copy, Default)]
@@ -43,6 +49,10 @@ impl Clock for SystemClock {
             .map_or(0, |elapsed| {
                 i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
             })
+    }
+
+    fn steady_millis(&self) -> i64 {
+        i64::try_from(START.elapsed().as_millis()).unwrap_or(i64::MAX)
     }
 }
 
@@ -340,6 +350,12 @@ impl AppState {
         self.inner.clock.now_millis()
     }
 
+    /// The time that only passes ([`Clock::steady_millis`]). It says nothing about the date.
+    #[must_use]
+    pub fn steady_millis(&self) -> i64 {
+        self.inner.clock.steady_millis()
+    }
+
     /// The metrics registry.
     #[must_use]
     pub fn metrics(&self) -> &Metrics {
@@ -534,6 +550,15 @@ pub(crate) mod tests {
     fn system_clock_is_plausible() {
         // 2026-01-01T00:00:00Z in milliseconds; the clock must be past it.
         assert!(SystemClock.now_millis() > 1_767_225_600_000);
+    }
+
+    #[test]
+    fn the_steady_clock_passes_and_is_no_date() {
+        let before = SystemClock.steady_millis();
+        std::thread::sleep(Duration::from_millis(2));
+        let after = SystemClock.steady_millis();
+        assert!(before >= 0 && after > before, "{before} {after}");
+        assert!(after < SystemClock.now_millis() / 2);
     }
 
     /// The one place where handlers write for a caller: the credential is looked up with the id, the

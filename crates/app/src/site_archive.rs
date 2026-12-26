@@ -246,10 +246,10 @@ impl Sink {
         let entries = usage.files.saturating_add(usage.folders);
         let more = entries.saturating_sub(self.counted);
         self.counted = entries;
-        let now = self.state.now_millis();
+        let steady = self.state.steady_millis();
         self.state
             .hosting()
-            .count_entries(self.host.user_id(), now, more);
+            .count_entries(self.host.user_id(), steady, more);
     }
 
     /// Stores what came out of a piece of the archive.
@@ -619,6 +619,14 @@ async fn start_inner(
     let (parts, body) = request.into_parts();
     let host = Host::of(&parts)?;
     let hosting = state.hosting();
+    let settings = state.db(Database::archive_settings).await?;
+    let places = (
+        hosting.begin_archive(host.user_id(), &settings)?,
+        hosting.begin_upload(host.user_id())?,
+    );
+    // Only with a place: whoever comes behind archives that run sees what they have taken so far. And before the change is counted: whoever
+    // asks again and again while the files are made up for can still publish.
+    hosting.check_archive(host.user_id(), state.steady_millis())?;
     hosting.admit_write(host.user_id(), state.now_millis())?;
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
@@ -627,13 +635,6 @@ async fn start_inner(
     let _files = hosting.files()?;
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|error| Problem::internal(&error))?;
-    let settings = state.db(Database::archive_settings).await?;
-    let places = (
-        hosting.begin_archive(host.user_id(), &settings)?,
-        hosting.begin_upload(host.user_id())?,
-    );
-    // Only with a place: whoever comes behind archives that run sees what they have taken so far.
-    hosting.check_archive(host.user_id(), state.now_millis())?;
     let archive = Archive {
         parts,
         host,

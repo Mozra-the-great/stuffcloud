@@ -185,6 +185,10 @@ impl Hand {
 }
 
 impl Clock for Hand {
+    fn steady_millis(&self) -> i64 {
+        self.now_millis()
+    }
+
     fn now_millis(&self) -> i64 {
         self.0.load(Ordering::SeqCst)
     }

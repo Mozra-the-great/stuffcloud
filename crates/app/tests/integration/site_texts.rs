@@ -8,6 +8,7 @@ use axum::http::{Method, Request};
 use serde_json::{Value, json};
 use stuffcloud_app::hosting::{Patience, UploadLimits};
 use stuffcloud_app::text_answers::AnswerLimits;
+use stuffcloud_core::throttle::Pace;
 use stuffcloud_core::zone::Zone;
 use stuffcloud_storage::StorageError;
 
@@ -1928,4 +1929,49 @@ async fn settings_of_texts_that_cannot_be_read_allow_nothing() {
         .admin_sets(Some(settings(50, (1000, 2000), true)))
         .await;
     assert_eq!(hosted.put_text(GARDEN, &notes("two")).await.status, 200);
+}
+
+/// #544: what a text writes counts for the pace of files, and a text never waits for it.
+#[tokio::test]
+async fn the_files_of_a_text_count_and_never_stop_it() {
+    let hosted = Hosted::with_file_pace(Pace {
+        interval_ms: 1000,
+        burst: 1,
+        overdraft: 1000,
+    })
+    .await;
+    hosted.create(MEADOW).await;
+    let version = hosted.start(MEADOW).await;
+    let waits = async |seconds: &str| {
+        let refused = hosted.upload(&version, "a.txt", b"x").await;
+        assert_eq!(refused.header("retry-after"), Some(seconds));
+    };
+    // The file, the page and the directory of the files.
+    hosted.text(GARDEN, "one").await;
+    waits("3").await;
+    let changed = hosted.put_text(GARDEN, &notes("two")).await;
+    assert_eq!(changed.status, 200, "{}", changed.text());
+    waits("6").await;
+    // Neither a dry run nor the same text again writes anything.
+    let dry = format!("{}?dry_run=true", path(GARDEN));
+    let three = notes("three");
+    let tried = hosted.ask(&hosted.alice, Method::PUT, &dry, Some(three)).await;
+    assert_eq!(tried.status, 200, "{}", tried.text());
+    let same = hosted.put_text(GARDEN, &notes("two")).await;
+    assert_eq!(same.status, 200, "{}", same.text());
+    waits("6").await;
+    // A page that the app writes again by itself is nothing that the account did.
+    hosted.make_old();
+    hosted.keep_store().await;
+    assert_ne!(hosted.on_disk("garden/index.html"), "an old page");
+    waits("6").await;
+}
+
+/// The largest text writes what the overdraft of the pace reckons with.
+#[tokio::test]
+async fn the_largest_text_has_two_entries_beside_its_files() {
+    let hosted = Hosted::new().await;
+    hosted.text(GARDEN, "one").await;
+    let usage = hosted.meta(GARDEN).await["usage"].clone();
+    assert_eq!((&usage["files"], &usage["folders"]), (&json!(2), &json!(1)), "{usage}");
 }

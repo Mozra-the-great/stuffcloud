@@ -140,7 +140,8 @@ Decision 1 said that an archive has the pace of files that single files have. It
    `Expect: 100-continue`, as `curl` does with large bodies, sends nothing of it.
 2. **A dry run is refused in the same moment**, so it says what the upload would hear. It counts no files itself.
 3. **An archive that has begun is never ended by the pace**, also when others of the account began beside it.
-4. **It is asked when the archive has its place**, so among several requests at once none slips in with an answer from before the last archive.
+4. **It is asked when the archive has its place**, so among several requests at once none slips in with an answer from before the last archive. The pace of changes comes after it: an archive that finds no place, or
+   has to wait for the files, does not count as a change.
 5. `site check-archive` on the host says nothing about it: it knows no account, and the pace is in the memory of the running app.
 
 ## Alternatives considered

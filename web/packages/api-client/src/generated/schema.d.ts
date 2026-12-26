@@ -13391,7 +13391,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description As many archives of the account, or in all, are being unpacked as the settings group archives allows, or too many changes or files in a short time; see Retry-After */
+            /** @description As many archives of the account, or in all, are being unpacked as the settings group archives allows, or too many changes or files in a short time; see Retry-After. Because of the files it is only refused before anything of it is read, also in a dry run */
             readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;

@@ -120,6 +120,9 @@ pub enum Subject<'a> {
         /// What the token was created with.
         scopes: &'a Scopes,
     },
+    /// Somebody with the edit link of a text (ADR 0069). The link stands for nobody and has no permission: it opens the
+    /// routes with [`Requirement::EditLink`] for one text, and what is open to everybody.
+    EditLink,
 }
 
 impl<'a> Subject<'a> {
@@ -127,7 +130,7 @@ impl<'a> Subject<'a> {
     #[must_use]
     pub const fn account(&self) -> Option<&Account<'a>> {
         match self {
-            Self::Anonymous => None,
+            Self::Anonymous | Self::EditLink => None,
             Self::Session(account)
             | Self::FreshSession(account)
             | Self::Token { owner: account, .. } => Some(account),
@@ -158,6 +161,9 @@ pub enum Requirement {
     /// have stepped up a short time ago, like [`Requirement::StepUp`]; a token passes with the
     /// scope alone (what it may issue is bounded by `api_token::check_grant`).
     Issue(Permission),
+    /// The edit link of a text (ADR 0069). No account passes with what it may do otherwise, whatever its role: the link says
+    /// which text it is.
+    EditLink,
 }
 
 impl Requirement {
@@ -167,6 +173,7 @@ impl Requirement {
         match self {
             Self::Public => "public".to_owned(),
             Self::Session => "session".to_owned(),
+            Self::EditLink => "edit link".to_owned(),
             Self::Permit(permission) => permission.to_string(),
             Self::Account(permission) => format!("{permission} (account)"),
             Self::StepUp(permission) => format!("{permission} (step-up)"),
@@ -246,6 +253,8 @@ fn permit(subject: &Subject<'_>, permission: Permission) -> Decision {
                 Decision::Deny(Denial::Unauthenticated)
             }
         }
+        // Not what everybody may do either: a link is for one text, and says nothing about who holds it.
+        Subject::EditLink => Decision::Deny(Denial::Unauthenticated),
         Subject::Session(account) | Subject::FreshSession(account) => match account.kind {
             UserKind::Service => Decision::Deny(Denial::ServiceSession),
             UserKind::Person if role_has(account.role, permission) => Decision::Allow,
@@ -268,8 +277,12 @@ fn permit(subject: &Subject<'_>, permission: Permission) -> Decision {
 pub fn decide(subject: &Subject<'_>, requirement: Requirement) -> Decision {
     match requirement {
         Requirement::Public => Decision::Allow,
+        Requirement::EditLink => match subject {
+            Subject::EditLink => Decision::Allow,
+            _other => Decision::Deny(Denial::Unauthenticated),
+        },
         Requirement::Session => match subject {
-            Subject::Anonymous => Decision::Deny(Denial::Unauthenticated),
+            Subject::Anonymous | Subject::EditLink => Decision::Deny(Denial::Unauthenticated),
             Subject::Token { .. } => Decision::Deny(Denial::SessionRequired),
             Subject::Session(account) | Subject::FreshSession(account) => match account.kind {
                 UserKind::Person => Decision::Allow,
@@ -282,13 +295,13 @@ pub fn decide(subject: &Subject<'_>, requirement: Requirement) -> Decision {
             _account => permit(subject, permission),
         },
         Requirement::StepUp(permission) => match subject {
-            Subject::Anonymous => Decision::Deny(Denial::Unauthenticated),
+            Subject::Anonymous | Subject::EditLink => Decision::Deny(Denial::Unauthenticated),
             Subject::Token { .. } => Decision::Deny(Denial::SessionRequired),
             Subject::FreshSession(_) => permit(subject, permission),
             Subject::Session(_) => stale(subject, permission),
         },
         Requirement::Issue(permission) => match subject {
-            Subject::Anonymous => Decision::Deny(Denial::Unauthenticated),
+            Subject::Anonymous | Subject::EditLink => Decision::Deny(Denial::Unauthenticated),
             Subject::Token { .. } | Subject::FreshSession(_) => permit(subject, permission),
             Subject::Session(_) => stale(subject, permission),
         },
@@ -427,6 +440,7 @@ mod tests {
     fn requirement_labels() {
         assert_eq!(Requirement::Public.label(), "public");
         assert_eq!(Requirement::Session.label(), "session");
+        assert_eq!(Requirement::EditLink.label(), "edit link");
         assert_eq!(
             Requirement::Permit(p("admin:zones:write")).label(),
             "admin:zones:write"
@@ -525,6 +539,7 @@ mod tests {
         let nothing = Scopes::none();
         let subjects = [
             Subject::Anonymous,
+            Subject::EditLink,
             Subject::Session(person(Role::User)),
             Subject::Session(account(UserKind::Service, Role::Admin)),
             Subject::FreshSession(person(Role::User)),
@@ -539,6 +554,47 @@ mod tests {
         ];
         for subject in subjects {
             assert_eq!(decide(&subject, Requirement::Public), Decision::Allow);
+        }
+    }
+
+    /// ADR 0069: the link opens its two routes and nothing else, and nobody else opens them.
+    #[test]
+    fn an_edit_link_opens_the_routes_for_links_only() {
+        let refused = Decision::Deny(Denial::Unauthenticated);
+        assert_eq!(
+            decide(&Subject::EditLink, Requirement::EditLink),
+            Decision::Allow
+        );
+        assert_eq!(decide(&Subject::EditLink, Requirement::Session), refused);
+        assert_eq!(effective(&Subject::EditLink), BTreeSet::new());
+        assert_eq!(Subject::EditLink.account(), None);
+        for permission in Permission::all() {
+            for needed in [
+                // Also where everybody has the permission.
+                Requirement::Permit(permission),
+                Requirement::Account(permission),
+                Requirement::StepUp(permission),
+                Requirement::Issue(permission),
+            ] {
+                assert_eq!(
+                    decide(&Subject::EditLink, needed),
+                    refused,
+                    "{}",
+                    needed.label()
+                );
+            }
+        }
+        let all = Scopes::of(Permission::all());
+        for subject in [
+            Subject::Anonymous,
+            Subject::Session(person(Role::Admin)),
+            Subject::FreshSession(person(Role::Admin)),
+            Subject::Token {
+                owner: person(Role::Admin),
+                scopes: &all,
+            },
+        ] {
+            assert_eq!(decide(&subject, Requirement::EditLink), refused);
         }
     }
 

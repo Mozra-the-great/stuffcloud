@@ -150,6 +150,73 @@ fn the_title_of_a_text_is_not_shown_on_the_host() {
     }
 }
 
+/// ADR 0069: the edit link of a text on the host, with the answers of the API.
+#[test]
+fn the_operator_makes_and_withdraws_an_edit_link() {
+    let (dir, env, db) = instance();
+    for action in ["set-edit-link", "remove-edit-link"] {
+        assert_eq!(call(&[action], &env).0, EXIT_USAGE);
+        assert_eq!(call(&[action, "1", "2"], &env).0, EXIT_USAGE);
+        assert_eq!(call(&[action, "1", "--limit", "1"], &env).0, EXIT_USAGE);
+        for id in ["9", "x"] {
+            assert_eq!(call(&[action, id], &env).0, EXIT_FAILURE, "{action} {id}");
+        }
+    }
+    let (code, out, err) = call(&["set-edit-link", "1"], &env);
+    assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""));
+    assert!(err.contains("not a text"), "{err}");
+    let record =
+        r#"{"title":"","files":[{"name":"a.txt","language":null}],"etag":"0123456789abcdef"}"#;
+    let path = dir.path().join("data").join("stuffcloud.sqlite3");
+    let _rows = rusqlite::Connection::open(path)
+        .unwrap()
+        .execute(
+            "INSERT INTO site_texts (site_id, record, renderer) VALUES (1, ?1, 1)",
+            [record],
+        )
+        .unwrap();
+
+    let now = operator_context(false).now;
+    let opens = |made: &Value| {
+        let link = made["link"].as_str().unwrap();
+        let secret = link
+            .strip_prefix("https://stuff.example.org/edit#text=")
+            .unwrap();
+        let secret = stuffcloud_core::token::Token::parse(secret.as_bytes()).unwrap();
+        db.find_edit_link(&stuffcloud_db::token_hash(&secret), now)
+            .unwrap()
+            .is_some()
+    };
+    let planned = ok(&["set-edit-link", "1", "--dry-run"], &env);
+    assert_eq!(
+        (&planned["dry_run"], planned.get("link")),
+        (&json!(true), None)
+    );
+    assert_eq!(
+        db.site_by_id(1, Whose::Everybody)
+            .unwrap()
+            .unwrap()
+            .edit_link_at,
+        None
+    );
+    let first = ok(&["set-edit-link", "1"], &env);
+    assert!(first["resource"]["meta"]["text"]["edit_link_since"].is_string());
+    assert!(opens(&first));
+    let second = ok(&["set-edit-link", "1"], &env);
+    assert!(opens(&second) && !opens(&first));
+
+    let planned = ok(&["remove-edit-link", "1", "--dry-run"], &env);
+    assert_eq!(planned["result"], "updated");
+    assert!(opens(&second));
+    let gone = ok(&["remove-edit-link", "1"], &env);
+    assert_eq!(
+        gone["resource"]["meta"]["text"].get("edit_link_since"),
+        None
+    );
+    assert!(!opens(&second));
+    assert_eq!(ok(&["remove-edit-link", "1"], &env)["result"], "unchanged");
+}
+
 #[test]
 fn the_operator_cleans_up_sites() {
     let (dir, env, _db) = instance();
@@ -478,6 +545,8 @@ fn every_operation_on_sites_has_a_command_or_a_reason() {
             "removeSitePassword",
             "site remove-password <id> [--dry-run]",
         ),
+        ("setEditLink", "site set-edit-link <id> [--dry-run]"),
+        ("removeEditLink", "site remove-edit-link <id> [--dry-run]"),
         ("replacePassKeys", "site replace-keys [--dry-run]"),
     ];
     // Each is sent with an API token, from the host as from anywhere.

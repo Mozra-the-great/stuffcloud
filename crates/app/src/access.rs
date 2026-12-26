@@ -256,7 +256,9 @@ impl Refused {
         let user_id = authentication.user()?.id;
         let actor = match authentication {
             Authentication::Token(caller) => token_actor(user_id, caller.token_id),
-            Authentication::Session(_) | Authentication::Anonymous => actor(user_id),
+            Authentication::Session(_)
+            | Authentication::Anonymous
+            | Authentication::EditLink(_) => actor(user_id),
         };
         Some(Self { user_id, actor })
     }
@@ -286,6 +288,7 @@ pub fn audit_subject(requirement: Requirement) -> (&'static str, &'static str) {
         | Requirement::StepUp(permission)
         | Requirement::Issue(permission) => (permission.area.as_str(), permission.level.as_str()),
         Requirement::Session => ("session", "use"),
+        Requirement::EditLink => ("edit-link", "use"),
         Requirement::Public => ("public", "use"),
     }
 }
@@ -303,7 +306,7 @@ async fn audit_denial(
         | Requirement::Account(permission)
         | Requirement::StepUp(permission)
         | Requirement::Issue(permission) => Some(permission),
-        Requirement::Session | Requirement::Public => None,
+        Requirement::Session | Requirement::EditLink | Requirement::Public => None,
     };
     let key = (refused.user_id, permission, denial.code(), None);
     if !admit_denial(state, key) {
@@ -550,6 +553,10 @@ pub(crate) fn note_refused_write(
 pub fn problem_for(denial: Denial, requirement: Requirement) -> Problem {
     let needed = requirement.label();
     match denial {
+        Denial::Unauthenticated if requirement == Requirement::EditLink => Problem::with_detail(
+            ProblemKind::Unauthenticated,
+            "this needs the edit link of a text: its secret goes into the header Authorization, after the word EditLink",
+        ),
         Denial::Unauthenticated => Problem::with_detail(
             ProblemKind::Unauthenticated,
             format!("this needs a login or an API token ({needed})"),
@@ -694,7 +701,8 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
          passes (A-05, ADR 0020). `with step-up for a session` (creating, changing and rotating\n\
          API tokens, and the role of a service account, which wakes its tokens) asks the same of a\n\
          browser session, while an API token passes with the permission; the tokens it makes hold\n\
-         only what it has itself (A-08, ADR 0023, ADR 0046).\n\
+         only what it has itself (A-08, ADR 0023, ADR 0046). `edit link` is the edit link of a text: only whoever has it\n\
+         passes, for that text, and no account does, whatever its role (ADR 0069).\n\
          \n\
          `Body` is the largest JSON document that a route takes; a larger one is 413 `payload-too-large`.\n\
          `STUFFCLOUD_MAX_BODY_BYTES` can only lower it. `its own`: files, archives and texts of sites, which have\n\

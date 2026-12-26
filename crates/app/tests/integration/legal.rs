@@ -218,6 +218,7 @@ fn the_privacy_page_was_written_for_these_tables() {
         "sessions",
         "sign_in_changes",
         "site_drafts",
+        "site_edit_links",
         "site_name_holds",
         "site_removals",
         "site_texts",

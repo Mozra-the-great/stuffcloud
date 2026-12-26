@@ -43,7 +43,8 @@ password (and second factor) or a passkey in the last five minutes, by logging i
 passes (A-05, ADR 0020). `with step-up for a session` (creating, changing and rotating
 API tokens, and the role of a service account, which wakes its tokens) asks the same of a
 browser session, while an API token passes with the permission; the tokens it makes hold
-only what it has itself (A-08, ADR 0023, ADR 0046).
+only what it has itself (A-08, ADR 0023, ADR 0046). `edit link` is the edit link of a text: only whoever has it
+passes, for that text, and no account does, whatever its role (ADR 0069).
 
 `Body` is the largest JSON document that a route takes; a larger one is 413 `payload-too-large`.
 `STUFFCLOUD_MAX_BODY_BYTES` can only lower it. `its own`: files, archives and texts of sites, which have
@@ -121,6 +122,8 @@ limits of their own (`GET /api/v1/hosting`, ADR 0057, ADR 0065, ADR 0067). `none
 | POST | `/api/v1/auth/step-up/oidc/options` | session | none |
 | POST | `/api/v1/auth/step-up/passkey` | session | 80 KiB |
 | POST | `/api/v1/auth/step-up/passkey/options` | session | none |
+| GET | `/api/v1/edit-link/text` | edit link | none |
+| PUT | `/api/v1/edit-link/text` | edit link | its own |
 | GET | `/api/v1/features` | public | none |
 | GET | `/api/v1/hosting` | `sites:read` | none |
 | GET | `/api/v1/openapi.json` | public | none |
@@ -174,6 +177,8 @@ limits of their own (`GET /api/v1/hosting`, ADR 0057, ADR 0065, ADR 0067). `none
 | POST | `/api/v1/sites/{domain}/{name}/take-down` | `sites:write` with an account | none |
 | GET | `/api/v1/sites/{domain}/{name}/text` | `sites:read` | none |
 | PUT | `/api/v1/sites/{domain}/{name}/text` | `sites:write` with an account | its own |
+| DELETE | `/api/v1/sites/{domain}/{name}/text/edit-link` | `sites:write` with an account | none |
+| POST | `/api/v1/sites/{domain}/{name}/text/edit-link` | `sites:write` with an account | none |
 | POST | `/api/v1/sites/{domain}/{name}/versions` | `sites:write` with an account | none |
 | DELETE | `/api/v1/sites/{domain}/{name}/versions/{version}` | `sites:write` with an account | none |
 | GET | `/api/v1/sites/{domain}/{name}/versions/{version}/files` | `sites:read` | none |

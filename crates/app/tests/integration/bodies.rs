@@ -468,7 +468,7 @@ async fn a_body_that_breaks_off_is_a_bad_request() {
     assert_eq!(reply.json()["detail"], "the body did not arrive whole");
 }
 
-/// `Pieces` is a promise of the handler, so it is no way to go without a limit: these three keep it, and their own tests say so.
+/// `Pieces` is a promise of the handler, so it is no way to go without a limit: these keep it, and their own tests say so.
 #[test]
 fn only_these_routes_have_limits_of_their_own() {
     let own: Vec<_> = declared_routes()
@@ -482,6 +482,7 @@ fn only_these_routes_have_limits_of_their_own() {
             "PUT /api/v1/sites/{domain}/{name}/text",
             "POST /api/v1/sites/{domain}/{name}/archive",
             "PUT /api/v1/sites/{domain}/{name}/versions/{version}/files/{path}",
+            "PUT /api/v1/edit-link/text",
         ]
     );
 }

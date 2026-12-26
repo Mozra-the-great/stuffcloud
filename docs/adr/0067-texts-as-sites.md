@@ -61,7 +61,8 @@
      | 6000 | 3 | 11, 3 | 3 | 6 | 321 MB | 251 MB |
      | 10000 | 5 | 17, 5 | 5 | 8 | 458 MB | 388 MB |
 
-     (Release build with two heaps, as below. 20 accounts read slowly, four store one text after the other, others hold their bodies, all with the worst texts, control characters among them, one shape after the other. The highest of two to four runs of 30 to 60 seconds; the same run differed by up to 50 MB.)
+     (Release build with two heaps, as below. 20 accounts read slowly, four store one text after the other, others hold their bodies, all with the worst texts, control characters among them, one shape after the other. Runs of 30 to 60 seconds: the row 2000 is the higher of two and the row 10000 the highest of three, and
+     the same run differed by up to 50 MB. The rows 4000 and 6000 come from **one run each**, so they can be that much too low, and 4000 is not less than 2000.)
      **These are no upper bounds**: how many holes the heaps get depends on what came before. So plan with more: 0.3 GB for the process with the defaults, and 40 MB for each 1000 KB above 2000, so 0.6 GB for the largest setting.
    - It always takes four accounts to hold all shares for bodies, as with the defaults. For answers fewer are enough when texts can be larger than 4 MB, see below. Renderings have only what the largest text takes: nothing that a client does makes one longer. They come in the order in which they ask, so small ones do not
      keep a large one waiting.
@@ -117,7 +118,7 @@
 ## Open points
 
 - The size limits as settings of the admin, and pictures: decided in [ADR 0068](0068-pictures-in-texts.md).
-- **Who else may change a text** (a link for editing) comes after that. Until then only the owner can, also with an API token.
+- Who else may change a text: decided in [ADR 0069](0069-edit-links-of-texts.md), a link for editing.
 - **Texts without an account** come with [#54](https://github.com/Mozra-the-great/stuffcloud/issues/54), and the web pages with [#58](https://github.com/Mozra-the-great/stuffcloud/issues/58).
 
 ## Alternatives considered

@@ -188,6 +188,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "text_pictures",
         sql: include_str!("../migrations/0032_text_pictures.sql"),
     },
+    Migration {
+        version: 33,
+        name: "edit_links",
+        sql: include_str!("../migrations/0033_edit_links.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -540,6 +545,7 @@ mod tests {
                 "sessions",
                 "sign_in_changes",
                 "site_drafts",
+                "site_edit_links",
                 "site_name_holds",
                 "site_removals",
                 "site_texts",
@@ -604,7 +610,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             migrate(&mut conn, MIGRATIONS).unwrap().applied,
-            [27, 28, 29, 30, 31, 32]
+            [27, 28, 29, 30, 31, 32, 33]
         );
         let drafts: i64 = conn
             .query_row(
@@ -647,7 +653,7 @@ mod tests {
             report.applied,
             vec![
                 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
-                30, 31, 32
+                30, 31, 32, 33
             ]
         );
         let provenance: Option<i64> = conn
@@ -717,7 +723,7 @@ mod tests {
             report.applied,
             vec![
                 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
-                31, 32
+                31, 32, 33
             ]
         );
         let origins: Vec<(i64, String)> = {

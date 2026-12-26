@@ -142,7 +142,7 @@ echo '{"max_files":50,"file_kilobytes":5000,"text_kilobytes":5000,"pictures":tru
 
 Every upload needs a `Content-Length`; `curl -T <file>` sends one. The app takes a site offline when its time is over and deletes it after the
 grace, both within a minute. It drops a new version that nobody has touched for 7 days. While `STUFFCLOUD_SITES_DIR` is not set nobody deletes files, so
-accounts that have some cannot be deleted ([what to do](docs/ACCOUNT-DATA.md#while-hosting-is-switched-off)). `stuffcloud-app site list|get|take-down|delete|set-password|remove-password` is for the
+accounts that have some cannot be deleted ([what to do](docs/ACCOUNT-DATA.md#while-hosting-is-switched-off)). `stuffcloud-app site list|get|take-down|delete|set-password|remove-password|set-edit-link|remove-edit-link` is for the
 operator: it changes the database and what is served, and the running app deletes the files. Watch `stuffcloud_site_storage_closed`,
 `stuffcloud_site_storage_unsettled` and `stuffcloud_site_removals_oldest_seconds` in `/metrics`: all three should be 0 or small.
 `/metrics` needs no login and is not behind Caddy: a scraper reaches it on the port of the app, inside the container network. Do not publish that port.

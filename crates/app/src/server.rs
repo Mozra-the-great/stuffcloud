@@ -23,6 +23,7 @@ use crate::accounts::{
 };
 use crate::admin_accounts::{USER_PATH, USERS_PATH, get_user, list_users, put_user};
 use crate::audit_api::{AUDIT_PATH, list_audit_log};
+use crate::edit_links::{EDIT_LINK_PATH, remove_edit_link, set_edit_link};
 use crate::held_names::{HELD_NAME_PATH, HELD_NAMES_PATH, list_held_names, release_held_name};
 use crate::invitations::{
     INVITATION_PATH, INVITATIONS_PATH, RESET_LINK_PATH, create_invitation, create_reset_link,
@@ -77,7 +78,10 @@ use crate::site_passwords::{
     PASS_KEYS_REPLACE_PATH, SITE_PASSWORD_PATH, remove_site_password, replace_pass_keys,
     set_site_password,
 };
-use crate::site_texts::{SITE_TEXT_PATH, get_site_text, put_site_text};
+use crate::site_texts::{
+    LINKED_TEXT_PATH, SITE_TEXT_PATH, get_linked_text, get_site_text, put_linked_text,
+    put_site_text,
+};
 use crate::sites::{
     ADMIN_SITE_PATH, ADMIN_SITE_TAKE_DOWN_PATH, ADMIN_SITES_PATH, HOSTING_PATH, SITE_LIFETIME_PATH,
     SITE_PATH, SITE_PUT_UP_PATH, SITE_TAKE_DOWN_PATH, SITES_PATH, create_site, delete_any_site,
@@ -408,6 +412,22 @@ fn bounds_table(endpoints: Endpoints) -> Endpoints {
         .delete(&v1(QUOTAS_PATH), write_settings, delete_quotas)
 }
 
+/// What the edit link of a text opens (ADR 0069), for whoever has it.
+fn edit_link_table(endpoints: Endpoints) -> Endpoints {
+    endpoints
+        .get(
+            &v1(LINKED_TEXT_PATH),
+            Requirement::EditLink,
+            get_linked_text,
+        )
+        .put(
+            &v1(LINKED_TEXT_PATH),
+            Requirement::EditLink,
+            Takes::Pieces,
+            put_linked_text,
+        )
+}
+
 /// The routes of hosted sites (H-05, ADR 0057). The matrix lets everyone have `sites:write`, for the anonymous sites of
 /// #54; these routes work on what an account owns, so they need one. A zone decides further who may host in it. What an admin
 /// does with everybody's sites goes with the zones; the moderators get theirs with #55.
@@ -445,6 +465,8 @@ fn site_table(endpoints: Endpoints) -> Endpoints {
         .post(&v1(SITE_PUT_UP_PATH), own, Takes::Nothing, put_site_up)
         .get(&v1(SITE_TEXT_PATH), read, get_site_text)
         .put(&v1(SITE_TEXT_PATH), own, Takes::Pieces, put_site_text)
+        .post(&v1(EDIT_LINK_PATH), own, Takes::Nothing, set_edit_link)
+        .delete(&v1(EDIT_LINK_PATH), own, remove_edit_link)
         .get(&v1(SITE_FILES_PATH), read, list_site_files)
         .post(&v1(VERSIONS_PATH), own, Takes::Nothing, start_site_version)
         .post(
@@ -486,7 +508,7 @@ fn limits_table(endpoints: Endpoints) -> Endpoints {
     let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));
     let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
     let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
-    site_table(endpoints)
+    edit_link_table(site_table(endpoints))
         .get(&v1(OWN_LIMITS_PATH), read_account, get_own_limits)
         .get(&v1(USER_LIMITS_PATH), read_users, get_user_limits)
         .put(

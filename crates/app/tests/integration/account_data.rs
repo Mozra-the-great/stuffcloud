@@ -158,6 +158,8 @@ fn fill(app: &TestApp, name: &str, n: i64) {
          SELECT id, json_object('title', '{name}-title', 'etag', 'x',
                                 'files', json_array(json_object('name', '{name}-file', 'language', '{name}-language'))), 1
          FROM sites WHERE owner_id = {id};
+         INSERT INTO site_edit_links (site_id, token_hash, created_at)
+         SELECT id, randomblob(32), {} FROM sites WHERE owner_id = {id};
          INSERT INTO site_removals (site_base, name, owner_id, requested_at)
          VALUES ('sites.example.org', 'removed-{n}', {id}, {EPOCH});
          INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
@@ -172,6 +174,7 @@ fn fill(app: &TestApp, name: &str, n: i64) {
         at(31),
         at(32),
         at(33),
+        at(34),
         live(28),
         at(29),
     )

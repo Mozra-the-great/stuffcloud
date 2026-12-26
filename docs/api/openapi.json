@@ -6725,6 +6725,272 @@
         }
       }
     },
+    "/api/v1/edit-link/text": {
+      "get": {
+        "tags": [
+          "edit-link"
+        ],
+        "summary": "`GET /api/v1/edit-link/text`.",
+        "operationId": "getLinkedText",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "`EditLink`, a space, and the secret of the edit link: the 64 characters after `#text=`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The text that the link opens. A client that takes it too slowly is cut off",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The entity tag of the text"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedTextDocument"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The link opens no text: it is wrong, was withdrawn or replaced, or the text is not online. The answer does not say which",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This instance hosts no sites (hosting-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests through the edit links of the same account, too slow ones, or too many texts at once; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The storage of the sites cannot be used, or the files are not those of the text",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "edit-link"
+        ],
+        "summary": "`PUT /api/v1/edit-link/text`.",
+        "operationId": "putLinkedText",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "`EditLink`, a space, and the secret of the edit link: the 64 characters after `#text=`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "The ETag of the text that was changed. `*` is refused",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Validate, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The title and all files; a `meta` member is ignored. The body may be larger than that of other requests",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkedTextSpec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The site shows this text, or did already (or a dry run). Its end, its name, who may see it, and whether it shows pictures stay as they are",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The entity tag of the text"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedTextWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The link opens no text: it is wrong, was withdrawn or replaced, or the text is not online. The answer does not say which",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The owner of the text may not host it there any more (forbidden), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The text is being published (conflict), there is no room for it (limit-reached), or this instance hosts no sites (hosting-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Somebody has changed the text meanwhile",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "No If-Match with an entity tag",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests or changes through the edit links of the same account, or too many texts at once; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The storage of the sites failed or has no room to spare (storage-unavailable), or the text came too slowly (timeout)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/features": {
       "get": {
         "tags": [
@@ -12613,6 +12879,310 @@
         }
       }
     },
+    "/api/v1/sites/{domain}/{name}/text/edit-link": {
+      "post": {
+        "tags": [
+          "sites"
+        ],
+        "summary": "`POST /api/v1/sites/{domain}/{name}/text/edit-link`.",
+        "operationId": "setEditLink",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "description": "The domain of the zone in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "example.org"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The name of the site in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "garden"
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Check only, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag of the site matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Write only if the current ETag of the site does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A dry run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditLinkWritten"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The text has this edit link. The one that it had before opens nothing any more",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditLinkWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the permission sites:write, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller has no such site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The site is not a text (conflict)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many changes to the sites of the account in a short time; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "sites"
+        ],
+        "summary": "`DELETE /api/v1/sites/{domain}/{name}/text/edit-link`.",
+        "operationId": "removeEditLink",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "description": "The domain of the zone in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "example.org"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The name of the site in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "garden"
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Check only, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag of the site matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Write only if the current ETag of the site does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Only the owner of the site changes the text (or a dry run). A change that came through the link before stays",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the permission sites:write, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller has no such site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sites/{domain}/{name}/versions": {
       "post": {
         "tags": [
@@ -16217,6 +16787,27 @@
           }
         }
       },
+      "EditLinkWritten": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SiteWritten",
+            "description": "The site after it. `meta.text.edit_link_since` says that there is a link."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "link": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The link. Whoever has it can read and change the title and the files of the text, without an account. It is not shown again.\nAbsent in a dry run."
+              }
+            }
+          }
+        ],
+        "description": "The answer that makes an edit link: the only one with its secret."
+      },
       "EndedSessions": {
         "type": "object",
         "description": "`DELETE /api/v1/auth/sessions`.",
@@ -17356,6 +17947,13 @@
           "pictures"
         ],
         "properties": {
+          "edit_link_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Since when it has an edit link, with which others can change it; null: it has none. The link itself is stored nowhere."
+          },
           "files": {
             "type": "array",
             "items": {
@@ -18294,6 +18892,97 @@
             "description": "Bytes, as the limit counts them. A file that is being sent counts with the size it announced.",
             "example": 1250000,
             "minimum": 0
+          }
+        }
+      },
+      "LinkedTextDocument": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/LinkedTextSpec",
+            "description": "What can be changed."
+          },
+          {
+            "type": "object",
+            "required": [
+              "meta"
+            ],
+            "properties": {
+              "meta": {
+                "$ref": "#/components/schemas/LinkedTextMeta",
+                "description": "Read-only facts; ignored when the document is sent back with `PUT`."
+              }
+            }
+          }
+        ],
+        "description": "A text as `GET /api/v1/edit-link/text` returns it: the writable shape plus `meta`."
+      },
+      "LinkedTextMeta": {
+        "type": "object",
+        "description": "The read-only facts of a text for whoever has its edit link.",
+        "required": [
+          "address",
+          "etag",
+          "pictures_shown"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Where its page is.",
+            "example": "garden.example.org"
+          },
+          "etag": {
+            "type": "string",
+            "description": "The entity tag of the text, as in the `ETag` header. A `PUT` has to send it as `If-Match`."
+          },
+          "pictures_shown": {
+            "type": "boolean",
+            "description": "Whether the page shows the pictures that Markdown names. Each is loaded from the server that it is on, which learns the network address of\nevery reader. Only the owner of the text switches that."
+          }
+        }
+      },
+      "LinkedTextSpec": {
+        "type": "object",
+        "description": "`PUT /api/v1/edit-link/text`: what whoever has the edit link of a text can change of it.",
+        "required": [
+          "title",
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TextFileSpec"
+            },
+            "description": "The files, in the order of the page, with the limits that the owner of the text has too."
+          },
+          "title": {
+            "type": "string",
+            "description": "The title of the page, 200 characters at most. Empty: the name of the first file.",
+            "example": "Tomatoes in May"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LinkedTextWritten": {
+        "type": "object",
+        "description": "The answer to a `PUT` with an edit link.",
+        "required": [
+          "result",
+          "dry_run",
+          "etag"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "etag": {
+            "type": "string",
+            "description": "The entity tag of the text after it, as in the `ETag` header."
+          },
+          "result": {
+            "$ref": "#/components/schemas/WriteChange",
+            "description": "`updated`, or `unchanged` when the site showed this very text already."
           }
         }
       },
@@ -20247,6 +20936,13 @@
           "pictures_shown"
         ],
         "properties": {
+          "edit_link_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Since when there is an edit link (RFC 3339, UTC): whoever has it can change the title and the files. Absent: there is none,\nand only the owner of the site changes the text."
+          },
           "etag": {
             "type": [
               "string",
@@ -22133,6 +22829,10 @@
     {
       "name": "sites",
       "description": "Hosted sites: create, send files, publish, extend, take offline and delete; and everybody's sites for admins (SPEC 8 and 9, ADR 0057)"
+    },
+    {
+      "name": "edit-link",
+      "description": "The text that an edit link opens, for whoever has the link and without an account (SPEC 8.1, ADR 0069)"
     },
     {
       "name": "settings",

@@ -15,6 +15,9 @@ mod account_data;
 mod account_files;
 mod accounts;
 mod appearance;
+#[path = "../../../text/tests/attacks/mod.rs"]
+#[expect(dead_code, reason = "the tests of the page use the rest of it")]
+mod attacks;
 mod audit;
 mod auth;
 #[path = "../../../passkey/tests/authenticator/mod.rs"]
@@ -26,6 +29,7 @@ mod conventions;
 #[path = "../../../core/tests/crafted/mod.rs"]
 #[expect(dead_code, reason = "the tests of the reader use the rest of it")]
 mod crafted;
+mod edit_links;
 mod ended;
 mod fake_provider;
 mod hosted;
@@ -49,6 +53,9 @@ mod site_store;
 mod site_store_id;
 mod site_texts;
 mod sites;
+#[path = "../../../text/tests/strict/mod.rs"]
+#[expect(dead_code, reason = "the tests of the page use the rest of it")]
+mod strict;
 mod tokens;
 mod tool_switches;
 mod totp_secrets;

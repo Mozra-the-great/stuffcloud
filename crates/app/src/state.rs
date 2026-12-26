@@ -402,12 +402,13 @@ impl AppState {
         let now = self.now_millis();
         let state = self.clone();
         self.db(move |db| {
-            let (Some(credential), Some(refused)) = (credential, refused) else {
+            let Some(credential) = credential else {
                 return operation(db);
             };
             let acting = db.acting_as(credential, now);
             let outcome = operation(&acting);
-            if acting.lost_permissions() {
+            // An edit link has no permissions that it could lose.
+            if let Some(refused) = refused.filter(|_refused| acting.lost_permissions()) {
                 note_refused_write(&state, db, &refused, PERMISSIONS_REDUCED);
             }
             outcome

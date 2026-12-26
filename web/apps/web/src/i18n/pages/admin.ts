@@ -598,6 +598,7 @@ export const en = {
   'admin.actor.session': '{who}, in the browser',
   'admin.actor.provider': '{who}, by a login through the provider',
   'admin.actor.token': '{who}, with API token {token}',
+  'admin.actor.editLink': 'Somebody with the edit link of site {site}',
   'admin.actor.bootstrap': 'The first set-up of the server',
   'admin.managed.hint':
     'This setting is managed as code. You can change it here, but the next time the configuration is applied, it may overwrite your change.',
@@ -1229,6 +1230,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.actor.session': '{who}, im Browser',
   'admin.actor.provider': '{who}, durch eine Anmeldung über den Anbieter',
   'admin.actor.token': '{who}, mit API-Token {token}',
+  'admin.actor.editLink': 'Jemand mit dem Bearbeitungslink von Seite {site}',
   'admin.actor.bootstrap': 'Die erste Einrichtung des Servers',
   'admin.managed.hint':
     'Diese Einstellung wird als Code verwaltet. Du kannst sie hier ändern, aber wenn die Konfiguration das nächste Mal angewendet wird, überschreibt sie deine Änderung vielleicht.',

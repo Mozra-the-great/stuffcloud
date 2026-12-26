@@ -18,12 +18,12 @@ use crate::hosted::{
     put_zone, runtime, send,
 };
 
-fn path(site: &str) -> String {
+pub(crate) fn path(site: &str) -> String {
     format!("{site}/text")
 }
 
 /// A text with one Markdown file.
-fn notes(content: &str) -> Value {
+pub(crate) fn notes(content: &str) -> Value {
     json!({
         "title": "Notes",
         "files": [{"name": "notes.md", "language": null, "content": content}],
@@ -42,7 +42,7 @@ fn sent(who: &Browser, path: &str, body: impl Into<Body>) -> Request<Body> {
 }
 
 impl Hosted {
-    async fn put_text(&self, site: &str, text: &Value) -> Reply {
+    pub(crate) async fn put_text(&self, site: &str, text: &Value) -> Reply {
         self.ask(&self.alice, Method::PUT, &path(site), Some(text.clone()))
             .await
     }
@@ -57,24 +57,24 @@ impl Hosted {
     }
 
     /// Creates the site and gives it a text.
-    async fn text(&self, site: &str, content: &str) {
+    pub(crate) async fn text(&self, site: &str, content: &str) {
         self.create(site).await;
         let reply = self.put_text(site, &notes(content)).await;
         assert_eq!(reply.status, 201, "{}", reply.text());
     }
 
     /// The content of the first file, as the API has it.
-    async fn first_file(&self, site: &str) -> Value {
+    pub(crate) async fn first_file(&self, site: &str) -> Value {
         let reply = self.get(&path(site)).await;
         assert_eq!(reply.status, 200, "{}", reply.text());
         reply.json()["files"][0]["content"].clone()
     }
 
-    async fn meta(&self, site: &str) -> Value {
+    pub(crate) async fn meta(&self, site: &str) -> Value {
         self.get(site).await.json()["meta"].clone()
     }
 
-    fn on_disk(&self, path: &str) -> String {
+    pub(crate) fn on_disk(&self, path: &str) -> String {
         std::fs::read_to_string(self.app.sites_dir().join("example.org").join(path)).unwrap()
     }
 
@@ -782,7 +782,9 @@ async fn whoever_sends_slowly_has_to_pause() {
     let refused = hosted.put_text(GARDEN, &notes("two")).await;
     refused.assert_problem(429, "too-many-requests");
     assert!(
-        refused.text().contains("sent its texts too slowly"),
+        refused
+            .text()
+            .contains("this account sent texts too slowly"),
         "{}",
         refused.text()
     );
@@ -904,7 +906,7 @@ async fn one_account_does_not_hold_a_place_all_the_time() {
     assert!(
         refused
             .text()
-            .contains("took its answers with a text too slowly"),
+            .contains("this account took answers with a text too slowly"),
         "{}",
         refused.text()
     );
@@ -1542,7 +1544,7 @@ fn settings(max_files: u32, sizes: (u32, u32), pictures: bool) -> Value {
 
 impl Hosted {
     /// The admin writes the settings group `texts`, or deletes it.
-    async fn admin_sets(&self, settings: Option<Value>) {
+    pub(crate) async fn admin_sets(&self, settings: Option<Value>) {
         let method = if settings.is_some() {
             Method::PUT
         } else {
@@ -1812,7 +1814,7 @@ async fn raw_files_that_grew_are_not_read() {
 async fn eventually_paused(hosted: &Hosted) {
     for _ in 0..40 {
         let reply = hosted.get(&path(GARDEN)).await;
-        if reply.text().contains("took its answers with a text") {
+        if reply.text().contains("took answers with a text") {
             return reply.assert_problem(429, "too-many-requests");
         }
         assert_ne!(reply.status, 200, "there was time left");

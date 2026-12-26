@@ -25,6 +25,7 @@ use crate::admin_accounts::{
     AdminAccountWritten,
 };
 use crate::audit_api::{self, AuditList, AuditRow};
+use crate::edit_links::{self, EditLinkWritten};
 use crate::health::{self, HealthStatus};
 use crate::held_names::{self, HeldNameDocument, HeldNameList, HeldNameReleased};
 use crate::identities::{IdentityDocument, IdentityList, IdentityRemoved};
@@ -55,7 +56,10 @@ use crate::sign_in_changes::{self, SignInChangeEntry, SignInChanges};
 use crate::site_archive;
 use crate::site_files::{self, FileDocument, FileList, FileWritten};
 use crate::site_passwords::{self, PassKeysReplaced};
-use crate::site_texts::{self, TextDocument, TextFileSpec, TextMeta, TextSpec};
+use crate::site_texts::{
+    self, LinkedTextDocument, LinkedTextMeta, LinkedTextSpec, LinkedTextWritten, TextDocument,
+    TextFileSpec, TextMeta, TextSpec,
+};
 use crate::sites::{
     self, HostingDocument, HostingZoneDocument, SiteDocument, SiteList, SiteMeta, SiteTextFacts,
     SiteWritten, UsageDocument, VersionDocument, VersionState,
@@ -230,6 +234,10 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         site_passwords::replace_pass_keys,
         site_texts::get_site_text,
         site_texts::put_site_text,
+        edit_links::set_edit_link,
+        edit_links::remove_edit_link,
+        site_texts::get_linked_text,
+        site_texts::put_linked_text,
         site_files::list_site_files,
         site_files::start_site_version,
         site_archive::start_site_version_from_archive,
@@ -400,6 +408,11 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         FileDocument,
         FileList,
         FileWritten,
+        EditLinkWritten,
+        LinkedTextDocument,
+        LinkedTextMeta,
+        LinkedTextSpec,
+        LinkedTextWritten,
     )),
     tags(
         (name = "operations", description = "Probes, metrics and the API description"),
@@ -409,6 +422,7 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         (name = "admin", description = "Administration: the accounts of persons, the audit log, invitations, reset links, every account's API tokens, service accounts and the state of the stored secrets (SPEC 6, 10.2 and 10.4)"),
         (name = "zones", description = "The zones that sites are hosted on: who may host there, with which visibility, and reserved names (SPEC 5.2 and 10.3, ADR 0047)"),
         (name = "sites", description = "Hosted sites: create, send files, publish, extend, take offline and delete; and everybody's sites for admins (SPEC 8 and 9, ADR 0057)"),
+        (name = "edit-link", description = "The text that an edit link opens, for whoever has the link and without an account (SPEC 8.1, ADR 0069)"),
         (name = "settings", description = "Instance-wide settings groups (SPEC 10.3)"),
     ),
 )]

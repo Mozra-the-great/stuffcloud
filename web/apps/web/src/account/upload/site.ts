@@ -1,7 +1,8 @@
 import type { components } from '@stuffcloud/api-client';
 import { isProblem, isRecord } from '../answers.ts';
-import { every, refusalOf, stopOf, type ListResult, type Stop } from '../desk/lists.ts';
+import { stopOf, type ListResult, type Stop } from '../desk/lists.ts';
 import type { Reply, SessionStore } from '../session.ts';
+import { readAllSites } from '../sites.ts';
 import { filesOf, SITE_STATES, type Files, type SiteState } from '../usage/usage.ts';
 import { carrying } from './carry.ts';
 
@@ -76,25 +77,12 @@ function listed({ meta }: Readonly<Record<string, unknown>>): Listed | undefined
     : undefined;
 }
 
-/** All own sites that take files. The server gives them in pages. */
+/** All own sites that take files. */
 export async function readTargets(session: SessionStore): Promise<ListResult<Target>> {
-  const all: Target[] = [];
-  let after: number | undefined;
-  do {
-    // Stryker disable next-line ConditionalExpression: the client leaves a parameter that is undefined out of the address, so `{ after: undefined }` asks for the same
-    const query = after === undefined ? {} : { after };
-    const reply = await session.ask((client) => client.GET('/api/v1/sites', { params: { query } }));
-    const data: unknown = reply?.data;
-    const part = isRecord(data) ? every(data['sites'], listed) : undefined;
-    if (!isRecord(data) || part === undefined) {
-      return refusalOf(reply);
-    }
-    all.push(...part.filter(({ text }) => !text).map(({ target }) => target));
-    const { next } = data;
-    // A list that does not go on would never end.
-    after = typeof next === 'number' && next > (after ?? 0) ? next : undefined;
-  } while (after !== undefined);
-  return { kind: 'read', items: all };
+  const found = await readAllSites(session, listed);
+  return found.kind === 'read'
+    ? { kind: 'read', items: found.items.filter(({ text }) => !text).map(({ target }) => target) }
+    : found;
 }
 
 function siteOf(resource: unknown): SiteNow | undefined {

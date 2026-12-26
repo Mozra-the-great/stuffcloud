@@ -27,7 +27,7 @@ use crate::problem::{Problem, ProblemKind};
 use crate::server::API_V1;
 use crate::site_archive::ARCHIVE_PATH;
 use crate::site_files::VERSION_FILE_PATH;
-use crate::site_texts::SITE_TEXT_PATH;
+use crate::site_texts::{LINKED_TEXT_PATH, SITE_TEXT_PATH};
 use crate::state::AppState;
 
 /// Headers set on every response unless the handler set them itself. The API answers JSON
@@ -92,7 +92,9 @@ pub async fn timeout(State(state): State<AppState>, request: Request, next: Next
         .and_then(|path| path.as_str().strip_prefix(API_V1));
     let upload = match *request.method() {
         // A text has more time than others when it is larger ([`crate::site_texts`]).
-        Method::PUT => path == Some(VERSION_FILE_PATH) || path == Some(SITE_TEXT_PATH),
+        Method::PUT => [VERSION_FILE_PATH, SITE_TEXT_PATH, LINKED_TEXT_PATH]
+            .map(Some)
+            .contains(&path),
         Method::POST => path == Some(ARCHIVE_PATH),
         _ => false,
     };

@@ -134,7 +134,7 @@ async fn whoever_held_a_place_for_long_has_to_pause() {
     drop(place);
     let refused = no_place(&answers, 1).await;
     let said = refused.body().detail.unwrap();
-    assert!(said.contains("took its answers with a text"), "{said}");
+    assert!(said.contains("took answers with a text"), "{said}");
     assert!(answers.begin(2, usual(), Shares::ONE).await.is_ok());
     let now = Instant::now();
     assert!(answers.held.counted(1, now).is_some());

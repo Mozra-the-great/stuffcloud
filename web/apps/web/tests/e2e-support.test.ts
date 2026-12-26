@@ -727,6 +727,8 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/account/data',
       '/account/usage',
       '/account/upload',
+      '/account/texts',
+      '/edit',
       '/admin',
       '/admin/users',
       '/admin/sign-up',
@@ -975,6 +977,8 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
     const turn = (page: string, url: string, method = 'GET'): Rule[] =>
       check(call({ page, url, method, body: null }));
     expect(turn(own, `${sites}?after=12`)).toEqual([]);
+    expect(turn(`${ORIGIN}/account/texts`, `${sites}?after=12`)).toEqual([]);
+    expect(turn(`${ORIGIN}/edit`, `${sites}?after=12`)).toEqual(['path']);
     expect(turn(all, `${accounts}?after=4096-backup-bot.2`)).toEqual([]);
     for (const query of ['?after=', '?after=x', '?after=1&after=2', '?limit=1', '?after=1&x=1']) {
       expect(turn(own, `${sites}${query}`), query).toEqual(['path']);

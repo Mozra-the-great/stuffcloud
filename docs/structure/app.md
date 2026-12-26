@@ -78,6 +78,7 @@ Operator guide: `docs/OIDC.md`.
 
 - `archive_trial.rs`: what is in an archive for a site, and whether a site can have it; ADR 0065
 - `edge_file.rs`: the file that tells `edge` which sites have a password, and its keys; ADR 0063
+- `edit_links.rs`: the edit link of a text: making and withdrawing one, shared by the routes and `cli_sites.rs`; ADR 0069
 - `held_names.rs`: the names held after a deletion, shared with `cli_zones.rs`
 - `hosting.rs`: the open store, places for uploads and for other calls, paces, free room, what a store error means; ADR 0057
 - `incoming.rs`: the body of an upload: exactly as long as announced, never endless or crawling
@@ -141,6 +142,7 @@ One test binary, `tests/integration/`:
 - `bodies.rs`: the largest document of every route, and one byte too many
 - `common.rs`: shared helpers
 - `conventions.rs`: the resource conventions of ADR 0010, through the router
+- `edit_links.rs`: the edit link of a text: what it opens, what it cannot do, and every attack through one; ADR 0069
 - `ended.rs`: requests whose session or token ends while they run, #327
 - `fake_provider.rs`: a provider that can misbehave, for `oidc.rs`
 - `hosted.rs`: the scene of `sites.rs`, `site_store.rs`, `site_archive.rs`, `account_archive.rs` and

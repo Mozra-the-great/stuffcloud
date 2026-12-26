@@ -10,6 +10,7 @@ import {
   SMTP_PASSWORD,
   TOTP_SECRET,
 } from '../support/account-api.ts';
+import { EDIT_SECRET } from '../support/mock-texts.ts';
 import { expect, test } from '../support/fixtures.ts';
 import type { RecordedRequest } from '../support/network.ts';
 import { STUB_CREDENTIAL, stubPasskeys } from '../support/passkeys.ts';
@@ -191,6 +192,68 @@ for (const { name, path, fragment, secret, operation, submit } of CASES) {
     expect(api.writes()).toEqual([]);
   });
 }
+
+// The edit link of a text (ADR 0069) is asked for more than once, so its secret goes into a header: `Authorization`, of these requests only.
+test('the secret of an edit link goes into the requests about its text and nowhere else', async ({
+  page,
+  api,
+  net,
+}) => {
+  api.texts.list = [
+    {
+      address: 'garden.example.org',
+      title: 'Notes',
+      files: [{ name: 'notes.md', language: null, content: 'one' }],
+      secret: EDIT_SECRET,
+    },
+  ];
+  const messages: string[] = [];
+  page.on('console', (message) => messages.push(message.text()));
+  await page.goto('/');
+  await waitForServiceWorker(page);
+  await page.goto(`/edit#text=${EDIT_SECRET}`);
+  const content = page.getByLabel('Content', { exact: true });
+  await expect(content).toHaveValue('one');
+  expect(page.url()).toBe(`${server().origin}/edit`);
+  expect(await traces(page)).not.toContain(EDIT_SECRET);
+  await content.fill('two');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText(/^Saved\./)).toBeVisible();
+  expect(await traces(page)).not.toContain(EDIT_SECRET);
+
+  // "Back" does not bring it back, and neither does "forward": the page has to be given the link again.
+  await page.goBack();
+  await expect(
+    page.getByRole('heading', { level: 1, name: 'Your stuff, in your cloud.' }),
+  ).toBeVisible();
+  expect(await traces(page)).not.toContain(EDIT_SECRET);
+  await page.goForward();
+  await expect(page.getByText(/^Open the edit link that you were given/)).toBeVisible();
+  await page.goto(`/edit#text=${EDIT_SECRET}`);
+  await expect(content).toHaveValue('two');
+  await page.reload();
+  await expect(page.getByText(/^Open the edit link that you were given/)).toBeVisible();
+
+  // `page` is the address of the page when it began to load; it is a note of the recorder and is not sent.
+  const carrying = net.requests.filter((request) =>
+    sent([{ ...request, page: undefined }]).includes(EDIT_SECRET),
+  );
+  expect(new Set(carrying.map(({ method, url }) => `${method} ${new URL(url).pathname}`))).toEqual(
+    new Set(['GET /api/v1/edit-link/text', 'PUT /api/v1/edit-link/text']),
+  );
+  for (const { url, headers, body } of carrying) {
+    expect(url).not.toContain(EDIT_SECRET);
+    expect(body?.includes(EDIT_SECRET) ?? false).toBe(false);
+    const names = Object.entries(headers)
+      .filter(([, value]) => value.includes(EDIT_SECRET))
+      .map(([name]) => name.toLowerCase());
+    expect(names).toEqual(['authorization']);
+  }
+  // What reached the server of the page, the service worker's requests included.
+  expect(server().requests().length).toBeGreaterThan(0);
+  expect(JSON.stringify(server().requests())).not.toContain(EDIT_SECRET);
+  expect(messages.join('\n')).not.toContain(EDIT_SECRET);
+});
 
 /** The secret and the codes in every form the page shows them. */
 const ONCE: readonly string[] = [
@@ -396,6 +459,13 @@ const press = (page: Page, name: string): Promise<void> =>
 
 const SHOWN_ONCE: readonly Shown[] = [
   {
+    name: 'the edit link of a text',
+    path: '/account/texts',
+    secret: EDIT_SECRET,
+    make: (page) => press(page, 'Make a link for garden.example.org'),
+    write: 'POST /sites/example.org/garden/text/edit-link',
+  },
+  {
     name: 'the link of a new invitation',
     path: '/admin/invitations',
     secret: INVITATION,
@@ -468,7 +538,13 @@ for (const { name, path, secret, make, write } of SHOWN_ONCE) {
       { owner: 'backup-bot', name: 'nightly', scopes: ['sites:read'], expires: null },
       { owner: ALICE.login, name: 'desk', scopes: ['sites:read'], expires: null },
     ];
-    api.tokens = known;
+    const start = (): void => {
+      api.tokens = known;
+      api.texts.list = [
+        { address: 'garden.example.org', title: '', files: [{ name: 'a.md', content: '' }] },
+      ];
+    };
+    start();
     const messages: string[] = [];
     page.on('console', (message) => messages.push(message.text()));
     await page.goto('/');
@@ -490,7 +566,7 @@ for (const { name, path, secret, make, write } of SHOWN_ONCE) {
     await clean();
 
     // So do another page, "back" and a reload.
-    api.tokens = known;
+    start();
     await page.reload();
     await make(page);
     await expect(shown).toBeVisible();

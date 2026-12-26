@@ -18,7 +18,7 @@
 //! | `STUFFCLOUD_LISTEN` | `127.0.0.1:8000` | address the API listens on; with port 0 the system chooses a free port, and the log line `listening` names it |
 //! | `STUFFCLOUD_LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
 //! | `STUFFCLOUD_LOG_FORMAT` | `json` | `json` or `text` |
-//! | `STUFFCLOUD_MAX_BODY_BYTES` | `1048576` | largest request body (1 KiB to 64 MiB) |
+//! | `STUFFCLOUD_MAX_BODY_BYTES` | `1048576` | most bytes of a JSON body (1 KiB to 64 MiB). Every route has a limit of its own, which this can only lower ([`crate::request_body`], `docs/api/permissions.md`); files, archives and texts of sites have others |
 //! | `STUFFCLOUD_REQUEST_TIMEOUT_SECS` | `30` | time limit per request (1 to 600) |
 //! | `STUFFCLOUD_SESSION_IDLE_MINUTES` | `480` | a session unused this long ends (5 to 10080) |
 //! | `STUFFCLOUD_SESSION_ABSOLUTE_HOURS` | `168` | a session ends this long after login (1 to 2160, at least the idle timeout) |

@@ -78,7 +78,7 @@ async fn set_inner(
     let (parts, body) = request.into_parts();
     admit_change(state, &parts)?;
     let ctx = write_context(state, &parts)?;
-    let request: SitePasswordRequest = parse_body(state, &parts, body).await?;
+    let request: SitePasswordRequest = parse_body(&parts, body).await?;
     let passwords = state.accounts().passwords();
     check_rule(&request.password, passwords)?;
     if !state.site_routes().can_protect() {

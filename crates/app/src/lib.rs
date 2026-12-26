@@ -96,6 +96,7 @@ pub mod passkeys;
 pub mod password;
 pub mod problem;
 pub mod provider_client;
+pub mod request_body;
 pub mod resource;
 pub mod sampler;
 pub mod second_factor;

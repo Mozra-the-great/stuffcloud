@@ -167,13 +167,9 @@ pub struct AccountProfile {
 /// # Errors
 ///
 /// 415, 413, 400 or 422 (every invalid field).
-pub async fn parse_body<T: Action>(
-    state: &AppState,
-    parts: &Parts,
-    body: Body,
-) -> Result<T, Problem> {
+pub async fn parse_body<T: Action>(parts: &Parts, body: Body) -> Result<T, Problem> {
     require_json(&parts.headers)?;
-    let bytes = read_body(body, state.limits().max_body_bytes).await?;
+    let bytes = read_body(parts, body).await?;
     action_of(&bytes)
 }
 
@@ -464,7 +460,7 @@ async fn complete_login(
 
 async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
-    let login: LoginRequest = parse_body(state, &parts, body).await?;
+    let login: LoginRequest = parse_body(&parts, body).await?;
     let method = parts.method.as_str();
     let client = client_of(state, &parts);
     let throttles = state.accounts().throttles();
@@ -569,6 +565,7 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Wrong login or password (the same answer for an unknown account)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields (empty or too long)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many failed attempts; see Retry-After", body = ProblemBody, content_type = "application/problem+json",
@@ -603,7 +600,7 @@ fn admit_registration(
 
 async fn register_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
-    let form: RegisterRequest = parse_body(state, &parts, body).await?;
+    let form: RegisterRequest = parse_body(&parts, body).await?;
     let method = parts.method.as_str();
     let (Ok(login), Ok(email)) = (Login::parse(&form.login), Email::parse(&form.email)) else {
         return Err(Problem::internal(&"a validated registration did not parse"));
@@ -698,6 +695,7 @@ async fn register_inner(state: &AppState, request: Request<Body>) -> Result<Resp
         (status = 201, description = "Registered and logged in: the new session and its CSRF token (sets both cookies)", body = SessionState),
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The sign-up mode does not allow this registration (signup-closed), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: the rules of login name and e-mail address, the password policy, a taken login name or address, an unknown, used or expired invitation", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many registrations from this client; see Retry-After", body = ProblemBody, content_type = "application/problem+json",
@@ -721,7 +719,7 @@ fn invalid_reset_token() -> Problem {
 
 async fn reset_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
-    let form: PasswordResetRequest = parse_body(state, &parts, body).await?;
+    let form: PasswordResetRequest = parse_body(&parts, body).await?;
     let client = client_of(state, &parts);
     let now = state.now_millis();
     let reservation = state
@@ -786,6 +784,7 @@ async fn reset_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         (status = 204, description = "The password is set; every session of the account has ended (log in with the new password)"),
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: an unknown, used or expired token, the password policy", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many failures from this client; see Retry-After", body = ProblemBody, content_type = "application/problem+json",
@@ -856,7 +855,7 @@ pub const PASSWORD_CHANGED: &str =
 async fn change_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let authentication = caller(&parts)?;
-    let form: PasswordChangeRequest = parse_body(state, &parts, body).await?;
+    let form: PasswordChangeRequest = parse_body(&parts, body).await?;
     let Some(user) = authentication.user().cloned() else {
         return Err(Problem::internal(
             &"an authenticated caller without an account",
@@ -952,6 +951,7 @@ async fn change_inner(state: &AppState, request: Request<Body>) -> Result<Respon
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the scope account:write, a token was used (this operation needs a browser session with a recent step-up), the session has not confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: a wrong current password, the password policy", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many wrong passwords; see Retry-After", body = ProblemBody, content_type = "application/problem+json",

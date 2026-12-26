@@ -1001,7 +1001,7 @@ async fn publish_inner(
         .admit_write(host.user_id(), state.now_millis())?;
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
-    let request: PublishRequest = parse_body(state, &parts, body).await?;
+    let request: PublishRequest = parse_body(&parts, body).await?;
     let (key, version) = key.split();
     let wanted = Publish {
         draft: draft_id(&version)?,

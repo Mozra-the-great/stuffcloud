@@ -15,6 +15,7 @@ LAN API (axum) and command line, the binary `stuffcloud-app`.
 - `open_table.rs`: the bounded in-memory table behind `ceremonies.rs` and `single_sign_on.rs`
 - `openapi.rs`: OpenAPI (utoipa)
 - `problem.rs`: problem details
+- `request_body.rs`: how large the body of each route may be, #532
 - `resource.rs`: resource conventions
 - `sampler.rs`: rate-limited log lines
 - `server.rs`: the router (`table`) and the HTTP server
@@ -121,6 +122,7 @@ with the OpenAPI document.
 
 - `archive_memory.rs`: the memory of a large archive, a process of its own
 - `callsite_interest.rs`: why a test that reads the log has a subscriber on every thread
+- `json_memory.rs`: what a JSON body costs in memory, a test binary of its own (Linux)
 - `logging.rs`: log redaction, a test binary of its own
 - `text_memory.rs`: what the body of a text costs in memory, a test binary of its own (Linux)
 
@@ -134,6 +136,7 @@ One test binary, `tests/integration/`:
 - `audit.rs`: the audit log
 - `auth.rs`: cookies/CSRF of every route
 - `authz.rs`: permission matrix of every route x caller
+- `bodies.rs`: the largest document of every route, and one byte too many
 - `common.rs`: shared helpers
 - `conventions.rs`: the resource conventions of ADR 0010, through the router
 - `ended.rs`: requests whose session or token ends while they run, #327

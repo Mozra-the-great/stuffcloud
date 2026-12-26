@@ -18,6 +18,7 @@ use axum::middleware::{Next, from_fn};
 use serde_json::json;
 use stuffcloud_app::access::{Declared, operations, verify};
 use stuffcloud_app::auth::{ApiCaller, Authentication, start_session};
+use stuffcloud_app::request_body::Takes;
 use stuffcloud_app::server::{declared_routes, endpoints};
 use stuffcloud_app::state::Clock;
 use stuffcloud_app::tokens::issued;
@@ -836,6 +837,7 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
                 method,
                 path: SETTINGS.to_owned(),
                 requirement: Requirement::Public,
+                takes: Takes::Nothing,
             };
             let reply = router.clone().oneshot(request_for(&route)).await.unwrap();
             assert_eq!(reply.status().as_u16(), 403, "{role:?}");
@@ -861,6 +863,7 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
         method: Method::PUT,
         path: SETTINGS.to_owned(),
         requirement: Requirement::Public,
+        takes: Takes::Nothing,
     };
     let reply = router.oneshot(request_for(&put)).await.unwrap();
     assert_eq!(reply.status().as_u16(), 201);
@@ -896,6 +899,7 @@ async fn without_the_authentication_middleware_everything_is_anonymous() {
         method: Method::PUT,
         path: SETTINGS.to_owned(),
         requirement: Requirement::Public,
+        takes: Takes::Nothing,
     };
     let reply = router.clone().oneshot(request_for(&put)).await.unwrap();
     assert_eq!(reply.status().as_u16(), 401);
@@ -903,6 +907,7 @@ async fn without_the_authentication_middleware_everything_is_anonymous() {
         method: Method::GET,
         path: "/healthz".to_owned(),
         requirement: Requirement::Public,
+        takes: Takes::Nothing,
     };
     let reply = router.oneshot(request_for(&get)).await.unwrap();
     assert_eq!(reply.status().as_u16(), 200);

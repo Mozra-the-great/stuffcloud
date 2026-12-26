@@ -244,7 +244,7 @@ pub(crate) fn revoke(
 async fn create_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
     let (admin, actor) = admin_actor(&parts)?;
-    let form: InvitationRequest = parse_body(state, &parts, body).await?;
+    let form: InvitationRequest = parse_body(&parts, body).await?;
     let app = state.auth().app_origin.clone();
     let now = state.now_millis();
     let created: InvitationCreated = write(state, &parts, move |db| {
@@ -270,6 +270,7 @@ async fn create_inner(state: &AppState, request: Request<Body>) -> Result<Respon
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account or token lacks the permission admin:users:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "Too many invitations are pending", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields", body = ProblemBody, content_type = "application/problem+json"),
     ),

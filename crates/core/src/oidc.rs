@@ -27,6 +27,7 @@ use crate::body::{Rule, Writable};
 use crate::csrf::{Origin, Scheme};
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
 use crate::hidden_char::is_hidden_char;
+use crate::query::quoted;
 use crate::secret::{SecretField, SecretSlot};
 use crate::session::Role;
 use crate::smtp::{is_unsafe_char, valid_from_name};
@@ -314,7 +315,7 @@ fn check_list<'a>(
             errors.push(FieldError::new(
                 at.index(index),
                 FieldErrorCode::Duplicate,
-                format!("{entry:?} is already listed at /{field}/{first}"),
+                format!("{} is already listed at /{field}/{first}", quoted(entry)),
             ));
         } else {
             let _new = first_seen.insert(entry, index);

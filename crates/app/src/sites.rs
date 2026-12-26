@@ -871,7 +871,7 @@ async fn create_inner(state: &AppState, request: Request<Body>) -> Result<Respon
         .hosting()
         .admit_write(host.user_id(), state.now_millis())?;
     let ctx = write_context(state, &parts)?;
-    let request: NewSiteRequest = parse_body(state, &parts, body).await?;
+    let request: NewSiteRequest = parse_body(&parts, body).await?;
     let zone = Domain::parse(&request.zone).map_err(|error| Problem::internal(&error))?;
     admit_creation(state, &host, ctx.now)?;
     let mut draws = vec![[0; RANDOM_LEN]; DRAWS];
@@ -972,7 +972,7 @@ async fn put_inner(
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     require_json(&parts.headers)?;
-    let bytes = read_body(body, state.limits().max_body_bytes).await?;
+    let bytes = read_body(&parts, body).await?;
     let spec: SiteSpec = parse_document(&bytes)?;
     let unusable = |error: String| {
         Problem::with_detail(
@@ -1139,7 +1139,7 @@ async fn lifetime_inner(
     let (parts, body) = request.into_parts();
     admit_change(state, &parts)?;
     let ctx = write_context(state, &parts)?;
-    let request: LifetimeRequest = parse_body(state, &parts, body).await?;
+    let request: LifetimeRequest = parse_body(&parts, body).await?;
     let lifetime = request
         .chosen()
         .ok_or_else(|| Problem::internal(&"a checked lifetime is none"))?;

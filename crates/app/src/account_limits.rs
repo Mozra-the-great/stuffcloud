@@ -241,7 +241,7 @@ async fn put_inner(
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     require_json(&parts.headers)?;
-    let bytes = read_body(body, state.limits().max_body_bytes).await?;
+    let bytes = read_body(&parts, body).await?;
     let limits: AccountLimits = parse_document(&bytes)?;
     let written = write(state, &parts, move |db| {
         put(db, &login, &limits, &preconditions, &ctx)

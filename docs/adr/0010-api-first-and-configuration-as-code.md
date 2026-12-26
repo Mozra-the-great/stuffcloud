@@ -601,3 +601,56 @@ configuration, and the host command has none).
 The tests: `crates/db/src/store.rs`, `crates/core/src/query.rs`, `crates/core/tests/api_properties.rs`,
 `fuzz/fuzz_targets/write_query.rs`, `crates/app/src/cli_settings_tests.rs`,
 `crates/app/tests/integration/conventions.rs`.
+
+## Addendum: the memory of a body (2026-12-25, #532)
+
+Every JSON body was read whole, up to 1 MiB, and made into a tree of all of it before anybody looked at it. A tree of
+`{"x":[{"":0},{"":0},...` takes about a hundred times its length, also when `x` is unknown or `meta`, and a login needs no account.
+
+- **Every route has a limit of its own.** It is declared where the route is registered, with who may use it: `put` and `post` of
+  `Endpoints` do not compile without (`Takes`, `crates/app/src/request_body.rs`), and the guard in front of the handler applies it. The
+  limit is what the largest legal document of the route needs when a client writes every character of every text as `\u....`, on lines of
+  their own, with the `meta` of a `GET`. A test builds that document for each route. `docs/api/permissions.md` lists the limits.
+- **`STUFFCLOUD_MAX_BODY_BYTES` is a ceiling.** It lowers the limits and raises none: no document needs more, so a larger value was only
+  room for an attack. Files, archives and texts of sites keep limits of their own (ADR 0057, ADR 0065, ADR 0067).
+- **There is no tree.** The reader of ADR 0067 (`core::lean`) is the one for all routes. It goes through the bytes twice: first for the
+  names of the members and the number of values in each, then straight into the type. What is ignored or unknown is skipped where it is.
+  Only the field of a secret is still a tree for a moment, after its values were counted.
+- **A document has at most 5000 values** in the members that are read (`too_many`). The largest legal one, a zone with both lists full,
+  has about 2000. One number for all, because a new list of a new type cannot forget it. Without it a list of `""` became a text and a
+  field error each, a hundred times its length again.
+- **What a client sees** stays: every field error at once, with its pointer; the document of a `GET` goes into the `PUT` as it is. Two
+  things are new. A member that is there twice is an error, where the last one counted without a word (within the field of a secret it
+  still does). Very long names and messages are cut in an answer.
+
+The reader itself needs less than 1 KB for the body of 1 MiB that took 116 MB as a tree. Measured besides the body, at the peak and only
+while a thread reads it:
+
+| What is in the body | Memory |
+|---|---|
+| 2500 objects of one member in the field of a secret | 1.7 MB |
+| A zone of 1 MiB with 990 names that no site can have | 1.9 MB |
+| One text as long as the body where a text belongs, also one that a rule refuses | once its length |
+| The same text where a list or a number belongs | 4 times its length, 24 times for one of control characters such as 0x7F: 25 MB for a zone |
+
+The last one is the message of `serde`, which repeats and escapes the text before it is cut. It is bounded by the limit of the route: at most
+2 MB for one without a login (80 KiB). The rules of the documents show at most 128 bytes of a value (`quoted`); as long as they repeated all
+of it, one name was an answer of 3.6 MB.
+
+Measured with a release build and bodies of the worst shape, at the peak above the idle process:
+
+| Requests at once | Before | After |
+|---|---|---|
+| Login without an account, 64 of them (before 1 MiB each, now 16 KiB) | 1481 MiB | 4 MiB |
+| Login without an account, 256 | 1681 MiB | 13 MiB |
+| `PUT` of the reserved names by an admin, 64 (before 1 MiB each, now 512 KiB), values in `meta` | 1528 MiB | 49 MiB |
+| The same, values in the list | 1757 MiB | 49 MiB |
+
+*It stays open:* how many connections there may be, and how slowly a body may come. Each open request can hold what it has sent so far,
+now at most the limit of its route, until the time limit for requests ends it.
+
+*Not taken:* a limit of the number of values for each field (a new one can be forgotten, and the bytes bound it anyway); a place for each
+request that is being read, as for texts (the login would answer `429` to everybody when one client takes all places).
+
+The tests: `crates/app/tests/integration/bodies.rs`, `crates/app/tests/json_memory.rs`, `crates/core/src/lean_tests.rs`,
+`crates/core/tests/regression.rs`, `fuzz/fuzz_targets/writable_body.rs`.

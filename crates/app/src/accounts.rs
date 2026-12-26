@@ -310,7 +310,7 @@ fn policy_errors(
     let errors = passwords.policy().field_errors(
         password,
         context,
-        passwords.breached(password),
+        passwords.weakness(password, context),
         &JsonPointer::root().key(pointer),
     );
     if errors.is_empty() {

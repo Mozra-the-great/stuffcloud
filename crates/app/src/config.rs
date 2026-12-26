@@ -663,7 +663,8 @@ fn bootstrap_admin<E: Environment + ?Sized>(
                 login: login.as_str(),
                 email: email.as_ref().map(Email::as_str),
             },
-            false,
+            // Whether it is easy to guess matters only to an account that is still to be made (`cli::start`).
+            None,
         );
         for problem in problems {
             reader.fail(PASSWORD, problem.to_string());

@@ -14,6 +14,7 @@ use axum::extract::{Path, State};
 use axum::http::Request;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
+use stuffcloud_core::account::PasswordContext;
 use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::site_pass::{PasswordVersion, VERSION_BYTES};
 use stuffcloud_core::site_request::{
@@ -46,7 +47,11 @@ pub(crate) fn not_configured() -> Problem {
 }
 
 fn check_rule(password: &str, passwords: &Passwords) -> Result<(), Problem> {
-    let errors = site_password_errors(password, passwords.breached(password));
+    let nobody = PasswordContext {
+        login: "",
+        email: None,
+    };
+    let errors = site_password_errors(password, passwords.weakness(password, &nobody));
     if errors.is_empty() {
         Ok(())
     } else {
@@ -54,7 +59,7 @@ fn check_rule(password: &str, passwords: &Passwords) -> Result<(), Problem> {
     }
 }
 
-/// Refuses the name and the address of the site.
+/// Refuses the name and the address of the site, and what is easy to guess for somebody who knows them.
 fn check_names(password: &str, site: &Site) -> Result<(), Problem> {
     site_password_names_site(password, &site.name, &site.address)
         .map_or(Ok(()), |error| Err(Problem::validation(vec![error])))

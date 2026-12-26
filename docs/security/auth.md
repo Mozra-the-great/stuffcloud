@@ -56,7 +56,7 @@ S spoofing, T tampering, R repudiation, I information disclosure, D denial of se
 
 | Part | Threats | Measure | What remains |
 |---|---|---|---|
-| Password login | S guessing, lists of stolen passwords; I who has an account; D work of the hashing, locking somebody out; R | Waits per client and per account, places taken before the check (`app/src/throttle.rs`, `CLIENT_RULE`, `ACCOUNT_RULE`, `Reservation`); Argon2id with a dummy hash and a bounded queue (`app/src/password.rs`, `Passwords::verify`); one answer for unknown, disabled and service accounts (`refuse_login`); the hash is compared again in the transaction (`complete_password_login`), and a right password that waits for a second factor leaves `login.second_step_started` | Common passwords (#513) |
+| Password login | S guessing, lists of stolen passwords; I who has an account; D work of the hashing, locking somebody out; R | Waits per client and per account, places taken before the check (`app/src/throttle.rs`, `CLIENT_RULE`, `ACCOUNT_RULE`, `Reservation`); Argon2id with a dummy hash and a bounded queue (`app/src/password.rs`, `Passwords::verify`); one answer for unknown, disabled and service accounts (`refuse_login`); the hash is compared again in the transaction (`complete_password_login`), and a right password that waits for a second factor leaves `login.second_step_started` | Passwords from a leak that are not easy to guess, without a list of the operator (ADR 0076) |
 | Sessions, cookies | S theft, fixation; E rights of yesterday | 256-bit tokens, stored as hashes; `__Host-`, `HttpOnly`, `Secure` (`app/src/auth.rs`, `SESSION_COOKIE`); new tokens at login and step-up; idle and absolute timeout, a session from the future is over (`Timeouts::evaluate`, `purge_expired`); checked again in every write (`db/src/caller.rs`, `begin`); the owner sees the sessions and ends one with a step-up (`app/src/session_list.rs`) | Whoever copied the cookie is no entry of their own in the list, and "sign out everywhere" ends that session too (ADR 0075) |
 | CSRF | S request of another site, planted cookie | `Origin`, `Sec-Fetch-Site` and a token bound to the session (`core/src/csrf.rs`, `check`); a cookie sent twice counts as none (`core/src/cookie.rs`, `lookup`) | A planted cookie can log somebody out (ADR 0005) |
 | Registration, invitations | E a role; I taken names; D many accounts | Always the role `user`; invitations are hashed, single use, limited in number and time (`register`, `create_invitation`); waits per address (`REGISTER_RULE`) | Taken names are visible with open sign-up; the address is not verified |
@@ -81,7 +81,6 @@ tokens end at the time somebody chose, so they are not affected. Keep the host i
 
 | What | Where |
 |---|---|
-| Refuse common passwords, and the name of the service, without a file of the operator | [#513](https://github.com/Mozra-the-great/stuffcloud/issues/513) |
 | A setting that requires a second factor | [#514](https://github.com/Mozra-the-great/stuffcloud/issues/514) |
 
 ## 5. Accepted
@@ -108,18 +107,18 @@ does not have the thing.
 | Requirement | Result | Where, or why not |
 |---|---|---|
 | 6.1.1 Rate limits documented, no malicious lockout | Met | SPEC 6 and ADR 0005: waits, never a lockout by strangers. The numbers are fixed in `app/src/throttle.rs` |
-| 6.1.2 Context-specific words documented | Partly | Login name and address (SPEC 6), not the name of the service: #513 |
+| 6.1.2 Context-specific words documented | Met | Login name and address, the name of the software and the address of the instance (SPEC 6, ADR 0076) |
 | 6.1.3 All ways in documented with their strength | Met | Section 2 |
 | 6.2.1 At least 8 characters | Met | 12 by default, never below 8 (`core/src/account.rs`) |
 | 6.2.2, 6.2.3 Change with the current password | Met | `change_password` |
-| 6.2.4 Not among the 3000 most common | **Not met by default** | Only with a list of the operator: #513 |
+| 6.2.4 Not among the 3000 most common | Partly | Rules of our own instead of a list (`core/src/easy_password.rs`, ADR 0076): of the passwords with 12 characters or more on two public lists 389 of 1,212 and 199 of 488 are refused; of the first 3,000 with 8 or more 1,830 and 1,922. All of them with a list of the operator |
 | 6.2.5 No rules for kinds of characters | Met | Only length, the own name or address, and one repeated character |
 | 6.2.6, 6.2.7 Masked, paste and password managers work | Met | `type="password"` and `autocomplete` in `web/apps/web/src/account`; nothing listens to a paste |
 | 6.2.8 Checked exactly as received | Deviation | Unicode is normalised (NFKC), as NIST SP 800-63B advises, so that a password works on every keyboard. Nothing is cut or changed in case |
 | 6.2.9 At least 64 characters allowed | Met | 256 |
 | 6.2.10 No forced change | Met | |
-| 6.2.11 Context-specific words refused | Partly | As 6.1.2 |
-| 6.2.12 Checked against breached passwords | **Not met by default** | `STUFFCLOUD_PASSWORD_BLOCKLIST_FILE`; #513 brings only common ones |
+| 6.2.11 Context-specific words refused | Met | `easy_to_guess` with the names of 6.1.2, alone or with a common word and a few more characters |
+| 6.2.12 Checked against breached passwords | **Not met by default** | `STUFFCLOUD_PASSWORD_BLOCKLIST_FILE`; without it only what is easy to guess is refused. ADR 0076 has the ways to include a list |
 | 6.3.1 Measures against guessing as documented | Met | `app/src/throttle.rs` |
 | 6.3.2 No default accounts | Met | `app/src/bootstrap.rs` |
 | 6.3.3 Second factor required | **Not met** | Offered, not demanded: #514 |

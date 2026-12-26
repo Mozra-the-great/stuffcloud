@@ -23,7 +23,10 @@
 //!   parameters ([`Passwords::verify`] with `None`), so the answer takes as long as for a known
 //!   account: the timing does not tell whether an account exists. [`Passwords::verifications`]
 //!   counts every check, which lets the tests prove that each login path hashes exactly once.
-//! - The breached-password check is an offline list the operator supplies
+//! - A new password must not be easy to guess ([`Passwords::weakness`]): the rules of
+//!   [`stuffcloud_core::easy_password`] always hold, with the names of the account and the host
+//!   of the app address (#513, ADR 0076). A password that is only checked is never asked for this.
+//! - The breached-password check adds an offline list the operator supplies
 //!   (`STUFFCLOUD_PASSWORD_BLOCKLIST_FILE`, one password per line, for example a download of a
 //!   breached-password corpus); no request ever leaves the host. It is kept in memory as the
 //!   first 8 bytes of the SHA-256 of each normalised line, sorted.
@@ -38,7 +41,10 @@ use argon2::{
     Version,
 };
 use sha2::{Digest, Sha256};
-use stuffcloud_core::account::{PasswordPolicy, normalize_password};
+use stuffcloud_core::account::{
+    PasswordContext, PasswordPolicy, PasswordWeakness, normalize_password,
+};
+use stuffcloud_core::easy_password::easy_to_guess;
 use stuffcloud_core::token::Token;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
 
@@ -187,6 +193,8 @@ pub struct Passwords {
     dummy: String,
     policy: PasswordPolicy,
     blocklist: Blocklist,
+    /// The host of the app address: the name of this instance.
+    host: String,
     slots: Gate,
     /// Those for the passwords of sites: one at a time, which then waits for a slot like everybody else.
     sites: Gate,
@@ -334,6 +342,7 @@ impl Passwords {
             dummy,
             policy,
             blocklist,
+            host: String::new(),
             slots: Gate::new(concurrency, concurrency.saturating_mul(QUEUE_PER_SLOT)),
             sites: Gate::new(1, QUEUE_PER_SLOT),
             concurrency,
@@ -341,6 +350,13 @@ impl Passwords {
             verifications: AtomicU64::new(0),
             calibration_ms,
         })
+    }
+
+    /// The same for the instance at this host, whose name is then easy to guess.
+    #[must_use]
+    pub fn for_host(mut self, host: &str) -> Self {
+        host.clone_into(&mut self.host);
+        self
     }
 
     /// The same with another bound of the queue: at most `queue` requests wait for a slot, each
@@ -364,10 +380,23 @@ impl Passwords {
         &self.policy
     }
 
-    /// Whether the password is on the offline list.
+    /// Whether a new password is on the list of the operator, or easy to guess for somebody who
+    /// knows this instance and the account.
     #[must_use]
-    pub fn breached(&self, password: &str) -> bool {
-        self.blocklist.contains(password)
+    pub fn weakness(
+        &self,
+        password: &str,
+        context: &PasswordContext<'_>,
+    ) -> Option<PasswordWeakness> {
+        if self.blocklist.contains(password) {
+            return Some(PasswordWeakness::Listed);
+        }
+        let names = [
+            self.host.as_str(),
+            context.login,
+            context.email.unwrap_or_default(),
+        ];
+        easy_to_guess(password, &names).then_some(PasswordWeakness::Easy)
     }
 
     /// How many hashes may run at once.
@@ -984,8 +1013,22 @@ mod tests {
     fn policy_breach_and_calibration() {
         let passwords = cheap();
         assert_eq!(passwords.policy(), &PasswordPolicy::default());
-        assert!(passwords.breached("hunter2hunter2"));
-        assert!(!passwords.breached("hunter3hunter3"));
+        let alice = PasswordContext {
+            login: "quokka",
+            email: Some("lichen@example.com"),
+        };
+        let weakness = |password: &str| passwords.weakness(password, &alice);
+        assert_eq!(weakness("hunter2hunter2"), Some(PasswordWeakness::Listed));
+        // Always, whatever is on the list, and with the names of the account.
+        for easy in ["password1234", "quokka123456", "lichen123456"] {
+            assert_eq!(weakness(easy), Some(PasswordWeakness::Easy), "{easy}");
+        }
+        assert_eq!(weakness("gazebo123456"), None);
+        let here = cheap().for_host("gazebo.example.org");
+        assert_eq!(
+            here.weakness("gazebo123456", &alice),
+            Some(PasswordWeakness::Easy)
+        );
         assert!(passwords.calibration_ms() < 60_000);
         let one = Passwords::new(
             Argon2Settings::CHEAPEST,

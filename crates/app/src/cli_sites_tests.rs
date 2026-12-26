@@ -375,18 +375,42 @@ fn a_password_that_cannot_be_is_refused_on_the_host() {
             &br#"{"password": "potatoes in may"}"#[..],
             "on the list of breached or common passwords",
         ),
+        // Without the list, and with what belongs to the instance and the site.
+        (
+            br#"{"password": "sunshine1"}"#,
+            "this password is easy to guess",
+        ),
+        (
+            br#"{"password": "stuff example"}"#,
+            "this password is easy to guess",
+        ),
+        (
+            br#"{"password": "garden2026"}"#,
+            "this password is easy to guess",
+        ),
         (&b"tomatoes in may"[..], "the body is not valid JSON"),
         (br#"{"password": "short"}"#, "/password"),
         (b"{}", "/password"),
+        // A common word and the domain of the instance.
         (
             br#"{"password": "garden.example.org"}"#,
-            "the password must not be the name or the address of the site",
+            "this password is easy to guess",
         ),
     ] {
         let (code, out, err) = call_with(&["set-password", "1"], input, &configured);
         assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""));
         assert!(err.contains(says), "{err}");
     }
+    let (code, _out, err) = call_with(
+        &["set-password", "2"],
+        br#"{"password": "meadow.example.org"}"#,
+        &configured,
+    );
+    assert_eq!(code, EXIT_FAILURE);
+    assert!(
+        err.contains("the password must not be the name or the address of the site"),
+        "{err}"
+    );
     let (code, _out, err) = call_with(&["set-password", "7"], TOMATOES, &configured);
     assert_eq!(
         (code, err.as_str()),

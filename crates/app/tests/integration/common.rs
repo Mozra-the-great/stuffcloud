@@ -70,6 +70,7 @@ pub(crate) fn cheap_accounts_behind(proxies: &str) -> stuffcloud_app::accounts::
             2,
         )
         .unwrap()
+        .for_host("app.example.com")
         .with_queue(1024, std::time::Duration::from_mins(1)),
         stuffcloud_core::client_ip::ProxyList::parse(proxies).unwrap(),
     )

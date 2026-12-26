@@ -247,7 +247,8 @@ container is still checked while the host is throttled.
 
 **The first admin.** `STUFFCLOUD_BOOTSTRAP_ADMIN_LOGIN` and `STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD_FILE`
 (a file, for example a Docker secret, rather than `_PASSWORD` in the environment) create it on the
-first start; remove both from the deployment afterwards (later starts ignore them and say so). A
+first start; remove both from the deployment afterwards (later starts ignore them and say so). A password that is
+easy to guess, such as `password1234` or the address of the instance, stops the first start (ADR 0076). A
 reset link for an admin account comes only from the host: `stuffcloud-app reset-link <login>`.
 Accounts are managed in the admin area (`/admin/users`), through the API (`/api/v1/admin/users`) or on the host: `stuffcloud-app user
 list|get|put ...` shows them, changes a role and disables or enables one (ADR 0033). A person gets a copy of their data, with the files of their sites, and deletes

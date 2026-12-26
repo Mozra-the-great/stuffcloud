@@ -440,6 +440,13 @@ Connection: close
                 "{expected:?} missing in {first:?}"
             );
         }
+        // What holds for new passwords, also without a list of the operator.
+        let hashing = lines
+            .iter()
+            .find(|line| !line["fields"]["easy_passwords"].is_null())
+            .unwrap();
+        assert_eq!(hashing["fields"]["easy_passwords"], "refused");
+        assert_eq!(hashing["fields"]["breached_list"], "none");
 
         // Second start with a different file: ignored with a log line, data unchanged.
         std::fs::write(

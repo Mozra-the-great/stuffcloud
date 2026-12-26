@@ -11,7 +11,7 @@ use std::net::IpAddr;
 use proptest::prelude::*;
 use stuffcloud_core::account::{
     Email, Identifier, Login, MAX_LOGIN_LEN, MIN_LOGIN_LEN, PasswordContext, PasswordPolicy,
-    PasswordProblem, normalize_identifier, normalize_password,
+    PasswordProblem, PasswordWeakness, normalize_identifier, normalize_password,
 };
 use stuffcloud_core::client_ip::{Bucket, ProxyList, client_address, is_internal, unlisted_proxy};
 use stuffcloud_core::throttle::{Failures, Pace, Rule};
@@ -67,12 +67,12 @@ proptest! {
     fn the_policy_counts_characters_after_nfkc(password in "\\PC{0,40}", min in 8_usize..=20) {
         let policy = PasswordPolicy::new(min).unwrap();
         let context = PasswordContext { login: "someone", email: None };
-        let problems = policy.check(&password, &context, false);
+        let problems = policy.check(&password, &context, None);
         let length = normalize_password(&password).chars().count();
         let short = problems.iter().any(|p| matches!(p, PasswordProblem::TooShort { .. }));
         prop_assert_eq!(short, length < min);
         prop_assert!(!problems.contains(&PasswordProblem::Breached));
-        prop_assert!(policy.check(&password, &context, true).contains(&PasswordProblem::Breached));
+        prop_assert!(policy.check(&password, &context, Some(PasswordWeakness::Listed)).contains(&PasswordProblem::Breached));
         prop_assert_eq!(normalize_password(&normalize_password(&password)), normalize_password(&password));
     }
 

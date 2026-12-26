@@ -14,8 +14,9 @@
 //!   800-63B asks), so the same password typed on another keyboard or system still matches. The
 //!   policy ([`PasswordPolicy`]) is length based: at least `min_chars` characters (default 12,
 //!   never below 8), at most [`MAX_PASSWORD_CHARS`]; not the login name or the e-mail address
-//!   (or its local part), not one character repeated. The breached-password check is an
-//!   offline list the operator may configure (`app`); this crate only reports the verdict.
+//!   (or its local part), not one character repeated. Whether it is easy to guess
+//!   ([`crate::easy_password`]) or on the list of the operator is found out by the caller
+//!   (`app`), who knows the names; the policy reports it.
 //!
 //! Nothing here touches a network, a clock or a random source.
 
@@ -329,6 +330,17 @@ pub enum PasswordProblem {
     OneCharacter,
     /// On the operator's list of breached or common passwords.
     Breached,
+    /// Easy to guess ([`crate::easy_password`]).
+    Easy,
+}
+
+/// What the caller found out about a password that the policy cannot see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasswordWeakness {
+    /// It is on the operator's list of breached or common passwords.
+    Listed,
+    /// [`crate::easy_password::easy_to_guess`] says so.
+    Easy,
 }
 
 impl fmt::Display for PasswordProblem {
@@ -347,6 +359,9 @@ impl fmt::Display for PasswordProblem {
             Self::OneCharacter => f.write_str("the password must not be one repeated character"),
             Self::Breached => f.write_str(
                 "this password is on the list of breached or common passwords; choose another",
+            ),
+            Self::Easy => f.write_str(
+                "this password is easy to guess: it has nothing but a common word or a name, rows of keys, repetitions, dates and a few more characters; add another word or two that have nothing to do with it",
             ),
         }
     }
@@ -391,14 +406,14 @@ impl PasswordPolicy {
         self.min_chars
     }
 
-    /// Every rule `password` breaks, for the account in `context`. `breached` is the verdict of
-    /// the offline list (computed by the caller on [`normalize_password`] of the same text).
+    /// Every rule `password` breaks, for the account in `context`. `weakness` is what the
+    /// caller found out about the same text. That it is easy to guess is said only when nothing else is wrong with it.
     #[must_use]
     pub fn check(
         &self,
         password: &str,
         context: &PasswordContext<'_>,
-        breached: bool,
+        weakness: Option<PasswordWeakness>,
     ) -> Vec<PasswordProblem> {
         if password.len() > MAX_PASSWORD_BYTES {
             return vec![PasswordProblem::TooLong];
@@ -432,8 +447,12 @@ impl PasswordPolicy {
         {
             problems.push(PasswordProblem::OneCharacter);
         }
-        if breached {
-            problems.push(PasswordProblem::Breached);
+        match weakness {
+            Some(PasswordWeakness::Listed) => problems.push(PasswordProblem::Breached),
+            Some(PasswordWeakness::Easy) if problems.is_empty() => {
+                problems.push(PasswordProblem::Easy);
+            }
+            Some(PasswordWeakness::Easy) | None => {}
         }
         problems
     }
@@ -444,10 +463,10 @@ impl PasswordPolicy {
         &self,
         password: &str,
         context: &PasswordContext<'_>,
-        breached: bool,
+        weakness: Option<PasswordWeakness>,
         pointer: &JsonPointer,
     ) -> Vec<FieldError> {
-        self.check(password, context, breached)
+        self.check(password, context, weakness)
             .into_iter()
             .map(|problem| {
                 FieldError::new(
@@ -896,36 +915,44 @@ mod tests {
     #[test]
     fn password_length_is_counted_in_characters_after_nfkc() {
         let policy = PasswordPolicy::default();
-        assert_eq!(policy.check("correcthorse", &context(), false), Vec::new());
+        assert_eq!(policy.check("correcthorse", &context(), None), Vec::new());
         assert_eq!(
-            policy.check("correcthors", &context(), false),
+            policy.check("correcthors", &context(), None),
             vec![PasswordProblem::TooShort {
                 min: 12,
                 actual: 11
             }]
         );
         // Twelve characters of two bytes each.
-        assert_eq!(policy.check(&"äö".repeat(6), &context(), false), Vec::new());
+        assert_eq!(policy.check(&"äö".repeat(6), &context(), None), Vec::new());
         // The ligature "ﬁ" becomes "fi" in NFKC: 6 + 6 characters.
         assert_eq!(normalize_password("ﬁ"), "fi");
-        assert_eq!(policy.check(&"ﬁx".repeat(4), &context(), false), Vec::new());
+        assert_eq!(policy.check(&"ﬁx".repeat(4), &context(), None), Vec::new());
         let longest = "ab".repeat(MAX_PASSWORD_CHARS / 2);
-        assert_eq!(policy.check(&longest, &context(), false), Vec::new());
+        assert_eq!(policy.check(&longest, &context(), None), Vec::new());
         assert_eq!(
-            policy.check(&format!("{longest}c"), &context(), false),
+            policy.check(&format!("{longest}c"), &context(), None),
             vec![PasswordProblem::TooLong]
         );
         assert_eq!(
-            policy.check(&"x".repeat(MAX_PASSWORD_BYTES + 1), &context(), false),
+            policy.check(&"x".repeat(MAX_PASSWORD_BYTES + 1), &context(), None),
             vec![PasswordProblem::TooLong]
         );
         // Over the byte limit the other rules are skipped; at the limit they still run.
         assert_eq!(
-            policy.check(&"x".repeat(MAX_PASSWORD_BYTES + 1), &context(), true),
+            policy.check(
+                &"x".repeat(MAX_PASSWORD_BYTES + 1),
+                &context(),
+                Some(PasswordWeakness::Listed)
+            ),
             vec![PasswordProblem::TooLong]
         );
         assert_eq!(
-            policy.check(&"x".repeat(MAX_PASSWORD_BYTES), &context(), true),
+            policy.check(
+                &"x".repeat(MAX_PASSWORD_BYTES),
+                &context(),
+                Some(PasswordWeakness::Listed)
+            ),
             vec![
                 PasswordProblem::TooLong,
                 PasswordProblem::OneCharacter,
@@ -942,34 +969,34 @@ mod tests {
             email: None,
         };
         assert_eq!(
-            policy.check("AliceAlice", &long_login, false),
+            policy.check("AliceAlice", &long_login, None),
             vec![PasswordProblem::SameAsLogin]
         );
         assert_eq!(
-            policy.check("alice.smith@EXAMPLE.com", &context(), false),
+            policy.check("alice.smith@EXAMPLE.com", &context(), None),
             vec![PasswordProblem::SameAsEmail]
         );
         assert_eq!(
-            policy.check("Alice.Smith", &context(), false),
+            policy.check("Alice.Smith", &context(), None),
             vec![PasswordProblem::SameAsEmail]
         );
         assert_eq!(
-            policy.check("aaaaaaaa", &context(), false),
+            policy.check("aaaaaaaa", &context(), None),
             vec![PasswordProblem::OneCharacter]
         );
-        assert_eq!(policy.check("aaaaaaab", &context(), false), Vec::new());
+        assert_eq!(policy.check("aaaaaaab", &context(), None), Vec::new());
         assert_eq!(
-            policy.check("unusual words", &context(), true),
+            policy.check("unusual words", &context(), Some(PasswordWeakness::Listed)),
             vec![PasswordProblem::Breached]
         );
         assert_eq!(
-            policy.check("", &context(), false),
+            policy.check("", &context(), None),
             vec![PasswordProblem::TooShort { min: 8, actual: 0 }]
         );
         let errors = policy.field_errors(
             "aaaaaaa",
             &context(),
-            true,
+            Some(PasswordWeakness::Listed),
             &JsonPointer::root().key("password"),
         );
         let details: Vec<&str> = errors.iter().map(|error| error.detail.as_str()).collect();
@@ -986,6 +1013,32 @@ mod tests {
                 .iter()
                 .all(|error| error.pointer.as_str() == "/password"
                     && error.code == FieldErrorCode::InvalidValue)
+        );
+    }
+
+    /// Whoever has to change something else first is not told this too.
+    #[test]
+    fn that_a_password_is_easy_is_said_when_nothing_else_is_wrong() {
+        let policy = PasswordPolicy::default();
+        let easy = Some(PasswordWeakness::Easy);
+        assert_eq!(
+            policy.check("password1234", &context(), easy),
+            vec![PasswordProblem::Easy]
+        );
+        assert_eq!(
+            policy.check("password123", &context(), easy),
+            vec![PasswordProblem::TooShort {
+                min: 12,
+                actual: 11
+            }]
+        );
+        assert_eq!(
+            policy.check(&"1".repeat(12), &context(), easy),
+            vec![PasswordProblem::OneCharacter]
+        );
+        assert_eq!(
+            PasswordProblem::Easy.to_string(),
+            "this password is easy to guess: it has nothing but a common word or a name, rows of keys, repetitions, dates and a few more characters; add another word or two that have nothing to do with it"
         );
     }
 

@@ -934,7 +934,8 @@ pub fn passwords(config: &Config) -> Result<Passwords, String> {
     };
     let concurrency = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     let passwords = Passwords::new(settings.argon2, settings.policy, blocklist, concurrency)
-        .map_err(|error| format!("invalid Argon2 parameters: {error}"))?;
+        .map_err(|error| format!("invalid Argon2 parameters: {error}"))?
+        .for_host(config.app_url.origin().host());
     tracing::info!(
         target: "stuffcloud::server",
         memory_kib = settings.argon2.memory_kib,
@@ -942,6 +943,7 @@ pub fn passwords(config: &Config) -> Result<Passwords, String> {
         parallelism = settings.argon2.parallelism,
         hash_ms = u64::try_from(passwords.calibration_ms()).unwrap_or(u64::MAX),
         concurrency = passwords.concurrency(),
+        easy_passwords = "refused",
         breached_list = passwords_listed(settings.blocklist.is_some()),
         "password hashing ready (one Argon2id hash took hash_ms; keep it well below a second)"
     );
@@ -952,26 +954,32 @@ fn passwords_listed(configured: bool) -> &'static str {
     if configured { "configured" } else { "none" }
 }
 
-/// The hash of the first admin's password, checked against the offline list too.
-fn bootstrap_admin_hash(config: &Config, passwords: &Passwords) -> Result<Option<String>, String> {
+/// The hash of the first admin's password. Whether it is easy to guess or on the list of the operator counts only while the
+/// account is still `to_come`: later the variables are ignored, and an instance must go on starting with a new version.
+fn bootstrap_admin_hash(
+    config: &Config,
+    passwords: &Passwords,
+    to_come: bool,
+) -> Result<Option<String>, String> {
     let Some(admin) = &config.accounts.bootstrap_admin else {
         return Ok(None);
     };
-    let problems = passwords.policy().check(
-        admin.password.expose(),
-        &PasswordContext {
-            login: admin.login.as_str(),
-            email: admin
-                .email
-                .as_ref()
-                .map(stuffcloud_core::account::Email::as_str),
-        },
-        passwords.breached(admin.password.expose()),
-    );
+    let password = admin.password.expose();
+    let context = PasswordContext {
+        login: admin.login.as_str(),
+        email: admin
+            .email
+            .as_ref()
+            .map(stuffcloud_core::account::Email::as_str),
+    };
+    let weakness = to_come
+        .then(|| passwords.weakness(password, &context))
+        .flatten();
+    let problems = passwords.policy().check(password, &context, weakness);
     if let Some(problem) = problems.first() {
         return Err(format!("STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD: {problem}"));
     }
-    passwords.hash_now(admin.password.expose()).map(Some)
+    passwords.hash_now(password).map(Some)
 }
 
 /// Writes one line; a closed stdout or stderr is not worth a panic.
@@ -1213,7 +1221,10 @@ pub fn start(config: &Config) -> Result<(), String> {
     let _revoked = revoke_documented_secret(&db, clock.now_millis())
         .map_err(|error| format!("cannot revoke the example token: {error}"))?;
     let passwords = passwords(config)?;
-    let admin_hash = bootstrap_admin_hash(config, &passwords)?;
+    let to_come = db
+        .awaits_bootstrap()
+        .map_err(|error| format!("cannot read the database: {error}"))?;
+    let admin_hash = bootstrap_admin_hash(config, &passwords, to_come)?;
     let admin = match (&config.accounts.bootstrap_admin, &admin_hash) {
         (Some(admin), Some(hash)) => Some(NewAccount {
             login: &admin.login,
@@ -1768,7 +1779,7 @@ mod tests {
     fn start_refuses_a_weak_or_breached_admin_password_and_a_missing_list() {
         let dir = tempfile::tempdir().unwrap();
         let list = dir.path().join("breached.txt");
-        std::fs::write(&list, "correct horse battery staple\n").unwrap();
+        std::fs::write(&list, "tomatoes in the rain\n").unwrap();
         let env = MapEnvironment::default()
             .with("STUFFCLOUD_APP_URL", "http://stuff.localhost")
             .with("STUFFCLOUD_DATA_DIR", dir.path().to_str().unwrap())
@@ -1778,7 +1789,7 @@ mod tests {
             .with("STUFFCLOUD_BOOTSTRAP_ADMIN_LOGIN", "root")
             .with(
                 "STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD",
-                "correct horse battery staple",
+                "tomatoes in the rain",
             );
         let config = config::from_env(&env).unwrap();
         assert_eq!(
@@ -1806,6 +1817,53 @@ mod tests {
 
     /// The line of an account without wrong codes.
     const OPEN: &str = "wrong codes in a row: 0 (the authenticator app is checked)";
+
+    /// An instance with nothing but the required settings and the variables of the first admin.
+    fn with_first_admin(dir: &Path, password: &str) -> Config {
+        let env = MapEnvironment::default()
+            .with("STUFFCLOUD_APP_URL", "http://stuff.example.org")
+            .with("STUFFCLOUD_DATA_DIR", dir.to_str().unwrap())
+            .with("STUFFCLOUD_BOOTSTRAP_ADMIN_LOGIN", "root")
+            .with("STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD", password);
+        config::from_env(&env).unwrap()
+    }
+
+    /// #513: without a file of the operator, and before anything is created.
+    #[test]
+    fn the_first_admin_has_no_password_that_is_easy_to_guess() {
+        let dir = tempfile::tempdir().unwrap();
+        for easy in [
+            "password1234",
+            "stuff.example.org",
+            "Stuffcloud-2026",
+            "root12345678",
+        ] {
+            assert_eq!(
+                refusal(&with_first_admin(dir.path(), easy)),
+                format!(
+                    "STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD: {}",
+                    stuffcloud_core::account::PasswordProblem::Easy
+                ),
+                "{easy}"
+            );
+        }
+        let db = Database::open(&dir.path().join("stuffcloud.sqlite3")).unwrap();
+        assert_eq!(db.bootstrapped_at().unwrap(), None);
+    }
+
+    /// The variables may stay when the account is there. An instance that was started with such a password starts after an
+    /// update too.
+    #[test]
+    fn a_first_admin_that_exists_keeps_the_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = with_first_admin(dir.path(), "password1234");
+        let passwords = passwords(&config).unwrap();
+        assert!(bootstrap_admin_hash(&config, &passwords, true).is_err());
+        let hash = bootstrap_admin_hash(&config, &passwords, false)
+            .unwrap()
+            .unwrap();
+        assert!(hash.starts_with("$argon2id$"));
+    }
 
     #[test]
     fn the_wrong_codes_line_says_what_the_count_means_now() {

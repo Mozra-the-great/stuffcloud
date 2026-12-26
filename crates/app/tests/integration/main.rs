@@ -29,6 +29,7 @@ mod conventions;
 #[path = "../../../core/tests/crafted/mod.rs"]
 #[expect(dead_code, reason = "the tests of the reader use the rest of it")]
 mod crafted;
+mod easy_passwords;
 mod edit_links;
 mod ended;
 mod fake_provider;

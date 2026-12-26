@@ -416,6 +416,10 @@ def site_password(name: str, page: bytes, put: Callable[[str, dict[str, str]], R
     check("the app has files in each volume", all(any(path.startswith(place) for path in everything) for place in places), str(everything))
     mine = readable_as("65531:65531")
     check("the group of edge can read its file and nothing else of the app", mine == ["/edge/edge.sqlite3"], str(mine))
+    modes = in_volumes({"edge-file": "/edge", "edge-marks": "/marks"}, "65531:65531", "stat", "-c", "%n %a %u:%g", "/edge", "/marks")
+    # What a new volume gets from the image of the app (docs/EDGE.md).
+    expected = ["/edge 750 65532:65531", "/marks 770 65531:65531"]
+    check("the directories between app and edge have their owners and modes", modes == expected, str(modes))
     check("edge runs as a user of its own", "65531" in users["edge"] and "65531" not in users["app"], str(users))
 
 
@@ -448,32 +452,30 @@ def text_read_once(name: str, bearer: dict[str, str]) -> None:
     check("its site can be deleted", request("DELETE", api, headers=headers).status == 200)
 
 
-def marks_there() -> list[str]:
-    """What is in the volume that `edge` writes to."""
+def in_volumes(volumes: dict[str, str], user: str, program: str, *arguments: str) -> list[str]:
+    """The lines that `program` prints when it runs as `user` with these volumes, which it can only read."""
+    mounts = [part for name, target in volumes.items() for part in ("--volume", f"stuffcloud-dev_{name}:{target}:ro")]
     done = subprocess.run(
         [
             "docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-            "--user", "65531:65531", "--volume", "stuffcloud-dev_edge-marks:/marks:ro", "--entrypoint", "ls", "stuffcloud-dev-caddy:local", "-A", "/marks",
+            "--user", user, *mounts, "--entrypoint", program, "stuffcloud-dev-caddy:local", *arguments,
         ],
         check=False, capture_output=True, text=True, timeout=60,
     )
-    return done.stdout.split() if done.returncode == 0 else [f"error: {done.stderr}"]
+    return done.stdout.splitlines() if done.returncode == 0 else [f"error: {done.stderr}"]
+
+
+def marks_there() -> list[str]:
+    """What is in the volume that `edge` writes to."""
+    return in_volumes({"edge-marks": "/marks"}, "65531:65531", "ls", "-A", "/marks")
 
 
 def readable_as(user: str) -> list[str]:
     """The files in the volumes of the app that `user` could read with all of them. `edge` gets one volume only; its rights alone have
     to be enough too (#104)."""
     volumes = {"app-data": "/data", "site-files": "/sites", "site-routes": "/routes", "edge-file": "/edge"}
-    mounts = [part for name, target in volumes.items() for part in ("--volume", f"stuffcloud-dev_{name}:{target}:ro")]
     look = 'find "$@" -type f 2>/dev/null | while read -r file; do if [ -r "$file" ]; then echo "$file"; fi; done'
-    done = subprocess.run(
-        [
-            "docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-            "--user", user, *mounts, "--entrypoint", "sh", "stuffcloud-dev-caddy:local", "-c", look, "look", *volumes.values(),
-        ],
-        check=False, capture_output=True, text=True, timeout=60,
-    )
-    return sorted(done.stdout.split()) if done.returncode == 0 else [f"error: {done.stderr}"]
+    return sorted(in_volumes(volumes, user, "sh", "-c", look, "look", *volumes.values()))
 
 
 def cookies() -> None:

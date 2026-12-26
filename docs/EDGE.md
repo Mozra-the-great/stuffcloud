@@ -61,7 +61,7 @@ need the variable as well; without it they warn. `GET /api/v1/hosting` says `tex
 | an older database was put back | `stuffcloud-app site settle-texts read`: **all** unread texts count as read, also those stored since then, and their content is deleted. Their owners see that and store them again |
 | nothing was put back: the file was lost, the volume was forgotten in an update, or the server moved | `stuffcloud-app site settle-texts unread`: they can be read once, as before |
 
-With `--dry-run` both only say how many there are. **When you are not sure, take `read`**: after `unread` somebody could see a text a second time. Until you decide, visitors see that the text was opened already, and the owner still has the content.
+With `--dry-run` both only say how many there are. `unread` opens all texts that are closed, also those of an earlier incident that you never decided: if a database was put back at any time since your last decision, take `read`. **When you are not sure, take `read`** too: after `unread` somebody could see a text a second time. Until you decide, visitors see that the text was opened already, and the owner still has the content.
 
 ## Moving to another server
 

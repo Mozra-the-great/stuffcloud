@@ -47,7 +47,7 @@
     - A mark that is there all the same decides it: the text was read.
     - A first start, an update from a version without this, a file of an older format, new keys, another group of the directory and an end of the process at any step are none of that.
     - When the file is there and cannot be read, nobody can say what it is. Then `app` changes nothing until it can, and says so.
-    - Database and file put back together look right. Nothing can notice that, so `site settle-texts read` belongs to every such restore ([EDGE.md](../EDGE.md)).
+    - Database and file put back together look right, and so does a database from a moment when `app` had deleted its file itself, put back without a file. Nothing can notice that, so `site settle-texts read` belongs to every restore ([EDGE.md](../EDGE.md)).
 13. **Without `STUFFCLOUD_EDGE_MARKS_DIR` nobody can set `once`** (`409 read-once-not-configured`, `texts_read_once: false` in `GET /api/v1/hosting`). `edge` creates the marks and `app` deletes them. It is on a durable volume like the database, never on a `tmpfs`.
     - **The directory belongs to the user and group of `edge`, mode `0770`,** unlike `/edge`, which `edge` can only read. `edge` writes there while `app` is stopped, so it needs the right itself and not through a group of `app`. `app` has the group of `edge` as an additional one
       anyway ([ADR 0072](0072-a-group-of-its-own-for-edge.md)), and taking a file away needs a right to the directory only. So neither side gets a user or group that it did not have, and nobody else gets in.

@@ -29,7 +29,7 @@ export class Desk<Item> {
   working = $state(false);
   notice = $state.raw<Text | undefined>();
   result = $state.raw<Text | undefined>();
-  /** The heading of the step the page is at. */
+  /** The heading of the step the page is at; `undefined` while none is shown, and after the page is left. */
   heading = $state<HTMLElement | undefined>();
   #open = true;
   readonly #read: () => Promise<ListResult<Item>>;

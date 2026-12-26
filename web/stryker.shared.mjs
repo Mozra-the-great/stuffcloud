@@ -6,10 +6,11 @@ import { relative, resolve, sep } from 'node:path';
 const workspaceRoot = import.meta.dirname;
 
 /**
- * Options every package shares. `thresholds.break: 100` makes any survivor, any mutant that no test
- * covers and any run that mutated nothing fail the run; never lower it and never exclude a file to
- * get green. An equivalent mutant gets `// Stryker disable next-line <mutator>: <reason>` next to
- * the code, with the proof as the reason.
+ * Options every package shares. `thresholds.break: 100` makes any survivor and any mutant that no test
+ * covers fail the run; never lower it and never exclude a file to get green. A mutant that broke the test
+ * runner is not in that score, and a run that mutated nothing has none: `scripts/ci/web_mutation_gate.py`
+ * reads the report and fails on both (#553). An equivalent mutant gets
+ * `// Stryker disable next-line <mutator>: <reason>` next to the code, with the proof as the reason.
  *
  * @returns {import('@stryker-mutator/api/core').PartialStrykerOptions}
  */

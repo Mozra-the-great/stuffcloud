@@ -329,8 +329,15 @@ export const lifetimes: SettingsGroup<
   invalid: lifetimesInvalid,
 };
 
-/** The largest number of each size of a text; the smallest is 1. A larger text would take more memory than the server keeps for one. */
-export const TEXT_SIZES = { max_files: 50, file_kilobytes: 1000, text_kilobytes: 2000 } as const;
+/** The sizes of a text when nobody has set them. */
+const USUAL_TEXT = { max_files: 50, file_kilobytes: 1000, text_kilobytes: 2000 } as const;
+
+/** The largest number of each size; the smallest is 1. Above the usual ones the server needs more memory (ADR 0067). */
+export const TEXT_SIZES = {
+  max_files: 200,
+  file_kilobytes: 10_000,
+  text_kilobytes: 10_000,
+} as const;
 
 type TextSize = keyof typeof TEXT_SIZES;
 const TEXT_SIZE_NAMES = ['max_files', 'file_kilobytes', 'text_kilobytes'] as const;
@@ -355,11 +362,11 @@ export const texts: SettingsGroup<TextSettings, Record<TextSize, string> & { pic
           ? undefined
           : { max_files: files, file_kilobytes: file, text_kilobytes: text, pictures },
     },
-    defaults: { ...TEXT_SIZES, pictures: true },
+    defaults: { ...USUAL_TEXT, pictures: true },
     toDraft: (value) => ({
-      max_files: String(value?.max_files ?? TEXT_SIZES.max_files),
-      file_kilobytes: String(value?.file_kilobytes ?? TEXT_SIZES.file_kilobytes),
-      text_kilobytes: String(value?.text_kilobytes ?? TEXT_SIZES.text_kilobytes),
+      max_files: String(value?.max_files ?? USUAL_TEXT.max_files),
+      file_kilobytes: String(value?.file_kilobytes ?? USUAL_TEXT.file_kilobytes),
+      text_kilobytes: String(value?.text_kilobytes ?? USUAL_TEXT.text_kilobytes),
       pictures: value?.pictures ?? true,
     }),
     check: (draft) =>

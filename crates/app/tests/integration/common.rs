@@ -232,6 +232,21 @@ impl TestApp {
         Self::frozen_behind(policy, "")
     }
 
+    /// [`TestApp::frozen`] with a time limit of its own for each request.
+    pub(crate) fn frozen_within(policy: Policy, request_timeout: std::time::Duration) -> Self {
+        Self::build(
+            policy,
+            Limits {
+                request_timeout,
+                ..Limits::default()
+            },
+            SteppingClock {
+                offset: AtomicI64::new(0),
+                step: 0,
+            },
+        )
+    }
+
     /// [`TestApp::frozen`] behind the trusted proxies `proxies`.
     pub(crate) fn frozen_behind(policy: Policy, proxies: &str) -> Self {
         Self::build_with(

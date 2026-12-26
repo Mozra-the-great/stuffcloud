@@ -12,8 +12,11 @@
 
 use std::time::{Duration, Instant};
 
-use stuffcloud_text::limits::{MAX_FILE_BYTES, MAX_TEXT_BYTES};
 use stuffcloud_text::{NewFile, Pictures, Text};
+
+/// The largest text of an instance with the defaults. What a larger one costs is in proportion to it; `largest.rs` tries a few.
+const TEXT_BYTES: usize = 2_000_000;
+const FILE_BYTES: usize = 1_000_000;
 
 fn text(contents: Vec<String>) -> Text {
     let files = (0..)
@@ -127,12 +130,12 @@ fn repeated_pieces_take_time_in_proportion() {
     }
 }
 
-/// Texts of the largest size that make a parser look back, or fill up what is missing.
+/// Texts of the usual largest size that make a parser look back, or fill up what is missing.
 fn worst() -> Vec<String> {
-    let half = MAX_FILE_BYTES / 2;
+    let half = FILE_BYTES / 2;
     let fill = |a: &str, m: &str, b: &str| {
-        let mut text = repeated(a, m, b, MAX_FILE_BYTES - m.len());
-        text.truncate(MAX_FILE_BYTES);
+        let mut text = repeated(a, m, b, FILE_BYTES - m.len());
+        text.truncate(FILE_BYTES);
         text
     };
     let table = format!(
@@ -151,7 +154,7 @@ fn worst() -> Vec<String> {
         fill("- > ", "a", "b\n"),
         fill("> ", "[a", "b\n"),
         fill("- ", "a|", "-|\n"),
-        table.repeat(MAX_FILE_BYTES / table.len()),
+        table.repeat(FILE_BYTES / table.len()),
         fill("a|", "\n", "-|"),
         fill("\n", "a|b\n-|-\n", "|a|b|\n"),
         fill("*a ", "", "a* "),
@@ -190,7 +193,7 @@ fn worst() -> Vec<String> {
             "x&".repeat(half / 2),
             "[a]".repeat(half / 3 - 3)
         ),
-        "\u{202e}".repeat(MAX_FILE_BYTES / 3),
+        "\u{202e}".repeat(FILE_BYTES / 3),
         " ".repeat(half) + &"\t".repeat(half),
     ]
 }
@@ -199,7 +202,7 @@ fn worst() -> Vec<String> {
 fn defined(piece: &str, link: &str) -> String {
     let address = piece.repeat((2_000 / piece.len()).max(1));
     let start = format!("[a]: {address}\n\n");
-    let count = (MAX_FILE_BYTES - start.len()) / link.len();
+    let count = (FILE_BYTES - start.len()) / link.len();
     start + &link.repeat(count)
 }
 
@@ -239,11 +242,11 @@ fn what_is_used_often_is_worked_out_once() {
     }
 }
 
-/// One text at a time, with two files of the largest size, in a debug build. A release build takes
+/// One text at a time, with two files of that size, in a debug build. A release build takes
 /// about a tenth of a second for the slowest. The build that measures the coverage took more than six seconds on a runner of the CI,
 /// and work that grows with the square of the length would take minutes: the limit is between the two.
 #[test]
-fn the_largest_text_takes_a_moment() {
+fn a_large_text_takes_a_moment() {
     for content in worst() {
         let start: String = content.chars().take(40).collect();
         let text = text(vec![content.clone(), content]);
@@ -252,7 +255,7 @@ fn the_largest_text_takes_a_moment() {
                 .iter()
                 .map(|file| file.content().len())
                 .sum::<usize>()
-                <= MAX_TEXT_BYTES
+                <= TEXT_BYTES
         );
         for pictures in [Pictures::AsLinks, Pictures::Shown] {
             let time = Instant::now();
@@ -260,7 +263,7 @@ fn the_largest_text_takes_a_moment() {
             let took = time.elapsed();
             assert!(took < Duration::from_secs(20), "{start:?}: {took:?}");
             assert!(
-                page.len() <= MAX_TEXT_BYTES * 8 + 2_500_000,
+                page.len() <= TEXT_BYTES * 8 + 2_500_000,
                 "{start:?}: {}",
                 page.len()
             );

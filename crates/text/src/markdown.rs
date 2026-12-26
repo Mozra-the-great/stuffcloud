@@ -667,7 +667,10 @@ impl Inline {
         if self.picture.is_some() {
             return Some(());
         }
-        if image && let Some(source) = source_of(to, page) {
+        if image
+            && let Some(source) = source_of(to, page)
+            && page.budget.picture()
+        {
             // Loaded when a reader comes near it. The page says that no address of it is sent along.
             page.element("<img loading=\"lazy\" src=\"")?;
             push_text(&mut page.html, &source);
@@ -688,7 +691,8 @@ impl Inline {
             page.link(address)?;
         }
         if image {
-            // A picture from elsewhere tells its server who reads the text, so there is a link to it unless its owner wants the picture.
+            // A picture from elsewhere tells its server who reads the text, so there is a link to it unless its owner wants the picture. So it is
+            // with every one that is too many.
             page.html.push_str("🖼 ");
         }
         if let Some(address) = address {

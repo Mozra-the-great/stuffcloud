@@ -1,16 +1,18 @@
 //! What answers with a text may take of the server (#51, ADR 0067): how many there are at once, how slowly a client may take one, and
 //! how much of the time one account may hold one.
 //!
-//! An answer is in memory until its client has all of it. So there are only a few places, and a count of requests would not share them:
-//! a few accounts that take their answers as slowly as they may would hold all places the whole time. What counts is therefore **how long an
-//! account held a place**. It has some of that time in reserve and gets it back slower than it passes.
+//! An answer is in memory until its client has all of it. So there are only a few places, and what counts for an account is **how long it held
+//! one** (`held_time`).
+//!
+//! A large text takes more than one place ([`crate::text_shares`]), and its time counts that many times.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::held_time::HeldTime;
 use crate::hosting::{Patience, Place, Places};
 use crate::problem::Problem;
+use crate::text_shares::{Room, Shares};
 
 /// How often one who waits for a place looks again.
 const BETWEEN_LOOKS: Duration = Duration::from_millis(50);
@@ -18,18 +20,22 @@ const BETWEEN_LOOKS: Duration = Duration::from_millis(50);
 /// What answers with a text may take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnswerLimits {
-    /// How many are in memory at once.
+    /// How many are in memory at once, for an instance with texts of the usual size. With larger ones there is more room (ADR 0067), and one
+    /// account has one answer in any case.
     pub total: usize,
-    /// How many of them for one account.
-    pub per_account: usize,
     /// How slow a client may be.
     pub patience: Patience,
     /// How long a request waits for a place.
     pub wait: Duration,
+    /// How many requests of one account wait at once. Each has a connection and what belongs to it.
+    pub waiting: usize,
     /// How long an account may hold a place after a quiet time. Whoever has held one for longer gets no other for a while.
+    /// So many times as long where a text can take so many places.
     pub reserve: Duration,
     /// After how many seconds it has one of them back.
     pub regain: u32,
+    /// How long it waits for the next one at most, however long it held them.
+    pub longest_pause: Duration,
     /// What an answer counts at least.
     pub least: Duration,
 }
@@ -38,81 +44,72 @@ impl Default for AnswerLimits {
     fn default() -> Self {
         Self {
             total: 4,
-            per_account: 1,
-            // Tighter than those of a copy of an account: an answer is all in memory, and it has 6.5 MB at most.
+            // Tighter than those of a copy of an account: an answer is all in memory, and it is large.
             patience: Patience {
                 stalled: Duration::from_secs(10),
                 grace: Duration::from_secs(30),
                 bytes_per_second: 128 * 1024,
             },
             wait: Duration::from_secs(5),
+            waiting: 4,
             reserve: Duration::from_secs(30),
             regain: 5,
+            longest_pause: Duration::from_mins(5),
             least: Duration::from_millis(250),
         }
     }
 }
 
-/// How long an account held places, as it was at a moment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Held {
-    at: Instant,
-    time: Duration,
-}
-
-impl Held {
-    /// What of it still counts at `now`.
-    fn left(&self, regain: u32, now: Instant) -> Duration {
-        let passed = now.saturating_duration_since(self.at);
-        self.time
-            .saturating_sub(passed.checked_div(regain).unwrap_or_default())
-    }
-}
-
 /// The answers of this process.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct TextAnswers {
     pub(crate) limits: AnswerLimits,
     places: Arc<Places>,
-    held: Arc<Mutex<BTreeMap<i64, Held>>>,
+    waiting: Arc<Places>,
+    held: Arc<HeldTime>,
+}
+
+impl Default for TextAnswers {
+    fn default() -> Self {
+        Self::new(AnswerLimits::default())
+    }
 }
 
 impl TextAnswers {
     pub(crate) fn new(limits: AnswerLimits) -> Self {
         Self {
             limits,
-            ..Self::default()
+            places: Arc::default(),
+            waiting: Arc::default(),
+            held: Arc::new(HeldTime::new(limits.regain, limits.longest_pause)),
         }
     }
 
-    /// How long the account has to wait before it may have a place again.
-    fn pause(&self, user_id: i64, now: Instant) -> Duration {
-        let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        held.get(&user_id).map_or(Duration::ZERO, |held| {
-            held.left(self.limits.regain, now)
-                .saturating_sub(self.limits.reserve)
-                .saturating_mul(self.limits.regain)
-        })
-    }
-
-    /// A place for an answer. Whoever sends it keeps it to the end. While all are taken it waits for a moment.
+    /// A place for an answer that takes `shares` of `room`. Whoever sends it keeps it to the end. While all are taken it waits for a moment.
     ///
     /// # Errors
     ///
-    /// 429 when no place got free, or the account has held one for too long.
-    pub(crate) async fn begin(&self, user_id: i64) -> Result<AnswerPlace, Problem> {
+    /// 429 when no place got free, when enough requests of the account wait already, or when it has held one for too long.
+    pub(crate) async fn begin(
+        &self,
+        user_id: i64,
+        room: Room,
+        shares: Shares,
+    ) -> Result<AnswerPlace, Problem> {
         let began = Instant::now();
+        let mut waits = None;
         loop {
             // Each time: another answer of this account may have ended meanwhile.
-            let pause = self.pause(user_id, Instant::now());
+            let pause = self.held.pause(user_id, Instant::now());
             if !pause.is_zero() {
                 return Err(Problem::text_answer_rate(
                     i64::try_from(pause.as_millis()).unwrap_or(i64::MAX),
                 ));
             }
-            let taken = self.places.take(
-                user_id,
-                (self.limits.total, self.limits.per_account),
+            // As many for one account as this one takes, so it has no other.
+            let taken = self.places.take_shares(
+                (user_id, shares),
+                (room.answers(self.limits.total), shares.count()),
                 "answers with a text",
             );
             match taken {
@@ -120,23 +117,29 @@ impl TextAnswers {
                     return Ok(AnswerPlace {
                         _place: place,
                         user_id,
+                        shares,
                         since: Instant::now(),
-                        limits: self.limits,
+                        least: self.limits.least,
+                        reserve: self.limits.reserve.saturating_mul(room.largest().times()),
                         held: Arc::clone(&self.held),
                     });
                 }
                 Err(problem) if began.elapsed() >= self.limits.wait => return Err(problem),
-                Err(_taken) => tokio::time::sleep(BETWEEN_LOOKS).await,
+                Err(problem) => {
+                    if waits.is_none() {
+                        let most = (usize::MAX, self.limits.waiting);
+                        let place = self.waiting.take(user_id, most, "waiting requests");
+                        waits = Some(place.map_err(|_enough| problem)?);
+                    }
+                    tokio::time::sleep(BETWEEN_LOOKS).await;
+                }
             }
         }
     }
 
     /// Forgets the accounts whose time does not count any more at `now`.
     pub(crate) fn sweep(&self, now: Instant) {
-        self.held
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|_id, held| !held.left(self.limits.regain, now).is_zero());
+        self.held.sweep(now);
     }
 }
 
@@ -145,9 +148,12 @@ impl TextAnswers {
 pub(crate) struct AnswerPlace {
     _place: Place,
     user_id: i64,
+    shares: Shares,
     since: Instant,
-    limits: AnswerLimits,
-    held: Arc<Mutex<BTreeMap<i64, Held>>>,
+    least: Duration,
+    /// What the instance leaves free, as it was at the beginning.
+    reserve: Duration,
+    held: Arc<HeldTime>,
 }
 
 impl AnswerPlace {
@@ -155,18 +161,9 @@ impl AnswerPlace {
     fn count(&self, now: Instant) {
         let own = now
             .saturating_duration_since(self.since)
-            .max(self.limits.least);
-        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = held
-            .get(&self.user_id)
-            .map_or(Duration::ZERO, |held| held.left(self.limits.regain, now));
-        let _before = held.insert(
-            self.user_id,
-            Held {
-                at: now,
-                time: before.saturating_add(own),
-            },
-        );
+            .max(self.least)
+            .saturating_mul(self.shares.times());
+        self.held.count(self.user_id, own, self.reserve, now);
     }
 }
 

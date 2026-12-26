@@ -4,10 +4,11 @@
 //!   the same steps as every other version of a site. Until the last of them the site stays as it is, and a text that is refused leaves nothing.
 //! - **The raw files are the text.** The database has only what they do not say, and the entity tag of the whole. A `GET` reads the files and
 //!   compares; so does the pass that writes old pages again.
-//! - **Rendering runs on the threads for blocking work**, [`crate::hosting::MAX_RENDERINGS`] at once, and whoever renders keeps that place until
-//!   the page is stored: it can be eight times as large as its text.
+//! - **Rendering runs on the threads for blocking work**, a few at once, and whoever renders keeps that place until the page is stored: it can be
+//!   eight times as large as its text.
 //! - **What a client can keep in memory is bounded**: its body and its answer have places that others do not need for the store, and a client that is too
-//!   slow with either is cut off.
+//!   slow with either is cut off. How many places there are, and how many a text takes, follows the sizes that the admin allows
+//!   ([`crate::text_shares`]).
 //! - Titles, names and contents are in the answers to their owner, and in no log line and no metric.
 
 use std::fmt;
@@ -22,6 +23,7 @@ use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG};
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, Request};
 use axum::response::{IntoResponse, Response};
+use hyper::body::Body as _;
 use serde::de::{Deserializer, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use stuffcloud_core::api_token::DAY_MS;
@@ -32,14 +34,14 @@ use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::settings::BYTES_PER_ENTRY;
 use stuffcloud_core::site_request::TextQuery;
 use stuffcloud_core::site_state::Refusal;
-use stuffcloud_core::site_text::{PageForm, TextFileRecord, TextRecord};
+use stuffcloud_core::site_text::{PageForm, SavedText, TextFileRecord, TextRecord};
 use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_db::{
     Change, NewText, Preconditions, Site, SiteStep, SiteUsage, TextStart, Whose, WriteContext,
     etag_for, moves_on,
 };
 use stuffcloud_storage::{DraftId, LimitKind, Limits, SiteKey, StorageBackend, StorageError, Tree};
-use stuffcloud_text::limits::{MAX_FILE_BYTES, MAX_FILES, MAX_TEXT_BYTES};
+use stuffcloud_text::limits::MAX_FILES;
 use stuffcloud_text::{NewFile, Pictures, RENDERER, Text, TextLimits, raw_path_of};
 use tokio::io::AsyncReadExt as _;
 use utoipa::ToSchema;
@@ -48,20 +50,18 @@ use crate::account_archive::send_bytes;
 use crate::account_data::body;
 use crate::hosting::{Hosting, PublishPlace, site_limits, storage_problem};
 use crate::incoming::{Broken, Incoming};
+use crate::middleware::within;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{not_a_document, preconditions, require_json, rfc3339};
 use crate::site_files::to_the_end;
 use crate::site_work::{BATCH, by_itself, carry_out, note_unreadable};
 use crate::sites::{Host, SiteKeyPath, SiteWritten, View, failed, find, stepped, written};
 use crate::state::AppState;
+use crate::text_shares::{Room, Shares, body_bytes, size_of, stored_size, usual_settings};
 use crate::token_api::{run, write, write_context_with, written_response};
 
 /// The text of a site, below `/api/v1`.
 pub const SITE_TEXT_PATH: &str = "/sites/{domain}/{name}/text";
-
-/// The largest body with a text. JSON writes a character in up to three times its bytes (`\u00e4`), except control characters, which no
-/// text of that size has.
-pub const MAX_TEXT_BODY_BYTES: usize = 3 * MAX_TEXT_BYTES + 256 * 1024;
 
 /// How often one looks whether another task is done with the site, and how long one waits in between: five seconds in all. Writing a page
 /// again takes less.
@@ -77,7 +77,7 @@ const REWRITES: usize = 10;
 /// How long after a failure the app tries to write a page again.
 const RETRY_MS: i64 = DAY_MS;
 
-/// After this time a rendering is taken for one that hangs. The largest text takes less than a second.
+/// After this time a rendering is taken for one that hangs, for each share of its text. The largest text takes less than a second.
 const HANGS: Duration = Duration::from_secs(10);
 
 /// The kind for the entity tag of a text.
@@ -109,11 +109,12 @@ pub struct TextSpec {
     /// The title of the page, 200 characters at most. Empty: the name of the first file.
     #[schema(example = "Tomatoes in May")]
     pub title: String,
-    /// The files, in the order of the page: 1 to 50, each 1 000 000 bytes at most and 2 000 000 together. The admin can allow less
-    /// (`texts` in `GET /api/v1/hosting`), which does not count for files that are stored already.
+    /// The files, in the order of the page. How many and how large they can be says the admin (`texts` in `GET /api/v1/hosting`): by default
+    /// 50, each 1 000 000 bytes at most and 2 000 000 together. That does not count for files that are stored already.
     #[serde(deserialize_with = "few_files")]
     pub files: Vec<TextFileSpec>,
-    /// Whether the page shows the pictures that Markdown names with an `https:` address. `false`: there is a link to each. **A picture is
+    /// Whether the page shows the pictures that Markdown names with an `https:` address, 500 at most and a link to each one
+    /// after them. `false`: there is a link to each. **A picture is
     /// loaded from the server that it is on, and that server learns the network address of everybody who reads the page**, but neither
     /// the address of the page nor anything in it. When the admin allows no pictures, the choice is kept and the page has links
     /// (`meta.pictures_shown`).
@@ -269,6 +270,9 @@ fn render(
         renderer: RENDERER,
         pictures: spec.pictures && pictures_allowed,
     };
+    let raw = spec.files.iter().fold(0, |sum: u64, file| {
+        sum.saturating_add(length(file.content.len()))
+    });
     let record = TextRecord {
         title: spec.title.clone(),
         files: spec
@@ -280,6 +284,7 @@ fn render(
             })
             .collect(),
         pictures: spec.pictures,
+        size: Some(size_of(spec.files.iter().map(|file| file.content.as_str()))),
         etag: tag(site, &spec.title, &spec.files, spec.pictures),
     };
     let files = spec
@@ -299,9 +304,6 @@ fn render(
         Pictures::Shown
     } else {
         Pictures::AsLinks
-    });
-    let raw = text.files().iter().fold(0, |sum: u64, file| {
-        sum.saturating_add(length(file.content().len()))
     });
     let usage = SiteUsage {
         bytes: raw.saturating_add(length(page.len())),
@@ -332,21 +334,21 @@ async fn watched<T>(site: i64, hangs: Duration, work: impl Future<Output = T>) -
     if let Ok(done) = tokio::time::timeout(hangs, &mut work).await {
         return done;
     }
-    tracing::error!(target: "stuffcloud::hosting", site, seconds = hangs.as_secs(), "the page of a text takes far too long; when two hang, no text can be stored until the app starts again");
+    tracing::error!(target: "stuffcloud::hosting", site, seconds = hangs.as_secs(), "the page of a text takes far too long; when more of them hang, no text can be stored until the app starts again");
     work.await
 }
 
-/// Reads the body of a request with a text.
-async fn receive(body: Body, hosting: &Hosting) -> Result<Vec<u8>, Problem> {
+/// Reads the body of a request with a text, `most` bytes at most.
+async fn receive(body: Body, most: u64, hosting: &Hosting) -> Result<Vec<u8>, Problem> {
     let slow = |detail| Problem::with_detail(ProblemKind::Timeout, detail);
-    let mut incoming = Incoming::up_to(body, length(MAX_TEXT_BODY_BYTES), hosting.upload_limits());
+    let mut incoming = Incoming::up_to(body, most, hosting.upload_limits());
     let mut bytes = Vec::new();
     match incoming.read_to_end(&mut bytes).await {
         Ok(_length) => Ok(bytes),
         Err(_broken) => Err(match incoming.broken() {
             Some(Broken::TooLong) => Problem::with_detail(
                 ProblemKind::PayloadTooLarge,
-                format!("the body is larger than {MAX_TEXT_BODY_BYTES} bytes"),
+                format!("the body is larger than {most} bytes"),
             ),
             Some(Broken::Stalled) => slow("nothing of the text arrived for a while"),
             Some(Broken::TooSlow | Broken::Crawling) => slow("the text came too slowly"),
@@ -424,7 +426,6 @@ struct Wanted {
     preconditions: Preconditions,
     lifetime: Option<Lifetime>,
     ctx: WriteContext,
-    body: Vec<u8>,
 }
 
 /// The first of the limits of a site that `usage` exceeds.
@@ -448,28 +449,32 @@ fn no_room(most: u64, used: u64, needed: u64) -> Problem {
     )
 }
 
-/// Reads the text out of a body, checks it by what the admin allows, and renders its page.
-async fn checked(
-    state: &AppState,
-    site: i64,
-    host: &Host,
-    body: Vec<u8>,
-) -> Result<Rendered, Problem> {
+/// What the admin allows now, and what the site has.
+async fn allowed(state: &AppState, site: i64, host: &Host) -> Result<Allowed, Problem> {
     let whose = host.whose();
-    let allowed = run(state, move |db| {
+    run(state, move |db| {
         let before = db.site_by_id(site, whose).map_err(failed)?;
         Ok(Allowed {
             settings: db.text_settings().map_err(failed)?,
             before: before.and_then(|site| Some(site.text?.record)),
         })
     })
-    .await?;
+    .await
+}
+
+/// Reads the text out of a body, checks it by what is `allowed`, and renders its page.
+async fn checked(
+    site: i64,
+    body: Vec<u8>,
+    allowed: Allowed,
+    shares: Shares,
+) -> Result<Rendered, Problem> {
     let work = blocking(move || {
         let spec = parse_text(&body)?;
         let limits = allowed.limits(site, &spec.files);
         render(site, spec, limits, allowed.settings.pictures)
     });
-    watched(site, HANGS, work).await
+    watched(site, HANGS.saturating_mul(shares.times()), work).await
 }
 
 /// The whole of a `PUT`, in the task that goes on when the request goes away. With the entity tag of the text after it.
@@ -477,6 +482,7 @@ async fn replace(
     state: AppState,
     site: i64,
     wanted: Wanted,
+    body: Vec<u8>,
 ) -> Result<(SiteWritten, String), Problem> {
     let hosting = Arc::clone(state.hosting());
     let files = hosting.files()?;
@@ -485,8 +491,13 @@ async fn replace(
     } else {
         Some(alone(&hosting, site).await?)
     };
-    let _rendering = hosting.begin_rendering().await?;
-    let rendered = Arc::new(checked(&state, site, &wanted.host, wanted.body).await?);
+    // The room and the check are about the same settings, so no text is larger than what is reserved for it. The setting may have changed since the
+    // body began. How large the text is nobody knows before it is read, but no larger than its body.
+    let allowed = allowed(&state, site, &wanted.host).await?;
+    let room = Room::of(&allowed.settings, allowed.before.as_ref());
+    let shares = Shares::of_text(length(body.len())).min(room.largest());
+    let _rendering = hosting.begin_rendering(room, shares).await?;
+    let rendered = Arc::new(checked(site, body, allowed, shares).await?);
     let etag = format!("\"{}\"", rendered.record.etag);
     let (host, lifetime, ctx, key) = (wanted.host, wanted.lifetime, wanted.ctx, wanted.key);
     let draft = new_draft()?;
@@ -561,6 +572,17 @@ async fn replace(
     }
 }
 
+/// The site, and how much memory there is for texts now, with room for the one that it has.
+async fn found(state: &AppState, key: &SiteKeyPath, host: &Host) -> Result<(Site, Room), Problem> {
+    let (key, whose) = (key.clone(), host.whose());
+    run(state, move |db| {
+        let site = find(db, &key, whose)?;
+        let room = Room::read(db, &site).map_err(failed)?;
+        Ok((site, room))
+    })
+    .await
+}
+
 async fn put_inner(
     state: &AppState,
     key: SiteKeyPath,
@@ -576,16 +598,18 @@ async fn put_inner(
     let ctx = write_context_with(state, &parts, query.dry_run)?;
     let preconditions = preconditions(&parts.headers)?;
     require_json(&parts.headers)?;
-    let _files = state.hosting().files()?;
-    let (reader, wanted) = (host.clone(), key.clone());
-    let site = run(state, move |db| find(db, &wanted, reader.whose())).await?;
     let hosting = state.hosting();
-    let body_place = hosting.begin_text_body(host.user_id())?;
-    let body = receive(body, hosting).await?;
-    // Only now: whoever sends slowly keeps nobody from the store.
-    let place = hosting.begin_call(host.user_id())?;
+    let _files = hosting.files()?;
+    let (site, room) = found(state, &key, &host).await?;
+    let most = body_bytes(room.bytes());
+    // Whoever does not say how much comes gets a place for the most.
+    let shares = Shares::of_body(
+        body.size_hint()
+            .exact()
+            .map_or(most, |bytes| bytes.min(most)),
+    );
+    let body_place = hosting.begin_text_body(host.user_id(), room, shares)?;
     let wanted = Wanted {
-        body,
         parts,
         host,
         key,
@@ -593,12 +617,23 @@ async fn put_inner(
         lifetime: query.lifetime,
         ctx,
     };
-    let state = state.clone();
-    let (written, etag) = to_the_end(async move {
-        let _places = (place, body_place);
-        replace(state, site.id, wanted).await
-    })
-    .await?;
+    // A larger body has more time, so a line that is fast enough for the usual one is fast enough for this one too.
+    let limit = state.limits().request_timeout;
+    let work = async {
+        // It ends with the body, also when that does not arrive.
+        let sending = hosting.begin_sending(wanted.host.user_id(), room, shares);
+        let body = receive(body, most, hosting).await?;
+        drop(sending);
+        // Only now: whoever sends slowly keeps nobody from the store.
+        let place = hosting.begin_call(wanted.host.user_id())?;
+        let state = state.clone();
+        to_the_end(async move {
+            let _places = (place, body_place);
+            replace(state, site.id, wanted, body).await
+        })
+        .await
+    };
+    let (written, etag) = within(limit.saturating_mul(shares.times()), work).await??;
     Ok(written_response(
         written.result,
         written.dry_run,
@@ -634,7 +669,7 @@ async fn put_inner(
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields, or a lifetime the site cannot have", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many requests with a text or for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests with a text or for files at once, of the account or in all, or too many changes to the sites of the account in a short time, or it sent its texts too slowly; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites failed or has no room to spare (storage-unavailable), or the text came too slowly (timeout). When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -648,11 +683,12 @@ pub async fn put_site_text(
         .unwrap_or_else(IntoResponse::into_response)
 }
 
-/// Reads a raw file; `None`: it is not there, or it is none that a text can have.
+/// Reads a raw file; `None`: it is not there, or it is none that the text can have, with more than `most` bytes for example.
 async fn read_raw(
     files: &dyn StorageBackend,
     tree: &Tree,
     name: &str,
+    most: u64,
 ) -> Result<Option<String>, StorageError> {
     let Some(path) = raw_path_of(name) else {
         return Ok(None);
@@ -662,7 +698,6 @@ async fn read_raw(
         Err(StorageError::FileNotFound | StorageError::SiteNotFound) => return Ok(None),
         Err(error) => return Err(error),
     };
-    let most = length(MAX_FILE_BYTES);
     if object.size > most {
         return Ok(None);
     }
@@ -691,13 +726,16 @@ async fn read_text(
         files: Vec::with_capacity(record.files.len()),
         pictures: record.pictures,
     };
+    // Never more than there is room for, whatever somebody did to the files.
+    let mut left = stored_size(record);
     for file in &record.files {
-        let content = read_raw(files, &tree, &file.name)
+        let content = read_raw(files, &tree, &file.name, left)
             .await
             .map_err(|error| storage_problem(&error, &Limits::NONE))?;
         let Some(content) = content else {
             return Ok(None);
         };
+        left = left.saturating_sub(length(content.len()));
         spec.files.push(TextFileSpec {
             name: file.name.clone(),
             language: file.language.clone(),
@@ -712,22 +750,25 @@ async fn read_text(
     .await
 }
 
-/// The text of a site as its owner gets it.
-async fn read(state: AppState, key: SiteKeyPath, host: Host) -> Result<TextDocument, Problem> {
+/// The text of a site as its owner gets it, read in the place of `shares`. `None`: it is another text meanwhile, which needs
+/// more.
+async fn read(
+    state: AppState,
+    key: SiteKeyPath,
+    host: Host,
+    shares: Shares,
+) -> Result<Option<TextDocument>, Problem> {
     let hosting = Arc::clone(state.hosting());
     let files = hosting.files()?;
     for _read in 0..READS {
-        let (host, wanted) = (host.clone(), key.clone());
-        let site = run(&state, move |db| find(db, &wanted, host.whose())).await?;
-        let Some(saved) = &site.text else {
-            return Err(Problem::with_detail(
-                ProblemKind::NotFound,
-                "the site is not a text",
-            ));
-        };
+        let (site, _room) = found(&state, &key, &host).await?;
+        let saved = saved(&site)?;
+        if needs(saved) > shares {
+            return Ok(None);
+        }
         if let Some(text) = read_text(files, &site, &saved.record).await? {
             let raw = text.files.iter().filter_map(|file| raw_path_of(&file.name));
-            return Ok(TextDocument {
+            return Ok(Some(TextDocument {
                 meta: TextMeta {
                     address: site.address.clone(),
                     raw: raw.map(|path| path.as_str().to_owned()).collect(),
@@ -736,33 +777,73 @@ async fn read(state: AppState, key: SiteKeyPath, host: Host) -> Result<TextDocum
                     rewrite_failed_at: saved.rewrite_failed_at.map(rfc3339).transpose()?,
                 },
                 text,
-            });
+            }));
         }
     }
-    Err(Problem::with_detail(
+    Err(restless())
+}
+
+/// The answer when a text could not be read, however often.
+fn restless() -> Problem {
+    Problem::with_detail(
         ProblemKind::StorageUnavailable,
         "the files of the site are not those of its text: it is being replaced all the time, or somebody changed them outside the app",
-    ))
+    )
+}
+
+/// The text that a site shows.
+fn saved(site: &Site) -> Result<&SavedText, Problem> {
+    site.text
+        .as_ref()
+        .ok_or_else(|| Problem::with_detail(ProblemKind::NotFound, "the site is not a text"))
+}
+
+/// What an answer with this text takes.
+fn needs(saved: &SavedText) -> Shares {
+    Shares::of_text(stored_size(&saved.record))
 }
 
 async fn get_inner(state: &AppState, key: SiteKeyPath, parts: &Parts) -> Result<Response, Problem> {
     let host = Host::of(parts)?;
+    let _files = state.hosting().files()?;
+    for _read in 0..READS {
+        let (site, room) = found(state, &key, &host).await?;
+        let shares = needs(saved(&site)?);
+        if let Some(response) = answer(state, &key, &host, (room, shares)).await? {
+            return Ok(response);
+        }
+    }
+    Err(restless())
+}
+
+/// The answer to a `GET`, in `shares` of `room`. `None`: the text needs more by now.
+async fn answer(
+    state: &AppState,
+    key: &SiteKeyPath,
+    host: &Host,
+    (room, shares): (Room, Shares),
+) -> Result<Option<Response>, Problem> {
     let answers = &state.hosting().text_answers;
-    let answer_place = answers.begin(host.user_id()).await?;
+    let answer_place = answers.begin(host.user_id(), room, shares).await?;
     let place = state.hosting().begin_call(host.user_id())?;
     let patience = answers.limits.patience;
-    let state = state.clone();
+    let (state, key, host) = (state.clone(), key.clone(), host.clone());
     // The place of the answer goes along: a request that goes away leaves this running.
-    let (etag, bytes, answer_place) = to_the_end(async move {
+    let made = to_the_end(async move {
         let _place = place;
-        let text = read(state, key, host).await?;
+        let Some(text) = read(state, key, host, shares).await? else {
+            return Ok(None);
+        };
         let etag = text.meta.etag.clone();
         let bytes =
             blocking(move || serde_json::to_vec(&text).map_err(|error| Problem::internal(&error)))
                 .await?;
-        Ok((etag, bytes, answer_place))
+        Ok(Some((etag, bytes, answer_place)))
     })
     .await?;
+    let Some((etag, bytes, answer_place)) = made else {
+        return Ok(None);
+    };
     let length = bytes.len();
     let mut response =
         body(|client| send_bytes(bytes, answer_place, patience, client)).into_response();
@@ -773,7 +854,7 @@ async fn get_inner(state: &AppState, key: SiteKeyPath, parts: &Parts) -> Result<
     if let Ok(etag) = HeaderValue::from_str(&etag) {
         let _none = headers.insert(ETAG, etag);
     }
-    Ok(response)
+    Ok(Some(response))
 }
 
 /// `GET /api/v1/sites/{domain}/{name}/text`.
@@ -810,7 +891,9 @@ enum Rewrite {
     Done,
     /// Somebody was faster: the text is another one, or the site is gone or over.
     Overtaken,
-    /// The disk has no room to spare, or others render. That is nothing about this text.
+    /// Others render. A smaller text may still have its turn.
+    Busy,
+    /// The disk has no room to spare. That is nothing about this text, and there is none for the others either.
     NoRoom,
 }
 
@@ -819,12 +902,14 @@ async fn rewrite(
     state: &AppState,
     files: &dyn StorageBackend,
     site: &Site,
+    settings: &TextSettings,
     (record, form): (&TextRecord, PageForm),
 ) -> Result<Rewrite, Problem> {
     let hosting = state.hosting();
+    let shares = Shares::of_text(stored_size(record));
     // Never waited for: the store keeper has more to do than this.
-    let Some(_rendering) = hosting.try_rendering() else {
-        return Ok(Rewrite::NoRoom);
+    let Some(_rendering) = hosting.try_rendering(Room::of(settings, Some(record)), shares) else {
+        return Ok(Rewrite::Busy);
     };
     // Before the work: a text that ends the whole process must not do it again at the next start.
     let (id, tried, now) = (site.id, record.clone(), state.now_millis());
@@ -842,7 +927,7 @@ async fn rewrite(
     };
     // What an admin allows now is a rule for new texts.
     let work = blocking(move || render(id, spec, TextLimits::LARGEST, form.pictures));
-    let rendered = watched(id, HANGS, work).await?;
+    let rendered = watched(id, HANGS.saturating_mul(shares.times()), work).await?;
     let Ok(_room) = hosting.begin_room(rendered.usage).await else {
         return Ok(Rewrite::NoRoom);
     };
@@ -924,7 +1009,9 @@ pub(crate) async fn rewrite_texts(
     files: &dyn StorageBackend,
 ) -> Result<(), Problem> {
     let (mut after, mut tried, mut done) = (0, 0_usize, 0_usize);
-    let allowed = state.db(stuffcloud_db::Database::pictures_allowed).await?;
+    let (allowed, settings) = state
+        .db(|db| Ok((db.pictures_allowed()?, usual_settings(db)?)))
+        .await?;
     'pass: loop {
         let tried_since = state.now_millis().saturating_sub(RETRY_MS);
         let batch = state
@@ -958,7 +1045,11 @@ pub(crate) async fn rewrite_texts(
                 renderer: RENDERER,
                 pictures: record.pictures && allowed,
             };
-            let outcome = rewrite(state, files, &site, (&record, form)).await;
+            let outcome = rewrite(state, files, &site, &settings, (&record, form)).await;
+            // It did not even begin, so there is nothing to note.
+            if matches!(outcome, Ok(Rewrite::Busy)) {
+                continue;
+            }
             // Without a failure it is as it was before the try, which had noted itself: an older failure is still one.
             let failed_at = if outcome.is_err() {
                 Some(state.now_millis())
@@ -971,7 +1062,7 @@ pub(crate) async fn rewrite_texts(
             match outcome {
                 Ok(Rewrite::Done) => done = done.saturating_add(1),
                 // Nothing was written, so it is none of the ten.
-                Ok(Rewrite::Overtaken) => continue,
+                Ok(Rewrite::Overtaken | Rewrite::Busy) => continue,
                 Ok(Rewrite::NoRoom) => break 'pass,
                 // Not when the text is gone meanwhile: then there was nothing to write.
                 Err(problem) if noted => {

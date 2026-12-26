@@ -134,7 +134,7 @@ export const en = {
   'admin.texts.fileSizeHint': 'From 1 to {max}.',
   'admin.texts.textSize': 'Size of all files of a text in kilobytes',
   'admin.texts.textSizeHint':
-    'From 1 to {max}. When it is smaller, it counts for a single file too.',
+    'From 1 to {max}. When it is smaller, it counts for a single file too. Above 2,000 KB the server needs more memory: up to 40 MB for each 1,000 KB more.',
   'admin.texts.kilobytes': '{count} KB',
   'admin.texts.pictures': 'Pictures from other servers',
   'admin.texts.picturesHint':
@@ -729,7 +729,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.texts.fileSizeHint': 'Von 1 bis {max}.',
   'admin.texts.textSize': 'Größe aller Dateien eines Textes in Kilobyte',
   'admin.texts.textSizeHint':
-    'Von 1 bis {max}. Ist sie kleiner, gilt sie auch für eine einzelne Datei.',
+    'Von 1 bis {max}. Ist sie kleiner, gilt sie auch für eine einzelne Datei. Über 2.000 KB braucht der Server mehr Arbeitsspeicher: bis zu 40 MB für jede weiteren 1.000 KB.',
   'admin.texts.kilobytes': '{count} KB',
   'admin.texts.pictures': 'Bilder von anderen Servern',
   'admin.texts.picturesHint':

@@ -16,7 +16,7 @@ use axum::http::{Method, Request};
 use hyper::body::Frame;
 use serde_json::{Value, json};
 use stuffcloud_app::config::{LogFormat, LogLevel};
-use stuffcloud_app::hosting::{CopyLimits, Hosting, Store, UploadLimits};
+use stuffcloud_app::hosting::{CopyLimits, Hosting, Store, TEXT_BODY_RESERVE, UploadLimits};
 use stuffcloud_app::site_work::{keep_store, take_into_use};
 use stuffcloud_app::telemetry;
 use stuffcloud_app::text_answers::AnswerLimits;
@@ -506,6 +506,10 @@ struct Bounds {
     uploads: UploadLimits,
     copies: CopyLimits,
     answers: AnswerLimits,
+    /// `None`: that of every instance.
+    text_body_reserve: Option<Duration>,
+    /// The same.
+    request: Option<Duration>,
 }
 
 async fn opened(app: TestApp, bounds: Bounds) -> (TestApp, Flaky) {
@@ -515,7 +519,8 @@ async fn opened(app: TestApp, bounds: Bounds) -> (TestApp, Flaky) {
     let hosting = Hosting::new(Some(app.sites_dir()))
         .with_upload_limits(bounds.uploads)
         .with_copy_limits(bounds.copies)
-        .with_answer_limits(bounds.answers);
+        .with_answer_limits(bounds.answers)
+        .with_text_body_reserve(bounds.text_body_reserve.unwrap_or(TEXT_BODY_RESERVE));
     let app = app.hosting(hosting);
     let open = Store::new(Arc::new(store.clone()), move || {
         lines.lock().unwrap().clone()
@@ -553,9 +558,31 @@ impl Hosted {
         .await
     }
 
+    /// An account may be at sending texts for so long.
+    pub(crate) async fn with_text_body_reserve(reserve: Duration) -> Self {
+        Self::with_limits(Bounds {
+            text_body_reserve: Some(reserve),
+            ..Bounds::default()
+        })
+        .await
+    }
+
+    /// Each request may take this long.
+    pub(crate) async fn with_request_timeout(limit: Duration) -> Self {
+        Self::with_limits(Bounds {
+            request: Some(limit),
+            ..Bounds::default()
+        })
+        .await
+    }
+
     async fn with_limits(bounds: Bounds) -> Self {
         let (log, capture) = Log::captured();
-        let (app, store) = opened(TestApp::frozen(Policy::Production), bounds).await;
+        let app = bounds.request.map_or_else(
+            || TestApp::frozen(Policy::Production),
+            |limit| TestApp::frozen_within(Policy::Production, limit),
+        );
+        let (app, store) = opened(app, bounds).await;
         put_zone(&app, "example.org", &open_zone());
         Self {
             log,

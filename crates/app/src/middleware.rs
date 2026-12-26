@@ -12,7 +12,8 @@
 //!   dropping the connection.
 
 use std::any::Any;
-use std::time::Instant;
+use std::future::Future;
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::{MatchedPath, Request, State};
@@ -26,6 +27,7 @@ use crate::problem::{Problem, ProblemKind};
 use crate::server::API_V1;
 use crate::site_archive::ARCHIVE_PATH;
 use crate::site_files::VERSION_FILE_PATH;
+use crate::site_texts::SITE_TEXT_PATH;
 use crate::state::AppState;
 
 /// Headers set on every response unless the handler set them itself. The API answers JSON
@@ -89,7 +91,8 @@ pub async fn timeout(State(state): State<AppState>, request: Request, next: Next
         .get::<MatchedPath>()
         .and_then(|path| path.as_str().strip_prefix(API_V1));
     let upload = match *request.method() {
-        Method::PUT => path == Some(VERSION_FILE_PATH),
+        // A text has more time than others when it is larger ([`crate::site_texts`]).
+        Method::PUT => path == Some(VERSION_FILE_PATH) || path == Some(SITE_TEXT_PATH),
         Method::POST => path == Some(ARCHIVE_PATH),
         _ => false,
     };
@@ -97,14 +100,26 @@ pub async fn timeout(State(state): State<AppState>, request: Request, next: Next
         return next.run(request).await;
     }
     let limit = state.limits().request_timeout;
-    match tokio::time::timeout(limit, next.run(request)).await {
-        Ok(response) => response,
-        Err(_elapsed) => Problem::with_detail(
+    within(limit, next.run(request))
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// Waits for `work`, and not longer than `limit`.
+///
+/// # Errors
+///
+/// 503 after that time.
+pub(crate) async fn within<T>(
+    limit: Duration,
+    work: impl Future<Output = T>,
+) -> Result<T, Problem> {
+    tokio::time::timeout(limit, work).await.map_err(|_elapsed| {
+        Problem::with_detail(
             ProblemKind::Timeout,
             format!("the request took longer than {} ms", limit.as_millis()),
         )
-        .into_response(),
-    }
+    })
 }
 
 /// The problem kind for a status produced outside the handlers.

@@ -213,6 +213,10 @@ async fn slow_requests_hit_the_time_limit() {
             axum::routing::post(a_while),
         )
         .route("/api/v1/sites/{domain}/{name}", axum::routing::put(a_while))
+        .route(
+            "/api/v1/sites/{domain}/{name}/text",
+            axum::routing::put(a_while).get(a_while),
+        )
         .layer(axum::middleware::from_fn_with_state(
             state,
             stuffcloud_app::middleware::timeout,
@@ -230,7 +234,7 @@ async fn slow_requests_hit_the_time_limit() {
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert!(json["type"].as_str().unwrap().ends_with("#timeout"));
     assert_eq!(json["detail"], "the request took longer than 50 ms");
-    // Of the slow ones only an upload goes on, of a file or an archive: it has a time of its own (ADR 0057).
+    // Of the slow ones only an upload goes on, of a file, an archive or a text: it has a time of its own (ADR 0057, ADR 0067).
     let site = "/api/v1/sites/example.org/garden";
     let file = "/api/v1/sites/example.org/garden/versions/1/files/a.html";
     for (request, status) in [
@@ -240,6 +244,8 @@ async fn slow_requests_hit_the_time_limit() {
         (Request::post(format!("{site}/archive")), 200),
         (Request::put(format!("{site}/archive")), 503),
         (Request::post(format!("{site}/versions")), 503),
+        (Request::put(format!("{site}/text")), 200),
+        (Request::get(format!("{site}/text")), 503),
         (Request::put("/api/v1/sites/example.org/garden"), 503),
     ] {
         let request = request.body(Body::empty()).unwrap();

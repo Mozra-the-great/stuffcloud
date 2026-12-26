@@ -532,6 +532,12 @@ impl Problem {
         )
     }
 
+    /// The account was at sending texts for too long.
+    #[must_use]
+    pub fn text_body_rate(wait_ms: i64) -> Self {
+        Self::retry_later(wait_ms, "this account sent its texts too slowly")
+    }
+
     /// No upload and no request for files can begin before another one ends (H-05): the same 429, and a guess at when.
     #[must_use]
     pub fn places(reason: &str) -> Self {

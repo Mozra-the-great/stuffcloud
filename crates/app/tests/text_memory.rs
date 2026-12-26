@@ -3,10 +3,14 @@
 #![cfg(target_os = "linux")]
 #![expect(clippy::unwrap_used, reason = "test code: a panic is a failed test")]
 
-use stuffcloud_app::site_texts::{MAX_TEXT_BODY_BYTES, parse_text};
+use stuffcloud_app::site_texts::parse_text;
+use stuffcloud_app::text_shares::body_bytes;
+use stuffcloud_core::text_settings::{KILOBYTE, MOST_TEXT_KILOBYTES};
 
-/// What reading one may take on top of the body: a copy of it, and what the memory allocator keeps.
-const ALLOWED_KIB: usize = 3 * MAX_TEXT_BODY_BYTES / 1024;
+/// The longest body that an admin can allow.
+fn longest() -> usize {
+    usize::try_from(body_bytes(u64::from(MOST_TEXT_KILOBYTES) * KILOBYTE)).unwrap()
+}
 
 /// The most memory this process ever had, in KiB.
 fn peak() -> usize {
@@ -22,8 +26,12 @@ fn peak() -> usize {
 
 #[test]
 fn a_body_takes_about_its_length() {
+    let longest = longest();
+    assert_eq!(longest, 30_262_144);
+    // What reading one may take on top of the body: a copy of it, and what the memory allocator keeps.
+    let allowed = 3 * longest / 1024;
     let largest = |start: &str, piece: &str, end: &str| {
-        let times = (MAX_TEXT_BODY_BYTES - start.len() - end.len()) / piece.len() - 1;
+        let times = (longest - start.len() - end.len()) / piece.len() - 1;
         format!(
             "{start}{}{piece}{end}",
             format!("{piece},").repeat(times / 2)
@@ -49,14 +57,14 @@ fn a_body_takes_about_its_length() {
         (
             format!(
                 r#"{{"pictures":false,"title":"","files":"{}"}}"#,
-                "x".repeat(6_000_000)
+                "x".repeat(30_000_000)
             ),
             false,
         ),
         (
             format!(
                 r#"{{"pictures":false,"title":"","files":[],"{}":0}}"#,
-                "x".repeat(6_000_000)
+                "x".repeat(30_000_000)
             ),
             false,
         ),
@@ -65,6 +73,6 @@ fn a_body_takes_about_its_length() {
         let before = peak();
         assert_eq!(parse_text(body.as_bytes()).is_ok(), valid, "{start}");
         let grown = peak() - before;
-        assert!(grown < ALLOWED_KIB, "{start}: {grown} KiB more");
+        assert!(grown < allowed, "{start}: {grown} KiB more");
     }
 }

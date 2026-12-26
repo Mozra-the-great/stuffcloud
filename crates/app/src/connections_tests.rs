@@ -146,7 +146,21 @@ struct Client(TcpStream);
 
 impl Client {
     async fn send(&mut self, text: &str) {
-        self.0.write_all(text.as_bytes()).await.unwrap();
+        self.tries_to_send(text).await.unwrap();
+    }
+
+    /// The same when the server may have hung up.
+    async fn tries_to_send(&mut self, text: &str) -> io::Result<()> {
+        tokio::time::timeout(LIMIT, self.0.write_all(text.as_bytes()))
+            .await
+            .expect("the server takes what is sent")
+    }
+
+    /// Takes what there is of an answer, as much as fits into `piece`.
+    async fn takes(&mut self, piece: &mut [u8]) -> io::Result<usize> {
+        tokio::time::timeout(LIMIT, self.0.read(piece))
+            .await
+            .expect("the server says something or hangs up")
     }
 
     /// The next answer: its head and as much of the body as `Content-Length` says.
@@ -273,7 +287,11 @@ fn the_defaults_fit_together() {
     let limits = ConnectionLimits::default();
     let requests = crate::request_places::RequestLimits::default();
     // There is always a connection without a request that can go.
-    assert!(requests.strangers + requests.accounts + requests.probes < limits.connections);
+    let all = requests.strangers + requests.accounts + requests.kept.all + requests.probes;
+    assert!(all < limits.connections);
+    // Nobody can take all of the places for ending something.
+    let kept = requests.kept;
+    assert!(kept.per_sender < kept.per_account && kept.per_account < kept.all);
     // Caddy keeps a connection for two minutes.
     assert!(limits.idle_time > Duration::from_mins(2));
     // `docker stop` kills after ten seconds.
@@ -299,7 +317,7 @@ async fn half_a_head_is_not_awaited_forever() {
     // One that always sends a little.
     let mut little = server.client().await;
     let began = Clock::now();
-    while little.0.write_all(b"G").await.is_ok() {
+    while little.tries_to_send("G").await.is_ok() {
         assert!(began.elapsed() < LIMIT);
         sleep(Duration::from_millis(10)).await;
     }
@@ -402,6 +420,91 @@ async fn an_answer_that_is_taken_too_slowly_ends() {
     server.counted(Reason::AnswerTooSlow, 1).await;
 }
 
+/// #547: what one answer was slow with does not count for the next one on the same connection, nor what another one took quickly.
+#[tokio::test]
+async fn every_answer_has_its_own_time() {
+    let (connections, turned_away) = table(1);
+    let connection = connections.open().unwrap();
+    let mut watched = Watched::new(Ended::default(), Arc::clone(&connection));
+    let limits = connections.limits.answers;
+    let slow = limits.grace + Duration::from_secs(1);
+    for _answer in 0..3 {
+        assert!(connection.enter(Phase::Busy));
+        assert_eq!(watched.write(b"abc").await.unwrap(), 3);
+        assert_eq!((watched.waited, watched.taken), (Duration::ZERO, 3));
+        // Pieces of one answer count together, also when nothing is left to send between them.
+        watched.flush().await.unwrap();
+        assert_eq!(watched.write(b"de").await.unwrap(), 2);
+        assert_eq!(watched.taken, 5);
+        watched.waited = limits.grace;
+        assert_eq!(watched.write(b"f").await.unwrap(), 1);
+        watched.flush().await.unwrap();
+        assert!(connection.enter(Phase::Idle));
+    }
+    // The next requests are here before the answer is taken: they win no time for it.
+    assert!(connection.enter(Phase::Busy));
+    assert_eq!(watched.write(b"abc").await.unwrap(), 3);
+    for _request in 0..3 {
+        assert!(connection.enter(Phase::Idle) && connection.enter(Phase::Busy));
+        watched.waited = limits.grace;
+        assert_eq!(watched.write(b"abc").await.unwrap(), 3);
+    }
+    assert_eq!((watched.waited, watched.taken), (limits.grace, 12));
+    watched.waited = slow;
+    let _late = watched.write(b"abc").await.unwrap_err();
+    assert_eq!(turned_away.count(Reason::AnswerTooSlow), 1);
+}
+
+/// A server on which what a client takes buys it no time.
+async fn impatient_after(grace: Duration) -> Server {
+    let answers = Patience {
+        stalled: NEVER,
+        grace,
+        bytes_per_second: u64::MAX,
+    };
+    Server::start(ConnectionLimits {
+        answers,
+        ..patient()
+    })
+    .await
+}
+
+const ASKS_FOR_MUCH: &str = "GET /large HTTP/1.1\r\nHost: a\r\n\r\n";
+
+/// The same through the HTTP library: two answers on one connection are too slow together, and none of them alone.
+#[tokio::test]
+async fn an_answer_does_not_pay_for_the_one_before() {
+    // Both waits together are longer than this, and each leaves half of it for the 32 MiB.
+    let server = impatient_after(Duration::from_secs(10)).await;
+    let mut client = server.client().await;
+    for _answer in 0..2 {
+        client.send(ASKS_FOR_MUCH).await;
+        sleep(Duration::from_millis(5200)).await;
+        assert!(client.answer().await.len() > LARGE);
+        client.is_answered().await;
+    }
+    server.nobody_was_turned_away();
+}
+
+/// Whoever takes an answer slowly and sends small requests meanwhile is cut off all the same.
+#[tokio::test]
+async fn small_requests_win_no_time_for_a_slow_answer() {
+    let server = impatient_after(Duration::from_millis(600)).await;
+    // On a new connection: after a large answer that was taken quickly, the system takes the next one whole, and nobody waits.
+    let mut client = server.client().await;
+    client.send(ASKS_FOR_MUCH).await;
+    let mut piece = vec![0; 64 * 1024];
+    let began = Clock::now();
+    while server.turned_away.count(Reason::AnswerTooSlow) == 0 {
+        assert!(began.elapsed() < LIMIT);
+        let _sent = client.tries_to_send(GET).await;
+        sleep(Duration::from_millis(25)).await;
+        // It takes more than ten seconds at this speed.
+        let _taken = client.takes(&mut piece).await;
+    }
+    server.counted(Reason::AnswerTooSlow, 1).await;
+}
+
 #[tokio::test]
 async fn a_slow_answer_is_sent_to_its_end() {
     let server = Server::start(patient()).await;
@@ -428,7 +531,7 @@ async fn a_large_head_is_refused() {
     let mut client = server.client().await;
     client.send(&with(8 * 1024)).await;
     assert!(client.answer().await.ends_with("quick"));
-    let _broken = client.0.write_all(with(64 * 1024).as_bytes()).await;
+    let _broken = client.tries_to_send(&with(64 * 1024)).await;
     let answer = client.answer().await;
     assert!(answer.starts_with("http/1.1 431"), "{answer}");
 }

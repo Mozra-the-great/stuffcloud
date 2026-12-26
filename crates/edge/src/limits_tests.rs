@@ -124,7 +124,11 @@ fn what_somebody_can_guess_in_a_day() {
         let with_pauses_after = |most: usize| {
             let attempts = Attempts::new(CAPACITY);
             let (mut now, mut count) = (NOW, 0);
-            while now < end {
+            // Far more than there can be, so that this ends when nobody is ever refused.
+            for _round in 0..20_000 {
+                if now >= end {
+                    return count;
+                }
                 match begin(&attempts, count, now) {
                     Err(wait) => now += wait,
                     Ok(_wrong) => {
@@ -135,7 +139,7 @@ fn what_somebody_can_guess_in_a_day() {
                     }
                 }
             }
-            count
+            panic!("{count} wrong passwords, and the day is not over");
         };
         (1..=40)
             .chain([usize::MAX])

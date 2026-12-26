@@ -144,6 +144,25 @@ export const en = {
   'admin.texts.invalid': 'Enter a whole number from 1 to {max}.',
   'admin.texts.reset':
     'Then a text can have 50 files with 1,000 KB each and 2,000 KB together, and it can show pictures from other servers.',
+  'admin.archives.title': 'Archives',
+  'admin.archives.about':
+    'What the server may spend on ZIP archives that somebody uploads as a site. What a site can have is a matter of the limits per account.',
+  'admin.archives.ratio': 'Largest content, in times of the size of the archive',
+  'admin.archives.ratioHint':
+    'From {min} to {max}. Counts after the first 16 MB. Ordinary pages stay below 20. A higher number lets somebody fill the storage of an account with less traffic.',
+  'admin.archives.atOnce': 'Archives at once',
+  'admin.archives.atOnceHint':
+    'From {min} to {max}, for all accounts together, and not more than the server has processor cores: each can keep one busy for most of a minute.',
+  'admin.archives.ownAtOnce': 'Archives at once per account',
+  'admin.archives.ownAtOnceHint':
+    'From {min} to {max}, and no more than for all accounts together. Whoever has more has to wait.',
+  'admin.archives.times': '{count} times',
+  'admin.archives.count': { one: '{count} archive', other: '{count} archives' },
+  'admin.archives.invalid': 'Enter a whole number from {min} to {max}.',
+  'admin.archives.invalidOwn':
+    'Enter a whole number from {min} to {max}, and no more than for all accounts together.',
+  'admin.archives.reset':
+    'Then 100 times its size can come out of an archive, and the server unpacks 8 archives at once, 1 for each account.',
   'admin.limits.open': 'Limits',
   'admin.limits.of': 'Limits of {login}',
   'admin.limits.now': {
@@ -739,6 +758,25 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.texts.invalid': 'Gib eine ganze Zahl von 1 bis {max} ein.',
   'admin.texts.reset':
     'Dann kann ein Text 50 Dateien mit je 1.000 KB und zusammen 2.000 KB haben, und er kann Bilder von anderen Servern zeigen.',
+  'admin.archives.title': 'Archive',
+  'admin.archives.about':
+    'Was der Server für ZIP-Archive aufwenden darf, die jemand als Seite hochlädt. Was eine Seite haben kann, steht bei den Grenzen pro Konto.',
+  'admin.archives.ratio': 'Größter Inhalt, als Vielfaches der Größe des Archivs',
+  'admin.archives.ratioHint':
+    'Von {min} bis {max}. Zählt nach den ersten 16 MB. Gewöhnliche Seiten bleiben unter 20. Mit einer höheren Zahl kann jemand den Speicher eines Kontos mit weniger Datenverkehr füllen.',
+  'admin.archives.atOnce': 'Archive gleichzeitig',
+  'admin.archives.atOnceHint':
+    'Von {min} bis {max}, für alle Konten zusammen, und nicht mehr, als der Server Prozessorkerne hat: Jedes kann einen davon fast eine Minute lang auslasten.',
+  'admin.archives.ownAtOnce': 'Archive gleichzeitig pro Konto',
+  'admin.archives.ownAtOnceHint':
+    'Von {min} bis {max}, und nicht mehr als für alle Konten zusammen. Wer mehr hat, muss warten.',
+  'admin.archives.times': '{count}-fach',
+  'admin.archives.count': { one: '{count} Archiv', other: '{count} Archive' },
+  'admin.archives.invalid': 'Gib eine ganze Zahl von {min} bis {max} ein.',
+  'admin.archives.invalidOwn':
+    'Gib eine ganze Zahl von {min} bis {max} ein, und nicht mehr als für alle Konten zusammen.',
+  'admin.archives.reset':
+    'Dann kann aus einem Archiv das 100-Fache seiner Größe kommen, und der Server entpackt 8 Archive gleichzeitig, für jedes Konto 1.',
   'admin.limits.open': 'Grenzen',
   'admin.limits.of': 'Grenzen von {login}',
   'admin.limits.now': {

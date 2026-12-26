@@ -1,7 +1,10 @@
 //! Tests of what a site can have out of an archive. The rules of the format are those of `crates/core/tests/zip_reader.rs`.
 
+use stuffcloud_core::unzip::MARKED_PLACES;
+
 use super::*;
 use crate::crafted::{Entry, archive, site};
+use crate::hosting::{ACCOUNT_ARCHIVE_MEMORY, ARCHIVE_MEMORY};
 
 const WIDE: Limits = Limits {
     bytes: 10_000_000,
@@ -11,7 +14,16 @@ const WIDE: Limits = Limits {
 
 /// The answer of [`check`], or the problem document as JSON.
 fn checked(archive: &[u8], limits: Limits) -> Result<ArchiveDocument, serde_json::Value> {
-    check(&mut &*archive, limits).map_err(|problem| serde_json::to_value(problem.body()).unwrap())
+    checked_with(archive, limits, &ArchiveSettings::default())
+}
+
+fn checked_with(
+    archive: &[u8],
+    limits: Limits,
+    settings: &ArchiveSettings,
+) -> Result<ArchiveDocument, serde_json::Value> {
+    check(&mut &*archive, limits, settings)
+        .map_err(|problem| serde_json::to_value(problem.body()).unwrap())
 }
 
 /// The type, the entry and the text of a refusal.
@@ -125,7 +137,7 @@ fn a_file_is_too_large_as_soon_as_it_is() {
     ]);
     for (bytes, whole) in [(200_000, true), (199_999, false), (1, false)] {
         let limits = Limits { bytes, ..WIDE };
-        let mut trial = Trial::new(limits);
+        let mut trial = Trial::new(limits, &ArchiveSettings::default());
         let mut rest = &*packed;
         let mut out = 0;
         let fault = loop {
@@ -228,7 +240,7 @@ fn a_broken_file_is_said() {
             Err(std::io::Error::other("the disk is broken"))
         }
     }
-    let problem = check(&mut Broken, WIDE).unwrap_err();
+    let problem = check(&mut Broken, WIDE, &ArchiveSettings::default()).unwrap_err();
     assert_eq!(
         problem.body().detail.unwrap(),
         "the archive cannot be read: the disk is broken"
@@ -240,7 +252,7 @@ fn a_broken_file_is_said() {
 fn a_batch_has_a_size() {
     let content = vec![0; 1_000_000];
     let packed = site([Entry::packed("zero.bin", &content)]);
-    let mut trial = Trial::new(WIDE);
+    let mut trial = Trial::new(WIDE, &ArchiveSettings::default());
     let mut rest = &*packed;
     let mut came = 0;
     let mut batches = 0;
@@ -290,4 +302,65 @@ fn a_refusal_says_what_kind_it_is() {
     // What does not fit is no fault of the archive.
     let small = Limits { files: 1, ..WIDE };
     assert_eq!(reason(&site([file("a")]), small), serde_json::Value::Null);
+}
+
+/// The ratio is that of the settings, and none of them lets a site have more than it can.
+#[test]
+fn the_ratio_is_a_setting() {
+    let content = vec![0; 19_000_000];
+    let packed = site([Entry::packed("zero.bin", &content)]);
+    let of = |ratio| ArchiveSettings {
+        ratio,
+        ..ArchiveSettings::default()
+    };
+    let wide = Limits {
+        bytes: 20_000_000,
+        ..WIDE
+    };
+    for ratio in [20, 100] {
+        let problem = checked_with(&packed, wide, &of(ratio)).unwrap_err();
+        assert_eq!(problem["reason"], "ratio");
+        let detail = problem["detail"].as_str().unwrap();
+        let end = format!("after the first 16000000 bytes it can be {ratio} times its size");
+        assert!(detail.ends_with(&end), "{detail}");
+    }
+    let document = checked_with(&packed, wide, &of(1000)).unwrap();
+    assert_eq!(document.usage.bytes, 19_000_009);
+    let problem = checked_with(&packed, WIDE, &of(1000)).unwrap_err();
+    assert!(
+        problem["type"].as_str().unwrap().ends_with("limit-reached"),
+        "{problem}"
+    );
+    // What is left out is no way around it either.
+    let rubbish = site([Entry::packed(".DS_Store", &content)]);
+    let problem = checked_with(&rubbish, WIDE, &of(1000)).unwrap_err();
+    assert_eq!(problem["reason"], "too-much");
+}
+
+/// Each entry counts with its name, also what is left out, each file and directory of the site once more, and each place that the reader
+/// notes.
+#[test]
+fn the_memory_of_an_archive_is_reckoned() {
+    let packed = archive(&[
+        Entry::stored("index.html", b"<p>hi</p>"),
+        Entry::stored("img/a.txt", &b"PK\x01\x02".repeat(5)),
+        Entry::stored("img/.DS_Store", b"rubbish"),
+    ]);
+    let mut trial = Trial::new(WIDE, &ArchiveSettings::default());
+    assert_eq!(trial.memory(), 0);
+    let batch = trial.read(&mut &*packed).unwrap();
+    assert!(!batch.more);
+    let names = "index.html".len() + "img/a.txt".len() + "img/.DS_Store".len();
+    // Five marks in the file, and one for each entry in the directory.
+    assert_eq!(trial.memory(), 4 * names + 3 * 128 + 3 * 1_300 + 8 * 16);
+
+    // The largest site that an admin can allow, as much left out and every mark there can be fit into what one account may keep. For the
+    // others there is room for the worst archive of the default limits then.
+    let most = |nodes: usize, name_bytes: usize, marks: usize| {
+        4 * name_bytes + (2 * nodes + 16) * 128 + nodes * 1_300 + marks * 16
+    };
+    let largest = most(200_000, MAX_NAME_BYTES, MARKED_PLACES);
+    assert!(largest <= ACCOUNT_ARCHIVE_MEMORY, "{largest}");
+    let usual = most(10_000, MAX_NAME_BYTES, MARKED_PLACES);
+    assert!(ACCOUNT_ARCHIVE_MEMORY + usual <= ARCHIVE_MEMORY, "{usual}");
 }

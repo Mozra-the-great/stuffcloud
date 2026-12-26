@@ -607,7 +607,8 @@ Rules
    bundles them, page `/account/upload`); CLI/API deploy (`stuffcloud deploy ./dist`). `index.html`
    required at the top of an archive; a version of single files needs none. A whole folder comes as one ZIP archive
    (`POST /api/v1/sites/{domain}/{name}/archive`, [ADR 0065](adr/0065-a-site-from-an-archive.md)): it is unpacked while it
-   arrives, and becomes a whole new version or none. TAR is not read. Server-side hardening: path normalisation, no symlinks, size and
+   arrives, and becomes a whole new version or none. How many times its size may come out of an archive, and how many are unpacked at once in all and for
+   an account, are settings with fixed bounds (group `archives`: `ratio`, `at_once`, `at_once_per_account`). TAR is not read. Server-side hardening: path normalisation, no symlinks, size and
    file-count limits, MIME allow/deny list. Every file name passes `SafeRelPath`
    (`crates/core/src/path.rs`) before anything touches the disk: relative,
    `/`-separated, NFC-normalised; no `.`/`..`/empty components, no hidden
@@ -744,7 +745,7 @@ configuration can be managed as code.
 - Every configurable object is a resource with a stable natural key: zone by domain, site by
   zone and name, user by login name, passkey by account and id, role by name (the four roles are read-only),
   token by owner and name, blocklist entry by hash or pattern, settings
-  groups by name (`signup`, `oidc`, `smtp`, `quotas`, `lifetimes`, `texts`, `tools`, `reserved-names`, `legal`,
+  groups by name (`signup`, `oidc`, `smtp`, `quotas`, `lifetimes`, `texts`, `archives`, `tools`, `reserved-names`, `legal`,
   `appearance`).
   Keys are immutable (a rename is an explicit action); internal IDs are returned but never
   needed.
@@ -809,7 +810,7 @@ configuration can be managed as code.
   account that is deleted leaves the lists. The lists are sets: another order is no change.
 - A site's visibility is a field of the site resource and passes the same `core` policy as
   in the UI; anonymous sites stay internal (section 5.3).
-- Instance-wide settings (sign-up mode, OIDC, SMTP, quota defaults, lifetimes of sites, limits and pictures of texts, tool toggles, reserved
+- Instance-wide settings (sign-up mode, OIDC, SMTP, quota defaults, lifetimes of sites, limits and pictures of texts, limits of archives, tool toggles, reserved
   names, legal and abuse contact) are the settings groups of section 10.2.
 
 ### 10.4 Tokens and service accounts

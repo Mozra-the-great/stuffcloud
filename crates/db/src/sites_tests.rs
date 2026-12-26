@@ -2,9 +2,11 @@
 
 use proptest::prelude::*;
 use stuffcloud_core::account::Login;
+use stuffcloud_core::archive_settings::ArchiveSettings;
 use stuffcloud_core::lifetime::{Lifetime, Preset};
 use stuffcloud_core::policy::Denial;
 use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_core::zone::{NAME_HOLD_DAYS, Zone};
 
 use super::*;
@@ -1288,11 +1290,21 @@ fn settings_that_cannot_be_read_stop_new_sites() {
             "the settings group quotas cannot be read"
         ]
     );
-    // One about texts stops no site.
+    // One about texts or archives stops no site.
     store_raw(&db, "quotas", r#"{"sites_per_account":5}"#);
     store_raw(&db, "reserved-names", r#"{"names":[]}"#);
     store_raw(&db, "texts", "{}");
     assert_eq!(wrong(), ["the settings group texts cannot be read"]);
+    store_raw(&db, "texts", &canonical(&TextSettings::default()));
+    assert_eq!(db.archive_settings().unwrap(), ArchiveSettings::default());
+    let other = r#"{"ratio":50,"at_once":4,"at_once_per_account":2}"#;
+    store_raw(&db, "archives", other);
+    assert_eq!(wrong(), Vec::<&str>::new());
+    assert_eq!(canonical(&db.archive_settings().unwrap()), other);
+    store_raw(&db, "archives", r#"{"ratio":50}"#);
+    let message = "the settings group archives cannot be read";
+    assert_eq!(wrong(), [message]);
+    assert!(matches!(db.archive_settings(), Err(DbError::Corrupt(text)) if text == message));
     let conn = db.lock().unwrap();
     conn.execute_batch("ALTER TABLE resources RENAME TO elsewhere")
         .unwrap();

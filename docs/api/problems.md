@@ -222,7 +222,8 @@ room, drop a version that is not published or delete a site, or ask an admin for
 A site cannot have what is in the archive, or it is no ZIP archive that this server reads (ADR 0065). The `detail` says why, and `entry` is the
 path of the entry at fault, when it is one: a name that no site can have, two entries with one path, a link, an encrypted entry, a size
 or a checksum that is not so, a type that is refused, or far more content than the size of the archive allows. Without `entry` it is about the archive as a whole.
-`reason` has the kind of it in one word: `unreadable`, `ambiguous`, `encrypted`, `link`, `hidden-name`, `name`, `duplicate`, `type`, `too-much` or `no-index`. The
+`reason` has the kind of it in one word: `unreadable`, `ambiguous`, `encrypted`, `link`, `hidden-name`, `name`, `duplicate`, `type`, `too-much`, `ratio` (too many
+times its own size comes out of it; the admin sets how many, settings group `archives`) or `no-index`. The
 most frequent reason is that `index.html` is missing. It has to be at the top, or directly in the one folder that everything else lies in.
 An archive that has other archives in it without compression can be refused because of a second end: pack those with compression.
 Nothing of the archive is kept, and what is published is as it was. Try an archive with `?dry_run=true`, or on the host with

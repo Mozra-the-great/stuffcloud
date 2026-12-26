@@ -199,6 +199,36 @@ test('the settings of texts, with the keyboard alone', async ({ page, api, a11y 
   await expectKeyboardOnly(page, 'texts');
 });
 
+test('the settings of archives, with the keyboard alone', async ({ page, api, a11y }) => {
+  await page.goto('/admin/archives');
+  const ratio = page.getByRole('textbox', { name: 'Largest content' });
+  const all = page.getByRole('textbox', { name: 'Archives at once', exact: true });
+  const own = page.getByRole('textbox', { name: 'Archives at once per account' });
+  await expect(ratio).toHaveValue('100');
+  await expect(all).toHaveValue('8');
+  await a11y.check(page, 'archives');
+  await ratio.focus();
+  await ratio.fill('50');
+  await page.keyboard.press('Tab');
+  await expect(all).toBeFocused();
+  await all.fill('2');
+  await page.keyboard.press('Tab');
+  await own.fill('3');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText(/no more than for all accounts together\.$/)).toHaveCount(1);
+  await expect(own).toBeFocused();
+  await a11y.check(page, 'archives, more for one account than for all');
+  await own.fill('2');
+  await page.keyboard.press('Enter');
+  await expect(status(page)).toHaveText('Saved.');
+  await a11y.check(page, 'archives, saved');
+  expect(api.setting('archives')).toEqual({ ratio: 50, at_once: 2, at_once_per_account: 2 });
+  expect(api.unknown).toEqual([]);
+  await page.reload();
+  await expect(ratio).toHaveValue('50');
+  await expectKeyboardOnly(page, 'archives');
+});
+
 test('a change of somebody else is never overwritten', async ({ page, api, a11y }, testInfo) => {
   api.write('tokens', { admin_max_days: 30 });
   await page.goto('/admin/token-limits');

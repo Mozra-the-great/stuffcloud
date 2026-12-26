@@ -76,6 +76,11 @@ impl Marks {
         drop(self.tail.drain(..old));
     }
 
+    /// How many places are remembered, eight bytes each.
+    pub(super) const fn remembered(&self) -> usize {
+        self.places.len()
+    }
+
     /// Whether something that a program could read is at this place.
     fn is_begun_at(&self, place: u64) -> bool {
         self.more || self.places.binary_search(&place).is_ok()

@@ -46,7 +46,7 @@ pub const BYTES_PER_BLOCK: u64 = 64;
 
 /// The places in an archive that are remembered to know where another program would begin, eight bytes each. Its own directory has one for
 /// each entry, and so has every archive in it that is not packed again.
-const MARKED_PLACES: usize = 1_048_576;
+pub const MARKED_PLACES: usize = 1_048_576;
 
 /// The most that the names of all entries of an upload take together ([`ZipLimits::name_bytes`]). They are in memory until the directory was compared with them.
 pub const MAX_NAME_BYTES: usize = 16 * 1024 * 1024;
@@ -217,6 +217,8 @@ pub enum ArchiveFault {
     Type,
     /// It has more entries, or more comes out of it, than there may be.
     TooMuch,
+    /// Too many times its own size comes out of it. How many times it may be is a setting of the admin.
+    Ratio,
     /// There is no `index.html` at the top, nor in the one folder that everything lies in.
     NoIndex,
 }
@@ -246,9 +248,8 @@ impl Reason {
             Self::Path(PathError::HiddenComponent) => ArchiveFault::HiddenName,
             Self::Path(_) | Self::NotUtf8 => ArchiveFault::Name,
             Self::Type => ArchiveFault::Type,
-            Self::Entries | Self::Names | Self::Ratio(..) | Self::Blocks(_) | Self::LeftOut => {
-                ArchiveFault::TooMuch
-            }
+            Self::Entries | Self::Names | Self::Blocks(_) | Self::LeftOut => ArchiveFault::TooMuch,
+            Self::Ratio(..) => ArchiveFault::Ratio,
             Self::NoIndex => ArchiveFault::NoIndex,
         }
     }
@@ -292,7 +293,7 @@ pub struct ZipLimits {
     pub left_out_bytes: u64,
     /// This much may come out of any archive, however small it is; an upload has [`FREE_BYTES`].
     pub free_bytes: u64,
-    /// Beyond that, how many bytes may come out for each byte of the archive. Text packs to a tenth or a twentieth. DEFLATE can say up
+    /// Beyond that, how many bytes may come out for each byte of the archive ([`crate::archive_settings::ArchiveSettings::ratio`]). Text packs to a tenth or a twentieth. DEFLATE can say up
     /// to 1 032 bytes with one, which takes somebody no time to send and the server a disk to store.
     pub ratio: u64,
     /// So many blocks of DEFLATE behind which another follows are free; an upload has [`FREE_BLOCKS`].
@@ -408,6 +409,17 @@ enum Top {
     /// Everything lies in this one; whether it has a page.
     One(String, bool),
     Several,
+}
+
+/// What a [`ZipReader`] keeps in memory until the end, and what grows with the archive. The rest has a size that does not change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Kept {
+    /// How many entries were read.
+    pub entries: usize,
+    /// How many bytes their names have.
+    pub name_bytes: usize,
+    /// How many places were noted at which another program could begin to read, eight bytes each. Files can be full of them.
+    pub marks: usize,
 }
 
 /// See the [module](self).
@@ -799,6 +811,16 @@ impl ZipReader {
             entry,
             reason: Reason::Truncated,
         })
+    }
+
+    /// What the reader keeps until the end.
+    #[must_use]
+    pub const fn kept(&self) -> Kept {
+        Kept {
+            entries: self.seen.len(),
+            name_bytes: self.names.len(),
+            marks: self.marks.remembered(),
+        }
     }
 
     /// The files that were left out so far.

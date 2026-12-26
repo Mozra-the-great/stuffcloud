@@ -7093,6 +7093,311 @@
         }
       }
     },
+    "/api/v1/settings/archives": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`GET /api/v1/settings/archives`.",
+        "operationId": "getArchiveSettings",
+        "responses": {
+          "200": {
+            "description": "What archives that become sites may take",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag, for If-Match"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_ArchiveSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:settings:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Never written; the defaults apply (100 times the size, 8 archives at once and 1 of an account)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`PUT /api/v1/settings/archives`.",
+        "operationId": "putArchiveSettings",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Validate and report the diff, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "managed",
+            "in": "query",
+            "description": "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "`*`: create only",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The full writable shape; a `meta` member is ignored",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArchiveSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated or unchanged (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_ArchiveSettings"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_ArchiveSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields, all of them listed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`DELETE /api/v1/settings/archives` (reset to the defaults).",
+        "operationId": "deleteArchiveSettings",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Report what would be deleted, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Delete only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_ArchiveSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Never written",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/legal": {
       "get": {
         "tags": [
@@ -10939,7 +11244,7 @@
             }
           },
           "429": {
-            "description": "Another archive of the account is being unpacked, too many are in all, or too many changes or files in a short time; see Retry-After",
+            "description": "As many archives of the account, or in all, are being unpacked as the settings group archives allows, or too many changes or files in a short time; see Retry-After",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15414,8 +15719,77 @@
           "duplicate",
           "type",
           "too-much",
+          "ratio",
           "no-index"
         ]
+      },
+      "ArchiveLimitsDocument": {
+        "type": "object",
+        "description": "What an archive may take that is sent now (`POST /api/v1/sites/{domain}/{name}/archive`).",
+        "required": [
+          "ratio",
+          "free_bytes",
+          "at_once"
+        ],
+        "properties": {
+          "at_once": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many the account can have unpacked at once.",
+            "example": 1,
+            "minimum": 0
+          },
+          "free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "So many bytes may come out of every archive, however small it is.",
+            "example": 16000000,
+            "minimum": 0
+          },
+          "ratio": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many times its own size may come out of it, after the first `free_bytes`.",
+            "example": 100,
+            "minimum": 0
+          }
+        }
+      },
+      "ArchiveSettings": {
+        "type": "object",
+        "description": "Settings group `archives`: what an archive may take while it becomes a site (SPEC 8.1). A group that was never written means the defaults.\n\nIt is read when a request with an archive starts. One that is being unpacked goes on as it began.",
+        "required": [
+          "ratio",
+          "at_once",
+          "at_once_per_account"
+        ],
+        "properties": {
+          "at_once": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many archives are unpacked at once (1 to 16, default 8). Not more than the server has processor cores: each can keep one busy for\nmost of a minute.",
+            "example": 8,
+            "maximum": 16,
+            "minimum": 1
+          },
+          "at_once_per_account": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many of them for one account (1 to 4, default 1), never more than `at_once`.",
+            "example": 1,
+            "maximum": 4,
+            "minimum": 1
+          },
+          "ratio": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many times its own size may come out of an archive (20 to 1000, default 100), after the first 16 MB, which are free. A higher\nnumber lets somebody fill the storage of an account with less traffic. What a site and an account can have stays the limit.",
+            "example": 100,
+            "maximum": 1000,
+            "minimum": 20
+          }
+        },
+        "additionalProperties": false
       },
       "AssertionAnswer": {
         "type": "object",
@@ -15877,6 +16251,59 @@
               "season": {
                 "$ref": "#/components/schemas/SeasonChoice",
                 "description": "The season decoration: `auto`, `off` or one set. Visitors can still switch the\ndecoration off for themselves in their browser."
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "meta"
+            ],
+            "properties": {
+              "meta": {
+                "$ref": "#/components/schemas/ResourceMeta",
+                "description": "Read-only facts; ignored when the document is sent back with `PUT`."
+              }
+            }
+          }
+        ],
+        "description": "A resource as `GET` returns it: the writable shape plus `meta`."
+      },
+      "Envelope_ArchiveSettings": {
+        "allOf": [
+          {
+            "type": "object",
+            "description": "Settings group `archives`: what an archive may take while it becomes a site (SPEC 8.1). A group that was never written means the defaults.\n\nIt is read when a request with an archive starts. One that is being unpacked goes on as it began.",
+            "required": [
+              "ratio",
+              "at_once",
+              "at_once_per_account"
+            ],
+            "properties": {
+              "at_once": {
+                "type": "integer",
+                "format": "int32",
+                "description": "How many archives are unpacked at once (1 to 16, default 8). Not more than the server has processor cores: each can keep one busy for\nmost of a minute.",
+                "example": 8,
+                "maximum": 16,
+                "minimum": 1
+              },
+              "at_once_per_account": {
+                "type": "integer",
+                "format": "int32",
+                "description": "How many of them for one account (1 to 4, default 1), never more than `at_once`.",
+                "example": 1,
+                "maximum": 4,
+                "minimum": 1
+              },
+              "ratio": {
+                "type": "integer",
+                "format": "int32",
+                "description": "How many times its own size may come out of an archive (20 to 1000, default 100), after the first 16 MB, which are free. A higher\nnumber lets somebody fill the storage of an account with less traffic. What a site and an account can have stays the limit.",
+                "example": 100,
+                "maximum": 1000,
+                "minimum": 20
               }
             },
             "additionalProperties": false
@@ -17322,11 +17749,16 @@
           "grace_days",
           "site_limits",
           "texts",
+          "archives",
           "storage_bytes",
           "storage_used_bytes",
           "entry_bytes"
         ],
         "properties": {
+          "archives": {
+            "$ref": "#/components/schemas/ArchiveLimitsDocument",
+            "description": "What a new version from an archive can take (`POST /api/v1/sites/{domain}/{name}/archive`)."
+          },
           "default_lifetime": {
             "$ref": "#/components/schemas/Preset",
             "description": "The lifetime of a site for which none is chosen."
@@ -20846,6 +21278,61 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/Envelope_Appearance",
+                "description": "The resource after the write; absent after a delete."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "$ref": "#/components/schemas/WriteChange",
+            "description": "What happened."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretFieldChange"
+            },
+            "description": "What happened (or would happen) to each stored secret; absent when none was touched. A new\nvalue is always `set` or `replaced`, never compared with the stored one."
+          }
+        }
+      },
+      "WriteResult_ArchiveSettings": {
+        "type": "object",
+        "description": "The answer to a write.",
+        "required": [
+          "result",
+          "dry_run",
+          "diff"
+        ],
+        "properties": {
+          "diff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            },
+            "description": "Every field that changed (or would change). When the stored document was changed outside the app, also what\nis lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.\nA value that may be a secret shows as `[redacted]`."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "lost_logins": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LostLoginsDocument",
+                "description": "The accounts that can no longer log in through the sign-in provider after the write. Only for the\nsettings group `oidc`, when its issuer changes or the group is deleted; absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resource": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Envelope_ArchiveSettings",
                 "description": "The resource after the write; absent after a delete."
               },
               {

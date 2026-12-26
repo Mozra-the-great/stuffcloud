@@ -7,6 +7,7 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::Request;
 use axum::response::{IntoResponse, Response};
+use stuffcloud_core::archive_settings::ArchiveSettings;
 use stuffcloud_core::legal::Legal;
 use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::oidc::Oidc;
@@ -50,6 +51,8 @@ pub const TOKENS_SETTINGS_PATH: &str = "/settings/tokens";
 pub const LIFETIMES_PATH: &str = "/settings/lifetimes";
 /// Route of the `texts` group below `/api/v1`.
 pub const TEXTS_PATH: &str = "/settings/texts";
+/// Route of the `archives` group below `/api/v1`.
+pub const ARCHIVES_PATH: &str = "/settings/archives";
 /// Route of the `quotas` group below `/api/v1`.
 pub const QUOTAS_PATH: &str = "/settings/quotas";
 
@@ -821,6 +824,89 @@ pub async fn delete_text_settings(
 ) -> Response {
     let (parts, _body) = request.into_parts();
     resource::delete::<TextSettings>(&state, &parts, KIND, TextSettings::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `GET /api/v1/settings/archives`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/settings/archives",
+    tag = "settings",
+    operation_id = "getArchiveSettings",
+    responses(
+        (status = 200, description = "What archives that become sites may take", body = Envelope<ArchiveSettings>,
+            headers(("ETag" = String, description = "Strong entity tag, for If-Match"))),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission admin:settings:read", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "Never written; the defaults apply (100 times the size, 8 archives at once and 1 of an account)", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_archive_settings(State(state): State<AppState>) -> Response {
+    resource::get::<ArchiveSettings>(&state, KIND, ArchiveSettings::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `PUT /api/v1/settings/archives`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/settings/archives",
+    tag = "settings",
+    operation_id = "putArchiveSettings",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
+        ("managed" = Option<bool>, Query, description = "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
+        ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
+    ),
+    request_body(content = ArchiveSettings, description = "The full writable shape; a `meta` member is ignored"),
+    responses(
+        (status = 200, description = "Updated or unchanged (or a dry run)", body = WriteResult<ArchiveSettings>),
+        (status = 201, description = "Created", body = WriteResult<ArchiveSettings>),
+        (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields, all of them listed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn put_archive_settings(
+    State(state): State<AppState>,
+    request: Request<Body>,
+) -> Response {
+    resource::put::<ArchiveSettings>(&state, request, KIND, ArchiveSettings::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `DELETE /api/v1/settings/archives` (reset to the defaults).
+#[utoipa::path(
+    delete,
+    path = "/api/v1/settings/archives",
+    tag = "settings",
+    operation_id = "deleteArchiveSettings",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Report what would be deleted, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Delete only if the current ETag matches"),
+    ),
+    responses(
+        (status = 200, description = "Deleted (or a dry run)", body = WriteResult<ArchiveSettings>),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "Never written", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn delete_archive_settings(
+    State(state): State<AppState>,
+    request: Request<Body>,
+) -> Response {
+    let (parts, _body) = request.into_parts();
+    resource::delete::<ArchiveSettings>(&state, &parts, KIND, ArchiveSettings::GROUP)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }

@@ -67,6 +67,7 @@ function make(prepare: (server: FakeServer) => void = () => undefined): Made {
     session: new SessionStore(ORIGIN, { fetch: server.fetch }),
     target: TARGET,
     most: MOST,
+    ratio: 100,
     runner: { run, terminate: () => undefined },
     onsignedout,
   });
@@ -334,6 +335,14 @@ describe('sending', () => {
     expect(upload.notice?.()).toBe(
       'A site cannot have files of this type. Take it out. It is about: a/b.exe',
     );
+  });
+
+  it('says how much may come out of an archive on this server', async () => {
+    const { upload } = make((server) => {
+      server.on(SEND, json({ type: 'x#archive-refused', status: 422, reason: 'ratio' }, 422));
+    });
+    await upload.start(zip);
+    expect(upload.notice?.()).toContain('it can be 100 times its size');
   });
 
   it('says that there is no room', async () => {
@@ -680,11 +689,13 @@ describe('what the API answers', () => {
   };
 
   it('reads whether there is hosting, and what a site may have', async () => {
-    const limits = { site_limits: MOST };
+    const limits = { site_limits: MOST, archives: { ratio: 50 } };
     for (const [answer, found] of [
-      [json({ enabled: true, ...limits }), { enabled: true, most: MOST }],
-      [json({ enabled: 'yes', ...limits }), { enabled: false, most: MOST }],
-      [json({ enabled: true }), undefined],
+      [json({ enabled: true, ...limits }), { enabled: true, most: MOST, ratio: 50 }],
+      [json({ enabled: 'yes', ...limits }), { enabled: false, most: MOST, ratio: 50 }],
+      [json({ ...limits, archives: {} }), undefined],
+      [json({ site_limits: MOST }), undefined],
+      [json({ archives: { ratio: 50 } }), undefined],
       [json([]), undefined],
       ['lost', undefined],
     ] as const) {
@@ -758,14 +769,15 @@ describe('the texts', () => {
       ['duplicate', 'the same name'],
       ['type', 'of this type'],
       ['too-much', 'too much'],
+      ['ratio', 'can be 1,000 times its size'],
       ['no-index', 'no index.html'],
       ['tomorrow', 'does not take'],
       [undefined, 'does not take'],
     ] as const;
     for (const [reason, text] of reasons) {
-      expect(archiveText(reason, undefined)).toContain(text);
+      expect(archiveText({ reason, entry: undefined }, 1000)).toContain(text);
     }
-    expect(archiveText('link', 'a')).toMatch(/there\. It is about: a$/);
+    expect(archiveText({ reason: 'link', entry: 'a' }, 100)).toMatch(/there\. It is about: a$/);
   });
 
   it('has one for each mistake, with the numbers', () => {

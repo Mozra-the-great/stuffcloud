@@ -26,6 +26,7 @@ use stuffcloud_core::site_request::{
 use stuffcloud_core::site_state::{Refusal, SiteState, Version};
 use stuffcloud_core::site_text::SavedText;
 use stuffcloud_core::subdomain::{RANDOM_LEN, Subdomain};
+use stuffcloud_core::unzip::FREE_BYTES;
 use stuffcloud_core::zone::{Domain, ReservedBy};
 use stuffcloud_db::{
     Change, Database, DbError, NewSite, Preconditions, Site, SiteCreation, SiteHost, SiteName,
@@ -721,6 +722,8 @@ pub struct HostingDocument {
     pub site_limits: UsageDocument,
     /// What a new text can be.
     pub texts: TextLimitsDocument,
+    /// What a new version from an archive can take (`POST /api/v1/sites/{domain}/{name}/archive`).
+    pub archives: ArchiveLimitsDocument,
     /// The bytes that all sites of the account can take together, with the versions that are not published yet. Each file and each
     /// directory counts `entry_bytes` on top of its content.
     pub storage_bytes: u64,
@@ -744,6 +747,20 @@ pub struct TextLimitsDocument {
     pub bytes: u64,
     /// Whether the admin allows a text to show its pictures. Each has a switch of its own (`pictures`).
     pub pictures: bool,
+}
+
+/// What an archive may take that is sent now (`POST /api/v1/sites/{domain}/{name}/archive`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ArchiveLimitsDocument {
+    /// How many times its own size may come out of it, after the first `free_bytes`.
+    #[schema(example = 100)]
+    pub ratio: u32,
+    /// So many bytes may come out of every archive, however small it is.
+    #[schema(example = 16_000_000)]
+    pub free_bytes: u64,
+    /// How many the account can have unpacked at once.
+    #[schema(example = 1)]
+    pub at_once: u32,
 }
 
 /// A zone in which the caller may make sites.
@@ -817,6 +834,11 @@ pub async fn get_hosting(State(state): State<AppState>, request: Request<Body>) 
                     file_bytes: options.texts.file_bytes(),
                     bytes: options.texts.text_bytes(),
                     pictures: options.texts.pictures,
+                },
+                archives: ArchiveLimitsDocument {
+                    ratio: options.archives.ratio,
+                    free_bytes: FREE_BYTES,
+                    at_once: options.archives.at_once_per_account,
                 },
                 storage_bytes: options.quotas.storage_bytes(),
                 storage_used_bytes: used.usage.storage(),

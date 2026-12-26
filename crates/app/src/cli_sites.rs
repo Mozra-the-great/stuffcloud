@@ -13,7 +13,7 @@ use std::fs::File;
 use std::io::Read;
 
 use stuffcloud_core::site_request::{PARAMETERS, SiteQuery};
-use stuffcloud_db::{Preconditions, Whose};
+use stuffcloud_db::{DbError, Preconditions, Whose};
 use zeroize::Zeroizing;
 
 use crate::archive_trial;
@@ -52,11 +52,13 @@ pub(crate) fn work(
             return json(&sites::admin_read(&(open.read)()?, id).map_err(failed)?);
         }
         (["check-archive", file], true, false) => {
-            let quotas = (open.read)()?.quotas_for(None);
-            let limits = site_limits(&quotas.map_err(|error| failed(Problem::database(&error)))?);
+            let db = (open.read)()?;
+            let unread = |error: DbError| failed(Problem::database(&error));
+            let limits = site_limits(&db.quotas_for(None).map_err(unread)?);
+            let settings = db.archive_settings().map_err(unread)?;
             let mut archive = File::open(file)
                 .map_err(|error| CommandError::Failed(format!("{file}: {error}")))?;
-            return json(&archive_trial::check(&mut archive, limits).map_err(failed)?);
+            return json(&archive_trial::check(&mut archive, limits, &settings).map_err(failed)?);
         }
         (["set-password", id], true, dry_run) => {
             let id = site_id(id).map_err(failed)?;

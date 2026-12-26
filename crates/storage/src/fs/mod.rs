@@ -353,6 +353,14 @@ impl StorageBackend for FsStorage {
         self.blocking(move |store| store.discard(&draft))
     }
 
+    fn forget<'a>(&'a self, draft: &'a DraftId) -> BoxFuture<'a, ()> {
+        let draft = draft.clone();
+        self.blocking(move |store| {
+            store.forget(&draft);
+            Ok(())
+        })
+    }
+
     fn publish<'a>(
         &'a self,
         draft: &'a DraftId,
@@ -614,6 +622,13 @@ impl Store {
         if Arc::strong_count(draft) == 2 && lock(&draft.index).is_none() {
             let _draft = known.remove(id);
         }
+    }
+
+    /// Forgets what a draft holds. Whoever has a part for it on its way reads it from the disk again.
+    fn forget(&self, id: &DraftId) {
+        let draft = self.known(id);
+        *lock(&draft.index) = None;
+        self.release(id, &draft);
     }
 
     /// The directory of a draft.

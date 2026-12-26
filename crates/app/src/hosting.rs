@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use stuffcloud_core::archive_settings::ArchiveSettings;
 use stuffcloud_core::settings::Quotas;
 use stuffcloud_core::throttle::Pace;
 use stuffcloud_db::{SiteFiles, SiteUsage, UsageChange};
@@ -117,23 +118,13 @@ impl Default for UploadLimits {
     }
 }
 
-/// What archives may take of the server, on top of what an upload may ([`UploadLimits`]). How much a site has room for is not here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ArchiveLimits {
-    /// How many are unpacked at once. Each is one of the uploads ([`UploadLimits::total`]) too, and keeps the names of its files in memory.
-    pub total: usize,
-    /// How many of them for one account. One archive is a whole version, and unpacking keeps a thread busy.
-    pub per_account: usize,
-    /// How many times its own size may come out of one, after a first part that is free ([`stuffcloud_core::unzip::ZipLimits::ratio`]).
-    pub ratio: u64,
-}
+/// The memory that all archives together may keep while they are unpacked, whatever the settings say: the names of their files, as
+/// `Trial::memory` in `archive_trial.rs` reckons them. Sixteen ordinary sites of 5000 files need 140 MB.
+pub const ARCHIVE_MEMORY: usize = 520_000_000;
 
-/// The limits of every instance.
-pub const ARCHIVE_LIMITS: ArchiveLimits = ArchiveLimits {
-    total: 8,
-    per_account: 1,
-    ratio: 100,
-};
+/// How much of [`ARCHIVE_MEMORY`] the archives of one account may keep together: one archive of the largest site that an admin can allow
+/// fits, and there is always something left for the others.
+pub const ACCOUNT_ARCHIVE_MEMORY: usize = 400_000_000;
 
 /// How many requests use the store at once for something else than an upload: to list files, to remove one, to start a
 /// version, to publish one. Each can go through a whole site and has a thread of the pool that the database needs too, so
@@ -293,6 +284,10 @@ pub struct Hosting {
     uploading: Arc<Places>,
     /// The archives that are being unpacked.
     unpacking: Arc<Places>,
+    /// How much memory they may keep, all together and those of one account ([`ARCHIVE_MEMORY`], [`ACCOUNT_ARCHIVE_MEMORY`]).
+    archive_memory_bytes: (usize, usize),
+    /// What those of each account keep.
+    archive_memory: Arc<Mutex<BTreeMap<i64, usize>>>,
     /// The other calls of the store that run.
     calling: Arc<Places>,
     copies: CopyLimits,
@@ -344,6 +339,8 @@ impl Hosting {
             uploads: UploadLimits::default(),
             uploading: Arc::default(),
             unpacking: Arc::default(),
+            archive_memory_bytes: (ARCHIVE_MEMORY, ACCOUNT_ARCHIVE_MEMORY),
+            archive_memory: Arc::default(),
             calling: Arc::default(),
             copies: CopyLimits::default(),
             copying: Arc::default(),
@@ -394,6 +391,13 @@ impl Hosting {
     #[must_use]
     pub const fn upload_limits(&self) -> UploadLimits {
         self.uploads
+    }
+
+    /// The same with other memory for archives than [`ARCHIVE_MEMORY`] and [`ACCOUNT_ARCHIVE_MEMORY`].
+    #[must_use]
+    pub const fn with_archive_memory(mut self, total: usize, per_account: usize) -> Self {
+        self.archive_memory_bytes = (total, per_account);
+        self
     }
 
     /// The same with other limits for copies of accounts.
@@ -601,17 +605,24 @@ impl Hosting {
             .take(user_id, (total, per_account), "uploads")
     }
 
-    /// A place for an archive of the account that is unpacked, on top of the one for an upload.
+    /// A place for an archive of the account that is unpacked, on top of the one for an upload. `settings` are those of this moment: after
+    /// a lower number the archives that run keep their places, and no other gets one until there are few enough.
     ///
     /// # Errors
     ///
     /// As [`Hosting::begin_upload`].
-    pub(crate) fn begin_archive(&self, user_id: i64) -> Result<Place, Problem> {
-        self.unpacking.take(
-            user_id,
-            (ARCHIVE_LIMITS.total, ARCHIVE_LIMITS.per_account),
-            "archives",
-        )
+    pub(crate) fn begin_archive(
+        &self,
+        user_id: i64,
+        settings: &ArchiveSettings,
+    ) -> Result<Place, Problem> {
+        // The settings have small bounds. A number that does not fit is no place rather than any number of them.
+        let places = |number: u32| usize::try_from(number).unwrap_or_default();
+        let limits = (
+            places(settings.at_once),
+            places(settings.at_once_per_account),
+        );
+        self.unpacking.take(user_id, limits, "archives")
     }
 
     /// A place for a request of the account that uses the store and is no upload. It has to be dropped by whoever waits for the
@@ -653,6 +664,45 @@ impl Hosting {
                 shared: Arc::clone(&self.copy_memory),
                 bytes,
             })
+    }
+
+    /// The memory of an archive of the account, none at first. It belongs to the archive until it is dropped.
+    pub(crate) fn begin_archive_memory(&self, user_id: i64) -> ArchiveMemory {
+        ArchiveMemory {
+            kept: Arc::clone(&self.archive_memory),
+            user_id,
+            bytes: 0,
+        }
+    }
+
+    /// Sees to it that `memory` is at least `bytes`. It never becomes less before the end.
+    ///
+    /// # Errors
+    ///
+    /// 429 when the other archives, or the others of the account, have taken too much of it; nothing has changed then.
+    pub(crate) fn hold_archive_memory(
+        &self,
+        memory: &mut ArchiveMemory,
+        bytes: usize,
+    ) -> Result<(), Problem> {
+        let (total, per_account) = self.archive_memory_bytes;
+        let more = bytes.saturating_sub(memory.bytes);
+        let mut kept = lock(&self.archive_memory);
+        let own = kept.get(&memory.user_id).copied().unwrap_or_default();
+        let own = own.saturating_add(more);
+        if own > per_account {
+            return Err(Problem::places(
+                "the archives of this account that are being unpacked have so many files that the server has no memory left for this one",
+            ));
+        }
+        if kept.values().sum::<usize>().saturating_add(more) > total {
+            return Err(Problem::places(
+                "the archives that are being unpacked have so many files that the server has no memory left for this one",
+            ));
+        }
+        let _before = kept.insert(memory.user_id, own);
+        memory.bytes = memory.bytes.saturating_add(more);
+        Ok(())
     }
 
     /// The right to publish the site, for one task at a time. `None`: another one is at it.
@@ -894,6 +944,26 @@ impl Drop for Memory {
     }
 }
 
+/// Memory that belongs to an archive ([`Hosting::hold_archive_memory`]).
+#[derive(Debug)]
+pub(crate) struct ArchiveMemory {
+    /// What the archives of each account keep.
+    kept: Arc<Mutex<BTreeMap<i64, usize>>>,
+    user_id: i64,
+    bytes: usize,
+}
+
+impl Drop for ArchiveMemory {
+    fn drop(&mut self) {
+        let mut kept = lock(&self.kept);
+        let own = kept.get(&self.user_id).copied().unwrap_or_default();
+        match own.saturating_sub(self.bytes) {
+            0 => drop(kept.remove(&self.user_id)),
+            left => drop(kept.insert(self.user_id, left)),
+        }
+    }
+}
+
 /// What the operating system said, without the path that some errors carry.
 fn cause(error: &StorageError) -> Option<String> {
     match error {
@@ -915,39 +985,69 @@ pub(crate) struct Places {
     running: Mutex<BTreeMap<i64, Taken>>,
 }
 
+/// Why there is no place.
+enum Full {
+    /// The account has so many already.
+    Own(usize),
+    /// All accounts together have so many shares.
+    All(usize),
+}
+
 impl Places {
-    /// One place, of so many in all and for one account.
+    /// One place, of so many in all and for one account. Each is one of them, so a refusal can say how many there are.
     pub(crate) fn take(
         self: &Arc<Self>,
         user_id: i64,
-        most: (usize, usize),
+        (total, per_account): (usize, usize),
         what: &str,
     ) -> Result<Place, Problem> {
-        self.take_shares((user_id, Shares::ONE), most, what)
+        self.place((user_id, Shares::ONE), (total, per_account))
+            .map_err(|full| {
+                Problem::places(&match full {
+                    Full::Own(own) => format!(
+                        "{own} {what} of this account are running, and it can have {per_account} at once"
+                    ),
+                    Full::All(all) => format!(
+                        "{all} {what} are running, and the server takes {total} at once"
+                    ),
+                })
+            })
     }
 
     /// The same for something that takes more than one of them. Those that run keep what they have, also when there are fewer now.
     pub(crate) fn take_shares(
         self: &Arc<Self>,
-        (user_id, shares): (i64, Shares),
-        (total, per_account): (usize, usize),
+        taker: (i64, Shares),
+        most: (usize, usize),
         what: &str,
     ) -> Result<Place, Problem> {
+        self.place(taker, most).map_err(|full| {
+            Problem::places(&match full {
+                Full::Own(own) => {
+                    format!("{own} {what} of this account are running, and no more can at once")
+                }
+                Full::All(_) => {
+                    format!("as many {what} are running as the server takes at once")
+                }
+            })
+        })
+    }
+
+    fn place(
+        self: &Arc<Self>,
+        (user_id, shares): (i64, Shares),
+        (total, per_account): (usize, usize),
+    ) -> Result<Place, Full> {
         let mut running = lock(&self.running);
         let own = running.get(&user_id).copied().unwrap_or_default();
         let all = running
             .values()
             .fold(0_usize, |sum, taken| sum.saturating_add(taken.shares));
         if own.shares.saturating_add(shares.count()) > per_account {
-            return Err(Problem::places(&format!(
-                "{} {what} of this account are running, and no more can at once",
-                own.count
-            )));
+            return Err(Full::Own(own.count));
         }
         if all.saturating_add(shares.count()) > total {
-            return Err(Problem::places(&format!(
-                "as many {what} are running as the server takes at once"
-            )));
+            return Err(Full::All(all));
         }
         let taken = Taken {
             count: own.count.saturating_add(1),

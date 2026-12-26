@@ -98,6 +98,8 @@ export const en = {
     'Two files have the same name, or names that differ only in upper and lower case. Rename one of them.',
   'upload.fault.type': 'A site cannot have files of this type. Take it out.',
   'upload.fault.too-much': 'There is too much in the archive: too many files, or too much content.',
+  'upload.fault.ratio':
+    'Far more comes out of the archive than is in it. On this server it can be {ratio} times its size. Take out large files that hold nearly nothing, or ask an admin for a higher limit.',
   'upload.fault.other': 'The server does not take this archive.',
 } as const satisfies Readonly<Record<string, Message>>;
 
@@ -199,6 +201,8 @@ export const de: Readonly<Record<UploadKey, Message>> = {
     'Zwei Dateien haben denselben Namen, oder ihre Namen unterscheiden sich nur in Groß- und Kleinschreibung. Benenne eine um.',
   'upload.fault.type': 'Eine Seite kann keine Dateien dieses Typs haben. Nimm sie heraus.',
   'upload.fault.too-much': 'Im Archiv ist zu viel: zu viele Dateien oder zu viel Inhalt.',
+  'upload.fault.ratio':
+    'Aus dem Archiv kommt viel mehr heraus, als darin ist. Auf diesem Server kann es das {ratio}-Fache seiner Größe sein. Nimm große Dateien heraus, in denen fast nichts steht, oder bitte einen Admin um eine höhere Grenze.',
   'upload.fault.other': 'Der Server nimmt dieses Archiv nicht an.',
 };
 

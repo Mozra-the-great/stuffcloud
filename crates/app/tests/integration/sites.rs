@@ -619,6 +619,7 @@ async fn an_account_learns_what_it_can_host() {
             "storage_bytes": 5_000_000_000_u64,
             "storage_used_bytes": 0,
             "texts": {"files": 50, "file_bytes": 1_000_000, "bytes": 2_000_000, "pictures": true},
+            "archives": {"ratio": 100, "free_bytes": 16_000_000, "at_once": 1},
             "entry_bytes": 4096,
             "site_passwords": true,
             "site_password_min_length": 8,

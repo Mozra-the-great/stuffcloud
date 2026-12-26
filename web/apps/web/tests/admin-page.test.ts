@@ -100,6 +100,7 @@ describe('who gets into the admin area', () => {
       '/admin/usage',
       '/admin/lifetimes',
       '/admin/texts',
+      '/admin/archives',
       '/admin/service-accounts',
       '/admin/tokens',
       '/admin/token-limits',

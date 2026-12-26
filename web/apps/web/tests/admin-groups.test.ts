@@ -1,4 +1,6 @@
 import { de as kernDe, en as kernEn, SEASON_SETS } from '@mozra-the-great/kern';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { differences, errorsOf } from '../src/admin/compare.ts';
 import {
@@ -9,6 +11,8 @@ import {
   LIFETIMES,
   lifetimeText,
   texts,
+  ARCHIVE_BOUNDS,
+  archives,
   quotas,
   reservedNames,
   SEASONS,
@@ -398,6 +402,88 @@ describe('the settings of texts', () => {
   });
 });
 
+describe('the settings of archives', () => {
+  const TYPED = { ratio: '100', at_once: '8', at_once_per_account: '1' };
+  const said = (draft: Partial<typeof TYPED>): readonly (readonly [string, string | undefined])[] =>
+    Object.entries(archives.check({ ...TYPED, ...draft })).map(([field, say]) => [field, say?.()]);
+
+  it.each([
+    ['ratio', 20, 1000, 'Enter a whole number from 20 to 1,000.'],
+    ['at_once', 1, 16, 'Enter a whole number from 1 to 16.'],
+    [
+      'at_once_per_account',
+      1,
+      4,
+      'Enter a whole number from 1 to 4, and no more than for all accounts together.',
+    ],
+  ] as const)('%s', (name, min, max, text) => {
+    for (const good of [String(min), ` ${String(max)} `]) {
+      expect(said({ [name]: good })).toEqual([]);
+    }
+    for (const bad of [String(min - 1), String(max + 1), '', '1.5']) {
+      expect(said({ [name]: bad })).toEqual([[name, text]]);
+    }
+    expect(archives.invalid[name]?.([])).toBe(text);
+    expect(archives.api.parse({ ...archives.defaults, [name]: '4' })).toBeUndefined();
+  });
+
+  it('gives one account no more than all together', () => {
+    expect(said({ at_once: '2', at_once_per_account: '2' })).toEqual([]);
+    expect(said({ at_once: '2', at_once_per_account: '3' })).toEqual([
+      ['at_once_per_account', expect.stringContaining('no more than for all accounts')],
+    ]);
+    // Only the number that is wrong is blamed.
+    expect(said({ at_once: 'x', at_once_per_account: '3' }).map(([name]) => name)).toEqual([
+      'at_once',
+    ]);
+    expect(said({ ratio: '1000', at_once: '20', at_once_per_account: '1' }).length).toBe(1);
+  });
+
+  it('has the bounds of the server', () => {
+    const root = resolve(import.meta.dirname, '../../../..');
+    const document = JSON.parse(readFileSync(resolve(root, 'docs/api/openapi.json'), 'utf8')) as {
+      components: {
+        schemas: {
+          ArchiveSettings: { properties: Record<string, { minimum: number; maximum: number }> };
+        };
+      };
+    };
+    const { properties } = document.components.schemas.ArchiveSettings;
+    expect(
+      Object.fromEntries(
+        Object.entries(properties).map(([name, { minimum: min, maximum: max }]) => [
+          name,
+          { min, max },
+        ]),
+      ),
+    ).toEqual(ARCHIVE_BOUNDS);
+  });
+
+  it('go into the form and back', () => {
+    const other = { ratio: 50, at_once: 4, at_once_per_account: 2 };
+    expect(archives.defaults).toEqual({ ratio: 100, at_once: 8, at_once_per_account: 1 });
+    expect(archives.toDraft(undefined)).toEqual(TYPED);
+    expect(archives.toDraft(other)).toEqual({
+      ratio: '50',
+      at_once: '4',
+      at_once_per_account: '2',
+    });
+    expect(archives.toValue({ ratio: ' 50', at_once: '4 ', at_once_per_account: '2' })).toEqual(
+      other,
+    );
+    expect(archives.api.parse({ ...other, meta: {} })).toEqual(other);
+  });
+
+  it('read as words', () => {
+    expect(archives.describe({ ratio: 1000, at_once: 8, at_once_per_account: 1 })).toEqual([
+      { label: 'admin.archives.ratio', text: '1,000 times' },
+      { label: 'admin.archives.atOnce', text: '8 archives' },
+      { label: 'admin.archives.ownAtOnce', text: '1 archive' },
+    ]);
+    expect(archives.describe(undefined)).toEqual([]);
+  });
+});
+
 describe('the pages of the admin area', () => {
   it('have an address each, and a component', async () => {
     expect(ADMIN_PAGES.map(adminPath)).toEqual([
@@ -414,6 +500,7 @@ describe('the pages of the admin area', () => {
       '/admin/usage',
       '/admin/lifetimes',
       '/admin/texts',
+      '/admin/archives',
       '/admin/service-accounts',
       '/admin/tokens',
       '/admin/token-limits',
@@ -437,6 +524,7 @@ describe('the pages of the admin area', () => {
         'usage',
         'lifetimes',
         'texts',
+        'archives',
         'service',
         'token',
         'tokens',

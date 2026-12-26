@@ -549,12 +549,6 @@ fn who_made_no_site_for_a_while_is_forgotten() {
     assert_eq!(hosting.writes.len(), 1);
     hosting.sweep_paces(1000 + 30_000, 1000 + 30_000);
     assert_eq!(hosting.writes.len(), 0);
-    // What the edit links write goes by the clock that only passes too.
-    hosting.count_entries(Holder::Links(1), 1000, 1);
-    hosting.sweep_paces(i64::MAX, 1000 + 100 - 1);
-    assert_eq!(hosting.link_file_writes.len(), 1);
-    hosting.sweep_paces(0, 1000 + 100);
-    assert_eq!(hosting.link_file_writes.len(), 0);
 }
 
 /// #503: files have a pace of their own, so however many there are, a change of a site only waits for other changes.
@@ -667,22 +661,9 @@ fn the_overdraft_holds_all_that_never_waits() {
     assert_eq!(hosting.file_writes.check(1, 0), Err(86_060_500));
 }
 
-/// What the edit links of an account write is counted, for itself, and never comes to where the pace would refuse something.
+/// What comes through edit links counts for nobody, because their pace of changes keeps it below the pace of files.
 #[test]
-fn what_edit_links_write_is_counted_apart_from_the_account() {
-    let hosting = Hosting::default();
-    let burst = u64::try_from(FILE_PACE.burst).unwrap();
-    hosting.count_entries(Holder::Links(1), 0, burst);
-    assert_eq!(hosting.link_file_writes.check(1, 0), Err(100));
-    assert_eq!(hosting.link_file_writes.check(2, 0), Ok(()));
-    assert_eq!(hosting.file_writes.len(), 0);
-    hosting.check_archive(1, 0).unwrap();
-    // And the other way round.
-    hosting.count_entries(Holder::Account(2), 0, burst);
-    assert_eq!(hosting.file_writes.check(2, 0), Err(100));
-    assert_eq!(hosting.link_file_writes.check(2, 0), Ok(()));
-
-    // All that the pace of changes lets through at once fits the burst, and after that less comes than is given back.
+fn what_edit_links_can_write_stays_below_the_pace_of_files() {
     let text = i64::from(MOST_FILES) + 2;
     assert_eq!(WRITE_PACE.burst * text, 60_600);
     assert!(WRITE_PACE.burst * text < FILE_PACE.burst);

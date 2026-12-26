@@ -60,8 +60,8 @@ pub const WRITE_PACE: Pace = Pace {
 /// Every directory that is made counts like a file, because it costs the disk as much. An archive begins when one file could be sent, and
 /// is not stopped by the pace: what it takes beyond the burst is the overdraft, and nothing else is taken before that is made up for (#544).
 /// So it needs no number from the quotas, and the ten a second hold over the days, whatever is sent again, fails or is cancelled. The
-/// files of a text count too, and a text never waits for them: [`WRITE_PACE`] lets fewer of them through than ten a second. What the edit links
-/// of the texts of an account write is counted for itself, and is always less than the burst.
+/// files of a text count too, and a text never waits for them: [`WRITE_PACE`] lets fewer of them through than ten a second. What comes
+/// through an edit link does not count for the account; the pace of the changes through its links keeps that below this pace.
 ///
 /// The overdraft is the most that can come beyond the burst, so nothing is forgotten: as many archives as one account can have at once, each with
 /// the largest site that an admin can allow and the folder around it, and all texts that [`WRITE_PACE`] lets through at once.
@@ -322,8 +322,6 @@ pub struct Hosting {
     /// The changes through the edit links of the texts of an account.
     link_writes: TokenPaces,
     file_writes: TokenPaces,
-    /// What those changes write.
-    link_file_writes: TokenPaces,
     /// The free space that uploads leave alone; 0: nobody looks.
     reserve_bytes: u64,
     /// What the uploads that run may still need.
@@ -375,7 +373,6 @@ impl Hosting {
             writes: TokenPaces::new(WRITE_PACE),
             link_writes: TokenPaces::new(WRITE_PACE),
             file_writes: TokenPaces::new(FILE_PACE),
-            link_file_writes: TokenPaces::new(FILE_PACE),
             reserve_bytes: DEFAULT_RESERVE_BYTES,
             needed: Arc::default(),
             files_to_remove: Notify::new(),
@@ -397,7 +394,6 @@ impl Hosting {
     #[must_use]
     pub fn with_file_pace(mut self, pace: Pace) -> Self {
         self.file_writes = TokenPaces::new(pace);
-        self.link_file_writes = TokenPaces::new(pace);
         self
     }
 
@@ -591,14 +587,10 @@ impl Hosting {
             .map_err(Problem::archive_rate)
     }
 
-    /// Counts files and directories that the store makes for an account, by work that has begun and goes on ([`FILE_PACE`]). What comes through the
-    /// edit links of its texts is counted for itself, so nobody with a link makes the account wait for its files.
-    pub(crate) fn count_entries(&self, holder: impl Into<Holder>, steady: i64, entries: u64) {
+    /// Counts files and directories that the store makes for the account, by work that has begun and goes on ([`FILE_PACE`]).
+    pub(crate) fn count_entries(&self, user_id: i64, steady: i64, entries: u64) {
         let entries = i64::try_from(entries).unwrap_or(i64::MAX);
-        match holder.into() {
-            Holder::Account(user_id) => self.file_writes.charge(user_id, steady, entries),
-            Holder::Links(owner_id) => self.link_file_writes.charge(owner_id, steady, entries),
-        }
+        self.file_writes.charge(user_id, steady, entries);
     }
 
     /// Forgets the accounts that made or changed no site for a while.
@@ -607,7 +599,6 @@ impl Hosting {
         let _idle = self.writes.sweep(now);
         let _idle = self.link_writes.sweep(now);
         let _idle = self.file_writes.sweep(steady);
-        let _idle = self.link_file_writes.sweep(steady);
         self.text_answers.sweep(Instant::now());
         self.text_sending.sweep(Instant::now());
     }

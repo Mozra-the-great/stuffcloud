@@ -619,12 +619,14 @@ async fn start_inner(
     let (parts, body) = request.into_parts();
     let host = Host::of(&parts)?;
     let hosting = state.hosting();
+    // Whoever has to wait takes no place, not even for a moment.
+    hosting.check_archive(host.user_id(), state.steady_millis())?;
     let settings = state.db(Database::archive_settings).await?;
     let places = (
         hosting.begin_archive(host.user_id(), &settings)?,
         hosting.begin_upload(host.user_id())?,
     );
-    // Only with a place: whoever comes behind archives that run sees what they have taken so far. And before the change is counted: whoever
+    // Again with a place: whoever comes behind archives that run sees what they have taken so far. And before the change is counted: whoever
     // asks again and again while the files are made up for can still publish.
     hosting.check_archive(host.user_id(), state.steady_millis())?;
     hosting.admit_write(host.user_id(), state.now_millis())?;

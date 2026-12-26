@@ -751,9 +751,11 @@ async fn replace(
     };
     let publish = async {
         let _room = hosting.begin_room(rendered.usage).await?;
-        // Counted and never refused: a text can always be changed (ADR 0057).
-        let entries = rendered.usage.files.saturating_add(rendered.usage.folders);
-        hosting.count_entries(editor.holder(), state.steady_millis(), entries);
+        // Counted and never refused: a text can always be changed. Whoever has a link must not make the account wait (ADR 0057).
+        if let Holder::Account(user_id) = editor.holder() {
+            let entries = rendered.usage.files.saturating_add(rendered.usage.folders);
+            hosting.count_entries(user_id, state.steady_millis(), entries);
+        }
         fill(files, &draft, &rendered, limits)
             .await
             .map_err(|error| {

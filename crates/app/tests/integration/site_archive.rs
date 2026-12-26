@@ -1379,6 +1379,33 @@ async fn the_directories_of_a_file_count() {
     send("three.txt", 429, Some("3")).await;
 }
 
+/// Whoever has to wait for the files hears that, also when there is no place: the refused archive never asked for one.
+#[tokio::test]
+async fn an_archive_that_has_to_wait_asks_for_no_place() {
+    let hosted = Hosted::with_file_pace(slow(1)).await;
+    put_settings(&hosted, [100, 8, 1]).await;
+    hosted.create(MEADOW).await;
+    let version = hosted.start(MEADOW).await;
+    hosted.create(GARDEN).await;
+    let gate = hosted.store.hold("create", When::Before);
+    let path = format!("{GARDEN}/archive");
+    let running = send(&hosted, request(&hosted.alice, &path, &files(1)));
+    gate.arrived().await;
+    let asked = async || {
+        let refused = request(&hosted.alice, &path, &files(0));
+        let refused = hosted.app.send(refused).await;
+        refused.assert_problem(429, "too-many-requests");
+        refused.header("retry-after").map(str::to_owned)
+    };
+    // The only place is taken.
+    assert_eq!(asked().await.as_deref(), Some("5"));
+    let sent = hosted.upload(&version, "a.txt", b"x").await;
+    assert_eq!(sent.status, 201, "{}", sent.text());
+    assert_eq!(asked().await.as_deref(), Some("1"));
+    gate.open();
+    assert_eq!(running.await.unwrap().status(), 201);
+}
+
 /// #544: the settings that hold when an archive begins hold for all of it, and two at once overdraw the pace once each.
 #[tokio::test]
 async fn archives_that_run_at_once_are_made_up_for_together() {

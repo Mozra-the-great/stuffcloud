@@ -8,6 +8,7 @@ use axum::http::{Method, Request};
 use serde_json::{Value, json};
 use stuffcloud_app::hosting::{Patience, UploadLimits};
 use stuffcloud_app::text_answers::AnswerLimits;
+use stuffcloud_core::text_settings::MOST_FILES;
 use stuffcloud_core::throttle::Pace;
 use stuffcloud_core::zone::Zone;
 use stuffcloud_storage::StorageError;
@@ -1996,11 +1997,20 @@ async fn the_files_of_a_text_count_and_never_stop_it() {
 #[tokio::test]
 async fn the_largest_text_has_two_entries_beside_its_files() {
     let hosted = Hosted::new().await;
-    hosted.text(GARDEN, "one").await;
+    hosted
+        .admin_sets(Some(settings(MOST_FILES, (100, 1000), false)))
+        .await;
+    hosted.create(GARDEN).await;
+    let files: Vec<Value> = (0..MOST_FILES)
+        .map(|index| json!({"name": format!("{index}.txt"), "language": null, "content": "x"}))
+        .collect();
+    let largest = json!({"title": "Many", "files": files, "pictures": false});
+    let changed = hosted.put_text(GARDEN, &largest).await;
+    assert_eq!(changed.status, 200, "{}", changed.text());
     let usage = hosted.meta(GARDEN).await["usage"].clone();
     assert_eq!(
         (&usage["files"], &usage["folders"]),
-        (&json!(2), &json!(1)),
+        (&json!(MOST_FILES + 1), &json!(1)),
         "{usage}"
     );
 }

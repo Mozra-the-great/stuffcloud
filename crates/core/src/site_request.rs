@@ -201,10 +201,6 @@ pub struct ToFilesRequest {
 impl Action for ToFilesRequest {
     const REQUIRED: &'static [&'static str] = &[];
     const OPTIONAL: &'static [&'static str] = &["accept_types"];
-
-    fn validate(&self) -> Vec<FieldError> {
-        Vec::new()
-    }
 }
 
 /// `POST .../versions/{version}/publish`.

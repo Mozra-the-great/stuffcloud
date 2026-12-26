@@ -24,9 +24,11 @@
    - a dry run shows it, and needs no yes;
    - without `"accept_types": true` the request is refused with `422`, and the detail names the files;
    - with it, `If-Match` has to have the entity tag of the text, or it is `428`. The tag covers the content. So somebody with the edit link cannot put another script there between the look and the yes.
+     It is a hash of 128 bits, so somebody with the link who wants the yes for one text to hold for another needs two texts with the same tag, about 2^64 hashes. That is accepted.
+   - A web page sends the tag of the text that it has shown to its owner, and not the one that a later dry run returns: that could be about a text that nobody has looked at.
 3. **From files to a text: `PUT .../text?replace_files=true`.** It is the request that every text comes with, so its rules, its limits and its places in memory hold without a second set of them. Without the parameter a site with
    files refuses a text as before. The parameter is the yes, and `replaced_files` in the answer and in a dry run says how much goes. While the site has files there is no text whose tag a client could know, so
-   `If-Match` is the tag of the site then. An edit link cannot use the parameter.
+   `If-Match` is the tag of the site then. `If-None-Match: *` stays "only if the site has no text yet", which holds. An edit link cannot use the parameter.
 4. **What a site is changes in the transaction that finishes the publish**, as in ADR 0067. The same transaction deletes the record of the text and its edit link and writes the audit rows (`site.text_to_files`, `site.files_to_text`,
    `site.edit_link_removed`). So a link opens the text until its files are published and nothing from then on. It does not come back with the next text: its hash is gone.
 5. **The name, who may see the site, the password and the end stay.** A site that is offline stays offline. One that is over is refused as a text that becomes files, and needs an end first. A text for a site that is over brings it back with
@@ -52,8 +54,8 @@
 - Positive: a conversion keeps what somebody has set, and no visitor sees half of it.
 - Positive: password, limits, end, export and deletion need no code for it. The database has no new column.
 - Negative: there is no way back to the old content. Whoever wants to keep it reads the text or the files first.
-- Negative: between the change on the disk and the transaction the new content is served by the headers of the old kind. That is a moment, or until the server is back after a crash. From a text to files these are the strictest ones there are,
-  so a page of the text cannot run a script in it. From files to a text they are those of a site with files, and the page of a text has no script.
+- Negative: between the change on the disk and the transaction the new content is served by the headers of the old kind. That is a moment, or until the server is back after a crash. From a text to files these forbid every script,
+  so a page of the text cannot run one in it. They are the strictest ones there are only for a text without pictures: with pictures they let a page load pictures from every `https:` address until then. From files to a text they are those of a site with files, and the page of a text has no script.
 - Negative: a client that converts a text with a page or a script needs two requests. That is meant.
 
 ## Open points

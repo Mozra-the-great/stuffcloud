@@ -231,41 +231,59 @@ fn whoever_is_long_at_sending_texts_has_to_pause() {
     let second = Duration::from_secs(1);
     let hosting = Hosting::new(None);
     let (usual, large) = (text_room(2000), text_room(10_000));
-    let send = |user, room, shares, time| {
+    // All of it at one moment, so the limit is exact however slow the machine is.
+    let now = Instant::now();
+    let send = |user: i64, room, shares, time| {
         let mut sending = hosting.begin_sending(user, room, shares);
-        let now = Instant::now();
         sending.since = now.checked_sub(time).unwrap();
+        sending.count(now);
+        // It is counted. That dropping it counts too is a test of its own.
+        sending.time = Arc::new(HeldTime::new(TEXT_BODY_REGAIN, TEXT_BODY_PAUSE));
         drop(sending);
         hosting.text_sending.pause(user, now)
     };
+    let begin = |user: i64, room| hosting.begin_text_body_at(user.into(), room, Shares::ONE, now);
     // Four as slow as they may be are free for an account that was quiet.
     for _ in 0..4 {
-        assert!(send(1, usual, Shares::ONE, 30 * second) < second);
+        assert_eq!(send(1, usual, Shares::ONE, 30 * second), Duration::ZERO);
     }
-    assert!(hosting.begin_text_body(1, usual, Shares::ONE).is_ok());
+    assert!(begin(1, usual).is_ok());
+    // And nothing beyond them.
+    let more = Duration::from_nanos(1);
+    assert_eq!(send(1, usual, Shares::ONE, more), TEXT_BODY_REGAIN * more);
+    assert!(begin(1, usual).is_err());
     let pause = send(1, usual, Shares::ONE, 30 * second);
-    assert!(pause > 100 * second && pause < 152 * second, "{pause:?}");
-    let refused = hosting
-        .begin_text_body(1, usual, Shares::ONE)
-        .unwrap_err()
-        .body()
-        .detail
-        .unwrap();
+    assert_eq!(pause, TEXT_BODY_REGAIN * (30 * second + more));
+    let refused = begin(1, usual).unwrap_err().body().detail.unwrap();
     assert!(
         refused.contains("this account sent texts too slowly"),
         "{refused}"
     );
-    assert!(hosting.begin_text_body(2, usual, Shares::ONE).is_ok());
+    assert!(begin(2, usual).is_ok());
 
     // 10 MB at 1 Mbit/s are 80 seconds, for five shares, and that is free too.
     let whole = Shares::of_text(10_000_000);
     assert_eq!(send(3, large, whole, 80 * second), Duration::ZERO);
     let _two = [1, 2].map(|_| send(4, large, Shares::ONE, 300 * second));
-    assert!(hosting.begin_text_body(4, large, Shares::ONE).is_ok());
-    let most = send(3, large, whole, 150 * second);
-    assert!(most > 299 * second && most <= 300 * second, "{most:?}");
+    assert!(begin(4, large).is_ok());
+    assert_eq!(send(3, large, whole, 150 * second), TEXT_BODY_PAUSE);
+    // Minutes are left of it, so the real time that this looks at is far from the end.
     hosting.sweep_paces(0, 0);
-    assert!(hosting.text_sending.counted(3, Instant::now()).is_some());
+    assert!(hosting.text_sending.counted(3, now).is_some());
+}
+
+/// The body counts when it is there or given up, with the real time. It is minutes over the limit, so no slow machine changes anything.
+#[test]
+fn the_time_of_a_body_counts_when_it_ends() {
+    let hosting = Hosting::new(None);
+    let room = text_room(2000);
+    let mut sending = hosting.begin_sending(1, room, Shares::ONE);
+    let now = sending.since;
+    sending.since = now.checked_sub(Duration::from_mins(10)).unwrap();
+    assert!(hosting.begin_text_body(1, room, Shares::ONE).is_ok());
+    drop(sending);
+    assert_eq!(hosting.text_sending.pause(1, now), TEXT_BODY_PAUSE);
+    assert!(hosting.begin_text_body(1, room, Shares::ONE).is_err());
 }
 
 #[tokio::test]

@@ -197,14 +197,24 @@ impl Database {
         };
         let old = site.text.as_ref().map(|text| text.record.etag.as_str());
         let has_files = site.text.is_none() && site.state != SiteState::Draft;
-        let of_site = site.etag();
-        let tag = if has_files && new.replaces_files {
-            Some(of_site.as_str())
+        let strong = |etag: &str| EntityTag::strong(etag).ok();
+        let tag = old.and_then(strong);
+        // The files that go are those of the site that the caller has seen. `If-None-Match` stays about the text, and there is none.
+        let replaced = if has_files && new.replaces_files {
+            strong(&site.etag())
         } else {
-            old
+            tag.clone()
         };
-        let tag = tag.and_then(|etag| EntityTag::strong(etag).ok());
-        if !new.preconditions.allow(tag.as_ref()) {
+        let when = new.preconditions;
+        let matches = when
+            .if_match
+            .as_ref()
+            .is_none_or(|condition| condition.if_match(replaced.as_ref()));
+        let differs = when
+            .if_none_match
+            .as_ref()
+            .is_none_or(|condition| condition.if_none_match(tag.as_ref()));
+        if !matches || !differs {
             return stopped(SiteStep::PreconditionFailed);
         }
         if has_files && !new.replaces_files {

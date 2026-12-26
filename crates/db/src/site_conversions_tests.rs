@@ -223,6 +223,64 @@ fn files_become_a_text_only_when_that_is_asked_for_and_the_old_link_stays_dead()
     assert!(matches!(next, TextStart::Unchanged(_)), "{next:?}");
 }
 
+/// `If-None-Match: *` is "only if the site has no text yet", whatever else it has.
+#[test]
+fn a_site_with_files_has_no_text_yet() {
+    let scene = Scene::new();
+    let id = scene.new_site("garden");
+    let _site = scene.text(id, (1, "one"), NOW);
+    let first = |if_match: Option<&str>| Preconditions {
+        if_match: if_match.map(|etag| Condition::Tags(vec![EntityTag::strong(etag).unwrap()])),
+        if_none_match: Some(Condition::Any),
+    };
+    let failed = TextStart::Stopped(SiteStep::PreconditionFailed);
+    assert_eq!(scene.to_text(id, 2, &first(None), &dry(NOW)), failed);
+
+    let files = scene.converted(id, (2, "one"));
+    // Both headers count, each for its own.
+    assert_eq!(scene.to_text(id, 3, &first(Some("one")), &dry(NOW)), failed);
+    for when in [first(None), first(Some(&files.etag()))] {
+        let started = scene.to_text(id, 3, &when, &dry(NOW));
+        assert!(
+            matches!(started, TextStart::Started(Change::Created, _)),
+            "{started:?}"
+        );
+    }
+}
+
+/// The owner makes a link while the files are being published: it is one for the text, so it goes with it.
+#[test]
+fn a_link_that_is_made_during_the_publish_ends_with_the_text() {
+    let scene = Scene::new();
+    let id = scene.new_site("garden");
+    let _site = scene.text(id, (1, "one"), NOW);
+    let _started = scene.to_files(id, (2, "one"), &ctx(NOW));
+    let _begun = done(Ok(scene.begin_files(id, 2, NOW)));
+    let link = scene.link(id);
+    assert!(scene.opens(&link));
+    let rows = scene.audit().len();
+    let site = scene.finish(id, 2, NOW + 1);
+    assert_eq!((site.text, site.edit_link_at), (None, None));
+    assert!(!scene.opens(&link));
+    assert_eq!(
+        scene.actions(rows),
+        [
+            "site.edit_link_removed",
+            SITE_TEXT_TO_FILES,
+            "site.published"
+        ]
+    );
+    // The row is gone, so no later text brings it back.
+    let _started = scene.to_text(id, 3, &ANYTHING, &ctx(NOW));
+    let _begun = done(
+        scene
+            .db
+            .begin_text(id, &draft(3), None, &scene.alice, &ctx(NOW)),
+    );
+    assert_eq!(scene.finish(id, 3, NOW + 2).edit_link_at, None);
+    assert!(!scene.opens(&link));
+}
+
 /// The first text of a site and another text take the place of no files.
 #[test]
 fn a_text_that_replaces_no_files_does_not_say_so() {

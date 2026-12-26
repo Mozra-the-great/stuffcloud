@@ -58,11 +58,12 @@ use crate::sessions::{self, EndedSessions, SessionState, SessionTimes, SessionUs
 use crate::settings;
 use crate::sign_in_changes::{self, SignInChangeEntry, SignInChanges};
 use crate::site_archive;
+use crate::site_conversions::{self, ConvertedFile, TextToFiles};
 use crate::site_files::{self, FileDocument, FileList, FileWritten};
 use crate::site_passwords::{self, PassKeysReplaced};
 use crate::site_texts::{
     self, LinkedTextDocument, LinkedTextMeta, LinkedTextSpec, LinkedTextWritten, TextDocument,
-    TextFileSpec, TextMeta, TextSpec,
+    TextFileSpec, TextMeta, TextSpec, TextWritten,
 };
 use crate::sites::{
     self, HostingDocument, HostingZoneDocument, SiteDocument, SiteList, SiteMeta, SiteTextFacts,
@@ -92,7 +93,7 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
 use stuffcloud_core::secret::SecretField;
 use stuffcloud_core::sign_in_change::SignInChange;
 use stuffcloud_core::site_request::{
-    LifetimeRequest, NewSiteRequest, PublishRequest, SitePasswordRequest, SiteSpec,
+    LifetimeRequest, NewSiteRequest, PublishRequest, SitePasswordRequest, SiteSpec, ToFilesRequest,
 };
 use stuffcloud_core::site_state::SiteState;
 use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
@@ -238,6 +239,7 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         site_passwords::replace_pass_keys,
         site_texts::get_site_text,
         site_texts::put_site_text,
+        site_conversions::text_to_files,
         edit_links::set_edit_link,
         edit_links::remove_edit_link,
         site_texts::get_linked_text,
@@ -413,6 +415,10 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         FileList,
         FileWritten,
         EditLinkWritten,
+        ConvertedFile,
+        TextToFiles,
+        TextWritten,
+        ToFilesRequest,
         LinkedTextDocument,
         LinkedTextMeta,
         LinkedTextSpec,

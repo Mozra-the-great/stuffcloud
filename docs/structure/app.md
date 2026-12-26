@@ -87,6 +87,7 @@ Operator guide: `docs/OIDC.md`.
 - `hosting.rs`: the open store, places for uploads and for other calls, paces, free room, what a store error means; ADR 0057
 - `incoming.rs`: the body of an upload: exactly as long as announced, never endless or crawling
 - `site_archive.rs`: a new version from one archive; ADR 0065
+- `site_conversions.rs`: a text becomes a site with files; ADR 0071
 - `site_files.rs`: the routes of versions and files, the publish that outlives its request
 - `site_passwords.rs`: the password of a site and new keys, shared by the routes and `cli_sites.rs`; ADR 0063
 - `site_routes.rs`: keeps the route files as the database says; ADR 0050
@@ -163,6 +164,7 @@ One test binary, `tests/integration/`:
 - `session_cookies.rs`: which answers clear the session cookie, #308
 - `sign_in_changes.rs`: the list and the mails about a changed login
 - `site_archive.rs`: a site from an archive: the corpus, crashes and faults at every step
+- `site_conversions.rs`: a text becomes a site with files and back: types, races, crashes; ADR 0071
 - `site_passwords.rs`: the password of a site end to end
 - `site_routes.rs`: the route files end to end
 - `site_store.rs`: crashes at each step, broken disks, slow and parallel uploads, the passes of the app

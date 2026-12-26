@@ -1,7 +1,7 @@
 //! Sites that are a text (H-07, #51, ADR 0067).
 //!
 //! - **What a site is, its published version says.** A site without one becomes a text with the first text, and a site like any other with
-//!   the first version that somebody fills; it stays what it is from then on.
+//!   the first version that somebody fills; it stays what it is until somebody asks for the other ([`crate::site_conversions`]).
 //! - **A text is replaced as a whole.** Its version is made, filled and published by one request, and nobody sends files into it. The record
 //!   comes and goes with its version, and becomes that of the site in the transaction that finishes the publish.
 //! - **A page can be written again** by a newer renderer, from the raw files. Nobody has changed the text then: neither its entity tag
@@ -17,6 +17,7 @@ use stuffcloud_core::site_text::{NextText, PageForm, TextRecord};
 use stuffcloud_core::text_settings::TextSettings;
 
 use crate::account_limits::quotas_of;
+use crate::site_conversions::replace_content;
 use crate::site_life::{
     SiteBatch, SiteStep, close, grace_clock, grant, hosting_usage, site_of, step, stored,
 };
@@ -39,7 +40,8 @@ pub(crate) fn pictures_allowed(conn: &Connection) -> Result<bool, DbError> {
 pub struct NewText<'a> {
     /// The id of the site.
     pub site: i64,
-    /// What the entity tag of its text has to be. Not that of the site.
+    /// What the entity tag of its text has to be, and not that of the site. Only for a site with files it is the tag of the site: there is
+    /// no text yet.
     pub preconditions: &'a Preconditions,
     /// The id of the new version, which the caller has drawn and which was never used.
     pub draft: &'a str,
@@ -51,6 +53,8 @@ pub struct NewText<'a> {
     pub usage: SiteUsage,
     /// The end of the site from now on. `None`: it keeps the one it has, and gets the default one when it has none or is over.
     pub lifetime: Option<Lifetime>,
+    /// Whether the text may take the place of the files of a site that has some (ADR 0071). They are gone then.
+    pub replaces_files: bool,
 }
 
 /// What became of a [`NewText`].
@@ -70,13 +74,6 @@ pub enum TextStart {
         /// What they take now.
         used: u64,
     },
-}
-
-/// Whether the version on its way in is a text.
-pub(crate) fn is_text(site: &Site) -> bool {
-    site.version
-        .as_ref()
-        .is_some_and(|version| version.text.is_some())
 }
 
 /// Makes the text of the version that of the site. Called in the transaction that finishes its publish.
@@ -103,10 +100,11 @@ pub(crate) fn publish_text(tx: &Transaction<'_>, site: &Site) -> Result<(), DbEr
     Ok(())
 }
 
-fn insert(
+/// Notes a version that its request brings as a whole; `text`: it is one.
+pub(crate) fn insert_version(
     tx: &Transaction<'_>,
     (site, draft): (i64, &str),
-    text: &NextText,
+    text: Option<&NextText>,
     usage: &SiteUsage,
     now: i64,
 ) -> Result<(), DbError> {
@@ -120,7 +118,7 @@ fn insert(
             stored(usage.files),
             stored(usage.folders),
             now,
-            text.to_json()
+            text.map(NextText::to_json)
         ],
     )?;
     Ok(())
@@ -198,11 +196,28 @@ impl Database {
             return stopped(SiteStep::NotFound);
         };
         let old = site.text.as_ref().map(|text| text.record.etag.as_str());
-        let tag = old.and_then(|etag| EntityTag::strong(etag).ok());
-        if !new.preconditions.allow(tag.as_ref()) {
+        let has_files = site.text.is_none() && site.state != SiteState::Draft;
+        let strong = |etag: &str| EntityTag::strong(etag).ok();
+        let tag = old.and_then(strong);
+        // The files that go are those of the site that the caller has seen. `If-None-Match` stays about the text, and there is none.
+        let replaced = if has_files && new.replaces_files {
+            strong(&site.etag())
+        } else {
+            tag.clone()
+        };
+        let when = new.preconditions;
+        let matches = when
+            .if_match
+            .as_ref()
+            .is_none_or(|condition| condition.if_match(replaced.as_ref()));
+        let differs = when
+            .if_none_match
+            .as_ref()
+            .is_none_or(|condition| condition.if_none_match(tag.as_ref()));
+        if !matches || !differs {
             return stopped(SiteStep::PreconditionFailed);
         }
-        if site.text.is_none() && site.state != SiteState::Draft {
+        if has_files && !new.replaces_files {
             return stopped(SiteStep::Refused(Refusal::Files));
         }
         // A site that is over is not as somebody wants it who sends its text.
@@ -226,7 +241,7 @@ impl Database {
             page: new.page,
             rewrite: false,
         };
-        insert(&tx, (site.id, new.draft), &next, &new.usage, ctx.now)?;
+        insert_version(&tx, (site.id, new.draft), Some(&next), &new.usage, ctx.now)?;
         let change = if old.is_none() {
             Change::Created
         } else {
@@ -238,7 +253,7 @@ impl Database {
             // All of it, to show the site as it would be. Nothing of this stays.
             let _begun = step(&tx, site, Event::BeginReplace { end }, ctx)?;
             let begun = site_of(&tx, new.site)?.ok_or_else(gone)?;
-            publish_text(&tx, &begun)?;
+            replace_content(&tx, &begun, ctx)?;
             let _finished = step(&tx, begun, Event::FinishPublish, ctx)?;
             site = site_of(&tx, new.site)?.ok_or_else(gone)?;
             site.usage = new.usage;
@@ -362,7 +377,7 @@ impl Database {
             page,
             rewrite: true,
         };
-        insert(&tx, (id, draft), &next, usage, now)?;
+        insert_version(&tx, (id, draft), Some(&next), usage, now)?;
         let site = site_of(&tx, id)?.ok_or(DbError::Corrupt("a site is gone after its change"))?;
         close(tx, SiteStep::Done(Change::Updated, Box::new(site)), &ctx)
     }
@@ -422,4 +437,4 @@ const fn by_itself(now: i64) -> WriteContext {
 
 #[cfg(test)]
 #[path = "site_texts_tests.rs"]
-mod tests;
+pub(crate) mod tests;

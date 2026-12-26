@@ -115,6 +115,7 @@ pub mod settings;
 pub mod sign_in_changes;
 pub mod single_sign_on;
 pub mod site_archive;
+pub mod site_conversions;
 pub mod site_files;
 pub mod site_passwords;
 pub mod site_routes;

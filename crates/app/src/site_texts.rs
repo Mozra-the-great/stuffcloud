@@ -38,7 +38,7 @@ use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::scope::{Area, Level, Permission, Scopes};
 use stuffcloud_core::settings::BYTES_PER_ENTRY;
 use stuffcloud_core::site_request::TextQuery;
-use stuffcloud_core::site_state::Refusal;
+use stuffcloud_core::site_state::{Refusal, SiteState};
 use stuffcloud_core::site_text::{PageForm, SavedText, TextFileRecord, TextRecord};
 use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_db::{
@@ -65,7 +65,9 @@ use crate::resource::{
 };
 use crate::site_files::to_the_end;
 use crate::site_work::{BATCH, by_itself, carry_out, note_unreadable};
-use crate::sites::{Host, SiteKeyPath, SiteWritten, View, failed, find, stepped, written};
+use crate::sites::{
+    Host, SiteKeyPath, SiteWritten, UsageDocument, View, failed, find, stepped, written,
+};
 use crate::state::AppState;
 use crate::text_shares::{Room, Shares, body_bytes, size_of, stored_size, usual_settings};
 use crate::token_api::{run, with_etag, write, write_context_with, written_response};
@@ -266,6 +268,8 @@ impl Editor {
     ) -> Result<(), Problem> {
         let tag = before.and_then(|text| EntityTag::strong(&text.etag).ok());
         match self {
+            // The site became one with files while this waited, and the link went with the text.
+            Self::Link(..) if before.is_none() => Err(self.unknown()),
             Self::Link(..) if !wanted.allow(tag.as_ref()) => Err(precondition_failed()),
             _ => Ok(()),
         }
@@ -404,7 +408,7 @@ struct Rendered {
     usage: SiteUsage,
 }
 
-fn length(bytes: usize) -> u64 {
+pub(crate) fn length(bytes: usize) -> u64 {
     u64::try_from(bytes).unwrap_or(u64::MAX)
 }
 
@@ -562,7 +566,7 @@ async fn receive(body: Body, most: u64, hosting: &Hosting) -> Result<Vec<u8>, Pr
 }
 
 /// The site for this task alone, so that two versions of it are not made at once.
-async fn alone(hosting: &Arc<Hosting>, site: i64) -> Result<PublishPlace, Problem> {
+pub(crate) async fn alone(hosting: &Arc<Hosting>, site: i64) -> Result<PublishPlace, Problem> {
     for _look in 0..LOOKS {
         if let Some(place) = hosting.begin_publish(site) {
             return Ok(place);
@@ -575,7 +579,7 @@ async fn alone(hosting: &Arc<Hosting>, site: i64) -> Result<PublishPlace, Proble
     ))
 }
 
-fn new_draft() -> Result<DraftId, Problem> {
+pub(crate) fn new_draft() -> Result<DraftId, Problem> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|error| Problem::internal(&error))?;
     Ok(DraftId::from_bytes(bytes))
@@ -603,7 +607,12 @@ async fn fill(
 }
 
 /// Takes a version away that did not come to its publish. One that is being published stays: the store keeper finishes it.
-async fn abandon(state: &AppState, files: &dyn StorageBackend, site: i64, draft: &DraftId) {
+pub(crate) async fn abandon(
+    state: &AppState,
+    files: &dyn StorageBackend,
+    site: i64,
+    draft: &DraftId,
+) {
     let (version, now) = (draft.as_str().to_owned(), state.now_millis());
     let step = state
         .db(move |db| db.drop_version(site, &version, Whose::Everybody, &by_itself(now)))
@@ -626,11 +635,24 @@ struct Wanted {
     editor: Editor,
     preconditions: Preconditions,
     lifetime: Option<Lifetime>,
+    replaces_files: bool,
     ctx: WriteContext,
 }
 
+/// The answer to a `PUT` of a text by the owner of its site.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct TextWritten {
+    /// The site after it.
+    #[serde(flatten)]
+    pub site: SiteWritten,
+    /// With `replace_files=true`: what the files of the site used that the text takes the place of. They are gone (or would be, in a dry run). Absent:
+    /// the site had none of its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaced_files: Option<UsageDocument>,
+}
+
 /// The first of the limits of a site that `usage` exceeds.
-fn exceeded(usage: &SiteUsage, limits: &Limits) -> Option<LimitKind> {
+pub(crate) fn exceeded(usage: &SiteUsage, limits: &Limits) -> Option<LimitKind> {
     [
         (LimitKind::Bytes, usage.bytes, limits.bytes),
         (LimitKind::Files, usage.files, limits.files),
@@ -683,7 +705,7 @@ async fn replace(
     site: i64,
     wanted: Wanted,
     body: Vec<u8>,
-) -> Result<(SiteWritten, String), Problem> {
+) -> Result<(TextWritten, String), Problem> {
     let hosting = Arc::clone(state.hosting());
     let files = hosting.files()?;
     let _alone = if wanted.ctx.dry_run {
@@ -704,6 +726,7 @@ async fn replace(
     let rendered = Arc::new(checked(site, (wanted.editor.clone(), body), allowed, shares).await?);
     let etag = format!("\"{}\"", rendered.record.etag);
     let (editor, lifetime, ctx) = (wanted.editor, wanted.lifetime, wanted.ctx);
+    let replaces_files = wanted.replaces_files;
     let draft = new_draft()?;
     let (before, start, limits) = {
         let (editor, ctx) = (editor.clone(), ctx.clone());
@@ -726,6 +749,7 @@ async fn replace(
                 page: rendered.form,
                 usage: rendered.usage,
                 lifetime,
+                replaces_files,
             };
             let start = db.start_text(&new, &editor.owner(), &ctx).map_err(failed)?;
             Ok((before, start, limits))
@@ -733,7 +757,11 @@ async fn replace(
         .await?
     };
     let answer = |change: Change, after: &Site| {
-        written(change.into(), Some(&before), Some(after), View::Own, &ctx)
+        Ok::<_, Problem>(TextWritten {
+            site: written(change.into(), Some(&before), Some(after), View::Own, &ctx)?,
+            replaced_files: (before.text.is_none() && before.state != SiteState::Draft)
+                .then(|| before.usage.into()),
+        })
     };
     let change = match start {
         TextStart::Unchanged(site) => return Ok((answer(Change::Unchanged, &site)?, etag)),
@@ -797,7 +825,7 @@ async fn put_inner(
     state: &AppState,
     wanted: Wanted,
     body: Body,
-) -> Result<(SiteWritten, String), Problem> {
+) -> Result<(TextWritten, String), Problem> {
     let hosting = state.hosting();
     let _files = hosting.files()?;
     let holder = wanted.editor.holder();
@@ -851,12 +879,13 @@ async fn put_own(
         editor: Editor::Owner(host, key),
         preconditions,
         lifetime: query.lifetime,
+        replaces_files: query.replace_files,
         ctx,
     };
     let (written, etag) = put_inner(state, wanted, body).await?;
     Ok(written_response(
-        written.result,
-        written.dry_run,
+        written.site.result,
+        written.site.dry_run,
         Some(etag),
         written,
     ))
@@ -891,12 +920,13 @@ async fn put_linked(state: &AppState, request: Request<Body>) -> Result<Response
         editor: Editor::link(link),
         preconditions,
         lifetime: None,
+        replaces_files: false,
         ctx,
     };
     let (written, etag) = put_inner(state, wanted, body).await?;
     let written = LinkedTextWritten {
-        result: written.result,
-        dry_run: written.dry_run,
+        result: written.site.result,
+        dry_run: written.site.dry_run,
         etag,
     };
     Ok(with_etag(StatusCode::OK, &written, &written.etag))
@@ -911,20 +941,21 @@ async fn put_linked(state: &AppState, request: Request<Body>) -> Result<Response
     params(
         SiteKeyPath,
         ("lifetime" = Option<String>, Query, description = "The end of the site from now on: `1h`, `1d`, `7d`, `30d`, `permanent`, or a time (RFC 3339, UTC). Without it the site keeps its end; one that was never published, or is over, gets the default of the instance", example = "30d"),
+        ("replace_files" = Option<bool>, Query, description = "`true`: a site that has files of its own becomes a text, and its files are gone for good. Without it such a site refuses a text"),
         ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
-        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag of the text matches; that of the site is another one"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag of the text matches; that of the site is another one. Only with `replace_files=true`, and while the site has files of its own, it is the ETag of the site"),
         ("If-None-Match" = Option<String>, Header, description = "`*`: only if the site has no text yet"),
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
     ),
     request_body(content = TextSpec, description = "The full writable shape; a `meta` member is ignored. The body may be larger than that of other requests"),
     responses(
-        (status = 200, description = "The site shows this text, or did already (or a dry run). A site that was taken offline stays offline", body = SiteWritten, headers(("ETag" = String, description = "The entity tag of the text"))),
-        (status = 201, description = "The site had no text and shows this one now", body = SiteWritten, headers(("ETag" = String, description = "The entity tag of the text"))),
+        (status = 200, description = "The site shows this text, or did already (or a dry run). A site that was taken offline stays offline", body = TextWritten, headers(("ETag" = String, description = "The entity tag of the text"))),
+        (status = 201, description = "The site had no text and shows this one now", body = TextWritten, headers(("ETag" = String, description = "The entity tag of the text"))),
         (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the permission sites:write, the caller may not host such a site there any more, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site; it is made first, with PUT /api/v1/sites/{domain}/{name} or POST /api/v1/sites", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The site has files of its own, has a new version or is being published (conflict), the site or the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The site has files of its own and `replace_files` is not true, has a new version or is being published (conflict), the site or the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
@@ -1008,7 +1039,7 @@ async fn read_raw(
 
 /// The text `record` of a site, from its raw files. `None`: they are not those of the record, because somebody replaced the text in this
 /// moment, or changed the files outside the app.
-async fn read_text(
+pub(crate) async fn read_text(
     files: &dyn StorageBackend,
     site: &Site,
     record: &TextRecord,
@@ -1078,7 +1109,7 @@ async fn read(
 }
 
 /// The answer when a text could not be read, however often.
-fn restless() -> Problem {
+pub(crate) fn restless() -> Problem {
     Problem::with_detail(
         ProblemKind::StorageUnavailable,
         "the files of the site are not those of its text: it is being replaced all the time, or somebody changed them outside the app",
@@ -1086,14 +1117,14 @@ fn restless() -> Problem {
 }
 
 /// The text that a site shows.
-fn saved(site: &Site) -> Result<&SavedText, Problem> {
+pub(crate) fn saved(site: &Site) -> Result<&SavedText, Problem> {
     site.text
         .as_ref()
         .ok_or_else(|| Problem::with_detail(ProblemKind::NotFound, "the site is not a text"))
 }
 
 /// What an answer with this text takes.
-fn needs(saved: &SavedText) -> Shares {
+pub(crate) fn needs(saved: &SavedText) -> Shares {
     Shares::of_text(stored_size(&saved.record))
 }
 
@@ -1291,7 +1322,7 @@ async fn rewrite(
     outcome.map(|_overtaken| Rewrite::Overtaken)
 }
 
-/// Drops the versions of texts that no task is at any more. Whoever makes one has its site for itself until the version is published or
+/// Drops the versions of texts, and of those that become files, that no task is at any more. Whoever makes one has its site for itself until the version is published or
 /// dropped ([`Hosting::begin_publish`]), so one of a site that is free was left behind, because the database failed when it should go.
 ///
 /// # Errors
@@ -1308,7 +1339,8 @@ pub(crate) async fn drop_lost_texts(state: &AppState) -> Result<(), Problem> {
         };
         after = last;
         for site in batch.sites {
-            let Some(version) = site.version.filter(|version| version.text.is_some()) else {
+            let whole = site.has_whole_version();
+            let Some(version) = site.version.filter(|_version| whole) else {
                 continue;
             };
             let Some(_alone) = state.hosting().begin_publish(site.id) else {

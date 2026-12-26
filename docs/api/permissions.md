@@ -179,6 +179,7 @@ limits of their own (`GET /api/v1/hosting`, ADR 0057, ADR 0065, ADR 0067). `none
 | PUT | `/api/v1/sites/{domain}/{name}/text` | `sites:write` with an account | its own |
 | DELETE | `/api/v1/sites/{domain}/{name}/text/edit-link` | `sites:write` with an account | none |
 | POST | `/api/v1/sites/{domain}/{name}/text/edit-link` | `sites:write` with an account | none |
+| POST | `/api/v1/sites/{domain}/{name}/text/to-files` | `sites:write` with an account | 16 KiB |
 | POST | `/api/v1/sites/{domain}/{name}/versions` | `sites:write` with an account | none |
 | DELETE | `/api/v1/sites/{domain}/{name}/versions/{version}` | `sites:write` with an account | none |
 | GET | `/api/v1/sites/{domain}/{name}/versions/{version}/files` | `sites:read` | none |

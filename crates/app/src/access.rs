@@ -102,6 +102,9 @@ struct Guard {
     probe: bool,
     /// It ends a session, a token or an edit link, so it finds a place when the account has no other.
     revokes: bool,
+    /// It is a way in: a login, a registration or a password reset. Whoever comes here is a stranger, whatever cookie the browser sends along. Otherwise
+    /// a flood with a stolen session would keep its owner from logging in again.
+    way_in: bool,
 }
 
 /// Whose places a request takes.
@@ -232,6 +235,7 @@ impl Endpoints {
                     takes,
                     probe: !path.starts_with("/api/"),
                     revokes,
+                    way_in: requirement == Requirement::Public && method == Method::POST,
                 },
                 enforce,
             )),
@@ -273,7 +277,13 @@ async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Re
     };
     match decision {
         Decision::Allow => {
-            let who = if guard.probe { Who::Probe } else { who };
+            let who = if guard.probe {
+                Who::Probe
+            } else if guard.way_in {
+                Who::Stranger
+            } else {
+                who
+            };
             let place = match guard.state.requests().begin(who, guard.revokes) {
                 Ok(place) => place,
                 Err(problem) => return problem.into_response(),

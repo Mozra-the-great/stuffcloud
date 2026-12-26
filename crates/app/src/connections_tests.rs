@@ -460,11 +460,12 @@ const ASKS_FOR_MUCH: &str = "GET /large HTTP/1.1\r\nHost: a\r\n\r\n";
 /// The same through the HTTP library: two answers on one connection are too slow together, and none of them alone.
 #[tokio::test]
 async fn an_answer_does_not_pay_for_the_one_before() {
-    let server = impatient_after(Duration::from_secs(4)).await;
+    // Both waits together are longer than this, and each leaves half of it for the 32 MiB.
+    let server = impatient_after(Duration::from_secs(10)).await;
     let mut client = server.client().await;
     for _answer in 0..2 {
         client.send(ASKS_FOR_MUCH).await;
-        sleep(Duration::from_millis(2500)).await;
+        sleep(Duration::from_millis(5200)).await;
         assert!(client.answer().await.len() > LARGE);
         client.is_answered().await;
     }

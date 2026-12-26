@@ -384,10 +384,10 @@ async fn a_session_with_many_half_requests_does_not_push_out_the_owner() {
     }
 }
 
-/// The routes that find a place when the account has no other one: those that sign out or withdraw something, and not one more (#547). Here an account has none
-/// at all, so every other route says so.
+/// What each route of the API says to an account that has all its places, here none at all: those that sign out or withdraw something find one that is kept
+/// for them, and the ways in take one of strangers, whatever cookie comes along (#547). Not one route more.
 #[tokio::test]
-async fn only_what_ends_something_has_a_kept_place() {
+async fn only_what_ends_something_and_the_ways_in_have_a_place_beyond_those_of_the_account() {
     let app = TestApp::new(Policy::Production);
     let alice = app.login("alice", Role::Admin);
     let limits = RequestLimits {
@@ -395,7 +395,7 @@ async fn only_what_ends_something_has_a_kept_place() {
         ..requests(NEVER)
     };
     let state = app.state.clone().with_request_limits(limits);
-    let mut kept = Vec::new();
+    let mut admitted = Vec::new();
     let mut others = 0;
     for declared in stuffcloud_app::server::endpoints(state.clone())
         .into_parts()
@@ -411,11 +411,10 @@ async fn only_what_ends_something_has_a_kept_place() {
             .replace(['{', '}'], "");
         // A login that ended with the request before is of no use here.
         let caller = app.session_for(alice.session.user.id);
-        let request = caller.write_headers();
         let mut built = axum::http::Request::builder()
             .method(declared.method.clone())
             .uri(&path);
-        for (name, value) in request {
+        for (name, value) in caller.write_headers() {
             built = built.header(name, value);
         }
         let request = built.body(axum::body::Body::empty()).unwrap();
@@ -429,17 +428,62 @@ async fn only_what_ends_something_has_a_kept_place() {
         if text.contains("0 requests of this account are running") {
             others += 1;
         } else {
-            kept.push(format!("{} {}", declared.method, declared.path));
+            admitted.push(format!("{} {}", declared.method, declared.path));
         }
     }
-    assert_eq!(kept, KEPT);
+    admitted.sort();
+    assert_eq!(admitted, ADMITTED);
     assert!(others > 100, "{others}");
 }
 
-const KEPT: [&str; 5] = [
+const ADMITTED: [&str; 15] = [
     "DELETE /api/v1/auth/session",
     "DELETE /api/v1/auth/sessions",
+    "DELETE /api/v1/sites/{domain}/{name}/text/edit-link",
     "DELETE /api/v1/tokens",
     "DELETE /api/v1/tokens/{name}",
-    "DELETE /api/v1/sites/{domain}/{name}/text/edit-link",
+    "POST /api/v1/auth/login",
+    "POST /api/v1/auth/login/second-factor",
+    "POST /api/v1/auth/oidc",
+    "POST /api/v1/auth/oidc/account",
+    "POST /api/v1/auth/oidc/options",
+    "POST /api/v1/auth/passkey",
+    "POST /api/v1/auth/passkey/options",
+    "POST /api/v1/auth/password-reset",
+    "POST /api/v1/auth/password-reset/request",
+    "POST /api/v1/auth/register",
 ];
+
+/// The owner logs in again in the same browser while somebody keeps all places of the account busy with the stolen session: the browser sends its cookie
+/// along, and the login does not count for it. It ends none of the requests of the account either.
+#[tokio::test]
+async fn a_login_with_the_cookie_of_a_full_account_is_that_of_a_stranger() {
+    let app = TestApp::new(Policy::Production);
+    let alice = app.login("alice", Role::User);
+    let address = listen(&app, requests(NEVER), 200).await;
+    let token = json!({"scopes": ["sites:read"], "expires_at": null}).to_string();
+    let half = head(
+        "PUT",
+        "/api/v1/tokens/ci?dry_run=true",
+        &expecting(json_headers(alice.write_headers())),
+        token.len(),
+    );
+    let flood = [
+        asked_for_the_body(address, &half).await,
+        asked_for_the_body(address, &half).await,
+    ];
+    let text = json!({"login": "alice", "password": "not the one"}).to_string();
+    let login = head(
+        "POST",
+        "/api/v1/auth/login",
+        &json_headers(alice.write_headers()),
+        text.len(),
+    );
+    let (status, said) = answer(sends(address, &format!("{login}{text}")).await).await;
+    assert_eq!(status, 401, "{said}");
+    for mut stream in flood {
+        stream.write_all(token.as_bytes()).await.unwrap();
+        let (status, said) = answer(stream).await;
+        assert_eq!(status, 200, "{said}");
+    }
+}

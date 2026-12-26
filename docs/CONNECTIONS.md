@@ -50,7 +50,7 @@ Do not set `read_body` or `write` there: uploads and downloads go through this l
 | `head_too_slow`, `body_too_slow`, `answer_too_slow` | the client was too slow |
 | `place_needed`, `connection_needed` | all places were taken, and one that was waited for made room. When this grows, somebody holds places on purpose, or the instance is too small for its people |
 | `no_place`, `no_connection` | nobody could make room, because the server was at work for all of them. It is overloaded: look at the database, the disk and the processor |
-| `account_full` | the server was at work for 64 requests of one account, and there was one more. Usually a script. If the account knows nothing of it, somebody else has its session or a token: log in again, sign out everywhere and withdraw the tokens. That works also while all 64 are taken |
+| `account_full` | the server was at work for 64 requests of one account, and there was one more. Usually a script. If the account knows nothing of it, somebody else has its session or a token: sign out everywhere, which ends the session of the other one too, then log in and withdraw the tokens. That works also while all 64 are taken; after a `429` try again |
 
 When the places of accounts are full, an admin gets a `429` too. The command line on the host needs no place, so it works then too, for example to disable an account (`user`) or to withdraw a token (`token`).
 

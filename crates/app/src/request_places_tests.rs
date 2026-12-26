@@ -422,6 +422,28 @@ async fn a_session_with_many_requests_takes_nothing_from_one_with_few() {
     assert_eq!(requests.turned_away.count(Reason::PlaceNeeded), 1);
 }
 
+/// Whoever has nothing yet has no more than anybody, so its first request looks for a flood too: a thief with a flood out of one session cannot push out
+/// the owner with single requests of a token.
+#[tokio::test]
+async fn the_first_request_of_a_session_takes_from_a_flood() {
+    let (owner, thief) = (session(1, 1), session(1, 2));
+    let mut waiting = waiting(8);
+    waiting.add(owner, 1).await;
+    waiting.add(thief, 7).await;
+    let requests = Arc::clone(&waiting.requests);
+    let mut works = Vec::new();
+    for number in 3..8 {
+        works.push(requests.begin(session(1, number), false).unwrap());
+        assert_eq!(waiting.left().await.first(), Some(&owner));
+    }
+    // The flood has two left, which is a quarter. Below that nobody has a large part, and the oldest body goes.
+    assert_eq!(waiting.left().await, [owner, thief, thief]);
+    works.push(requests.begin(session(1, 8), false).unwrap());
+    assert_eq!(waiting.left().await, [owner, thief]);
+    works.push(requests.begin(session(1, 9), false).unwrap());
+    assert_eq!(waiting.left().await, [thief]);
+}
+
 /// With two floods in one account, the smaller one takes from the larger one before it takes from the owner, who has been waited for the longest.
 #[tokio::test]
 async fn a_small_flood_takes_from_a_larger_one_first() {

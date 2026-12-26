@@ -118,6 +118,7 @@ Two security reviews of the change above found what was left. The first point wa
 | | Before | Now |
 |---|---|---|
 | 150 clients send half bodies all the time. The owner sends 50 bodies in two parts, 0.3 s apart | 50 of 50 pushed out | 0 of 50 |
+| The same, and next to it single half requests of a token, one after the other | not measured; 11 of 50 while only senders with as many places as the new one went first | 0 of 50 |
 | 200 clients send complete requests (`GET`) all the time. The owner withdraws a token 200 times | 85 refused | 0 |
 | The same with 200 clients that withdraw a token themselves | 89 refused | 0 |
 
@@ -126,10 +127,11 @@ Two security reviews of the change above found what was left. The first point wa
    Whoever takes one answer to its end and asks for the next has the time for a new one, as on a new connection. The number of connections bounds that.
 2. **Whose body goes when an account has all its 64 places** (number 3 of the decision) depends on how many of them the session or token that comes has already:
    - **A quarter or more (16): its own body that has been awaited for the longest**; when none of its own is awaited, one of a session or token that has more places than itself; otherwise it gets the `429`.
-   - **Fewer: one of another session or token**, first of those that have at least as many places as itself, then of the others; when there is none, one of its own.
+   - **Fewer: one of another session or token**: first of those with a quarter or more, then of those that have at least as many places as itself, then of the others; when there is none, one of its own. So the first request of a session
+     takes from a flood too, and a thief cannot push out the owner with single requests of a token next to a flooding session.
 
    So a flood out of one session ends its own requests. The owner does not lose an own request to the next own one either, as they would if every session made room itself.
-   Several floods in one account take from each other before they take from the owner, as long as the owner has fewer places than they have. **Many tokens with one or two requests each are not covered**: then the oldest body goes, as before.
+   Several floods in one account take from each other before they take from the owner, as long as the owner has fewer places than they have. **Several sessions or tokens with fewer than 16 places each are not covered**: five of them can fill an account, and then the oldest body can go, as before.
 3. **A few places are kept for ending something**: 16 on top of the others, 4 for one account and 1 for one session or token. A request gets one when it finds no other place, and only on these routes:
    - `DELETE /api/v1/auth/session` and `DELETE /api/v1/auth/sessions` (sign out, here and everywhere, there with all tokens and edit links if that is wanted),
    - `DELETE /api/v1/tokens/{name}` and `DELETE /api/v1/tokens` (withdraw one API token or all),
@@ -137,11 +139,13 @@ Two security reviews of the change above found what was left. The first point wa
 
    **Nothing else can take them.** A test asks every route of the API with an account that has no places. None of the five takes a body, so nobody holds such a place for longer than the server needs. One session has only one of the 4 because these routes can be flooded too.
    With these places there are 496 for requests, still fewer than the 512 connections.
+4. **The ways in always take a place of strangers**, whatever cookie comes with them: the login with its second step, with a passkey or a provider, the registration and the password reset (every public `POST`). A browser sends the cookie of a stolen
+   session along, so the login of the owner counted for the very account that somebody kept busy. Nobody wins anything by it, because whoever floods can leave the cookie out. The public `GET`s stay with the account.
 
 Consequences:
 
 - Positive: whoever has a session of their own can always throw out somebody with a stolen session or token.
-- Negative: **when the thief has the very session of the owner** (a stolen cookie), the server cannot tell them apart. Then the owner's bodies are still pushed out (50 of 50, as before), and the thief can take the kept place of that session (83 of 200 refused when the thief floods the same route, none with `GET`). The owner logs in again, which takes a place of strangers, and works from the new session.
+- Negative: **when the thief has the very session of the owner** (a stolen cookie), the server cannot tell them apart. Then the owner's bodies are still pushed out (50 of 50, as before), and the thief can take the kept place of that session (97 of 200 refused when the thief floods the same route, none with `GET`). **So sign out first and then log in**: signing out has a kept place, works after another try when it is taken, and ends the session of the thief too.
 - Negative: a session with 16 requests or more gets a `429` where an own request is not awaited and nobody has more, also when a smaller session has some that are.
 - Negative: four sessions or tokens that flood the five routes at once can take all 4 kept places. Trying again helps, because each is taken for moments only.
 - Withdrawing the tokens of others, disabling an account and changing the password have no kept places. The first two are the work of an admin, who can sign out everywhere first. The third takes a body and a password check.

@@ -196,7 +196,7 @@ impl Table {
     ///
     /// Whoever has a large part of the places already makes room itself, or somebody who has even more. So a flood out of one session ends its own
     /// requests and none of another session. For everybody else it is a body of another session or token, rather of
-    /// one that has as many places or more: whoever has the fewest needs them the most.
+    /// one with a large part, and then of one that has as many places as itself: whoever has the fewest needs them the most.
     fn make_room_in_account(&mut self, sender: Sender, per_account: usize) -> bool {
         let own = self.shares.of(sender);
         let (shares, line) = (&self.shares, &mut self.accounts.line);
@@ -211,10 +211,12 @@ impl Table {
                 Who::Stranger | Who::Probe => false,
             }
         };
-        if own.saturating_mul(LARGE_PART) >= per_account {
+        let large = per_account.div_ceil(LARGE_PART);
+        if own >= large {
             line.send_first_away(same) || line.send_first_away(others(own.saturating_add(1)))
         } else {
-            line.send_first_away(others(own))
+            line.send_first_away(others(own.max(large)))
+                || line.send_first_away(others(own))
                 || line.send_first_away(others(0))
                 || line.send_first_away(same)
         }

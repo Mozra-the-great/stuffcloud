@@ -128,10 +128,10 @@ Two security reviews of the change above found what was left. The first point wa
 2. **Whose body goes when an account has all its 64 places** (number 3 of the decision) depends on how many of them the session or token that comes has already:
    - **A quarter or more (16): its own body that has been awaited for the longest**; when none of its own is awaited, one of a session or token that has more places than itself; otherwise it gets the `429`.
    - **Fewer: one of another session or token**: first of those with a quarter or more, then of those that have at least as many places as itself, then of the others; when there is none, one of its own. So the first request of a session
-     takes from a flood too, and a thief cannot push out the owner with single requests of a token next to a flooding session.
+     takes from a flood too, and a thief cannot push out the owner with single requests of a token next to a session that floods with half requests.
 
    So a flood out of one session ends its own requests. The owner does not lose an own request to the next own one either, as they would if every session made room itself.
-   Several floods in one account take from each other before they take from the owner, as long as the owner has fewer places than they have. **Several sessions or tokens with fewer than 16 places each are not covered**: five of them can fill an account, and then the oldest body can go, as before.
+   Several floods in one account take from each other before they take from the owner, as long as the owner has fewer places than they have. **Several sessions or tokens with fewer than 16 places each are not covered**: five of them can fill an account, and then the oldest body can go, as before. Nor is a flood of whole requests: they are at work and none of them can go, so while they hold all places a request of another session or token ends the oldest awaited body.
 3. **A few places are kept for ending something**: 16 on top of the others, 4 for one account and 1 for one session or token. A request gets one when it finds no other place, and only on these routes:
    - `DELETE /api/v1/auth/session` and `DELETE /api/v1/auth/sessions` (sign out, here and everywhere, there with all tokens and edit links if that is wanted),
    - `DELETE /api/v1/tokens/{name}` and `DELETE /api/v1/tokens` (withdraw one API token or all),

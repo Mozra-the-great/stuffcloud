@@ -736,6 +736,39 @@ async fn a_change_of_an_old_version_is_refused_at_once() {
     assert_eq!(hosted.first_file(GARDEN).await, "three");
 }
 
+/// The tag is looked at again when the body is here: a text that is not based on the current one is not even read. This one is no text at all, and
+/// the answer would be another one if the server had looked at it.
+#[tokio::test]
+async fn a_change_that_became_old_on_its_way_is_not_read() {
+    let hosted = Hosted::new().await;
+    hosted.text(GARDEN, "one").await;
+    let secret = hosted.link(GARDEN).await;
+    for (now, status) in [("one", 422), ("two", 412)] {
+        let etag = hosted.read_with(&secret).await;
+        let etag = etag.header("etag").unwrap().to_owned();
+        let body = Gate::new();
+        let mut request = Request::put(LINKED)
+            .header("content-type", "application/json")
+            .header("if-match", etag);
+        for (name, value) in with_secret(&secret) {
+            request = request.header(name, value);
+        }
+        let pieces = [
+            Piece::Data(br#"{"title": "", "#),
+            Piece::Held(body.clone()),
+            Piece::Data(br#""files": []}"#),
+        ];
+        let change = hosted.app.send(request.body(Script::body(pieces)).unwrap());
+        let meanwhile = async {
+            body.arrived().await;
+            assert_eq!(hosted.put_text(GARDEN, &notes(now)).await.status, 200);
+            body.open();
+        };
+        let (reply, ()) = tokio::join!(change, meanwhile);
+        assert_eq!(reply.status, status, "{now}: {}", reply.text());
+    }
+}
+
 /// A service account has no sessions. The link of its text is as good as that of a person, and the rules of the zone hold for it.
 #[tokio::test]
 async fn the_text_of_a_service_account_can_have_a_link() {

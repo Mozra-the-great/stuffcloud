@@ -392,7 +392,7 @@ describe('the reset link', () => {
     expect(screen.getByText(/^The new password is set\. Every session and every API/)).toBeTruthy();
     expect(
       screen.getByText(
-        /unlink every account that is not yours on the page .* also while this server uses no provider: your account page links to it below the last changes\. If you cannot sign in, ask the admin/,
+        /unlink every account that is not yours on the page .* also while this server uses no provider: your account page links to it below the last changes\. Edit links of your texts still work too: withdraw those you do not know on the page “Who can change your texts”\. If you cannot sign in, ask the admin/,
       ),
     ).toBeTruthy();
   });

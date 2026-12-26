@@ -21,8 +21,9 @@ use std::time::Duration;
 
 use stuffcloud_app::access::AccessPolicy;
 use stuffcloud_app::config::{Limits, LogLevel, MapEnvironment};
+use stuffcloud_app::connections::{ConnectionLimits, Connections, serve};
 use stuffcloud_app::secrets::{KEY_VARIABLE, Stored, Vault, log_problems};
-use stuffcloud_app::server::{router, serve};
+use stuffcloud_app::server::router;
 use stuffcloud_app::state::{AppState, SystemClock};
 use stuffcloud_app::telemetry::targets;
 use stuffcloud_core::api_token::{ApiSecret, secret_from};
@@ -304,6 +305,14 @@ fn install_subscriber() -> (Buffer, Buffer) {
     (json, text)
 }
 
+fn three_connections(state: &AppState) -> Arc<Connections> {
+    let limits = ConnectionLimits {
+        connections: 3,
+        ..ConnectionLimits::default()
+    };
+    Connections::new(limits, state.metrics())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
     let (json, text) = install_subscriber();
@@ -320,9 +329,12 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let server = tokio::spawn(serve(listener, router(state), async move {
+    let connections = three_connections(&state);
+    let server = tokio::spawn(serve(listener, router(state), connections, async move {
         let _ = stopped.await;
     }));
+    // They say nothing, so they go when the others come.
+    let _silent = [(); 3].map(|()| TcpStream::connect(address).unwrap());
 
     let requests = [
         format!(
@@ -357,7 +369,7 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
     repair(&dir.path().join("log.sqlite3"), address, &valid, &json).await;
     let key = lose_the_key(&secrets_of);
     stop.send(()).unwrap();
-    server.await.unwrap().unwrap();
+    server.await.unwrap();
 
     assert!(json.text().contains("\"missing\":2"), "the sum of the gap");
     for (format, log) in [("json", json.text()), ("text", text.text())] {
@@ -365,6 +377,7 @@ async fn logs_contain_no_addresses_tokens_cookies_or_queries() {
             "/api/v1/settings/reserved-names",
             "unmatched",
             "STUFFCLOUD_TRUSTED_PROXIES does not list",
+            "connection_needed",
             "STUFFCLOUD_SECRETS_KEY: line 1: ",
             "a stored secret is unavailable",
             "First check these settings (for the SMTP password host, port and security)",

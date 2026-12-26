@@ -1,13 +1,10 @@
-//! The router and the HTTP server with graceful shutdown.
-
-use std::future::Future;
+//! The router and the signal to stop. The HTTP server is in [`crate::connections`].
 
 use axum::Router;
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use stuffcloud_core::policy::Requirement;
 use stuffcloud_core::scope::{Area, Level, Permission};
-use tokio::net::TcpListener;
 use tower_http::catch_panic::CatchPanicLayer;
 
 use crate::access::{Declared, Endpoints};
@@ -714,26 +711,6 @@ pub fn router(state: AppState) -> Router {
         .layer(from_fn(security_headers))
         .layer(from_fn_with_state(state.clone(), observe))
         .with_state(state)
-}
-
-/// Serves `router` on `listener` until `shutdown` completes, then lets requests in flight
-/// finish (graceful shutdown).
-///
-/// # Errors
-///
-/// What the server reports (for example a failing `accept`).
-pub async fn serve<F>(listener: TcpListener, router: Router, shutdown: F) -> std::io::Result<()>
-where
-    F: Future<Output = ()> + Send + 'static,
-{
-    // The peer address is the client address for the login throttles (or the proxy's, which
-    // `accounts::client_of` resolves through the trusted proxies).
-    axum::serve(
-        listener,
-        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown)
-    .await
 }
 
 /// Completes on SIGTERM (what `docker stop` sends) or Ctrl+C.

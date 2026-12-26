@@ -15,6 +15,7 @@ use stuffcloud_app::access::{
     BEYOND_ISSUER, Declared, FOREIGN_TOKEN, ISSUER_NARROWED, PERMISSIONS_REDUCED, PERSON_TOKEN,
 };
 use stuffcloud_app::auth::Authentication;
+use stuffcloud_app::connections::{ConnectionLimits, Connections};
 use stuffcloud_app::sampler::FIRST_PAUSE;
 use stuffcloud_app::server::declared_routes;
 use stuffcloud_core::Subdomain;
@@ -1361,9 +1362,10 @@ async fn a_second_step_whose_challenge_vanishes_is_audited_as_a_failed_login() {
 async fn listen(app: &TestApp) -> std::net::SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let _server = tokio::spawn(stuffcloud_app::server::serve(
+    let _server = tokio::spawn(stuffcloud_app::connections::serve(
         listener,
         app.router.clone(),
+        Connections::new(ConnectionLimits::default(), app.state.metrics()),
         std::future::pending(),
     ));
     address

@@ -19,6 +19,7 @@ use crate::mail::Mailer;
 use crate::metrics::Metrics;
 use crate::passkeys::Passkeys;
 use crate::problem::{Problem, ProblemKind};
+use crate::request_places::{RequestLimits, Requests};
 use crate::sampler::{KeyedLimiter, LogSampler};
 use crate::secrets::Vault;
 use crate::single_sign_on::SingleSignOn;
@@ -82,6 +83,7 @@ pub struct AppState {
     audit_retention_days: i64,
     site_routes: Arc<SiteRoutes>,
     hosting: Arc<Hosting>,
+    requests: Arc<Requests>,
 }
 
 #[derive(Debug)]
@@ -117,12 +119,15 @@ impl AppState {
         accounts: Accounts,
         mailer: Mailer,
     ) -> Self {
+        let metrics = Metrics::new();
+        let turned_away = Arc::clone(metrics.turned_away());
         Self {
+            requests: Requests::new(RequestLimits::default(), turned_away),
             inner: Arc::new(Inner {
                 db,
                 policy,
                 clock,
-                metrics: Metrics::new(),
+                metrics,
                 limits,
                 passkeys: Passkeys::new(&auth.app_origin),
                 auth,
@@ -152,6 +157,21 @@ impl AppState {
             site_routes,
             ..self
         }
+    }
+
+    /// The same state with places for so many requests (ADR 0070).
+    #[must_use]
+    pub fn with_request_limits(self, limits: RequestLimits) -> Self {
+        let turned_away = Arc::clone(self.metrics().turned_away());
+        Self {
+            requests: Requests::new(limits, turned_away),
+            ..self
+        }
+    }
+
+    /// The requests that run.
+    pub(crate) const fn requests(&self) -> &Arc<Requests> {
+        &self.requests
     }
 
     /// The same state that keeps the files of sites this way.

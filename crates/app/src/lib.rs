@@ -75,6 +75,7 @@ mod cli_usage;
 mod cli_user;
 mod cli_zones;
 pub mod config;
+pub mod connections;
 pub mod edge_file;
 pub mod health;
 pub mod held_names;
@@ -98,6 +99,7 @@ pub mod password;
 pub mod problem;
 pub mod provider_client;
 pub mod request_body;
+pub mod request_places;
 pub mod resource;
 pub mod sampler;
 pub mod second_factor;
@@ -124,6 +126,8 @@ pub mod throttle;
 mod tls_provider;
 pub mod token_api;
 pub mod tokens;
+pub mod turned_away;
+mod waiting;
 pub mod zones;
 
 #[cfg(test)]

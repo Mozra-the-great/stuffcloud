@@ -152,12 +152,14 @@ use stuffcloud_core::session::Role;
 use stuffcloud_db::files::{exposed_file, exposed_files};
 use stuffcloud_db::{NewAccount, Preconditions, TotpState, WriteContext};
 use stuffcloud_mail::SmtpTransport;
+use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 use crate::access::{MatrixPolicy, permissions_markdown, verify};
 use crate::accounts::Accounts;
 use crate::auth::AuthSettings;
 use crate::config::{self, Config, Environment, ProcessEnvironment};
+use crate::connections::{self, ConnectionLimits, Connections};
 use crate::edge_file::lacks_edge;
 use crate::hosting::Hosting;
 use crate::invitations::{Issued, issue_reset_link};
@@ -1128,6 +1130,13 @@ fn configured_hosting(config: &Config) -> Hosting {
     hosting
 }
 
+/// Answers requests until SIGTERM or Ctrl+C.
+async fn answer_requests(listener: TcpListener, state: AppState) {
+    let connections = Connections::new(ConnectionLimits::default(), state.metrics());
+    let stop = server::shutdown_signal();
+    connections::serve(listener, server::router(state), connections, stop).await;
+}
+
 /// Opens and migrates the database, runs the bootstrap, then serves until SIGTERM or
 /// Ctrl+C.
 ///
@@ -1209,7 +1218,7 @@ pub fn start(config: &Config) -> Result<(), String> {
     let listen = config.listen;
     runtime.block_on(async move {
         // The log names the address the socket has: with port 0 the system chose the port.
-        let (listener, address) = tokio::net::TcpListener::bind(listen)
+        let (listener, address) = TcpListener::bind(listen)
             .await
             .and_then(|listener| {
                 let address = listener.local_addr()?;
@@ -1233,9 +1242,8 @@ pub fn start(config: &Config) -> Result<(), String> {
                 Arc::new(ProcessEnvironment),
             ),
         );
-        server::serve(listener, server::router(state), server::shutdown_signal())
-            .await
-            .map_err(|error| format!("server error: {error}"))
+        answer_requests(listener, state).await;
+        Ok::<_, String>(())
     })?;
     tracing::info!(target: "stuffcloud::server", "stopped cleanly");
     Ok(())

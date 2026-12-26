@@ -8,6 +8,7 @@
 - `docs/api/openapi.json`: generated from `app`
 - `docs/api/permissions.md`: generated from the permission matrix and the routes
 - `docs/api/problems.md`: the problem types
+- `docs/CONNECTIONS.md`: operator guide of slow clients: what the reverse proxy does and what `app` does
 - `docs/design/`: frozen reference
 - `docs/EDGE.md`: operator guide of sites with a password
 - `docs/OIDC.md`: operator guide of single sign-on

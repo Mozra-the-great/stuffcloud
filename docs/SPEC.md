@@ -1005,6 +1005,9 @@ zones:
   `stuffcloud_site_removals_waiting` and `stuffcloud_site_removals_oldest_seconds`), structured logs **without IP
   addresses**, optional OpenTelemetry tracing, **Wazuh integration** via log
   decoders/rules for auth failures, takedowns and rate-limit hits.
+- Slow clients and floods: the app has a limited number of connections and requests at once, with places of their own for the health check, for
+  people who are logged in and for strangers; whoever has kept it waiting the longest makes room
+  ([ADR 0070](adr/0070-limits-of-connections-and-slow-clients.md)). For operators: [CONNECTIONS.md](CONNECTIONS.md).
 - Upgrades: versioned migrations, release notes in `CHANGELOG.md`,
   collected at the release from the fragments in `changelog.d/`.
 

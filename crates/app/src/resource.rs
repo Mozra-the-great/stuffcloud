@@ -46,6 +46,7 @@ use zeroize::Zeroizing;
 use crate::auth::Authentication;
 use crate::problem::{Problem, ProblemKind};
 use crate::request_body::limit_of;
+use crate::request_places::NotAwaited;
 use crate::secrets::{
     SecretFieldChange, SecretMeta, SecretWriteChange, Vault, refused, secret_writes, secrets_meta,
 };
@@ -421,11 +422,17 @@ pub fn require_json(headers: &HeaderMap) -> Result<(), Problem> {
 ///
 /// # Errors
 ///
-/// A 413 problem when the body is larger, a 400 problem when it does not arrive whole, as from a client that hangs up.
+/// A 413 problem when the body is larger, a 503 problem when it comes too slowly, a 429 problem when another request needed the place, a 400 problem when it
+/// does not arrive whole, as from a client that hangs up.
 pub async fn read_body(parts: &Parts, body: Body) -> Result<Vec<u8>, Problem> {
     let limit = limit_of(parts);
     to_bytes(body, limit).await.map(Vec::from).map_err(|error| {
-        if is_too_large(&error) {
+        if let Some(why) = cause::<NotAwaited>(&error) {
+            match why {
+                NotAwaited::TooSlow => Problem::with_detail(ProblemKind::Timeout, why.to_string()),
+                NotAwaited::PlaceNeeded => Problem::places(&why.to_string()),
+            }
+        } else if cause::<LengthLimitError>(&error).is_some() {
             Problem::with_detail(
                 ProblemKind::PayloadTooLarge,
                 format!("the body is larger than {limit} bytes"),
@@ -436,16 +443,16 @@ pub async fn read_body(parts: &Parts, body: Body) -> Result<Vec<u8>, Problem> {
     })
 }
 
-/// Whether the reading of a body ended at a limit. Every layer around the body wraps the error once more.
-fn is_too_large(error: &axum::Error) -> bool {
+/// The error `E` that ended the reading of a body. Every layer around the body wraps it once more.
+fn cause<E: Error + 'static>(error: &axum::Error) -> Option<&E> {
     let mut next: Option<&(dyn Error + 'static)> = Some(error);
     while let Some(error) = next {
-        if error.is::<LengthLimitError>() {
-            return true;
+        if let Some(found) = error.downcast_ref::<E>() {
+            return Some(found);
         }
         next = error.source();
     }
-    false
+    None
 }
 
 /// Parses a writable document.

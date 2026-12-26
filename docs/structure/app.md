@@ -8,6 +8,7 @@ LAN API (axum) and command line, the binary `stuffcloud-app`.
   document
 - `bootstrap.rs`: bootstrap of an empty database (+ the bootstrap token)
 - `config.rs`: config (env + _FILE)
+- `connections.rs`: the HTTP server: how many connections, how long it waits for a head, an answer and a stop; ADR 0070
 - `health.rs`: liveness and readiness
 - `maintenance.rs`: periodic purge
 - `metrics.rs`: Prometheus metrics
@@ -16,12 +17,15 @@ LAN API (axum) and command line, the binary `stuffcloud-app`.
 - `openapi.rs`: OpenAPI (utoipa)
 - `problem.rs`: problem details
 - `request_body.rs`: how large the body of each route may be, #532
+- `request_places.rs`: places for requests of strangers, accounts and probes, how slowly a JSON body may come; ADR 0070
 - `resource.rs`: resource conventions
 - `sampler.rs`: rate-limited log lines
-- `server.rs`: the router (`table`) and the HTTP server
+- `server.rs`: the router (`table`) and the signal to stop
 - `settings.rs`: the settings groups, shared with `cli_settings.rs`
 - `state.rs`: shared state of the handlers
 - `telemetry.rs`: structured logs
+- `turned_away.rs`: the count and the log line of clients that were too slow or found no place
+- `waiting.rs`: who has kept the server waiting for the longest
 
 ## Accounts and sessions (`src/`)
 
@@ -163,6 +167,7 @@ One test binary, `tests/integration/`:
 - `site_store_id.rs`: which directory belongs to which database; a disk that is not mounted, the hand-over
 - `site_texts.rs`: texts end to end: limits, broken disks, crashes, old pages
 - `sites.rs`: hosted sites end to end, limits, whose site it is
+- `slow_clients.rs`: clients that keep places, on a real socket; ADR 0070
 - `tokens.rs`: API tokens end to end
 - `tool_switches.rs`: the settings group `tools`
 - `totp_secrets.rs`: encrypted TOTP secrets, #350

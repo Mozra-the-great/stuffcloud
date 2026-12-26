@@ -612,3 +612,33 @@ describe('what every dialect reads', () => {
     }
   });
 });
+
+describe('operators', () => {
+  // Oracle reads neither a comment at `#` nor a placeholder at `?`, so every operator can be read there.
+  const LONG = [
+    ...['<<=', '>>=', '->>', '#>>', '<=>', '!~*'],
+    ...['<=', '>=', '<>', '!=', '||', '&&', '::', '->', '#>', '=>', ':=', '!~', '~*', '<<', '>>'],
+    ...['@>', '<@', '?|', '?&', '**', '=='],
+  ];
+
+  it.each(LONG)('reads %s as one, at the end of the text and before anything else', (operator) => {
+    for (const after of ['', ' ', 'b', '1', '(', '+', '=', '<']) {
+      if (!LONG.includes(operator + after)) {
+        expect(read(operator + after, 'oracle').split(' ')[0]).toBe(
+          `operator:${JSON.stringify(operator)}`,
+        );
+      }
+    }
+  });
+
+  it('reads the longest one, and what is left on its own', () => {
+    const texts = (sql: string): string[] => tokenize(sql, 'oracle').map(({ text }) => text);
+    expect(texts('<<=>>=')).toEqual(['<<=', '>>=']);
+    expect(texts('<<<=')).toEqual(['<<', '<=']);
+    expect(texts('->>>')).toEqual(['->>', '>']);
+    expect(texts('<=>=')).toEqual(['<=>', '=']);
+    expect(texts('!~**')).toEqual(['!~*', '*']);
+    expect(texts('=-+/%')).toEqual(['=', '-', '+', '/', '%']);
+    expect(texts('<+=')).toEqual(['<', '+', '=']);
+  });
+});

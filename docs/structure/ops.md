@@ -72,6 +72,7 @@ Headers, content types and isolation of the serving layer against a real Caddy (
 - `test_hosting.py`: the life of a site with the real app and the real Caddy, up to the deletion of the account
 - `test_serving.py`: the tests
 - `test_site_passwords.py`: the password of a site with the real app, `edge` and Caddy; ADR 0063
+- `test_slow_clients.py`: half requests by the hundred, with the real app behind the real Caddy; ADR 0070
 
 ## `fuzz/`
 

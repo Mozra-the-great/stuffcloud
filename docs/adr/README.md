@@ -76,6 +76,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0067](0067-texts-as-sites.md) | A text is a site whose version is stored and published in one request; its raw files are the text, the database has the title, the names and one entity tag; pages of another renderer are written again, a few at a time | Accepted; pictures and the settings: ADR 0068 | 2026-12-25 |
 | [0068](0068-pictures-in-texts.md) | Pictures in texts need the admin and the owner; texts have header sets of their own, the route file says which, so a ban counts at once; the sizes of texts are settings below fixed bounds | Accepted | 2026-12-25 |
 | [0069](0069-edit-links-of-texts.md) | The edit link of a text: one for each, made and withdrawn by the owner, stored hashed; it reads and saves the text while it is online and does nothing else; the secret is in the fragment and in the header `Authorization: EditLink`; places and pace count for all links of an owner together | Accepted | 2026-12-26 |
+| [0070](0070-limits-of-connections-and-slow-clients.md) | `app` has a limited number of connections and of requests, with places of their own for strangers, accounts and the health check; whoever has kept it waiting the longest makes room | Accepted | 2026-12-26 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

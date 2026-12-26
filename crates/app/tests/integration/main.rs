@@ -53,6 +53,7 @@ mod site_store;
 mod site_store_id;
 mod site_texts;
 mod sites;
+mod slow_clients;
 #[path = "../../../text/tests/strict/mod.rs"]
 #[expect(dead_code, reason = "the tests of the page use the rest of it")]
 mod strict;

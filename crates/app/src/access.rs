@@ -42,6 +42,7 @@ use utoipa::openapi::OpenApi as Document;
 use crate::auth::{Authentication, note_rejection};
 use crate::problem::{Problem, ProblemKind};
 use crate::request_body::Takes;
+use crate::request_places::Who;
 use crate::sampler::Admission;
 use crate::state::AppState;
 
@@ -97,6 +98,8 @@ struct Guard {
     state: AppState,
     requirement: Requirement,
     takes: Takes,
+    /// It tells the operator how the app is.
+    probe: bool,
 }
 
 impl Endpoints {
@@ -184,6 +187,7 @@ impl Endpoints {
                     state: state.clone(),
                     requirement,
                     takes,
+                    probe: !path.starts_with("/api/"),
                 },
                 enforce,
             )),
@@ -224,8 +228,22 @@ async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Re
     };
     match decision {
         Decision::Allow => {
+            let who = if guard.probe {
+                Who::Probe
+            } else {
+                refused.map_or(Who::Stranger, |caller| Who::Account(caller.user_id))
+            };
+            let place = match guard.state.requests().begin(who) {
+                Ok(place) => place,
+                Err(problem) => return problem.into_response(),
+            };
+            let request = match guard.takes {
+                Takes::Json(_) => place.receive(request),
+                Takes::Nothing | Takes::Pieces => request,
+            };
             let most = guard.state.limits().max_body_bytes;
-            next.run(guard.takes.limit(request, most)).await
+            let response = next.run(guard.takes.limit(request, most)).await;
+            place.answer(response)
         }
         Decision::Deny(denial) => {
             refuse(

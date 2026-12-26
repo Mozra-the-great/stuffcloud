@@ -19,14 +19,14 @@ use crate::site_texts::{notes, path};
 use crate::strict;
 
 /// What a link opens.
-const LINKED: &str = "/api/v1/edit-link/text";
+pub(crate) const LINKED: &str = "/api/v1/edit-link/text";
 
 fn link_path(site: &str) -> String {
     format!("{site}/text/edit-link")
 }
 
 /// The text of [`notes`] as somebody with a link sends it.
-fn linked(content: &str) -> Value {
+pub(crate) fn linked(content: &str) -> Value {
     json!({
         "title": "Notes",
         "files": [{"name": "notes.md", "language": null, "content": content}],
@@ -43,7 +43,7 @@ fn secret_of(made: &Reply) -> String {
     secret.to_owned()
 }
 
-fn with_secret(secret: &str) -> Vec<(String, String)> {
+pub(crate) fn with_secret(secret: &str) -> Vec<(String, String)> {
     let mut headers = csrf_headers();
     headers.push(("authorization".to_owned(), format!("EditLink {secret}")));
     headers
@@ -51,14 +51,14 @@ fn with_secret(secret: &str) -> Vec<(String, String)> {
 
 impl Hosted {
     /// Makes the edit link of the site, and returns its secret.
-    async fn link(&self, site: &str) -> String {
+    pub(crate) async fn link(&self, site: &str) -> String {
         let made = self
             .ask(&self.alice, Method::POST, &link_path(site), None)
             .await;
         secret_of(&made)
     }
 
-    async fn read_with(&self, secret: &str) -> Reply {
+    pub(crate) async fn read_with(&self, secret: &str) -> Reply {
         self.app
             .call(Method::GET, LINKED, &with_secret(secret), None)
             .await

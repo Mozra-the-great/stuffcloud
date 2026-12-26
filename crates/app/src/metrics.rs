@@ -5,6 +5,7 @@
 //! standard methods or `other`, and no label ever holds a client address, user or token.
 
 use std::fmt;
+use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::header::CONTENT_TYPE;
@@ -25,6 +26,7 @@ use crate::problem::Problem;
 use crate::secrets::Stored;
 use crate::site_routes::Standing;
 use crate::state::AppState;
+use crate::turned_away::TurnedAway;
 
 /// Media type of the OpenMetrics text format.
 pub const OPENMETRICS: &str = "application/openmetrics-text; version=1.0.0; charset=utf-8";
@@ -90,6 +92,7 @@ pub struct Metrics {
     storage_unsettled: Gauge,
     removals_waiting: Gauge,
     removals_age: Gauge,
+    turned_away: Arc<TurnedAway>,
 }
 
 impl fmt::Debug for Metrics {
@@ -196,6 +199,7 @@ impl Metrics {
             "How long the oldest of them waits",
             removals_age.clone(),
         );
+        let turned_away = TurnedAway::registered(&mut registry);
         registry.register(
             "build",
             "Version of the running build",
@@ -218,7 +222,14 @@ impl Metrics {
             storage_unsettled,
             removals_waiting,
             removals_age,
+            turned_away,
         }
+    }
+
+    /// The count of the clients that were turned away.
+    #[must_use]
+    pub const fn turned_away(&self) -> &Arc<TurnedAway> {
+        &self.turned_away
     }
 
     /// Records how the route files of the sites stand.

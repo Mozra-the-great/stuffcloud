@@ -18,7 +18,8 @@ axum.workspace = true
 futures-core.workspace = true
 getrandom.workspace = true
 http-body-util.workspace = true
-hyper = { workspace = true, features = ["client"] }
+# `client`: the sign-in provider; `server`: the connections of the app (ADR 0070).
+hyper = { workspace = true, features = ["client", "server"] }
 hyper-util.workspace = true
 prometheus-client.workspace = true
 rustls.workspace = true

@@ -5,7 +5,11 @@
 //! handler change without a regenerated client fails `build`. `GET /api/v1/openapi.json`
 //! serves the same document.
 
-use axum::Json;
+use std::sync::LazyLock;
+
+use axum::body::Bytes;
+use axum::http::HeaderName;
+use axum::http::header::CONTENT_TYPE;
 use utoipa::OpenApi;
 use utoipa::openapi::OpenApi as Document;
 
@@ -432,6 +436,12 @@ pub fn to_json() -> Result<String, serde_json::Error> {
     })
 }
 
+/// The document as it is sent, made once: it is large, and one for each client that takes it slowly was 2.7 MB of memory for each (#541).
+static SENT: LazyLock<Bytes> = LazyLock::new(|| {
+    // Serialising this document does not fail; an empty answer would fail the test of the route.
+    Bytes::from(serde_json::to_vec(&document()).unwrap_or_default())
+});
+
 /// `GET /api/v1/openapi.json`.
 #[utoipa::path(
     get,
@@ -440,6 +450,19 @@ pub fn to_json() -> Result<String, serde_json::Error> {
     operation_id = "openapi",
     responses((status = 200, description = "This document", content_type = "application/json", body = Object)),
 )]
-pub async fn openapi_json() -> Json<Document> {
-    Json(document())
+pub async fn openapi_json() -> ([(HeaderName, &'static str); 1], Bytes) {
+    ([(CONTENT_TYPE, "application/json")], SENT.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_document_is_in_memory_once() {
+        let ([(name, value)], first) = openapi_json().await;
+        assert_eq!((name, value), (CONTENT_TYPE, "application/json"));
+        let (_, second) = openapi_json().await;
+        assert_eq!(first.as_ptr(), second.as_ptr());
+    }
 }

@@ -49,6 +49,7 @@ mod site_store;
 mod site_store_id;
 mod site_texts;
 mod sites;
+mod slow_clients;
 mod tokens;
 mod tool_switches;
 mod totp_secrets;

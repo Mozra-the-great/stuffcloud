@@ -28,6 +28,8 @@ and the frontend workspace scaffold in `web/` (Svelte + Vite, TypeScript strict)
 What an operator has to do for the privacy page and the imprint, and which cookies exist:
 [`docs/PRIVACY-AND-LEGAL.md`](docs/PRIVACY-AND-LEGAL.md).
 
+What the reverse proxy and the app do about slow clients and floods: [`docs/CONNECTIONS.md`](docs/CONNECTIONS.md).
+
 ## Local development stack
 
 One command starts the stack with the zone layout of production, on plain HTTP for browsers and only

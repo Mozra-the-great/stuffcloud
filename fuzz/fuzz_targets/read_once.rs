@@ -12,7 +12,10 @@ fuzz_target!(|data: &[u8]| {
         && let Ok(id) = ReadId::parse(name)
     {
         assert_eq!(name.len(), 2 * READ_ID_BYTES);
-        assert!(name.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
+        assert!(
+            name.bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        );
         assert_eq!(id.name(), name);
         assert!(ReadId::from_bytes(id.to_bytes()) == id);
     }

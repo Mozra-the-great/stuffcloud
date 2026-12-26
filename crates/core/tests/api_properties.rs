@@ -121,12 +121,15 @@ proptest! {
     }
 
     #[test]
-    fn sessions_query_accepts_only_revoke_tokens(input in "[a-z_=&%0-9]{0,40}") {
+    fn sessions_query_accepts_only_its_flags(input in "(&|revoke_tokens|end_edit_links|=true|=false|[a-z_=&%0-9]{0,3}){0,8}") {
         match SessionsQuery::parse(Some(&input)) {
             Ok(query) => {
                 let pairs: Vec<&str> = input.split('&').filter(|p| !p.is_empty()).collect();
-                prop_assert!(pairs.len() <= 1);
-                prop_assert_eq!(query.revoke_tokens, pairs.first() == Some(&"revoke_tokens=true"));
+                let known = ["revoke_tokens=true", "revoke_tokens=false", "end_edit_links=true", "end_edit_links=false"];
+                prop_assert!(pairs.iter().all(|pair| known.contains(pair)), "{:?}", pairs);
+                prop_assert!(pairs.len() <= 2);
+                prop_assert_eq!(query.revoke_tokens, pairs.contains(&"revoke_tokens=true"));
+                prop_assert_eq!(query.end_edit_links, pairs.contains(&"end_edit_links=true"));
             }
             Err(QueryError::TooLong) => prop_assert!(false, "short input"),
             Err(_) => {}

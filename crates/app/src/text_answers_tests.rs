@@ -55,7 +55,7 @@ fn the_limits_of_every_instance() {
     assert_eq!((limits.wait, limits.reserve), (5 * SECOND, 30 * SECOND));
     assert_eq!((limits.regain, limits.least), (5, SECOND / 4));
     assert_eq!(limits.longest_pause, 300 * SECOND);
-    assert_eq!(limits.waiting, 4);
+    assert_eq!((limits.waiting, limits.waiting_links), (4, 32));
 }
 
 #[tokio::test]
@@ -132,6 +132,62 @@ async fn few_requests_of_an_account_wait() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     drop(place);
     assert!(in_time(again).await.unwrap().is_ok());
+}
+
+/// The finding: each owner had four waiting requests with a link and there was no bound for all of them, so accounts that work together could take
+/// the places of strangers.
+#[tokio::test]
+async fn few_requests_with_a_link_wait_in_all() {
+    let answers = Arc::new(TextAnswers::new(AnswerLimits {
+        wait: 600 * SECOND,
+        ..AnswerLimits::default()
+    }));
+    let mut taken = Vec::new();
+    for user_id in 1..=4 {
+        taken.push(answers.begin(user_id, usual(), Shares::ONE).await.unwrap());
+    }
+    let wait = |holder: Holder| {
+        let answers = Arc::clone(&answers);
+        tokio::spawn(async move { answers.begin(holder, usual(), Shares::ONE).await })
+    };
+    let waiting = |line: &Arc<Places>, count: usize| {
+        let line = Arc::clone(line);
+        in_time(async move {
+            while line.in_use() < count {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert_eq!(line.in_use(), count);
+        })
+    };
+    let links: Vec<_> = (0..32).map(|n| wait(Holder::Links(100 + n / 4))).collect();
+    waiting(&answers.waiting_links, 32).await;
+    // The next one goes at once, also when its owner has none that waits.
+    let refused = in_time(answers.begin(Holder::Links(200), usual(), Shares::ONE)).await;
+    let said = refused.unwrap_err().body().detail.unwrap();
+    assert!(said.starts_with("as many answers with a text"), "{said}");
+    // Accounts wait as before.
+    let account = wait(Holder::Account(100));
+    waiting(&answers.waiting, 1).await;
+    // One place is free again, and one more can wait.
+    links.first().unwrap().abort();
+    waiting_ends(&answers.waiting_links, 31).await;
+    let next = wait(Holder::Links(200));
+    waiting(&answers.waiting_links, 32).await;
+    for request in links.into_iter().skip(1).chain([account, next]) {
+        request.abort();
+    }
+    waiting_ends(&answers.waiting_links, 0).await;
+}
+
+/// Waits until no more than `count` requests wait.
+async fn waiting_ends(line: &Arc<Places>, count: usize) {
+    in_time(async {
+        while line.in_use() > count {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert_eq!(line.in_use(), count);
 }
 
 #[tokio::test]

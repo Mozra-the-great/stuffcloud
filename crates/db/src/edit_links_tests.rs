@@ -1,6 +1,7 @@
 //! Tests of [`crate::edit_links`].
 
 use stuffcloud_core::Subdomain;
+use stuffcloud_core::account::Login;
 use stuffcloud_core::etag::Condition;
 use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::session::{Role, UserKind};
@@ -11,8 +12,8 @@ use stuffcloud_core::zone::{Domain, Zone};
 
 use super::*;
 use crate::{
-    Credential, CredentialKind, NewSite, NewText, Preconditions, SiteCreation, SiteHost, SiteName,
-    SiteOwner, SiteUsage, TextStart, token_hash,
+    Along, Credential, CredentialKind, NewSite, NewText, Preconditions, ResetIssue, SiteCreation,
+    SiteHost, SiteName, SiteOwner, SiteUsage, TextStart, token_hash,
 };
 
 const NOW: i64 = 1_800_000_000_000;
@@ -450,4 +451,129 @@ fn a_link_goes_with_its_site() {
         .query_row("SELECT COUNT(*) FROM site_edit_links", [], |row| row.get(0))
         .unwrap();
     assert_eq!(rows, 0);
+}
+
+/// A site of the account with a link, without the way there.
+fn linked_site(scene: &Scene, name: &str, owner: i64, byte: u8) -> i64 {
+    let id = scene.new_site(name);
+    scene.sql(&format!(
+        "UPDATE sites SET owner_id = {owner} WHERE id = {id}"
+    ));
+    let conn = scene.db.lock().unwrap();
+    let _rows = conn
+        .execute(
+            "INSERT INTO site_edit_links (site_id, token_hash, created_at) VALUES (?1, ?2, ?3)",
+            params![id, &hash(byte)[..], NOW],
+        )
+        .unwrap();
+    drop(conn);
+    id
+}
+
+fn has_link(scene: &Scene, site: i64) -> bool {
+    let conn = scene.db.lock().unwrap();
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM site_edit_links WHERE site_id = ?1)",
+        [site],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+/// All of the account and nobody else's, each written down, and only when it is asked for.
+#[test]
+fn signing_out_everywhere_ends_the_links_of_the_account_when_asked() {
+    let scene = Scene::new();
+    let another = |login: &str, kind| {
+        let made = scene.db.create_user(login, kind, Role::User, None, 1);
+        made.unwrap().id
+    };
+    let bob = another("bob", UserKind::Person);
+    let robot = another("robot", UserKind::Service);
+    let _site = scene.link(1, NOW);
+    let field = linked_site(&scene, "field", scene.alice, 2);
+    let theirs = [
+        linked_site(&scene, "bobs", bob, 3),
+        linked_site(&scene, "robots", robot, 4),
+    ];
+    let before = scene.site(scene.garden);
+    let out = |along| {
+        let who = (Some("user:1"), Some("user:1/session"));
+        let ended = scene
+            .db
+            .sign_out_everywhere(scene.alice, along, who, NOW + 1);
+        ended.unwrap().edit_links
+    };
+    assert_eq!(out(Along::default()), 0);
+    assert!(scene.opens(1, NOW + 1) && has_link(&scene, field));
+    assert_eq!(scene.site(scene.garden), before);
+    let written = scene.actions().len();
+
+    let along = Along {
+        tokens: false,
+        edit_links: true,
+    };
+    assert_eq!(out(along), 2);
+    assert!(!scene.opens(1, NOW + 1) && !has_link(&scene, field));
+    assert!(theirs.iter().all(|site| has_link(&scene, *site)));
+    let after = scene.site(scene.garden);
+    assert_eq!((after.edit_link_at, after.updated_at), (None, NOW + 1));
+    assert_ne!(after.etag(), before.etag());
+    let row = |site: i64| {
+        (
+            EDIT_LINK_REMOVED.to_owned(),
+            site.to_string(),
+            Some("user:1/session".to_owned()),
+        )
+    };
+    let rows = scene.actions();
+    assert_eq!(
+        rows.get(written..).unwrap(),
+        [row(scene.garden), row(field)]
+    );
+    // There are none any more.
+    assert_eq!(out(along), 0);
+    assert_eq!(scene.actions().len(), written + 2);
+}
+
+/// One transaction: with a link that cannot be ended there is no new password either.
+#[test]
+fn a_reset_ends_the_links_when_asked_or_nothing_happens() {
+    let scene = Scene::new();
+    let _site = scene.link(1, NOW);
+    let issue = |byte| {
+        let issued = scene.db.issue_password_reset(
+            &Login::parse("alice").unwrap(),
+            &hash(byte),
+            None,
+            NOW + 1000,
+            NOW,
+        );
+        assert!(matches!(issued.unwrap(), ResetIssue::Issued(_)));
+    };
+    let redeem = |byte, links| {
+        let redeemed = scene
+            .db
+            .redeem_password_reset(&hash(byte), "new", links, NOW + 1);
+        redeemed.map(|user| user.is_some())
+    };
+    issue(10);
+    assert!(redeem(10, false).unwrap());
+    assert!(scene.opens(1, NOW + 1));
+
+    issue(11);
+    scene.sql(
+        "CREATE TRIGGER no_end BEFORE DELETE ON site_edit_links BEGIN SELECT RAISE(ABORT, 'no'); END",
+    );
+    assert!(redeem(11, true).is_err());
+    assert!(scene.opens(1, NOW + 1));
+    scene.sql("DROP TRIGGER no_end");
+    // The link of the reset was not used up either.
+    assert!(redeem(11, true).unwrap());
+    assert!(!scene.opens(1, NOW + 1));
+    let last = scene.actions().pop().unwrap();
+    assert_eq!(
+        (last.0.as_str(), last.2.as_deref()),
+        (EDIT_LINK_REMOVED, Some("user:1"))
+    );
 }

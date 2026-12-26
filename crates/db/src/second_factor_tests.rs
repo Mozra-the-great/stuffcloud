@@ -2535,17 +2535,18 @@ fn a_password_reset_ends_the_open_challenges_of_that_account_only() {
     ));
     // A token that is unknown, or expired, redeems nothing and ends nothing.
     assert_eq!(
-        db.redeem_password_reset(&hash(41), "x", NOW + 1).unwrap(),
+        db.redeem_password_reset(&hash(41), "x", false, NOW + 1)
+            .unwrap(),
         None
     );
     assert_eq!(
-        db.redeem_password_reset(&hash(40), "x", NOW + 10_000)
+        db.redeem_password_reset(&hash(40), "x", false, NOW + 10_000)
             .unwrap(),
         None
     );
     assert_eq!(challenges_of(&db, &alice), 1);
     assert!(
-        db.redeem_password_reset(&hash(40), "reset-phc", NOW + 1)
+        db.redeem_password_reset(&hash(40), "reset-phc", false, NOW + 1)
             .unwrap()
             .is_some()
     );
@@ -4415,7 +4416,7 @@ fn the_second_step_starts_a_session_only_for_the_unchanged_password() {
                 .issue_password_reset(&login, &link, None, now + 1000, now)
                 .unwrap();
             assert!(
-                db.redeem_password_reset(&link, "third", now)
+                db.redeem_password_reset(&link, "third", false, now)
                     .unwrap()
                     .is_some()
             );

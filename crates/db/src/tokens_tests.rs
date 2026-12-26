@@ -2324,11 +2324,16 @@ fn logging_out_everywhere_can_take_the_tokens_along() {
         .unwrap();
     let _ = put(&db, &alice, "ci", &fields(&["sites:read"], None), 1, NOW);
     let _ = put(&db, &bob, "bobs", &fields(&["sites:read"], None), 2, NOW);
-    let (ended, revoked) = db
-        .end_user_sessions_and_tokens(alice.id, Some("user:1"), Some("user:1/session"), NOW + 1)
+    let along = Along {
+        tokens: true,
+        edit_links: false,
+    };
+    let who = (Some("user:1"), Some("user:1/session"));
+    let ended = db
+        .sign_out_everywhere(alice.id, along, who, NOW + 1)
         .unwrap();
-    assert_eq!(ended, 2);
-    assert_eq!(names(&revoked), [pair("alice", "ci")]);
+    assert_eq!((ended.sessions, ended.edit_links), (2, 0));
+    assert_eq!(names(&ended.tokens), [pair("alice", "ci")]);
     assert_eq!(db.session_count(alice.id).unwrap(), 0);
     assert_eq!(db.session_count(bob.id).unwrap(), 1);
     assert!(!live(&db, 1, NOW + 1));
@@ -2352,9 +2357,13 @@ fn logging_out_everywhere_can_take_the_tokens_along() {
     );
     // Without sessions or tokens it still answers.
     assert_eq!(
-        db.end_user_sessions_and_tokens(alice.id, None, None, NOW + 2)
+        db.sign_out_everywhere(alice.id, along, (None, None), NOW + 2)
             .unwrap(),
-        (0, vec![])
+        SignedOut {
+            sessions: 0,
+            tokens: vec![],
+            edit_links: 0,
+        }
     );
 }
 

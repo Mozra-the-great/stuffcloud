@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Input, Mascot, StatusMessage, toast } from '@mozra-the-great/kern';
+  import { Checkbox, Input, Mascot, StatusMessage, toast } from '@mozra-the-great/kern';
   import { onMount, tick } from 'svelte';
   import '../../app/pages/page.css';
   import { getNavigate } from '../../app/context.ts';
@@ -39,6 +39,7 @@
   let nameMissing = $state(false);
   let password = $state('');
   let repeated = $state('');
+  let endEditLinks = $state(false);
   let errors = $state.raw<FieldErrors>({});
   let acceptedHeading: HTMLElement | undefined = $state();
   let open = true;
@@ -117,10 +118,13 @@
 
   async function reset(): Promise<string | undefined> {
     notice = undefined;
-    const result = await resetPassword(session, String(secret), password);
+    const links = endEditLinks;
+    const result = await resetPassword(session, String(secret), password, links);
     if (result.kind === 'done') {
       // Said even when the visitor has left the page: it happened.
-      toast.ok(t('reset.done'), { duration: 0 });
+      toast.ok(t('reset.done', { links: t(links ? 'reset.linksEnded' : 'reset.linksStay') }), {
+        duration: 0,
+      });
       if (open) {
         navigate(LOGIN_PATH, { replace: true });
       }
@@ -167,6 +171,13 @@
         send={reset}
       >
         <NewPassword {minimum} bind:password bind:repeated {errors} onedit={edited} />
+        <!-- How many there are is not said: whoever has only the link is not known to be the owner yet. -->
+        <Checkbox
+          label={t('reset.linksToo')}
+          hint={t('account.linksHint')}
+          name="end-edit-links"
+          bind:checked={endEditLinks}
+        />
       </AccountForm>
     {:else if accepted}
       <h2 tabindex="-1" bind:this={acceptedHeading}>{t('reset.accepted')}</h2>

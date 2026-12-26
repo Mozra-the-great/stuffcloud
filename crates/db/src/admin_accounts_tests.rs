@@ -824,7 +824,7 @@ fn the_reset_links_an_admin_issued_end_with_the_admin() {
         }
         let _ended = done(&put(&db, "alice", spec));
         let redeemed = |byte| {
-            db.redeem_password_reset(&hash(byte), "new", LATER)
+            db.redeem_password_reset(&hash(byte), "new", false, LATER)
                 .unwrap()
                 .is_some()
         };
@@ -919,7 +919,10 @@ fn a_reset_link_from_before_does_not_work_after_enabling() {
         Ok(ResetIssue::Issued(_))
     ));
     let _ended = done(&put(&db, "alice", off(Role::User)));
-    let redeem = || db.redeem_password_reset(&hash(30), "new", LATER).unwrap();
+    let redeem = || {
+        db.redeem_password_reset(&hash(30), "new", false, LATER)
+            .unwrap()
+    };
     assert_eq!(redeem(), None);
     let _ended = done(&put(&db, "alice", USER));
     assert_eq!(redeem(), None);
@@ -1326,7 +1329,7 @@ fn an_account_that_was_an_admin_stays_marked() {
         ResetIssue::Issued(user.clone())
     );
     assert_eq!(
-        db.redeem_password_reset(&hash(92), "another-stored-password", LATER)
+        db.redeem_password_reset(&hash(92), "another-stored-password", false, LATER)
             .unwrap(),
         Some(user)
     );
@@ -1353,7 +1356,11 @@ fn a_link_that_is_not_the_operators_does_not_reach_a_marked_account() {
         .execute("UPDATE users SET admin_until = 1 WHERE id = ?1", [alice.id])
         .unwrap();
     assert_eq!(db.password_reset_target(&hash(93), NOW).unwrap(), None);
-    assert_eq!(db.redeem_password_reset(&hash(93), "x", NOW).unwrap(), None);
+    assert_eq!(
+        db.redeem_password_reset(&hash(93), "x", false, NOW)
+            .unwrap(),
+        None
+    );
 }
 
 #[test]

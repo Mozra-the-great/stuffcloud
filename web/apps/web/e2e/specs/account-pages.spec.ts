@@ -9,6 +9,7 @@ import {
 } from '../support/account-api.ts';
 import { attachScreenshot, expect, test } from '../support/fixtures.ts';
 import { expectKeyboardOnly, open } from '../support/keyboard.ts';
+import { EDIT_SECRET } from '../support/mock-texts.ts';
 import { expectNoHorizontalScroll } from '../support/reflow.ts';
 
 // Registration, password reset and password change (#141, ADR 0030) against the mocked API. What becomes
@@ -194,6 +195,25 @@ test.describe('a forgotten password', () => {
     );
     await a11y.check(page, 'login after the reset');
     await signInWith(page, api, NEXT);
+  });
+
+  test('the link ends the edit links too when that is chosen', async ({ page, api, a11y }) => {
+    api.texts.list = [{ address: 'garden.example.org', title: '', files: [], secret: EDIT_SECRET }];
+    await page.goto(`/password-reset#token=${RESET_LINK}`);
+    const links = page.getByRole('checkbox', { name: 'Also end the edit links of my texts' });
+    await expect(links).not.toBeChecked();
+    await field(page, 'New password').fill(NEXT);
+    await field(page, 'Repeat the new password').fill(NEXT);
+    await links.focus();
+    await page.keyboard.press('Space');
+    await a11y.check(page, 'reset, edit links chosen');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await expectHeading(page, 'Sign in');
+    await expect(page.getByText('The new password is set.')).toContainText(
+      'The edit links of your texts have ended.',
+    );
+    expect(api.texts.list.every(({ secret }) => secret === undefined)).toBe(true);
   });
 });
 

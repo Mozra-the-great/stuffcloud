@@ -518,6 +518,25 @@ describe('signing out', () => {
     expect(session.view).toEqual({ kind: 'signed-out' });
   });
 
+  it('ends the edit links too when it is asked to, also when it has to repeat the request', async () => {
+    const { server, session } = await inside();
+    server.on(READ, signedIn(TOKENS.second));
+    server.on(
+      LEAVE_ALL,
+      problem(401, 'unauthenticated'),
+      json({ ended: 3, revoked_tokens: 0, ended_edit_links: 2 }),
+    );
+    await expect(session.signOut('everywhere', true)).resolves.toEqual({
+      kind: 'signed-out',
+      ended: 3,
+      editLinks: 2,
+    });
+    const url = `${ORIGIN}/api/v1/auth/sessions?end_edit_links=true`;
+    expect(
+      server.seen.filter(({ operation }) => operation === LEAVE_ALL).map((call) => call.url),
+    ).toEqual([url, url]);
+  });
+
   it.each([
     ['here', LEAVE, new Response(null, { status: 204 }), undefined],
     ['everywhere', LEAVE_ALL, json({ ended: 2, revoked_tokens: 0 }), 2],

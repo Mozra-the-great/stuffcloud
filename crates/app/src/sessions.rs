@@ -10,7 +10,8 @@
 //!   failed step-ups they made ([`crate::throttle::Throttles::forget_sessions`], #331);
 //!   `?revoke_tokens=true` also revokes every API token of the account and what they made
 //!   (ADR 0023 addendum, #299). Tokens are kept by default: they are the account's automation, and
-//!   ending the sessions does not say they leaked.
+//!   ending the sessions does not say they leaked. `?end_edit_links=true` ends the edit links of the
+//!   texts of the account (ADR 0069 addendum), which stay by default too.
 //!
 //! Logging in is not here: it is part of the login flows (`crate::accounts` for passwords,
 //! A-04 to A-06 for the others), which start the session through [`crate::auth::start_session`]
@@ -28,7 +29,7 @@ use stuffcloud_core::second_factor::fresh_until;
 use stuffcloud_core::session::{Role, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 use stuffcloud_db::auth::{actor, session_actor};
-use stuffcloud_db::{Session, token_hash};
+use stuffcloud_db::{Along, Session, token_hash};
 use utoipa::ToSchema;
 
 use crate::auth::{
@@ -112,6 +113,8 @@ pub struct EndedSessions {
     /// How many API tokens were revoked with them, with what they made (`revoke_tokens=true`;
     /// otherwise 0: the tokens stay).
     pub revoked_tokens: u64,
+    /// How many edit links of texts of the account ended with them (`end_edit_links=true`; otherwise 0: the links stay).
+    pub ended_edit_links: u64,
 }
 
 /// Adds the headers that delete both cookies.
@@ -261,26 +264,26 @@ async fn end_all_sessions(state: &AppState, request: Request<Body>) -> Result<Re
     let now = state.now_millis();
     let user_id = session.user.id;
     let counts = state.clone();
-    let (ended, revoked) = state
+    let along = Along {
+        tokens: query.revoke_tokens,
+        edit_links: query.end_edit_links,
+    };
+    let ended = state
         .db_as(&caller, move |db| {
-            let who = actor(user_id);
-            let token_who = session_actor(user_id);
-            let done = if query.revoke_tokens {
-                db.end_user_sessions_and_tokens(user_id, Some(&who), Some(&token_who), now)
-                    .map(|(ended, tokens)| (ended, tokens.len()))
-            } else {
-                db.end_user_sessions(user_id, Some(&who), now)
-                    .map(|ended| (ended, 0))
-            }?;
+            let (who, credential) = (actor(user_id), session_actor(user_id));
+            let ended =
+                db.sign_out_everywhere(user_id, along, (Some(&who), Some(&credential)), now)?;
             // Whoever made wrong attempts from one of them is out; the owner's next session starts
             // clean. In here, because this runs to its end also when the client hangs up (#342).
             counts.accounts().throttles().forget_sessions(user_id);
-            Ok(done)
+            Ok(ended)
         })
         .await?;
+    let count = |number: usize| u64::try_from(number).unwrap_or(u64::MAX);
     let mut response = Json(EndedSessions {
-        ended: u64::try_from(ended).unwrap_or(u64::MAX),
-        revoked_tokens: u64::try_from(revoked).unwrap_or(u64::MAX),
+        ended: count(ended.sessions),
+        revoked_tokens: count(ended.tokens.len()),
+        ended_edit_links: count(ended.edit_links),
     })
     .into_response();
     clear_cookies(&mut response);
@@ -295,10 +298,11 @@ async fn end_all_sessions(state: &AppState, request: Request<Body>) -> Result<Re
     operation_id = "deleteSessions",
     params(
         ("revoke_tokens" = Option<bool>, Query, description = "`true`: also revoke every API token of the account and what they made (default: the tokens stay)"),
+        ("end_edit_links" = Option<bool>, Query, description = "`true`: also end every edit link of the texts of the account (default: the links stay). Those to texts of service accounts stay in any case"),
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions; the generated client adds it when given `csrfToken`)"),
     ),
     responses(
-        (status = 200, description = "Every session of the account has ended (and with `revoke_tokens=true` every API token is revoked); both cookies are deleted", body = EndedSessions),
+        (status = 200, description = "Every session of the account has ended (and with `revoke_tokens=true` every API token is revoked, with `end_edit_links=true` every edit link has ended); both cookies are deleted", body = EndedSessions),
         (status = 400, description = "Malformed or unknown query parameter", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "There is no session", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),

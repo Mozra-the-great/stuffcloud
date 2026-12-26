@@ -287,7 +287,7 @@ fn a_login_that_checked_a_password_changed_since_starts_nothing() {
         .issue_password_reset(&login("bob"), &hash(30), None, 900, 100)
         .unwrap();
     assert!(
-        db.redeem_password_reset(&hash(30), "reset", 200)
+        db.redeem_password_reset(&hash(30), "reset", false, 200)
             .unwrap()
             .is_some()
     );
@@ -569,7 +569,7 @@ fn a_promotion_to_admin_deletes_every_link_but_the_operators() {
     for token in [1, 3] {
         assert_eq!(db.password_reset_target(&hash(token), 2_001).unwrap(), None);
         assert_eq!(
-            db.redeem_password_reset(&hash(token), "taken-over", 2_001)
+            db.redeem_password_reset(&hash(token), "taken-over", false, 2_001)
                 .unwrap(),
             None
         );
@@ -579,7 +579,7 @@ fn a_promotion_to_admin_deletes_every_link_but_the_operators() {
     // The operator's link reaches an admin account.
     assert_eq!(origin_of(&db, bob.id).as_deref(), Some("operator"));
     assert!(
-        db.redeem_password_reset(&hash(2), "by-the-operator", 2_001)
+        db.redeem_password_reset(&hash(2), "by-the-operator", false, 2_001)
             .unwrap()
             .is_some()
     );
@@ -612,7 +612,7 @@ fn only_the_operators_link_is_redeemed_for_an_admin_account() {
     for (token, user) in [(1, &alice), (2, &carol)] {
         assert_eq!(db.password_reset_target(&hash(token), 1_001).unwrap(), None);
         assert_eq!(
-            db.redeem_password_reset(&hash(token), "taken-over", 1_001)
+            db.redeem_password_reset(&hash(token), "taken-over", false, 1_001)
                 .unwrap(),
             None
         );
@@ -634,7 +634,7 @@ fn only_the_operators_link_is_redeemed_for_an_admin_account() {
         .execute("UPDATE users SET role = 'user' WHERE id = ?1", [alice.id])
         .unwrap();
     assert_eq!(
-        db.redeem_password_reset(&hash(1), "reset", 1_001)
+        db.redeem_password_reset(&hash(1), "reset", false, 1_001)
             .unwrap()
             .map(|user| user.id),
         Some(alice.id)

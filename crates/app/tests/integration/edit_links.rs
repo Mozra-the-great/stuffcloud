@@ -931,3 +931,84 @@ async fn a_token_makes_and_withdraws_a_link() {
     assert_eq!(gone.status, 200);
     let _refused = hosted.refused(&secret).await;
 }
+
+/// A text of bob with a link. Its secret.
+async fn link_of_bob(hosted: &Hosted) -> String {
+    let site = json!({"visibility": "internal"});
+    for (path, body) in [(MEADOW.to_owned(), site), (path(MEADOW), notes("bob"))] {
+        let made = hosted
+            .ask(&hosted.bob, Method::PUT, &path, Some(body))
+            .await;
+        assert!(made.status.is_success(), "{path}: {}", made.text());
+    }
+    let path = link_path(MEADOW);
+    secret_of(&hosted.ask(&hosted.bob, Method::POST, &path, None).await)
+}
+
+/// The links end only when the person asks for it, and the answer counts them. Those of others are no matter of theirs.
+#[tokio::test]
+async fn signing_out_everywhere_ends_the_links_when_asked() {
+    let mut hosted = Hosted::new().await;
+    hosted.text(GARDEN, "one").await;
+    let secret = hosted.link(GARDEN).await;
+    let bobs = link_of_bob(&hosted).await;
+    for (query, ended) in [
+        ("", 0),
+        ("?end_edit_links=false", 0),
+        ("?end_edit_links=true", 1),
+        ("?end_edit_links=true", 0),
+    ] {
+        let path = format!("/api/v1/auth/sessions{query}");
+        let out = hosted.ask(&hosted.alice, Method::DELETE, &path, None).await;
+        assert_eq!(
+            out.json(),
+            json!({"ended": 1, "revoked_tokens": 0, "ended_edit_links": ended}),
+            "{query}"
+        );
+        hosted.logins_again();
+        // Once they are over they stay over.
+        let status = hosted.read_with(&secret).await.status;
+        let over = query.ends_with("true");
+        assert_eq!(status, if over { 401 } else { 200 }, "{query}");
+    }
+    assert_eq!(hosted.read_with(&bobs).await.status, 200);
+    let actor = format!("user:{}/session", hosted.alice.session.user.id);
+    assert_eq!(hosted.actors("site.edit_link_removed"), [actor]);
+}
+
+/// With the link from an admin. The answer says nothing about the edit links in any case.
+#[tokio::test]
+async fn a_password_reset_ends_the_links_when_asked() {
+    let hosted = Hosted::new().await;
+    hosted.text(GARDEN, "one").await;
+    let secret = hosted.link(GARDEN).await;
+    let bobs = link_of_bob(&hosted).await;
+    for (choice, status) in [(None, 200), (Some(false), 200), (Some(true), 401)] {
+        let link = "/api/v1/admin/users/alice/password-reset";
+        let link = hosted.ask(&hosted.root, Method::POST, link, None).await;
+        assert_eq!(link.status, 201, "{}", link.text());
+        let mut body = json!({"token": link.json()["token"], "password": "short"});
+        if let Some(choice) = choice {
+            body["end_edit_links"] = json!(choice);
+        }
+        let reset = "/api/v1/auth/password-reset";
+        let headers = csrf_headers();
+        let send = |body: Value| {
+            let headers = &headers;
+            let app = &hosted.app;
+            async move { app.call(Method::POST, reset, headers, Some(&body)).await }
+        };
+        // A reset that is refused ends nothing.
+        send(body.clone())
+            .await
+            .assert_problem(422, "validation-failed");
+        assert_eq!(hosted.read_with(&secret).await.status, 200);
+        body["password"] = json!("a brand new passphrase");
+        let done = send(body).await;
+        assert_eq!((done.status.as_u16(), done.text()), (204, String::new()));
+        assert_eq!(hosted.read_with(&secret).await.status, status, "{choice:?}");
+    }
+    assert_eq!(hosted.read_with(&bobs).await.status, 200);
+    let actor = format!("user:{}", hosted.alice.session.user.id);
+    assert_eq!(hosted.actors("site.edit_link_removed"), [actor]);
+}

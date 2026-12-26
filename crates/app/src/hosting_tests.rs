@@ -746,3 +746,10 @@ fn every_kind_of_error_has_its_own_sort() {
         assert_eq!(sort(&error), (name, true));
     }
 }
+
+impl Places {
+    /// How many are taken.
+    pub(crate) fn in_use(&self) -> usize {
+        lock(&self.running).values().map(|taken| taken.shares).sum()
+    }
+}

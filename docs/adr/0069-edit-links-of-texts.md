@@ -53,7 +53,8 @@
    - **So an account with a link has twice the places and twice the time.** Two such accounts can hold all places for bodies, where it takes four without links. One cap for both would bring the old numbers back, but then whoever has the link takes places of the owner.
    - **Among the requests that run at once (ADR 0070), those with a link are strangers.** There is no account behind them, and as requests of the owner they could take the 64 places that the owner has. They are texts: the pace of JSON bodies does not hold for them, so a large text on
      a slow line arrives, and none of them goes for another request. The links of one owner take few of the places of strangers: at most eight bodies in all are on their way (more only when the largest text is larger), as many answers as the server has places for, and four requests for each owner that wait for one, five seconds at most.
-     **The waiting ones have a limit for each owner, and none for all together.** So about 45 to 50 accounts that work together could hold all 192 places of strangers with the links of their texts. People who are logged in have places of their own and are not affected.
+     **The waiting ones have a limit for all owners together as well**: 32 (`AnswerLimits::waiting_links`), and the next one gets a `429` at once. Without it about 45 to 50 accounts that work together could hold all 192 places of strangers with the links of their texts. Accounts wait in a line of their own, so links do not
+     take from them. The price: while accounts that work together keep these 32, a link of somebody else has to try again when no answer is free at that moment.
      When the server is at work for 192 strangers at once, a link gets a `429` like any of them.
    - What the owner uses and may use is not told to the holder. A full account is "no room for this much", with the advice to ask whoever gave the link. **It can be found out all the same**: with `?dry_run=true` and texts of different sizes somebody can try how much still fits, within the pace of writes.
 10. **The audit log says what was done with a link, not by whom**: the actor is `site:<number>/edit-link`. No address of the client and nothing of the secret is kept. `site.edit_link_set` and `site.edit_link_removed` are the owner's.
@@ -68,7 +69,7 @@
 - Negative: **a link is as safe as the place where it is kept.** Who has it can empty the text. There are no older versions of a text to go back to.
 - Negative: the page takes the secret out of the address first, but **the history of the browser may keep the address with which the page was opened**. Nobody has reproduced that; it depends on the browser. On a shared computer the history should be cleared, or the link replaced afterwards.
 - Negative: nobody can be told apart. With one link for five people, the log says "the link".
-- Negative: changing or resetting the password, signing out everywhere, and revoking the API token that made a link end no link. Links are not ways to sign in. `/account/texts` shows them, and the texts for signing out everywhere and after a password reset say that they stay.
+- Negative: changing the password and revoking the API token that made a link end no link, and resetting the password and signing out everywhere end them only when the person chooses that (addendum). Links are not ways to sign in. `/account/texts` shows them.
 - Negative: a proxy in front of the app that asks for a password itself (Basic Auth) needs the header `Authorization` too, so `/edit` probably does not work behind it (README, "Reverse proxy").
 - Negative: tools that are made from the OpenAPI document may leave the header out: OpenAPI ignores a parameter named `Authorization`.
 
@@ -89,3 +90,16 @@
 ## Links
 
 - SPEC sections 6, 8.1 and 10; ADR 0005, ADR 0030, ADR 0045, ADR 0064, ADR 0067, ADR 0068; [hosting.md](../security/hosting.md), [auth.md](../security/auth.md).
+
+## Addendum: ending all links with a reset or a sign-out (2026-12-26)
+
+The owner decided that whoever resets the password or signs out everywhere is asked whether the edit links should end too.
+
+1. **A choice, and off by default.** A link is given away on purpose, and somebody who signs out because of a lost phone should not take it from others unasked. Whoever fears that somebody else had the account ends all of them with one tick.
+2. **Fields in the requests that there are**: `end_edit_links` in the body of `POST /api/v1/auth/password-reset`, and `?end_edit_links=true` for `DELETE /api/v1/auth/sessions`, next to `revoke_tokens`. Without them everything is as before.
+3. **In the same transaction** as the new password or the end of the sessions: all of it happens or nothing. Each link that ends has its row `site.edit_link_removed` in the audit log, with the session as the actor, or the account after a reset. A change that is being
+   published at that moment still appears (decision 7).
+4. **The links of the person's own texts, and no others.** Service accounts are accounts of their own, which nobody signs in to and which have no password. An admin withdraws nothing there with a sign-out; whoever has a token of the service account does it for each text.
+5. **How many ended is said only after a sign-out** (`ended_edit_links`). The answer to a reset stays an empty `204`, and the page does not say how many there are: whoever has only the link of a reset has not shown yet that the account is theirs.
+6. **API tokens stay after a sign-out unless `revoke_tokens=true` is given too**, and one with `sites:write` can make a new link. The page says that they stay.
+7. **No command**: the operator has none that resets a password or signs somebody out. `reset-link` only makes the link, and the choice belongs to whoever uses it. `site remove-edit-link <id>` ends a single one.

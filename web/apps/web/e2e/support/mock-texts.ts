@@ -32,6 +32,15 @@ export class MockTexts {
     this.#origin = origin;
   }
 
+  /** Ends every edit link; returns how many there were. */
+  endLinks(): number {
+    const linked = this.list.filter(({ secret }) => secret !== undefined);
+    for (const text of linked) {
+      text.secret = undefined;
+    }
+    return linked.length;
+  }
+
   /** Somebody else changes the texts. */
   changed(): void {
     this.#version += 1;

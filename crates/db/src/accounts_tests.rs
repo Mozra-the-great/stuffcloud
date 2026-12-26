@@ -527,15 +527,24 @@ fn reset_tokens_are_single_use_short_lived_and_end_every_session() {
     assert_eq!(target.user, alice);
     assert_eq!(target.email.as_deref(), Some("alice@example.com"));
     assert_eq!(db.password_reset_target(&hash(11), 600).unwrap(), None);
-    assert_eq!(db.redeem_password_reset(&hash(10), "x", 120).unwrap(), None);
-    assert_eq!(db.redeem_password_reset(&hash(11), "x", 600).unwrap(), None);
     assert_eq!(
-        db.redeem_password_reset(&hash(11), "reset-phc", 599)
+        db.redeem_password_reset(&hash(10), "x", false, 120)
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        db.redeem_password_reset(&hash(11), "x", false, 600)
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        db.redeem_password_reset(&hash(11), "reset-phc", false, 599)
             .unwrap(),
         Some(alice.clone())
     );
     assert_eq!(
-        db.redeem_password_reset(&hash(11), "again", 599).unwrap(),
+        db.redeem_password_reset(&hash(11), "again", false, 599)
+            .unwrap(),
         None
     );
     assert_eq!(db.session_count(alice.id).unwrap(), 0);
@@ -626,7 +635,8 @@ fn a_password_change_deletes_the_open_reset_token() {
     let _ended = db.set_password(alice.id, "changed", None, 200).unwrap();
     assert_eq!(db.password_reset_target(&hash(30), 201).unwrap(), None);
     assert_eq!(
-        db.redeem_password_reset(&hash(30), "undo", 201).unwrap(),
+        db.redeem_password_reset(&hash(30), "undo", false, 201)
+            .unwrap(),
         None
     );
     // Another account's link is untouched.
@@ -713,7 +723,8 @@ fn links_and_invitations_from_the_future_are_over() {
         assert_eq!(shown.reset_link.is_some(), works);
         if !works {
             assert_eq!(
-                db.redeem_password_reset(&hash(2), "new", now).unwrap(),
+                db.redeem_password_reset(&hash(2), "new", false, now)
+                    .unwrap(),
                 None
             );
             let refused = db
@@ -1187,8 +1198,16 @@ fn redeeming_a_reset_revokes_every_token_of_the_account() {
         ResetIssue::Issued(alice.clone())
     );
     // A token that is no reset (unknown, or expired) revokes nothing.
-    assert_eq!(db.redeem_password_reset(&hash(11), "x", 120).unwrap(), None);
-    assert_eq!(db.redeem_password_reset(&hash(10), "x", 500).unwrap(), None);
+    assert_eq!(
+        db.redeem_password_reset(&hash(11), "x", false, 120)
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        db.redeem_password_reset(&hash(10), "x", false, 500)
+            .unwrap(),
+        None
+    );
     assert!(
         [1, 2, 3, 4]
             .into_iter()
@@ -1200,7 +1219,7 @@ fn redeeming_a_reset_revokes_every_token_of_the_account() {
     assert!(token_is_live(&db, 2) && token_is_live(&db, 3));
     // The reset does revoke them, and what they made for other accounts, and no one else's.
     assert_eq!(
-        db.redeem_password_reset(&hash(10), "reset-phc", 130)
+        db.redeem_password_reset(&hash(10), "reset-phc", false, 130)
             .unwrap(),
         Some(alice.clone())
     );

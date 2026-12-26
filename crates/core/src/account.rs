@@ -622,6 +622,9 @@ pub struct PasswordResetRequest {
     pub token: String,
     /// The new password.
     pub password: String,
+    /// Whether the edit links of the texts of the account end too (default: they stay).
+    #[serde(default)]
+    pub end_edit_links: bool,
 }
 
 /// Leaves the token and the new password out.
@@ -634,7 +637,7 @@ impl fmt::Debug for PasswordResetRequest {
 
 impl Action for PasswordResetRequest {
     const REQUIRED: &'static [&'static str] = &["token", "password"];
-    const OPTIONAL: &'static [&'static str] = &[];
+    const OPTIONAL: &'static [&'static str] = &["end_edit_links"];
 
     fn validate(&self) -> Vec<FieldError> {
         let mut errors = Vec::new();
@@ -724,6 +727,7 @@ mod tests {
         let reset = PasswordResetRequest {
             token: hidden.clone(),
             password: hidden,
+            end_edit_links: true,
         };
         assert_eq!(format!("{reset:?}"), "PasswordResetRequest { .. }");
     }
@@ -1081,7 +1085,18 @@ mod tests {
             ["/current_password", "/new_password"]
         );
         let body = format!(r#"{{"token":"{}","password":"p"}}"#, "0".repeat(64));
-        assert!(parse_action::<PasswordResetRequest>(body.as_bytes()).is_ok());
+        let reset: PasswordResetRequest = parse_action(body.as_bytes()).unwrap();
+        assert!(!reset.end_edit_links, "never without being asked");
+        for chosen in [true, false] {
+            let body = body.replace('}', &format!(r#","end_edit_links":{chosen}}}"#));
+            let reset: PasswordResetRequest = parse_action(body.as_bytes()).unwrap();
+            assert_eq!(reset.end_edit_links, chosen);
+        }
+        let body = body.replace('}', r#","end_edit_links":"yes"}"#);
+        assert_eq!(
+            pointers(parse_action::<PasswordResetRequest>(body.as_bytes())),
+            ["/end_edit_links"]
+        );
         assert_eq!(
             pointers(parse_action::<PasswordResetRequest>(
                 br#"{"token":"x","password":""}"#

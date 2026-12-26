@@ -24,6 +24,10 @@ const LOGIN = 'POST /auth/login';
 const CONFIRM = 'POST /auth/login/second-factor';
 const LEAVE = 'DELETE /auth/session';
 const LEAVE_ALL = 'DELETE /auth/sessions';
+const linksBox = (): HTMLInputElement =>
+  screen.getByRole('checkbox', {
+    name: 'When I sign out everywhere, also end the edit links of my texts',
+  });
 
 const nameField = (): HTMLInputElement =>
   screen.getByRole('textbox', { name: 'Login name or e-mail address' });
@@ -665,20 +669,64 @@ describe('the account page', () => {
   });
 
   it('signs out everywhere, says what that covers and how many sessions it ended', async () => {
-    const { user, navigations } = await openAccount((s) => {
-      s.on(LEAVE_ALL, json({ ended: 1, revoked_tokens: 0 }));
+    const { server, user, navigations } = await openAccount((s) => {
+      s.on(LEAVE_ALL, json({ ended: 1, revoked_tokens: 0, ended_edit_links: 0 }));
     });
     const button = screen.getByRole('button', { name: 'Sign out everywhere' });
     expect(
       document.getElementById(must(button.getAttribute('aria-describedby')))?.textContent,
-    ).toBe(
-      'Ends the sessions of all your browsers and devices. API tokens stay valid, and so do the edit links of your texts.',
-    );
+    ).toBe('Ends the sessions of all your browsers and devices. API tokens stay valid.');
     await user.click(button);
     await waitFor(() => {
       expect(navigations).toEqual([['/login', { replace: true }]]);
     });
     expect(screen.getByText('You are signed out. 1 session was ended.')).toBeTruthy();
+    expect(server.seen.at(-1)?.url).not.toContain('end_edit_links');
+  });
+
+  it.each([
+    [1, '1 edit link was ended.'],
+    [0, '0 edit links were ended.'],
+  ])(
+    'ends the edit links with the sessions when the visitor wants that: %i',
+    async (ended, said) => {
+      const { server, user } = await openAccount((s) => {
+        s.on(LEAVE_ALL, json({ ended: 2, revoked_tokens: 0, ended_edit_links: ended }));
+      });
+      const box = linksBox();
+      expect(box.checked).toBe(false);
+      expect(
+        document.getElementById(must(box.getAttribute('aria-describedby')))?.textContent,
+      ).toMatch(/The links stay valid unless you tick this\.$/);
+      await user.click(box);
+      await press(user, 'Sign out everywhere');
+      expect(
+        await screen.findByText(`You are signed out. 2 sessions were ended. ${said}`),
+      ).toBeTruthy();
+      expect(server.seen.at(-1)?.url).toMatch(/\/auth\/sessions\?end_edit_links=true$/);
+    },
+  );
+
+  it('ends no edit link when only this browser is signed out', async () => {
+    const { server, user } = await openAccount((s) => {
+      s.on(LEAVE, new Response(null, { status: 204 }));
+    });
+    await user.click(linksBox());
+    await press(user, 'Sign out');
+    expect(await screen.findByText('You are signed out.')).toBeTruthy();
+    expect(server.operations().at(-1)).toBe(LEAVE);
+  });
+
+  it('says that the edit links did not end either when the session was gone already', async () => {
+    const { user } = await openAccount((s) => {
+      s.on(LEAVE_ALL, problem(401, 'unauthenticated'));
+      s.on(READ, signedIn(), signedOut());
+    });
+    await user.click(linksBox());
+    await press(user, 'Sign out everywhere');
+    expect(
+      await screen.findByText(/Sign in to end them\. The edit links of your texts were not ended/),
+    ).toBeTruthy();
   });
 
   it('does not claim that the other sessions ended when this one was gone already', async () => {

@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { ALICE, CHALLENGE, problem } from '../support/account-api.ts';
 import { attachScreenshot, expect, test } from '../support/fixtures.ts';
 import { expectKeyboardOnly, open } from '../support/keyboard.ts';
+import { EDIT_SECRET } from '../support/mock-texts.ts';
 import type { NetworkRecorder } from '../support/network.ts';
 import { expectNoHorizontalScroll } from '../support/reflow.ts';
 import { cachedPaths, cacheNames, waitForServiceWorker } from '../support/service-worker.ts';
@@ -298,6 +299,48 @@ test.describe('signing out', () => {
     expect(api.signedIn).toBe(false);
     await a11y.check(page, 'login after signing out everywhere');
   });
+
+  for (const [locale, box, button, said] of [
+    [
+      'en',
+      'When I sign out everywhere, also end the edit links of my texts',
+      'Sign out everywhere',
+      'You are signed out. 3 sessions were ended. 1 edit link was ended.',
+    ],
+    [
+      'de',
+      'Beim Abmelden überall auch die Bearbeitungslinks meiner Texte beenden',
+      'Überall abmelden',
+      'Du bist abgemeldet. 3 Sitzungen wurden beendet. 1 Bearbeitungslink wurde beendet.',
+    ],
+  ] as const) {
+    test(`everywhere with the edit links, with the keyboard (${locale})`, async ({
+      page,
+      api,
+      a11y,
+    }) => {
+      api.texts.list = [
+        { address: 'garden.example.org', title: '', files: [], secret: EDIT_SECRET },
+        { address: 'meadow.example.org', title: '', files: [] },
+      ];
+      await page.goto('/account');
+      if (locale === 'de') {
+        await page.getByRole('button', { name: 'Deutsch' }).click();
+      }
+      const links = page.getByRole('checkbox', { name: box });
+      await expect(links).not.toBeChecked();
+      await links.focus();
+      await page.keyboard.press('Space');
+      await expect(links).toBeChecked();
+      await a11y.check(page, `account, edit links chosen (${locale})`);
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Tab');
+      await expect(page.getByRole('button', { name: button })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(page.getByText(said)).toBeVisible();
+      expect(api.texts.list.every(({ secret }) => secret === undefined)).toBe(true);
+    });
+  }
 
   for (const [button, operation] of [
     ['Sign out', 'DELETE /auth/session'],

@@ -111,9 +111,9 @@ fn largest(method: &Method, path: &str) -> Largest {
         ("POST", "/auth/register") => action::<RegisterRequest>(
             json!({"login": "a".repeat(32), "email": email, "password": password, "invitation": token}),
         ),
-        ("POST", "/auth/password-reset") => {
-            action::<PasswordResetRequest>(json!({"token": token, "password": password}))
-        }
+        ("POST", "/auth/password-reset") => action::<PasswordResetRequest>(
+            json!({"token": token, "password": password, "end_edit_links": false}),
+        ),
         ("POST", "/auth/password-reset/request") => {
             action::<ResetMailRequest>(json!({"login": "a".repeat(320), "language": "de"}))
         }

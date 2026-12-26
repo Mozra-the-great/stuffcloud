@@ -29,6 +29,9 @@ pub struct AnswerLimits {
     pub wait: Duration,
     /// How many requests of one account wait at once. Each has a connection and what belongs to it.
     pub waiting: usize,
+    /// How many requests with an edit link wait at once, those of all accounts together. They have places among those of strangers (ADR 0069,
+    /// ADR 0070), and without this bound accounts that work together could take them all.
+    pub waiting_links: usize,
     /// How long an account may hold a place after a quiet time. Whoever has held one for longer gets no other for a while.
     /// So many times as long where a text can take so many places.
     pub reserve: Duration,
@@ -52,6 +55,7 @@ impl Default for AnswerLimits {
             },
             wait: Duration::from_secs(5),
             waiting: 4,
+            waiting_links: 32,
             reserve: Duration::from_secs(30),
             regain: 5,
             longest_pause: Duration::from_mins(5),
@@ -66,6 +70,8 @@ pub(crate) struct TextAnswers {
     pub(crate) limits: AnswerLimits,
     places: Arc<Places>,
     waiting: Arc<Places>,
+    /// Those with an edit link, so that they never take the places of accounts.
+    waiting_links: Arc<Places>,
     held: Arc<HeldTime>,
 }
 
@@ -81,6 +87,7 @@ impl TextAnswers {
             limits,
             places: Arc::default(),
             waiting: Arc::default(),
+            waiting_links: Arc::default(),
             held: Arc::new(HeldTime::new(limits.regain, limits.longest_pause)),
         }
     }
@@ -89,7 +96,7 @@ impl TextAnswers {
     ///
     /// # Errors
     ///
-    /// 429 when no place got free, when enough requests of the account wait already, or when it has held one for too long.
+    /// 429 when no place got free, when enough requests of the account or enough with an edit link wait already, or when it has held one for too long.
     pub(crate) async fn begin(
         &self,
         holder: impl Into<Holder>,
@@ -129,8 +136,12 @@ impl TextAnswers {
                 Err(problem) if began.elapsed() >= self.limits.wait => return Err(problem),
                 Err(problem) => {
                     if waits.is_none() {
-                        let most = (usize::MAX, self.limits.waiting);
-                        let place = self.waiting.take(holder, most, "waiting requests");
+                        let own = self.limits.waiting;
+                        let (line, all) = match holder {
+                            Holder::Account(_) => (&self.waiting, usize::MAX),
+                            Holder::Links(_) => (&self.waiting_links, self.limits.waiting_links),
+                        };
+                        let place = line.take(holder, (all, own), "waiting requests");
                         waits = Some(place.map_err(|_enough| problem)?);
                     }
                     tokio::time::sleep(BETWEEN_LOOKS).await;

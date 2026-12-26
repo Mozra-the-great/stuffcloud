@@ -232,20 +232,24 @@ impl ReleaseQuery {
 pub struct SessionsQuery {
     /// `revoke_tokens=true`: also revoke every API token of the account (and what they made).
     pub revoke_tokens: bool,
+    /// `end_edit_links=true`: also end the edit links of the texts of the account (ADR 0069).
+    pub end_edit_links: bool,
 }
 
 impl SessionsQuery {
     /// Parses the query string (`None`: the URL had no `?`). As strict as [`WriteQuery`]: a
-    /// misspelt `revoke_tokens` is refused rather than ignored, so a caller never believes it
-    /// cut the tokens when it did not.
+    /// misspelt `revoke_tokens` or `end_edit_links` is refused rather than ignored, so a caller never
+    /// believes it cut the tokens or the links when it did not.
     ///
     /// # Errors
     ///
     /// See [`QueryError`].
     pub fn parse(query: Option<&str>) -> Result<Self, QueryError> {
-        let [revoke_tokens] = parse_flags(query, ["revoke_tokens"])?;
+        let [revoke_tokens, end_edit_links] =
+            parse_flags(query, ["revoke_tokens", "end_edit_links"])?;
         Ok(Self {
             revoke_tokens: revoke_tokens.unwrap_or(false),
+            end_edit_links: end_edit_links.unwrap_or(false),
         })
     }
 }
@@ -497,31 +501,44 @@ mod tests {
     }
 
     #[test]
-    fn the_sessions_query_takes_revoke_tokens_and_nothing_else() {
-        assert_eq!(
-            SessionsQuery::parse(None),
+    fn the_sessions_query_takes_its_two_flags_and_nothing_else() {
+        let flags = |revoke_tokens, end_edit_links| {
             Ok(SessionsQuery {
-                revoke_tokens: false
+                revoke_tokens,
+                end_edit_links,
             })
-        );
+        };
+        assert_eq!(SessionsQuery::parse(None), flags(false, false));
         assert_eq!(SessionsQuery::parse(Some("")), Ok(SessionsQuery::default()));
         assert_eq!(
             SessionsQuery::parse(Some("revoke_tokens=true")),
-            Ok(SessionsQuery {
-                revoke_tokens: true
-            })
+            flags(true, false)
         );
         assert_eq!(
             SessionsQuery::parse(Some("&revoke_tokens=false&")),
-            Ok(SessionsQuery {
-                revoke_tokens: false
-            })
+            flags(false, false)
+        );
+        assert_eq!(
+            SessionsQuery::parse(Some("end_edit_links=true")),
+            flags(false, true)
+        );
+        assert_eq!(
+            SessionsQuery::parse(Some("end_edit_links=true&revoke_tokens=true")),
+            flags(true, true)
         );
         for (query, error) in [
             ("dry_run=true", QueryError::Unknown("dry_run".to_owned())),
             (
                 "revoke_token=true",
                 QueryError::Unknown("revoke_token".to_owned()),
+            ),
+            (
+                "end_edit_link=true",
+                QueryError::Unknown("end_edit_link".to_owned()),
+            ),
+            (
+                "end_edit_links=true&end_edit_links=false",
+                QueryError::Repeated("end_edit_links".to_owned()),
             ),
             (
                 "revoke_tokens=true&revoke_tokens=true",

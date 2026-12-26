@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Mascot, StatusMessage, toast } from '@mozra-the-great/kern';
+  import { Button, Checkbox, Mascot, StatusMessage, toast } from '@mozra-the-great/kern';
   import { onMount, tick } from 'svelte';
   import '../../app/pages/page.css';
   import { getNavigate } from '../../app/context.ts';
@@ -57,6 +57,7 @@
   let provider = $state(false);
   let unreachable = $state(false);
   let working = $state<Scope | undefined>();
+  let endEditLinks = $state(false);
   let failure = $state<'unreachable' | 'refused' | undefined>();
   let open = true;
 
@@ -132,28 +133,39 @@
     return i18n.date(new Date(time), { dateStyle: 'medium' });
   }
 
-  function report(result: Exclude<SignOutResult, { kind: 'unreachable' | 'refused' }>): void {
+  function report(
+    result: Exclude<SignOutResult, { kind: 'unreachable' | 'refused' }>,
+    links: boolean,
+  ): void {
     if (result.kind === 'replaced') {
       // The next page asks who is signed in, and says it.
       return;
     }
     if (result.kind === 'no-session') {
-      toast.warn(t('account.noSession'), { duration: 0 });
+      const said = links
+        ? [t('account.noSession'), t('account.linksNotEnded')]
+        : [t('account.noSession')];
+      toast.warn(said.join(' '), { duration: 0 });
     } else if (result.ended === undefined) {
       toast.ok(t('account.signedOut'));
     } else {
-      toast.ok(t('account.signedOutEverywhere', { count: result.ended }));
+      const said = [t('account.signedOutEverywhere', { count: result.ended })];
+      if (links) {
+        said.push(t('account.linksEnded', { count: result.editLinks ?? 0 }));
+      }
+      toast.ok(said.join(' '));
     }
   }
 
   async function signOut(scope: Scope): Promise<void> {
     failure = undefined;
     working = scope;
+    const links = scope === 'everywhere' && endEditLinks;
     await keepingFocus(async () => {
-      const result = await session.signOut(scope);
+      const result = await session.signOut(scope, links);
       if (result.kind !== 'unreachable' && result.kind !== 'refused') {
         // Said even when the visitor has left the page: they asked for it.
-        report(result);
+        report(result, links);
         if (open) {
           navigate(LOGIN_PATH, { replace: true });
         }
@@ -227,6 +239,13 @@
       {#if profile?.role === 'admin'}
         <p class="hint"><a href={ADMIN_PATH}>{t('account.admin')}</a></p>
       {/if}
+      <Checkbox
+        label={t('account.linksToo')}
+        hint={t('account.linksHint')}
+        name="end-edit-links"
+        disabled={working !== undefined}
+        bind:checked={endEditLinks}
+      />
       <div class="actions">
         <Button
           loading={working === 'here'}

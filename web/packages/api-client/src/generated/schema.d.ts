@@ -2297,6 +2297,11 @@ export interface components {
             readonly ended: number;
             /**
              * Format: int64
+             * @description How many edit links of texts of the account ended with them (`end_edit_links=true`; otherwise 0: the links stay).
+             */
+            readonly ended_edit_links: number;
+            /**
+             * Format: int64
              * @description How many API tokens were revoked with them, with what they made (`revoke_tokens=true`;
              *     otherwise 0: the tokens stay).
              */
@@ -3595,6 +3600,8 @@ export interface components {
         };
         /** @description `POST /api/v1/auth/password-reset`: redeem a reset token. */
         readonly PasswordResetRequest: {
+            /** @description Whether the edit links of the texts of the account end too (default: they stay). */
+            readonly end_edit_links?: boolean;
             /** @description The new password. */
             readonly password: string;
             /** @description The token from the reset link. */
@@ -9377,7 +9384,7 @@ export interface operations {
             };
         };
         readonly responses: {
-            /** @description The password is set; every session of the account has ended (log in with the new password) */
+            /** @description The password is set; every session and every API token of the account has ended, and with `end_edit_links` every edit link of its texts (log in with the new password) */
             readonly 204: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -9679,6 +9686,8 @@ export interface operations {
     readonly deleteSessions: {
         readonly parameters: {
             readonly query?: {
+                /** @description `true`: also end every edit link of the texts of the account (default: the links stay). Those to texts of service accounts stay in any case */
+                readonly end_edit_links?: boolean;
                 /** @description `true`: also revoke every API token of the account and what they made (default: the tokens stay) */
                 readonly revoke_tokens?: boolean;
             };
@@ -9691,7 +9700,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description Every session of the account has ended (and with `revoke_tokens=true` every API token is revoked); both cookies are deleted */
+            /** @description Every session of the account has ended (and with `revoke_tokens=true` every API token is revoked, with `end_edit_links=true` every edit link has ended); both cookies are deleted */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;

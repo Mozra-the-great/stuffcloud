@@ -2,7 +2,7 @@
 //! sign the cookie of a visitor. Nothing else, so whoever takes over `edge` finds no account, session or credential
 //! of the app here.
 //!
-//! - **`app` writes, `edge` reads.** `edge` gets the directory read-only.
+//! - **`app` writes, `edge` reads.** `edge` gets the directory read-only, and reads the file with the group of the directory, which is its own.
 //! - **The file is never changed, only replaced.** [`write()`] makes a new one next to it and renames it, so a reader sees the
 //!   old or the new state and never waits for a lock, and there is nothing to repair after a crash, also while `app` is down.
 //! - **[`find`] opens the file for each question,** so a change counts from the next request on. A file that is missing, damaged or
@@ -43,6 +43,17 @@ pub enum EdgeDbError {
     /// Another build wrote the file, or it is none of ours.
     #[error("the file has format {0}, this build reads {FORMAT}")]
     Format(i32),
+    /// `app` has not written it.
+    #[error("there is no file; app writes it at its start")]
+    Missing,
+    /// This process does not have the group that it needs. The text has the numbers.
+    #[error("no permission to read it: {0}")]
+    Denied(String),
+    /// The directory is for a group that the writer is not in, so it cannot hand the file to it.
+    #[error(
+        "its directory belongs to the group {0}, and app is not in that group: give app this group as an additional one (docs/EDGE.md)"
+    )]
+    ForeignGroup(u32),
     /// There is no key, so no cookie can be signed or checked.
     #[error("the file has no key")]
     NoKey,
@@ -111,7 +122,7 @@ pub struct Protection {
     pub keys: Vec<PassKey>,
 }
 
-/// Creates the file for the owner alone. The group gets it when it is complete ([`share`]).
+/// Creates the file for the owner alone. The group of `edge` gets it when it is complete ([`share`]).
 fn create_private(path: &Path) -> io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     let options = options.write(true).create_new(true);
@@ -123,18 +134,87 @@ fn create_private(path: &Path) -> io::Result<fs::File> {
     options.open(path)
 }
 
-/// Lets the group read the file, whatever the umask: that is how `edge` gets it (ADR 0060, decision 16). The group is that of the
-/// directory when it has the setgid bit, otherwise that of `app`.
-fn share(file: &fs::File) -> io::Result<()> {
+/// Lets the group of the directory read the file, whatever the umask: that is the group of `edge` (ADR 0063, addendum). It needs no
+/// setgid bit, which a named volume loses: whoever owns a file may give it to each group that it is in itself.
+fn share(file: &fs::File, directory: &Path) -> Result<(), EdgeDbError> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
-        file.set_permissions(fs::Permissions::from_mode(0o640))
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let group = fs::metadata(directory)?.gid();
+        if file.metadata()?.gid() != group {
+            std::os::unix::fs::fchown(file, None, Some(group)).map_err(|error| {
+                if error.kind() == io::ErrorKind::PermissionDenied {
+                    EdgeDbError::ForeignGroup(group)
+                } else {
+                    EdgeDbError::Io(error)
+                }
+            })?;
+        }
+        Ok(file.set_permissions(fs::Permissions::from_mode(0o640))?)
     }
     #[cfg(not(unix))]
     {
-        let _nobody_runs_a_server_here = file;
+        let _nobody_runs_a_server_here = (file, directory);
         Ok(())
+    }
+}
+
+/// Whether the file has the group of its directory. It has not after an operator gave the directory another one: then `edge` cannot
+/// read it until it is written again.
+#[must_use]
+pub fn has_its_group(directory: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let group = |path: &Path| fs::metadata(path).map(|found| found.gid()).ok();
+        group(directory) == group(&directory.join(FILE_NAME))
+    }
+    #[cfg(not(unix))]
+    {
+        let _no_groups = directory;
+        true
+    }
+}
+
+/// The groups and modes that decide who can read the file, for whoever has to set them right.
+fn rights(directory: &Path) -> String {
+    #[cfg(unix)]
+    let of = |path: &Path| {
+        use std::os::unix::fs::MetadataExt as _;
+        fs::metadata(path).map_or_else(
+            |_hidden| "a group that cannot be seen from here".to_owned(),
+            |found| {
+                format!(
+                    "the group {} (mode {:03o})",
+                    found.gid(),
+                    found.mode() & 0o777
+                )
+            },
+        )
+    };
+    #[cfg(not(unix))]
+    let of = |_path: &Path| "somebody else".to_owned();
+    format!(
+        "the directory belongs to {}, the file to {}. edge has to run with the group of the directory, and app gives it to the file at its start (docs/EDGE.md)",
+        of(directory),
+        of(&directory.join(FILE_NAME))
+    )
+}
+
+/// What SQLite does not say when it cannot open the file: whether it is missing or nobody let us in.
+fn why_closed(directory: &Path, path: &Path, error: rusqlite::Error) -> EdgeDbError {
+    let looked = fs::symlink_metadata(path).and_then(|found| {
+        // Opening anything else could take for ever, or lead elsewhere.
+        if found.is_file() {
+            fs::File::open(path).map(drop)
+        } else {
+            Ok(())
+        }
+    });
+    match looked.map_err(|error| error.kind()) {
+        Err(io::ErrorKind::NotFound) => EdgeDbError::Missing,
+        Err(io::ErrorKind::PermissionDenied) => EdgeDbError::Denied(rights(directory)),
+        _ => EdgeDbError::Sqlite(error),
     }
 }
 
@@ -184,8 +264,8 @@ pub fn write(directory: &Path, contents: &Contents) -> Result<(), EdgeDbError> {
     let new = directory.join(NEW_FILE_NAME);
     // Left behind by a writer that was cut off.
     remove_file(&new)?;
-    let written =
-        fill(&new, contents).and_then(|()| Ok(fs::rename(&new, directory.join(FILE_NAME))?));
+    let written = fill(&new, directory, contents)
+        .and_then(|()| Ok(fs::rename(&new, directory.join(FILE_NAME))?));
     if written.is_err() {
         // It may be what fills the disk. The next writer removes it too.
         let _gone = fs::remove_file(&new);
@@ -194,8 +274,8 @@ pub fn write(directory: &Path, contents: &Contents) -> Result<(), EdgeDbError> {
     Ok(settle(directory)?)
 }
 
-/// Makes the complete file at `new` and brings it to the disk.
-fn fill(new: &Path, contents: &Contents) -> Result<(), EdgeDbError> {
+/// Makes the complete file at `new`, for the group of `directory`, and brings it to the disk.
+fn fill(new: &Path, directory: &Path, contents: &Contents) -> Result<(), EdgeDbError> {
     let file = create_private(new)?;
     let mut conn = Connection::open_with_flags(
         new,
@@ -224,19 +304,21 @@ fn fill(new: &Path, contents: &Contents) -> Result<(), EdgeDbError> {
     )?;
     tx.commit()?;
     conn.close().map_err(|(_conn, error)| error)?;
-    share(&file)?;
+    share(&file, directory)?;
     Ok(file.sync_all()?)
 }
 
 /// Opens the file for one question and checks its format.
 fn open(directory: &Path) -> Result<Connection, EdgeDbError> {
     // The directory may be reached through a link, the file may not be one.
+    let path = directory.canonicalize()?.join(FILE_NAME);
     let conn = Connection::open_with_flags(
-        directory.canonicalize()?.join(FILE_NAME),
+        &path,
         OpenFlags::SQLITE_OPEN_READ_ONLY
             .union(OpenFlags::SQLITE_OPEN_NO_MUTEX)
             .union(OpenFlags::SQLITE_OPEN_NOFOLLOW),
-    )?;
+    )
+    .map_err(|error| why_closed(directory, &path, error))?;
     conn.execute_batch("PRAGMA trusted_schema = OFF; PRAGMA cell_size_check = ON;")?;
     let format = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if format == FORMAT {

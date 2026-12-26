@@ -36,10 +36,10 @@ fn a_client_waits_longer_after_each_wrong_password_and_is_never_locked_out() {
     assert_eq!(begin(NOW + 1_000), Err(2_000));
     let mut now = NOW + 1_000;
     for _ in 0..20 {
-        now += 60_000;
+        now += 600_000;
         assert_eq!(begin(now), Ok(()));
     }
-    assert_eq!(begin(now), Err(60_000));
+    assert_eq!(begin(now), Err(600_000));
     // Somebody else, and the same client at another site.
     assert!(attempts.begin(Some(client(2)), SITE, now).is_ok());
     assert!(
@@ -54,6 +54,63 @@ fn a_client_waits_longer_after_each_wrong_password_and_is_never_locked_out() {
         assert_eq!(begin(now), Ok(()));
     }
     assert_eq!(begin(now), Err(1_000));
+}
+
+/// #104: a wait is over long before the failures are forgotten, so nobody waits for something that does not count any more, and nobody
+/// starts anew by waiting.
+#[test]
+fn no_wait_lasts_until_the_failures_are_forgotten() {
+    for (rule, longest) in [
+        (CLIENT_RULE, 600_000),
+        (LINE_RULE, 60_000),
+        (NETWORK_RULE, 60_000),
+    ] {
+        assert_eq!(rule.delay_ms(u32::MAX), longest);
+        assert!(longest < rule.window_ms);
+    }
+    let attempts = Attempts::new(CAPACITY);
+    let begin = |now| {
+        attempts
+            .begin(Some(client(1)), SITE, now)
+            .map(|_attempt| ())
+    };
+    let mut now = NOW;
+    for count in 0..16 {
+        now += CLIENT_RULE.delay_ms(count);
+        assert_eq!(begin(now), Ok(()));
+    }
+    // The sixteenth wrong password is the first with the longest wait.
+    assert_eq!(now - NOW, 1_023_000);
+    assert_eq!(begin(now), Err(600_000));
+    assert_eq!(begin(now + 599_999), Err(1));
+    // One millisecond before they are forgotten the failures count, so the next one has the longest wait again.
+    now += 899_999;
+    assert_eq!(begin(now), Ok(()));
+    assert_eq!(begin(now), Err(600_000));
+    now += 900_000;
+    for _ in 0..6 {
+        assert_eq!(begin(now), Ok(()));
+    }
+    assert_eq!(begin(now), Err(1_000));
+}
+
+/// #104: strangers can share a /56, so the ten minutes of a client are not those of its line.
+#[test]
+fn a_line_waits_for_a_minute_at_most() {
+    let attempts = Attempts::new(CAPACITY);
+    let mut now = NOW;
+    // Each attempt is from another /64 of the line, so no client has to wait.
+    let begin = |number: u16, now| {
+        let address = format!("2001:db8:0:{number:x}::1").parse().unwrap();
+        attempts.begin(Some(address), SITE, now).map(|_attempt| ())
+    };
+    for number in 0..40 {
+        now += 60_000;
+        assert_eq!(begin(number, now), Ok(()));
+    }
+    assert_eq!(begin(40, now), Err(60_000));
+    assert_eq!(begin(40, now + 59_999), Err(1));
+    assert_eq!(begin(40, now + 60_000), Ok(()));
 }
 
 #[test]

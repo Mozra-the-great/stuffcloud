@@ -11,7 +11,8 @@ in the repository, so a new service or image is covered the moment it exists; no
 be registered here. Compose files are resolved with `docker compose config --format json`, so
 anchors, interpolation and defaults are what Docker will really use.
 
-Rules for every service: an unprivileged numeric `user`, `read_only: true`, `cap_drop: [ALL]`
+Rules for every service: an unprivileged numeric `user` with a group (`uid:gid`), no group of a
+service with another user (`app` alone gets that of `edge`, to give it its file), `read_only: true`, `cap_drop: [ALL]`
 and no `cap_add`, `no-new-privileges`, a health check, no `privileged`, host namespaces,
 device or Docker socket, published ports bound to the loopback address, bind mounts
 read-only, images pinned by tag and digest (built images: the `FROM` lines of their
@@ -94,6 +95,38 @@ def uid_problem(user: object) -> str | None:
     if int(uid) == 0:
         return f"user {user!r} is root"
     return None
+
+
+# ── Groups ────────────────────────────────────────────────────────────────────────────────
+
+# Additional groups, by service: `app` gives the file with the site passwords to the group of `edge` (ADR 0063, addendum).
+# Before a new entry: what else can that group read?
+ADDED_GROUPS = {"app": frozenset({"65531"})}
+
+
+def added_groups(name: str, groups: object) -> list[str]:
+    """One problem for each additional group that nobody reviewed for this service."""
+    allowed = ADDED_GROUPS.get(name, frozenset())
+    return [f"the additional group {str(group)!r} is not in ADDED_GROUPS" for group in _as_list(groups) if str(group) not in allowed]
+
+
+def check_groups(services: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """Services with different users have different groups, so nobody reads what another one gives to its group."""
+    out: list[str] = []
+    owners: dict[str, tuple[str, str]] = {}
+    for name in sorted(services):
+        service = services[name]
+        out.extend(f"service {name}: {problem}" for problem in added_groups(name, service.get("group_add")))
+        if uid_problem(service.get("user")):
+            continue  # check_service says so
+        uid, _, gid = str(service["user"]).partition(":")
+        if not gid.isdigit() or int(gid) == 0:
+            out.append(f"service {name}: user {uid!r} has no group; write `uid:gid` (without one it is that of root)")
+            continue
+        first, owner = owners.setdefault(gid, (name, uid))
+        if owner != uid:
+            out.append(f"service {name}: its group {gid} is that of {first}, which runs as another user")
+    return out
 
 
 # ── Compose ───────────────────────────────────────────────────────────────────────────────
@@ -196,6 +229,7 @@ def check_compose(config: Mapping[str, Any], source: str = "compose") -> list[st
     findings: list[str] = []
     for name in sorted(services):
         findings.extend(f"{source}: {f}" for f in check_service(name, services[name]))
+    findings.extend(f"{source}: {f}" for f in check_groups(services))
     return findings
 
 
@@ -349,6 +383,8 @@ def check_container(info: Mapping[str, Any], process_uids: Sequence[str]) -> lis
         bad("no-new-privileges is not set")
     if host.get("Privileged"):
         bad("runs privileged")
+    for problem in added_groups(name, host.get("GroupAdd")):
+        bad(problem)
     if str(host.get("NetworkMode")) == "host":
         bad("uses the host network")
     if state.get("Running") is not True:

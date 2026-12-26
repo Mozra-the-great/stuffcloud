@@ -2664,6 +2664,7 @@ dependencies = [
  "rcgen",
  "rsa",
  "rusqlite",
+ "rustix",
  "rustls",
  "rustls-native-certs",
  "rustls-webpki",

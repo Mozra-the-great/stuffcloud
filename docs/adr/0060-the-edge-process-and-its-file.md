@@ -119,6 +119,17 @@ everybody for a site":
   - An attacker who floods many sites at once can fill the places for the checks with some ten networks.
   - In all these cases whoever is in stays in, the owner gets no password shown or changed, and the LAN has limits of its own.
 
+## Addendum 2026-12-26: ten minutes, and a group of its own
+
+Both decided by the owner on 2026-12-25 (#104).
+
+**The longest wait of a client is 10 minutes** instead of 60 seconds (decision 8). Everything else stays: 5 wrong passwords are free, 1 second first, doubling, forgotten after 15 minutes. A wait is always over at least 5 minutes before the failures are forgotten, so nobody starts anew by waiting.
+
+- **The line (a /56 of IPv6) stays at 60 seconds.** A /56 is usually one home, but some mobile providers and hosters give each customer a /64 only. Strangers there would keep each other out for 10 minutes. The price: whoever has a whole /56 can go on guessing once a minute from fresh /64s, as before.
+- **The price for a shared IPv4 address**, such as that of an office or of a mobile provider: one visitor can keep all others behind it out of a site, with 16 wrong passwords in 17 minutes and then one every 10 minutes. This was so before, with one a minute. Access that was given goes on for its 12 hours, and nobody else is affected.
+
+**`edge` has a group of its own** instead of that of `app` (decision 16): the addendum of [ADR 0063](0063-the-password-of-a-site.md).
+
 ## The parts of H-19
 
 1. This decision, `crates/edge`, `crates/edge-db`, the image and its tests. Done (#509). They are in use since part 2.

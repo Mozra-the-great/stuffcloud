@@ -4,9 +4,9 @@
 //! site under a random key of the process, so neither an address nor a name is kept.
 //!
 //! - **A client** (an IPv4 address, or a /64 of IPv6) has five wrong passwords for each site. After that it waits, one second
-//!   first and twice as long each time, a minute at most. It is slowed down, never locked out.
-//! - **A line** ([`line_of`]: an IPv4 address, or a /56 of IPv6, which has 256 clients in it) has twenty for each site, with the same waits, and one
-//!   attempt a second over all sites, 30 at once after a quiet time. This one counts right passwords too: somebody with a
+//!   first and twice as long each time, ten minutes at most. It is slowed down, never locked out.
+//! - **A line** ([`line_of`]: an IPv4 address, or a /56 of IPv6, which has 256 clients in it) has twenty for each site, with the same waits but a minute at most, because
+//!   strangers can share a /56, and one attempt a second over all sites, 30 at once after a quiet time. This one counts right passwords too: somebody with a
 //!   hundred sites of their own could keep all places busy with them.
 //! - **A network** ([`network_of`]: a /24 of IPv4, or a /48 of IPv6, which has 256 lines in it) has a quarter of what a site takes: one
 //!   attempt in two seconds, 15 at once after a quiet time. Over all sites it has five a second, 60 at once.
@@ -36,14 +36,17 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 pub const CLIENT_RULE: Rule = Rule {
     free: 5,
     base_ms: 1_000,
-    max_ms: 60_000,
+    max_ms: 600_000,
     window_ms: 900_000,
 };
 
-/// Wrong passwords of one line for one site.
+/// Wrong passwords of one line for one site. Its longest wait is not that of a client: some providers give each customer a /64 only, so
+/// strangers share a /56 and would keep each other out for ten minutes.
 pub const LINE_RULE: Rule = Rule {
     free: 20,
-    ..CLIENT_RULE
+    base_ms: 1_000,
+    max_ms: 60_000,
+    window_ms: 900_000,
 };
 
 /// Attempts of one line for all sites, right ones included.
@@ -59,8 +62,9 @@ pub const LINE_PACE: Pace = Pace {
 /// would take 300.
 pub const NETWORK_RULE: Rule = Rule {
     free: 3,
+    base_ms: 1_000,
+    max_ms: 60_000,
     window_ms: 21_600_000,
-    ..CLIENT_RULE
 };
 
 /// Attempts of one network for one site, right ones included: a quarter of what the site takes.

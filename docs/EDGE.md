@@ -10,7 +10,8 @@ Without `edge` everything else works. Then leave `STUFFCLOUD_EDGE_DIR` away: nob
 | | |
 |---|---|
 | Image | `docker/edge/Dockerfile` |
-| User | one of its own, with **the group of `app`**. The image has `65531:65532`; `app` is `65532:65532` |
+| User | one of its own, **with a group of its own**. The image has `65531:65531`; `app` is `65532:65532` |
+| Group of the file | the directory below belongs to `app` **and to the group of `edge`** (`65532:65531`, mode `0750`), and `app` has that group as an additional one: `group_add: ["65531"]` in Compose, `--group-add 65531` for `docker run`, `SupplementaryGroups=` in systemd. `app` gives the file to the group of the directory. Nothing else of `app` belongs to it, and nobody else should be in it |
 | Volume | the directory that `app` writes to as `STUFFCLOUD_EDGE_DIR`, **read-only**, at `/edge`. Nothing else, least of all the data directory of `app` |
 | Network | one that it shares with Caddy alone, without a way out (`internal: true` in Docker, as in `compose.dev.yml`). It opens no connection itself. The LAN listener of Caddy should not listen there (`bind` with the address of the other network): otherwise a taken-over `edge` reaches the app through it, like anybody in the LAN |
 | Memory | about 20 MB, and for each password check the memory of one hash: `STUFFCLOUD_ARGON2_MEMORY_KIB` of **`app`** (19 MiB by default) × `STUFFCLOUD_EDGE_PASSWORD_CHECKS` (2) × 2 listeners |
@@ -28,14 +29,47 @@ Its variables:
 
 ## Setting it up
 
-1. Make a directory (or volume) for the file. It belongs to the user of `app`, mode `0750`. It must not be the data directory or that of the sites or routes, nor inside or around one of them.
+1. Make a directory (or volume) for the file. It belongs to the user of `app` and the group of `edge`, mode `0750`; a new named volume gets that from the image of `app`. Give `app` that group as an additional one. It must not be the data directory or that of the sites or routes, nor inside or around one of them.
 2. Give it to `app`, writable, and name it in `STUFFCLOUD_EDGE_DIR`. **Host commands need the same variable and the same directory**, as with `STUFFCLOUD_ROUTES_DIR`; without it they warn.
 3. Start `app`, then `edge`. `app` writes the file at its start, also when no site has a password. `edge` is healthy when it can read it.
 4. Hand the addresses of both listeners of `edge` to the imports of `serving.caddy`, and set the options that the head of that file names. **Without `trusted_proxies` and `client_ip_headers` everybody on the internet looks like one
    client**: then nobody is slowed down for guessing, only the pace of each site stays, and `edge` says so in its log once an hour. `docker/caddy/Caddyfile.dev` is an example.
 5. Check it: set a password, open the site in a private window, and look at `/readyz` of `app`.
 
-**Without containers** nothing separates the processes by itself. Give `edge` a user of its own. Run as the user of `app`, a taken-over `edge` could read the main database.
+**Without containers** nothing separates the processes by itself. Give `edge` a user and a group of its own. Run as the user of `app`, a taken-over `edge` could read the main database.
+
+## Updating: `edge` gets a group of its own
+
+Until #104 `edge` ran with the group of `app` (`65531:65532`). Who sets it up now has nothing to do here. An instance that already has `edge` needs this once, **with `app`, `edge` and Caddy updated together** (Caddy: the `serving.caddy` of the same version):
+
+1. Stop `edge`, then `app`. Sites with a password answer 502 until the end. All others are served.
+2. Give the directory to the new group, as root on the host: `chgrp 65531 <directory>`. For a named volume, with any image that has `chgrp`:
+
+   ```sh
+   docker run --rm --user 0 --network none --volume <the volume>:/edge <an image with a shell> chgrp 65531 /edge
+   ```
+
+3. Give the service `app` the line `group_add: ["65531"]`, and `edge` `user: "65531:65531"`. Host commands that run in a container of their own need the group too; `docker compose exec` has it from the service.
+4. Start the new `app`, then `edge` and Caddy. `app` gives the file to the group with its first look. The keys stay, so nobody has to give a password again.
+5. Look at the log: neither of the two names a group any more, and `edge` is healthy.
+
+Instead of step 2 you can delete a named volume: a new one gets the group from the image of the new `app`. Then all visitors have to give their password again. Deleting only the file is not enough, because the group is that of the directory.
+
+If a step is missing, nothing opens:
+
+| What is missing | What happens |
+|---|---|
+| step 2 | `edge` cannot read the file: sites with a password answer 503, and its log names the group that the directory has. `app` warns at its start that the directory belongs to its own group |
+| the group for `app` | `app` cannot give the file away and says so in its log every minute. `edge` cannot read it, and answers 503 |
+| `user` of `edge` | it still runs with the group of `app` and cannot read the file: 503 |
+
+## How long somebody waits after wrong passwords
+
+Five wrong passwords for a site are free. Each one after that costs a wait, 1 second first and twice as long each time, **10 minutes at most**. After 15 minutes without a wrong password they are forgotten. Whoever is in already notices nothing: the cookie counts on for its 12 hours.
+
+- **People behind one IPv4 address share this**: an office, or the customers of a mobile provider. One of them can keep the others there out of a site, with sixteen wrong passwords in 17 minutes and then one every 10 minutes. With IPv6 it is the /64, usually one home. Nobody else is affected, and the LAN counts on
+  its own. A restart of `edge` forgets all of it.
+- Addresses of one /56 of IPv6 together have twenty, and wait a minute at most, because some providers give each customer a /64 only.
 
 ## When something is wrong
 
@@ -44,6 +78,7 @@ Its variables:
 | `edge` is down | sites with a password answer 502. All others are served |
 | `app` is down | nothing changes for visitors |
 | the file is missing or broken | sites with a password answer 503 until `app` writes it again: at the next change, within a minute, or at its start. All visitors have to give their password again |
+| the log of `edge` says "no permission to read it" | it has not the group of the directory, or the file has another one. The line names both; see "Updating" |
 | the disk is full | sites with a password stay as they are, new ones are closed. If a password was changed or a site was taken offline, `app` deletes the old file, which closes all of them until there is space |
 | `/readyz` says 503, and the log names `edge.sqlite3` | the old file can be neither replaced nor deleted: an old password may still count. Delete it by hand; `app` makes a new one |
 

@@ -68,3 +68,21 @@
   site again. It would protect somebody who was told nothing.
 - **An own pool for the hashes of sites**: more memory at the same time than the operator allowed.
 - **Passwords that `app` makes**: safer, but the owner wants to pass on something that can be said.
+
+## Addendum: `edge` has a group of its own (2026-12-26, #104)
+
+The owner decided on 2026-12-25 that `edge` reads its file through a group of its own. Decision 8 gave it the group of `app`, because a third group seemed to need the setgid bit on the directory, which a named volume does not keep. It does not need it:
+
+1. **The group of the directory is the group of `edge`.** `app` gives every new file to it before the file has its name (`0640`). Whoever owns a file may give it to a group that they are in, without root, so `app` has the group of `edge` as an additional one. There is no setting for
+   the number: the directory says it, and a named volume keeps owner, group and `0750` from the image.
+2. **Nothing else of `app` belongs to that group.** New files get the first group of `app`, so only what it gives away on purpose has the other one. The database stays `0600`, and so is the lock file of the routes, which everybody could open and hold before. The files and routes of sites are `0750` and `0640` for the group of `app`, which Caddy has.
+   Before, a taken-over `edge` could have read these if it had got at them; what kept it away were the mounts alone.
+3. **A directory that gets another group** is noticed by the next pass: the same file is written once more, with the same keys.
+4. **When the group is missing, nothing opens, and the log says which one.** `edge` reads the file once at its start and names the groups of directory and file. `app` names the group that it is not in, and warns when the directory still belongs to its own.
+5. The hardening gate refuses a service that has the group of a service with another user, a user without a group, and every additional group but that of `app`.
+
+What proves it: tests without root use a second group of whoever runs them (`tests/serving/test_site_passwords.py` looks at every file of the real `app`), and the dev stack looks at all four volumes with the user and group of `edge`.
+
+- Negative: an instance that already has `edge` needs a step by hand ([EDGE.md](../EDGE.md), "Updating"). Until it is done, sites with a password are closed.
+- Negative: `app` is in the group of `edge`. That gives `app` nothing that it did not have, and `edge` owns no files.
+- Alternative: a variable with the number of the group. It would have to match the directory, which already says it.

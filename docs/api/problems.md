@@ -27,7 +27,7 @@ not come from a known kind use `type: about:blank` with the status's reason phra
 A header or query parameter is invalid: a malformed `If-Match` / `If-None-Match`, a header that
 is not visible ASCII, an unknown or repeated query parameter, or a `dry_run` value other than
 `true` / `false`. Unknown query parameters are refused so that a misspelt `?dryrun=true` never
-turns into a real write.
+turns into a real write. So is a body that breaks off before its end.
 
 <a id="malformed-body"></a>
 ## malformed-body (400)
@@ -333,7 +333,10 @@ browser can be another one than when its owner confirmed, so the request has to:
 <a id="payload-too-large"></a>
 ## payload-too-large (413)
 
-The body is larger than `STUFFCLOUD_MAX_BODY_BYTES`.
+The body is larger than the route takes. The detail says how many bytes that are, and [permissions.md](permissions.md) lists
+the limit of every route: as much as its largest document needs, 16 KiB for most of them. `STUFFCLOUD_MAX_BODY_BYTES` can only
+lower these limits. A document may also have too many values, however short it is: that is `validation-failed` with the code
+`too_many`.
 
 <a id="length-required"></a>
 ## length-required (411)
@@ -359,7 +362,7 @@ Pointer (RFC 6901) into the request body and a stable `code`:
 | `invalid_type` | the JSON type is wrong |
 | `invalid_value` | the value breaks a rule of the field |
 | `duplicate` | the value repeats an earlier list entry |
-| `too_many` | the list has more entries than allowed |
+| `too_many` | the list has more entries than allowed, or the document more than 5000 values |
 | `taken` | another account already has this login name or e-mail address |
 
 API tokens (ADR 0023) answer it for the rules of a token: a scope beyond the owner's role

@@ -87,7 +87,9 @@ const ECHO_LEN: usize = 64;
 /// because escaping a control character makes it up to ten times longer (fuzz finding of
 /// `write_query`: the message grew far beyond its bound).
 pub(crate) fn quoted(text: &str) -> String {
-    clip(&format!("{text:?}"), ECHO_LEN.saturating_mul(2))
+    let most = ECHO_LEN.saturating_mul(2);
+    // No character gets shorter, so what comes after `most` bytes cannot show. Escaping all of a long text would take six times its length.
+    clip(&format!("{:?}", clip(text, most.saturating_mul(2))), most)
 }
 
 /// A parameter name as an error keeps it: at most [`ECHO_LEN`] bytes.

@@ -1329,6 +1329,16 @@
               }
             }
           },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "415": {
             "description": "Body is not JSON",
             "content": {
@@ -1758,6 +1768,16 @@
               }
             }
           },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "415": {
             "description": "Body is not JSON",
             "content": {
@@ -2062,6 +2082,16 @@
           },
           "409": {
             "description": "Too many invitations are pending",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4876,6 +4906,16 @@
               }
             }
           },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "415": {
             "description": "Body is not JSON",
             "content": {
@@ -4981,6 +5021,16 @@
           },
           "403": {
             "description": "Origin or CSRF check failed, or the authenticator app is locked after 20 wrong codes in a row (second-factor-locked): a recovery code works, and so does the operator's reset",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5603,6 +5653,16 @@
               }
             }
           },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "415": {
             "description": "Body is not JSON",
             "content": {
@@ -5691,6 +5751,16 @@
           },
           "403": {
             "description": "Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5805,6 +5875,16 @@
               }
             }
           },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "415": {
             "description": "Body is not JSON",
             "content": {
@@ -5900,6 +5980,16 @@
           },
           "403": {
             "description": "The sign-up mode does not allow this registration (signup-closed), or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6154,6 +6244,16 @@
           },
           "403": {
             "description": "A browser session is needed (not an API token), the Origin or CSRF check failed, or the authenticator app is locked after 20 wrong codes in a row (second-factor-locked): a recovery code works",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
             "content": {
               "application/problem+json": {
                 "schema": {

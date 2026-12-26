@@ -10,6 +10,10 @@
 //! - type errors carry the JSON Pointer of the offending value;
 //! - when the shape is right, the resource's own rules ([`Writable::validate`]) run and add
 //!   their errors.
+//!
+//! The memory for this is bounded by the length of the body, whatever is in it (#532, [`crate::lean`]):
+//! what is ignored or refused is never built, and a document with more than [`MAX_VALUES`] values is an
+//! error before it is.
 
 use std::fmt;
 
@@ -18,6 +22,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
+use crate::lean::read_document;
 use crate::secret::SecretSlot;
 
 /// The member of a resource document that `PUT` ignores.
@@ -26,6 +31,11 @@ pub const META_FIELD: &str = "meta";
 /// Most field errors one response lists; the rest are dropped (a body with thousands of
 /// bad entries would otherwise produce an answer far larger than itself).
 pub const MAX_FIELD_ERRORS: usize = 100;
+
+/// Most values one document may have in the members that are read: each text, number, `true`, `false`, `null`, list and object counts.
+/// The largest document that anybody may write, a zone with both of its lists full, has about 2000. A list of `""` takes three bytes for
+/// each in the body and about a hundred times that in memory, with the error that each of them is.
+pub const MAX_VALUES: usize = 5000;
 
 /// The longest name of a member that a pointer in an answer repeats.
 const MAX_POINTER_NAME_BYTES: usize = 200;
@@ -84,30 +94,24 @@ impl std::error::Error for BodyError {}
 /// # Errors
 ///
 /// [`BodyError::Malformed`] when the bytes are not JSON, [`BodyError::Invalid`] with every
-/// field problem otherwise.
+/// field problem otherwise. A member that is there twice is one, and so are more than [`MAX_VALUES`] values.
 pub fn parse_writable<T: Writable>(body: &[u8]) -> Result<T, BodyError> {
-    let value: Value =
-        serde_json::from_slice(body).map_err(|error| BodyError::Malformed(error.to_string()))?;
-    parse_writable_value(value).map_err(BodyError::Invalid)
+    read_document(
+        body,
+        &Members::of_writable::<T>(),
+        Some(MAX_VALUES),
+        T::validate,
+    )
 }
 
-/// As [`parse_writable`], for a document that is already parsed (for example one entry of
-/// a configuration file).
+/// As [`parse_writable`], for a document that is already parsed: one entry of the configuration file of the operator, which is as large
+/// as the operator likes. Nothing that a client sends goes this way.
 ///
 /// # Errors
 ///
 /// Every field problem, at most [`MAX_FIELD_ERRORS`].
 pub fn parse_writable_value<T: Writable>(value: Value) -> Result<T, Vec<FieldError>> {
-    parse_members(
-        value,
-        &Members {
-            required: T::FIELDS,
-            optional: &[],
-            ignore_meta: true,
-            missing_hint: " (PUT takes the full writable shape)",
-        },
-        T::validate,
-    )
+    parse_members(value, &Members::of_writable::<T>(), T::validate)
 }
 
 /// The request document of an action (`POST`, SPEC 10.2: log in, register, reset a password,
@@ -131,41 +135,60 @@ pub trait Action: DeserializeOwned {
 /// # Errors
 ///
 /// [`BodyError::Malformed`] when the bytes are not JSON, [`BodyError::Invalid`] with every
-/// field problem otherwise.
+/// field problem otherwise. A member that is there twice is one, and so are more than [`MAX_VALUES`] values.
 pub fn parse_action<T: Action>(body: &[u8]) -> Result<T, BodyError> {
-    let value: Value =
-        serde_json::from_slice(body).map_err(|error| BodyError::Malformed(error.to_string()))?;
-    parse_members(
-        value,
-        &Members {
+    read_document(
+        body,
+        &Members::of_action::<T>(),
+        Some(MAX_VALUES),
+        T::validate,
+    )
+}
+
+/// The member rules of a kind of document.
+pub(crate) struct Members {
+    pub(crate) required: &'static [&'static str],
+    pub(crate) optional: &'static [&'static str],
+    /// Whether a `meta` member is dropped before the checks.
+    pub(crate) ignore_meta: bool,
+    /// Added to the message of a missing member.
+    pub(crate) missing_hint: &'static str,
+}
+
+impl Members {
+    /// Those of a resource.
+    pub(crate) const fn of_writable<T: Writable>() -> Self {
+        Self {
+            required: T::FIELDS,
+            optional: &[],
+            ignore_meta: true,
+            missing_hint: " (PUT takes the full writable shape)",
+        }
+    }
+
+    /// Those of an action.
+    pub(crate) const fn of_action<T: Action>() -> Self {
+        Self {
             required: T::REQUIRED,
             optional: T::OPTIONAL,
             ignore_meta: false,
             missing_hint: "",
-        },
-        T::validate,
-    )
-    .map_err(BodyError::Invalid)
-}
+        }
+    }
 
-/// The member rules of a kind of document.
-struct Members {
-    required: &'static [&'static str],
-    optional: &'static [&'static str],
-    /// Whether a `meta` member is dropped before the checks.
-    ignore_meta: bool,
-    /// Added to the message of a missing member.
-    missing_hint: &'static str,
-}
+    /// The member `name`, when there is one.
+    pub(crate) fn find(&self, name: &str) -> Option<&'static str> {
+        let mut all = self.required.iter().chain(self.optional);
+        all.find(|known| **known == name).copied()
+    }
 
-impl Members {
     fn knows(&self, name: &str) -> bool {
-        self.required.contains(&name) || self.optional.contains(&name)
+        self.find(name).is_some()
     }
 }
 
-/// The checks shared by [`parse_writable_value`] and [`parse_action`].
-fn parse_members<T: DeserializeOwned>(
+/// The checks of a document that is parsed already. [`read_document`] has the same for one that is not; a property test compares the two.
+pub(crate) fn parse_members<T: DeserializeOwned>(
     value: Value,
     rules: &Members,
     validate: impl FnOnce(&T) -> Vec<FieldError>,

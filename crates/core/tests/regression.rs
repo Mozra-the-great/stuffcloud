@@ -1690,3 +1690,44 @@ fn attacks_on_edge_are_rejected() {
         assert_eq!(password_of(body.as_bytes()), None, "{body:?}");
     }
 }
+
+/// Bodies that took about a hundred times their length in memory as a tree of all their JSON (#532). None of them is built any more; what a
+/// client gets for one stays the same.
+#[test]
+fn bodies_of_tiny_values_are_answered_as_before() {
+    use stuffcloud_core::account::LoginRequest;
+    use stuffcloud_core::body::{BodyError, MAX_VALUES, parse_action, parse_writable};
+    use stuffcloud_core::field::FieldErrorCode;
+    use stuffcloud_core::settings::ReservedNames;
+
+    let codes = |error: BodyError| match error {
+        BodyError::Invalid(errors) => errors
+            .into_iter()
+            .map(|error| (error.pointer.as_str().to_owned(), error.code))
+            .collect::<Vec<_>>(),
+        BodyError::Malformed(message) => panic!("{message}"),
+    };
+    let error = |pointer: &str, code| vec![(pointer.to_owned(), code)];
+    for piece in [r#"{"":0}"#, "[0]", "[]", "0", r#""""#] {
+        let many = vec![piece; MAX_VALUES + 1].join(",");
+        let ignored = format!(r#"{{"names":["intranet"],"meta":[{many}]}}"#);
+        assert!(parse_writable::<ReservedNames>(ignored.as_bytes()).is_ok());
+        let read = format!(r#"{{"names":[{many}]}}"#);
+        assert_eq!(
+            codes(parse_writable::<ReservedNames>(read.as_bytes()).unwrap_err()),
+            error("/names", FieldErrorCode::TooMany)
+        );
+        let unknown = format!(r#"{{"login":"a","password":"b","x":[{many}]}}"#);
+        assert_eq!(
+            codes(parse_action::<LoginRequest>(unknown.as_bytes()).unwrap_err()),
+            error("/x", FieldErrorCode::UnknownField)
+        );
+    }
+    // Nobody can say which of two passwords was meant.
+    let twice = br#"{"login":"a","password":"b","password":"c"}"#;
+    let Err(BodyError::Invalid(errors)) = parse_action::<LoginRequest>(twice) else {
+        panic!("accepted");
+    };
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].detail, "duplicate field `password`");
+}

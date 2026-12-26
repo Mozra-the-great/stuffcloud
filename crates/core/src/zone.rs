@@ -25,6 +25,7 @@ use crate::api_token::DAY_MS;
 use crate::body::{Rule, Writable};
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
 use crate::hosting::ZonePolicy;
+use crate::query::quoted;
 use crate::session::Role;
 use crate::settings::ReservedNames;
 use crate::subdomain::{MAX_LEN as MAX_LABEL_LEN, Subdomain, SubdomainError};
@@ -398,7 +399,7 @@ fn repeated<'a>(
             errors.push(FieldError::new(
                 field.index(index),
                 FieldErrorCode::Duplicate,
-                format!("{entry:?} is already listed at {field}/{first}"),
+                format!("{} is already listed at {field}/{first}", quoted(entry)),
             ));
         }
     }
@@ -441,7 +442,7 @@ impl Zone {
                 FieldError::new(
                     Self::sub_level_field(),
                     FieldErrorCode::InvalidValue,
-                    format!("{label:?} is not a label of a domain name: {error}"),
+                    format!("{} is not a label of a domain name: {error}", quoted(label)),
                 )
             })
             .into_iter()
@@ -466,7 +467,7 @@ impl Zone {
                 errors.push(FieldError::new(
                     field.index(index),
                     FieldErrorCode::InvalidValue,
-                    format!("{login:?} is not a login name: {error}"),
+                    format!("{} is not a login name: {error}", quoted(login)),
                 ));
             }
         }
@@ -488,7 +489,10 @@ impl Zone {
                 Err(error) => errors.push(FieldError::new(
                     field.index(index),
                     FieldErrorCode::InvalidValue,
-                    format!("{name:?} is not a site name that can be reserved: {error}"),
+                    format!(
+                        "{} is not a site name that can be reserved: {error}",
+                        quoted(name)
+                    ),
                 )),
             }
         }

@@ -348,7 +348,7 @@ fn ask_for_name(
 
 async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
-    let answer: ProviderAnswer = parse_body(state, &parts, body).await?;
+    let answer: ProviderAnswer = parse_body(&parts, body).await?;
     let setup = required_setup(state).await?;
     let method = parts.method.as_str();
     let client = client_of(state, &parts);
@@ -452,7 +452,7 @@ pub async fn login_oidc(State(state): State<AppState>, request: Request<Body>) -
 
 async fn account_inner(state: &AppState, request: Request<Body>) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
-    let form: ProviderAccountRequest = parse_body(state, &parts, body).await?;
+    let form: ProviderAccountRequest = parse_body(&parts, body).await?;
     // The document was validated when it was read; this cannot fail for one that was.
     let login = Login::parse(&form.login).map_err(|error| Problem::internal(&error))?;
     let setup = required_setup(state).await?;
@@ -647,7 +647,7 @@ async fn confirm<'a>(
     (kind, attempt): (InSession, Attempt),
 ) -> Result<Confirmed<'a>, Problem> {
     let (user, session) = browser_identity(parts)?;
-    let answer: ProviderAnswer = parse_body(state, parts, body).await?;
+    let answer: ProviderAnswer = parse_body(parts, body).await?;
     let setup = required_setup(state).await?;
     let method = parts.method.as_str();
     let given = token_of(&answer.state)?;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Input, Select, Table } from '@mozra-the-great/kern';
+  import { Button, Checkbox, Input, Select, Table } from '@mozra-the-great/kern';
   import AccountForm from '../../account/pages/AccountForm.svelte';
   import { ADMIN_PATH } from '../../account/paths.ts';
   import type { DeletionResult, Goes } from '../../account/data/data.ts';
@@ -26,6 +26,8 @@
     NO_FILTER,
     readPeople,
     readPerson,
+    signedOutText,
+    signOutPerson,
     STATES,
     toCheckText,
     type Change,
@@ -47,6 +49,7 @@
     /** `again` asks anew what the write would do, with the confirmed session. */
     | { readonly kind: 'step-up'; readonly again: () => Promise<undefined> }
     | { readonly kind: 'confirm'; readonly change: Change; readonly outcome: Outcome }
+    | { readonly kind: 'sign-out'; readonly login: string }
     | { readonly kind: 'delete'; readonly person: Person; readonly goes: Goes };
 
   const STATE_TEXTS: Readonly<Record<State, AdminKey>> = {
@@ -80,6 +83,8 @@
   let searchError = $state(false);
   let newRole = $state<Role>('user');
   let sameRole = $state(false);
+  let alongTokens = $state(false);
+  let alongLinks = $state(false);
 
   const roles = $derived(ROLES.map((value) => ({ value, label: t(ROLE_TEXTS[value]) })));
   const states = $derived(STATES.map((value) => ({ value, label: t(STATE_TEXTS[value]) })));
@@ -245,6 +250,29 @@
       desk.notice = () => t('list.notDone');
     } else {
       desk.result = () => t('admin.people.deleteDone', { login: person.login });
+    }
+    await show('list');
+  }
+
+  /** Ends every session of a person. Doing it twice harms nothing, so a confirmation goes on with it and asks nothing again. */
+  async function signOut(name: string): Promise<undefined> {
+    desk.clear();
+    const answer = await signOutPerson(session, name, { tokens: alongTokens, links: alongLinks });
+    if (desk.closed()) {
+      return;
+    }
+    if (answer.kind === 'step-up-needed') {
+      phase = { kind: 'step-up', again: () => signOut(name) };
+      return;
+    }
+    if (answer.kind === 'signed-out-person') {
+      desk.result = () => signedOutText(name, answer);
+    } else if (answer.kind === 'own-account') {
+      desk.notice = () => t('admin.people.ownAccount');
+    } else {
+      await desk.stop(answer, {
+        unreachable: () => t('admin.people.signOutLost', { login: name }),
+      });
     }
     await show('list');
   }
@@ -424,6 +452,19 @@
                 <Button
                   variant="secondary"
                   size="sm"
+                  aria-label={t('admin.people.signOutOne', { login: person.login })}
+                  onclick={() => {
+                    desk.clear();
+                    alongTokens = false;
+                    alongLinks = false;
+                    void show({ kind: 'sign-out', login: person.login });
+                  }}
+                >
+                  {t('admin.people.signOut')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
                   aria-label={t('admin.people.deleteOne', { login: person.login })}
                   onclick={() => void desk.run(() => reviewDeletion(person))}
                 >
@@ -512,6 +553,31 @@
         }}
         oncancel={back}
       />
+    {:else if phase.kind === 'sign-out'}
+      {@const { login: name } = phase}
+      <Ask
+        {desk}
+        title={t('admin.people.askSignOut', { login: name })}
+        what={t('admin.people.signOutWhat')}
+        action={t('admin.people.signOut')}
+        onconfirm={() => signOut(name)}
+        oncancel={back}
+      >
+        <Checkbox
+          label={t('admin.people.signOutTokens')}
+          hint={t('admin.people.signOutTokensHint')}
+          name="revoke-tokens"
+          disabled={desk.working}
+          bind:checked={alongTokens}
+        />
+        <Checkbox
+          label={t('admin.people.signOutLinks')}
+          hint={t('admin.people.signOutLinksHint')}
+          name="end-edit-links"
+          disabled={desk.working}
+          bind:checked={alongLinks}
+        />
+      </Ask>
     {:else if phase.kind === 'delete'}
       {@const { person, goes } = phase}
       <Deletion

@@ -27,7 +27,7 @@ use std::fmt;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use stuffcloud_core::account::{Email, Identifier, Login};
-use stuffcloud_core::session::{HOUR_MS, Role, Timeouts, UserKind, latest_start};
+use stuffcloud_core::session::{HOUR_MS, Role, SignedInWith, Timeouts, UserKind, latest_start};
 use stuffcloud_core::sign_in_change::SignInChange;
 
 use crate::admin_accounts::is_disabled;
@@ -732,7 +732,13 @@ impl Database {
                 },
             }
         } else {
-            PasswordLogin::Session(insert_session(&tx, login.session, timeouts, now)?)
+            PasswordLogin::Session(insert_session(
+                &tx,
+                login.session,
+                SignedInWith::Password,
+                timeouts,
+                now,
+            )?)
         };
         tx.commit()?;
         Ok(outcome)

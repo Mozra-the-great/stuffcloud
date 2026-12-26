@@ -11,6 +11,7 @@ import {
   REGISTER_PATH,
   RESET_PATH,
   SECOND_FACTOR_PATH,
+  SESSIONS_PATH,
   TEXTS_PATH,
   TOKENS_PATH,
   UPLOAD_PATH,
@@ -72,6 +73,11 @@ export function buildRoutes(
         id: 'account-provider',
         path: LINKS_PATH,
         load: () => import('../account/provider/Links.svelte'),
+      },
+      {
+        id: 'account-sessions',
+        path: SESSIONS_PATH,
+        load: () => import('../account/sessions/Sessions.svelte'),
       },
       {
         id: 'account-tokens',

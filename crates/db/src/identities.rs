@@ -22,7 +22,7 @@ use stuffcloud_core::admin_account::takes_the_last_admin;
 use stuffcloud_core::oidc::Oidc;
 use stuffcloud_core::passkey::keeps_a_login;
 use stuffcloud_core::second_factor::NO_PROOF;
-use stuffcloud_core::session::{Role, Timeouts};
+use stuffcloud_core::session::{Role, SignedInWith, Timeouts};
 use stuffcloud_core::sign_in_change::SignInChange;
 
 use crate::accounts::{has_password, insert_person, taken};
@@ -433,7 +433,7 @@ impl Database {
             replaces: start.replaces,
             max_per_user: start.max_per_user,
         };
-        let mut session = insert_session(&tx, &new, timeouts, now)?;
+        let mut session = insert_session(&tx, &new, SignedInWith::Provider, timeouts, now)?;
         // Without a mark the login itself would count, and it proves nothing about when.
         let mark = person.proven_at.map_or(NO_PROOF, |at| at.min(now));
         let _rows = tx.execute(

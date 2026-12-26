@@ -52,6 +52,10 @@ use crate::second_factor::{
     login_second_factor, regenerate_recovery_codes, step_up,
 };
 use crate::secrets_api::{REWRAP_PATH, SECRETS_PATH, get_secrets_status, rewrap_secrets};
+use crate::session_list::{
+    OWN_SESSION_PATH, OWN_SESSIONS_PATH, USER_SESSIONS_PATH, end_one_session, end_user_sessions,
+    list_sessions,
+};
 use crate::sessions::{SESSION_PATH, SESSIONS_PATH, delete_session, delete_sessions, get_session};
 use crate::settings::{
     APPEARANCE_PATH, ARCHIVES_PATH, LEGAL_PATH, LIFETIMES_PATH, OIDC_PATH, QUOTAS_PATH,
@@ -174,6 +178,9 @@ fn own_table(endpoints: Endpoints) -> Endpoints {
         .get(&v1(SESSION_PATH), Requirement::Public, get_session)
         .revoke(&v1(SESSION_PATH), Requirement::Session, delete_session)
         .revoke(&v1(SESSIONS_PATH), Requirement::Session, delete_sessions)
+        .get(&v1(OWN_SESSIONS_PATH), Requirement::Session, list_sessions)
+        // With a confirmed session only: a thief must not end the owner's new ones one by one (ADR 0075).
+        .revoke(&v1(OWN_SESSION_PATH), step_up_account, end_one_session)
         .post(
             &v1(LOGIN_PATH),
             Requirement::Public,
@@ -274,6 +281,7 @@ fn users_table(endpoints: Endpoints) -> Endpoints {
         .get(&v1(USER_PATH), read_users, get_user)
         .put(&v1(USER_PATH), step_up_users, Takes::Json(SMALL), put_user)
         .delete(&v1(USER_PATH), step_up_users, delete_user)
+        .revoke(&v1(USER_SESSIONS_PATH), step_up_users, end_user_sessions)
 }
 
 /// The routes of the settings groups, but for those of [`oidc_table`] and [`bounds_table`], and of the stored secrets.

@@ -19,6 +19,8 @@ export const SECOND_FACTOR_PATH = `${ACCOUNT_PATH}/second-factor`;
 export const PASSKEYS_PATH = `${ACCOUNT_PATH}/passkeys`;
 /** The own account and the provider of single sign-on: linking and unlinking. */
 export const LINKS_PATH = `${ACCOUNT_PATH}/provider`;
+/** The sessions of the own account (#512). */
+export const SESSIONS_PATH = `${ACCOUNT_PATH}/sessions`;
 export const TOKENS_PATH = `${ACCOUNT_PATH}/tokens`;
 /** A copy of the account, and its deletion (#41). */
 export const DATA_PATH = `${ACCOUNT_PATH}/data`;

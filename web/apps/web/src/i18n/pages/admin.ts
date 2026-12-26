@@ -570,6 +570,29 @@ export const en = {
     'These service accounts and their tokens stay, even if this person made them: {logins}. If somebody else may have got into the account, check them.',
   'admin.people.toServices': 'To the service accounts',
   'admin.people.roleDone': '{login} has the role {role} now.',
+  'admin.people.signOut': 'Sign out',
+  'admin.people.signOutOne': 'Sign out {login} everywhere',
+  'admin.people.askSignOut': 'Sign out {login} everywhere?',
+  'admin.people.signOutWhat':
+    'Every session of this account ends at once. The account stays as it is, and the person can sign in again.',
+  'admin.people.signOutTokens': 'Also revoke all API tokens of the account',
+  'admin.people.signOutTokensHint': 'What these tokens made goes too, also tokens of others.',
+  'admin.people.signOutLinks': 'Also end the edit links of the texts of the account',
+  'admin.people.signOutLinksHint': 'Whoever has such a link cannot change the text any more.',
+  'admin.people.signOutDone': {
+    one: '{login} is signed out: {count} session has ended.',
+    other: '{login} is signed out: {count} sessions have ended.',
+  },
+  'admin.people.signOutTokensDone': {
+    one: '{count} API token is revoked.',
+    other: '{count} API tokens are revoked.',
+  },
+  'admin.people.signOutLinksDone': {
+    one: '{count} edit link has ended.',
+    other: '{count} edit links have ended.',
+  },
+  'admin.people.signOutLost':
+    'The server did not answer, so it is not certain whether {login} is signed out. Do it again to be sure: it harms nothing.',
   'admin.people.delete': 'Delete',
   'admin.people.deleteOne': 'Delete {login}',
   'admin.people.deleteWhat':
@@ -1200,6 +1223,30 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Diese Dienstkonten und ihre Tokens bleiben, auch wenn diese Person sie erstellt hat: {logins}. Prüfe sie, wenn vielleicht jemand anderes in das Konto gekommen ist.',
   'admin.people.toServices': 'Zu den Dienstkonten',
   'admin.people.roleDone': '{login} hat jetzt die Rolle {role}.',
+  'admin.people.signOut': 'Abmelden',
+  'admin.people.signOutOne': 'Überall abmelden: {login}',
+  'admin.people.askSignOut': '{login} überall abmelden?',
+  'admin.people.signOutWhat':
+    'Alle Sitzungen dieses Kontos enden sofort. Das Konto bleibt, wie es ist, und die Person kann sich wieder anmelden.',
+  'admin.people.signOutTokens': 'Auch alle API-Tokens des Kontos widerrufen',
+  'admin.people.signOutTokensHint':
+    'Auch was diese Tokens angelegt haben, geht mit, selbst Tokens anderer.',
+  'admin.people.signOutLinks': 'Auch die Bearbeitungslinks der Texte des Kontos beenden',
+  'admin.people.signOutLinksHint': 'Wer so einen Link hat, kann den Text nicht mehr ändern.',
+  'admin.people.signOutDone': {
+    one: '{login} ist abgemeldet: {count} Sitzung ist beendet.',
+    other: '{login} ist abgemeldet: {count} Sitzungen sind beendet.',
+  },
+  'admin.people.signOutTokensDone': {
+    one: '{count} API-Token ist widerrufen.',
+    other: '{count} API-Tokens sind widerrufen.',
+  },
+  'admin.people.signOutLinksDone': {
+    one: '{count} Bearbeitungslink ist beendet.',
+    other: '{count} Bearbeitungslinks sind beendet.',
+  },
+  'admin.people.signOutLost':
+    'Der Server hat nicht geantwortet. Es ist also nicht sicher, ob {login} abgemeldet ist. Mach es zur Sicherheit noch einmal, das schadet nicht.',
   'admin.people.delete': 'Löschen',
   'admin.people.deleteOne': 'Löschen: {login}',
   'admin.people.deleteWhat':

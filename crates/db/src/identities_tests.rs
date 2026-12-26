@@ -6,7 +6,7 @@ use proptest::prelude::*;
 use stuffcloud_core::account::Identifier;
 use stuffcloud_core::passkey::{PasskeyId, PasskeyName};
 use stuffcloud_core::second_factor::STEP_UP_MS;
-use stuffcloud_core::session::UserKind;
+use stuffcloud_core::session::{SignedInWith, UserKind};
 use stuffcloud_core::token::Token;
 
 use super::*;
@@ -186,6 +186,23 @@ fn everything(db: &Database) -> (usize, usize, usize) {
         usize::try_from(count).unwrap()
     };
     (count("users"), count("sessions"), count("audit_log"))
+}
+
+#[test]
+fn a_login_through_the_provider_is_named_so_in_the_list_of_sessions() {
+    let (_dir, db) = db();
+    let account = ProvidedAccount {
+        login: &login("alice"),
+        email: None,
+        with_ticket: false,
+    };
+    let first = db.complete_provider_login(&person("s-1"), Some(&account), &start(1), &T, NOW);
+    let user = logged_in(first.unwrap()).user.id;
+    // Once for the login that makes the account and once for the one after it.
+    let _second = logged_in(complete(&db, &person("s-1"), 2));
+    let ways: Vec<_> = db.sessions_of(user, &T, NOW).unwrap();
+    let ways: Vec<_> = ways.iter().map(|entry| entry.signed_in_with).collect();
+    assert_eq!(ways, [Some(SignedInWith::Provider); 2]);
 }
 
 #[test]

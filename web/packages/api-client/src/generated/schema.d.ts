@@ -209,6 +209,40 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/account/sessions": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/account/sessions`. */
+        readonly get: operations["listSessions"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/account/sessions/{id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /** `DELETE /api/v1/account/sessions/{id}`. */
+        readonly delete: operations["endSession"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/account/sign-in-changes": {
         readonly parameters: {
             readonly query?: never;
@@ -569,6 +603,23 @@ export interface paths {
         /** `POST /api/v1/admin/users/{login}/password-reset`. */
         readonly post: operations["createPasswordResetLink"];
         readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/admin/users/{login}/sessions": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /** `DELETE /api/v1/admin/users/{login}/sessions`. */
+        readonly delete: operations["endUserSessions"];
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -2322,11 +2373,11 @@ export interface components {
              */
             readonly link?: string | null;
         };
-        /** @description `DELETE /api/v1/auth/sessions`. */
+        /** @description `DELETE /api/v1/auth/sessions` and `DELETE /api/v1/admin/users/{login}/sessions`. */
         readonly EndedSessions: {
             /**
              * Format: int64
-             * @description How many sessions were ended (the current one included).
+             * @description How many sessions were ended (for the own account the current one included).
              */
             readonly ended: number;
             /**
@@ -2781,6 +2832,7 @@ export interface components {
             readonly created_at: string;
             /** @description Its last recorded use. */
             readonly last_seen_at: string;
+            readonly signed_in_with?: components["schemas"]["SignedInWith"] | null;
             /** @description When its owner last confirmed it. */
             readonly stepped_up_at?: string | null;
         };
@@ -4136,6 +4188,26 @@ export interface components {
              */
             readonly woken_tokens?: readonly components["schemas"]["TokenDocument"][];
         };
+        /** @description A session of the account. */
+        readonly SessionEntry: {
+            /** @description When it began: the login (RFC 3339, UTC). */
+            readonly created_at: string;
+            /** @description Whether it is the session that asks. */
+            readonly current: boolean;
+            /**
+             * @description The id that ends it: random, and it stays the same as long as the session lives. It gives no access.
+             * @example 0f1e2d3c4b5a69788796a5b4c3d2e1f0
+             */
+            readonly id: string;
+            /** @description When it was last used (RFC 3339, UTC). It is written down at most once a minute. */
+            readonly last_used_at: string;
+            readonly signed_in_with?: components["schemas"]["SignedInWith"] | null;
+        };
+        /** @description `GET /api/v1/account/sessions`. */
+        readonly SessionList: {
+            /** @description Every valid session of the account, the newest login first. */
+            readonly sessions: readonly components["schemas"]["SessionEntry"][];
+        };
         /** @description `GET /api/v1/auth/session`. */
         readonly SessionState: {
             /** @description Whether the request carried a valid session. */
@@ -4193,6 +4265,11 @@ export interface components {
              */
             readonly type: string;
         };
+        /**
+         * @description What proved the person when a session began (ADR 0075): enough to tell the own logins apart, and nothing about the browser.
+         * @enum {string}
+         */
+        readonly SignedInWith: "password" | "passkey" | "provider";
         /**
          * @description What changed.
          * @enum {string}
@@ -6352,6 +6429,95 @@ export interface operations {
             };
         };
     };
+    readonly listSessions: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The valid sessions of the account, the newest login first: when each began, when it was last used, how its owner logged in and whether it is this one. The server stores neither the browser nor the address */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SessionList"];
+                };
+            };
+            /** @description There is no session */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A browser session is needed (not an API token) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly endSession: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: {
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions; the generated client adds it when given `csrfToken`) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /** @description The id of the session from GET /api/v1/account/sessions */
+                readonly id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The session has ended: its next request, and every write it has not finished, gets a 401. When it was the one that asks, both cookies are deleted */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description There is no session */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The session needs a step-up (step-up-required; DELETE /api/v1/auth/session and DELETE /api/v1/auth/sessions need none), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account has no session with this id: it has ended, belongs to somebody else or never was */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly listSignInChanges: {
         readonly parameters: {
             readonly query?: never;
@@ -8267,6 +8433,82 @@ export interface operations {
             };
             /** @description No account has this login name */
             readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly endUserSessions: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description `true`: also end every edit link of the texts of the account (default: the links stay) */
+                readonly end_edit_links?: boolean;
+                /** @description `true`: also revoke every API token of the account and what they made (default: the tokens stay) */
+                readonly revoke_tokens?: boolean;
+            };
+            readonly header?: {
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /** @description The person's login name */
+                readonly login: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Every session of the person has ended, with what was asked for along with them; none is fine. The account stays as it is, and the person can log in again */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["EndedSessions"];
+                };
+            };
+            /** @description Malformed or unknown query parameter */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account lacks the permission admin:users:write, the session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No person has this login name */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It is the caller's own account (own-account): DELETE /api/v1/auth/sessions signs that out everywhere */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

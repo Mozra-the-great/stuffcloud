@@ -13,6 +13,8 @@
 //!   ending the sessions does not say they leaked. `?end_edit_links=true` ends the edit links of the
 //!   texts of the account (ADR 0069 addendum), which stay by default too.
 //!
+//! The list of the sessions and the end of a single one are in [`crate::session_list`].
+//!
 //! Logging in is not here: it is part of the login flows (`crate::accounts` for passwords,
 //! A-04 to A-06 for the others), which start the session through [`crate::auth::start_session`]
 //! (a password login: `Database::complete_password_login`, its second step:
@@ -29,7 +31,7 @@ use stuffcloud_core::second_factor::fresh_until;
 use stuffcloud_core::session::{Role, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 use stuffcloud_db::auth::{actor, session_actor};
-use stuffcloud_db::{Along, Session, token_hash};
+use stuffcloud_db::{Session, token_hash};
 use utoipa::ToSchema;
 
 use crate::auth::{
@@ -38,6 +40,7 @@ use crate::auth::{
 };
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::rfc3339;
+use crate::session_list::{along, ended_document};
 use crate::state::AppState;
 
 /// Route of the current session below `/api/v1`.
@@ -105,10 +108,10 @@ impl std::fmt::Debug for SessionState {
     }
 }
 
-/// `DELETE /api/v1/auth/sessions`.
+/// `DELETE /api/v1/auth/sessions` and `DELETE /api/v1/admin/users/{login}/sessions`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 pub struct EndedSessions {
-    /// How many sessions were ended (the current one included).
+    /// How many sessions were ended (for the own account the current one included).
     pub ended: u64,
     /// How many API tokens were revoked with them, with what they made (`revoke_tokens=true`;
     /// otherwise 0: the tokens stay).
@@ -155,7 +158,7 @@ pub fn describe(
     })
 }
 
-fn no_session() -> Problem {
+pub(crate) fn no_session() -> Problem {
     Problem::with_detail(ProblemKind::Unauthenticated, "there is no session")
 }
 
@@ -264,10 +267,7 @@ async fn end_all_sessions(state: &AppState, request: Request<Body>) -> Result<Re
     let now = state.now_millis();
     let user_id = session.user.id;
     let counts = state.clone();
-    let along = Along {
-        tokens: query.revoke_tokens,
-        edit_links: query.end_edit_links,
-    };
+    let along = along(query);
     let ended = state
         .db_as(&caller, move |db| {
             let (who, credential) = (actor(user_id), session_actor(user_id));
@@ -279,13 +279,7 @@ async fn end_all_sessions(state: &AppState, request: Request<Body>) -> Result<Re
             Ok(ended)
         })
         .await?;
-    let count = |number: usize| u64::try_from(number).unwrap_or(u64::MAX);
-    let mut response = Json(EndedSessions {
-        ended: count(ended.sessions),
-        revoked_tokens: count(ended.tokens.len()),
-        ended_edit_links: count(ended.edit_links),
-    })
-    .into_response();
+    let mut response = Json(ended_document(&ended)).into_response();
     clear_cookies(&mut response);
     Ok(response)
 }

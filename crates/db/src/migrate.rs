@@ -193,6 +193,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "edit_links",
         sql: include_str!("../migrations/0033_edit_links.sql"),
     },
+    Migration {
+        version: 34,
+        name: "session_list",
+        sql: include_str!("../migrations/0034_session_list.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -610,7 +615,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             migrate(&mut conn, MIGRATIONS).unwrap().applied,
-            [27, 28, 29, 30, 31, 32, 33]
+            [27, 28, 29, 30, 31, 32, 33, 34]
         );
         let drafts: i64 = conn
             .query_row(
@@ -653,7 +658,7 @@ mod tests {
             report.applied,
             vec![
                 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
-                30, 31, 32, 33
+                30, 31, 32, 33, 34
             ]
         );
         let provenance: Option<i64> = conn
@@ -723,7 +728,7 @@ mod tests {
             report.applied,
             vec![
                 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
-                31, 32, 33
+                31, 32, 33, 34
             ]
         );
         let origins: Vec<(i64, String)> = {
@@ -898,6 +903,40 @@ mod tests {
             let new = params![3, "https://id.example.com", "a"];
             let _ = conn.execute(link, new).unwrap();
             assert_eq!(conn.last_insert_rowid(), next);
+        }
+    }
+
+    /// Migration 34 on a database with sessions: each gets a name of its own, and how it began is not known.
+    #[test]
+    fn the_migration_of_the_session_list_names_every_session() {
+        let mut conn = memory();
+        assert_eq!(migrate(&mut conn, &MIGRATIONS[..33]).unwrap().version, 33);
+        conn.execute_batch(
+            "INSERT INTO users (login, kind, role, created_at, updated_at)
+                 VALUES ('alice', 'person', 'user', 1, 1);
+             INSERT INTO sessions (token_hash, csrf_hash, user_id, created_at, last_seen_at)
+                 VALUES (randomblob(32), randomblob(32), 1, 1, 1),
+                        (randomblob(32), randomblob(32), 1, 2, 2);",
+        )
+        .unwrap();
+        assert_eq!(migrate(&mut conn, MIGRATIONS).unwrap().applied, [34]);
+        let (names, long, ways): (i64, i64, i64) = conn
+            .query_row(
+                "SELECT count(DISTINCT public_id), sum(length(public_id)), count(signed_in_with)
+                 FROM sessions",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((names, long, ways), (2, 64, 0));
+        for wrong in [
+            "public_id = 'abc'",
+            "public_id = '0000000000000000000000000000000G'",
+            "public_id = (SELECT public_id FROM sessions WHERE id = 2)",
+            "signed_in_with = 'magic'",
+        ] {
+            let update = format!("UPDATE sessions SET {wrong} WHERE id = 1");
+            assert!(conn.execute(&update, []).is_err(), "{wrong}");
         }
     }
 

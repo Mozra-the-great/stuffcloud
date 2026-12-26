@@ -35,6 +35,7 @@
 //! - [`account_data`] and [`account_deletion`]: a copy of everything stored about an account, and deleting
 //!   it (A-11, ADR 0045).
 //! - [`audit_api`]: the audit log for an admin (A-09): one route that reads, with filters and pages.
+//! - [`session_list`]: the sessions of an account, to look at and to end (ADR 0075).
 //! - [`sign_in_changes`]: the last changes to the ways the own account is logged in to (ADR 0040).
 //! - [`mail`]: the optional mailer (A-10): a bounded queue in memory, a worker that issues the reset
 //!   token and delivers the mail with retries; [`mail_api`]: `GET /api/v1/features` and the request
@@ -48,7 +49,7 @@
 //!   without client addresses or tokens.
 //! - [`bootstrap`]: the one-time bootstrap from a configuration file.
 //! - [`openapi`]: the OpenAPI document generated from the handlers.
-//! - [`cli`]: the `stuffcloud-app` command line (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`, `sign-in-changes`, `passkey`, `identity`, `token`, `service-account`, `user`, `audit`, `secrets`).
+//! - [`cli`]: the `stuffcloud-app` command line (`serve`, `healthcheck`, `openapi`, `permissions`, `reset-link`, `2fa-status`, `2fa-reset`, `sign-in-changes`, `passkey`, `identity`, `session`, `token`, `service-account`, `user`, `audit`, `secrets`).
 //!
 //! Database work runs on the blocking thread pool ([`state::AppState::db`]), never on an
 //! async worker.
@@ -71,6 +72,7 @@ mod cli_audit;
 mod cli_identities;
 mod cli_invitations;
 mod cli_limits;
+mod cli_sessions;
 mod cli_settings;
 mod cli_sign_in_changes;
 mod cli_sites;
@@ -110,6 +112,7 @@ pub mod second_factor;
 pub mod secrets;
 pub mod secrets_api;
 pub mod server;
+pub mod session_list;
 pub mod sessions;
 pub mod settings;
 pub mod sign_in_changes;

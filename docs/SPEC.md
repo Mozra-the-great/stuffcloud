@@ -492,7 +492,7 @@ Authentication
   disables and enables. Every change is a dry run first, after the step-up: the page says what ends, how many sites go offline or come back, that the reset links of a
   former admin come only from the host (ADR 0037) and which service accounts stay and should be looked at
   (`service_accounts_to_check`, #399). The own account has no buttons, and the refusal for the last admin is explained. After
-  a lost answer the account itself is read. `/admin/tools` has a switch per tool of the build (settings group `tools`, ADR 0038), and
+  a lost answer the account itself is read. A button ends all sessions of a person, with API tokens and edit links on request (#512). `/admin/tools` has a switch per tool of the build (settings group `tools`, ADR 0038), and
   `/admin/legal` the operator's texts for `/imprint` and `/privacy`, with a list of what is still missing (ADR 0044).
 - Admin area, part 4 (#39): `/admin/audit` shows the audit log, newest first, filtered by who acted, action, object, category
   and time (ADR 0035). An answer of the API can be short or empty although there is more, so the page asks on until it has
@@ -516,6 +516,9 @@ Authentication
   (`DELETE /api/v1/auth/sessions`; with `?revoke_tokens=true` it revokes the account's API
   tokens too, with `?end_edit_links=true` it ends the edit links of its texts, as a password reset does on request) and a role change. At most `STUFFCLOUD_SESSION_MAX_PER_USER` sessions per account (default 10):
   a login beyond it ends the oldest. Expired sessions and tokens are purged every 10 minutes.
+  The owner lists the own sessions (`GET /api/v1/account/sessions`: a random id, since when, last used to the minute, password, passkey or provider,
+  whether it is this one; no browser and no address) and ends one with a step-up (`DELETE /api/v1/account/sessions/{id}`). An admin ends all of a
+  person without disabling the account (`DELETE /api/v1/admin/users/{login}/sessions`, same options as "logout everywhere"; #512, ADR 0075).
   A session, invitation, reset link, sign-in challenge or open set-up of an authenticator app that begins more than 60 seconds ahead
   of the clock is over (ADR 0005, addendum of 2026-12-25).
   The client gets the CSRF token from `GET /api/v1/auth/session` and sends
@@ -707,7 +710,7 @@ run at once, 4 for one account; lists of files come in pages (ADR 0057).
 ## 9. Data model (sketch)
 
 `users` (login name, kind `person`/`service`, role, when it was disabled), `credentials` (password/TOTP), `passkeys` (credential id, public key, counter, user handle, relying party id, name), `oidc_identities`,
-`recovery_codes` (hashes), `sessions` (token and CSRF token as hashes, timestamps),
+`recovery_codes` (hashes), `sessions` (token and CSRF token as hashes, a random public id, timestamps, the way of the login),
 `invitations` and `password_resets` (token hashes, expiry, single use),
 `api_tokens` (owner, name, scopes, expiry), `sites` (id, owner?, zone, name, kind, state, expires_at, visibility,
 password_hash?, burn_after_read, usage), `site_drafts` (the version on its way in), `site_removals` (files that have to go),
@@ -885,7 +888,7 @@ configuration can be managed as code.
   host's database as the operator: `stuffcloud-app token list|get|put|rotate|revoke|revoke-all` and
   `service-account list|get|put|delete` (A-08) cover every token and service-account
   operation with the API's JSON documents, and a test keeps them in step with the OpenAPI
-  document; so do `user list|get|put` and `reset-link` for the accounts of persons and
+  document; so do `user list|get|put` and `reset-link` for the accounts of persons, `session list|end|end-all` for their sessions (#512) and
   `settings get|put|delete <group>` for every settings group (A-09, ADR 0038; `put --managed <true|false>` for the mark of section
   10.2), `zone list|get|put|delete` for the zones (H-02; a command that changes what is served warns when it does not know `STUFFCLOUD_ROUTES_DIR`), and `invitation list|create|revoke` for the invitations.
   `site list|get|take-down|delete` is for the sites of everybody (H-05), and so are `site set-password|remove-password` and `site set-edit-link|remove-edit-link` (ADR 0069); `site replace-keys` ends all access that was given for a password (ADR 0063). It has no upload: the storage belongs to the running app, which also deletes

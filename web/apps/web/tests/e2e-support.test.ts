@@ -723,6 +723,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/account/second-factor',
       '/account/passkeys',
       '/account/provider',
+      '/account/sessions',
       '/account/tokens',
       '/account/data',
       '/account/usage',
@@ -912,6 +913,36 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       `${sessions}?revoke_tokens=true`,
       `${sessions}/x?end_edit_links=true`,
       `${ORIGIN}/api/v1/auth/session?end_edit_links=true`,
+    ]) {
+      expect(check(call({ page, url: other, method })), other).toEqual(strict);
+    }
+  });
+
+  it('lets the page of the accounts sign a person out with what goes along, and nothing wider', () => {
+    const strict = ['method', 'body', 'path'];
+    const page = `${ORIGIN}/admin/users`;
+    const sessions = `${ORIGIN}/api/v1/admin/users/bob.b-1/sessions`;
+    const method = 'DELETE';
+    for (const query of [
+      '?revoke_tokens=true',
+      '?end_edit_links=true',
+      '?revoke_tokens=true&end_edit_links=true',
+    ]) {
+      const url = `${sessions}${query}`;
+      expect(check(call({ page, url, method })), query).toEqual([]);
+      expect(check(call({ page, url, method }), false), query).toEqual(strict);
+      expect(check(call({ page, url, method: 'POST' })), query).toEqual(strict);
+      for (const other of ['/account', '/account/sessions', '/admin', '/tools/base64']) {
+        expect(check(call({ page: `${ORIGIN}${other}`, url, method })), other).toEqual(strict);
+      }
+    }
+    for (const other of [
+      `${sessions}?revoke_tokens=false`,
+      `${sessions}?revoke_tokens=true&x=1`,
+      `${sessions}?dry_run=true`,
+      `${sessions}/x?revoke_tokens=true`,
+      `${ORIGIN}/api/v1/admin/users/bob?revoke_tokens=true`,
+      `${ORIGIN}/api/v1/x/api/v1/admin/users/bob/sessions?revoke_tokens=true`,
     ]) {
       expect(check(call({ page, url: other, method })), other).toEqual(strict);
     }

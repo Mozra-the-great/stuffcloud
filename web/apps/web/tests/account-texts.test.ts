@@ -413,6 +413,7 @@ describe('what the form says', () => {
     expect(first('files/1/name', 'files/0/content', 'files/0/language')).toBe('files/0/language');
     expect(first('files/1/content', 'files/1/name')).toBe('files/1/name');
     expect(first('files/1/content', 'title')).toBe('title');
+    expect(first('files/1/content')).toBe('files/1/content');
     expect(first('files', 'files/2/name')).toBeUndefined();
     expect(first()).toBeUndefined();
   });

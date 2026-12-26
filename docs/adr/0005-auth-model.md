@@ -162,7 +162,8 @@ decisions above changes; the paragraphs "CSRF" and "Cookies" are made precise.
   `token68` credential of at most 512 bytes is an API client (cookies ignored, no CSRF check).
   Any **other scheme** is ignored: the request is handled as if it had no `Authorization`
   header (cookies work, writes need the CSRF proof), so a proxy that adds `Basic` neither breaks
-  sessions nor opens a hole. A **malformed `Bearer`** header (no or bad credential) or **several
+  sessions nor opens a hole. (One more scheme has a meaning since
+  [ADR 0069](0069-edit-links-of-texts.md): `EditLink`, which keeps the CSRF check.) A **malformed `Bearer`** header (no or bad credential) or **several
   fields** are refused with 401, never read as anonymous and never rescued by a cookie. Until
   the token store of A-08 ([#38](https://github.com/Mozra-the-great/stuffcloud/issues/38)) exists
   the credential syntax is the only check; A-08 narrows `is_credential` to the real token format

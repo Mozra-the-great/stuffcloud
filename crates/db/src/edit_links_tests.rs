@@ -381,10 +381,10 @@ fn a_link_opens_only_a_text_that_is_served() {
 fn assert_ended(scene: &Scene, byte: u8, now: i64) {
     let acting = scene.acting(byte, now);
     let ended = |error: DbError| {
-        assert!(
-            matches!(error, DbError::CredentialEnded(CredentialKind::EditLink)),
-            "{error:?}"
-        );
+        assert!(matches!(
+            error,
+            DbError::CredentialEnded(CredentialKind::EditLink)
+        ));
     };
     ended(acting.check_caller().unwrap_err());
     ended(scene.start(&acting, 7, now).unwrap_err());

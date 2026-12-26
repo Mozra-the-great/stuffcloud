@@ -520,8 +520,9 @@ Authentication
   of the clock is over (ADR 0005, addendum of 2026-12-25).
   The client gets the CSRF token from `GET /api/v1/auth/session` and sends
   it as `X-CSRF-Token`; requests with a well-formed `Authorization: Bearer` header (tokens) are
-  not cookie authenticated and skip these checks, any other `Authorization` scheme is ignored
-  (the request is handled as if it had none), and a malformed one is refused with 401 (ADR 0005,
+  not cookie authenticated and skip these checks; `Authorization: EditLink` (the edit link of a text, ADR 0069) is not
+  cookie authenticated either, but keeps them; any other `Authorization` scheme is ignored
+  (the request is handled as if it had none), and a malformed `Bearer` one is refused with 401 (ADR 0005,
   addenda A-02 and #134). API tokens for the CLI and automation (hashed at
   rest, scoped incl. admin scopes, revocable; A-08, ADR 0023) and service accounts without
   interactive login (section 10.4).

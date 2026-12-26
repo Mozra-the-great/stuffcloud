@@ -35,7 +35,8 @@ function textOf({ meta }: Readonly<Record<string, unknown>>): OwnText | 'other' 
   const state = SITE_STATES.find((one) => one === meta['state']);
   const title = text['title'] ?? '';
   const linked = text['edit_link_since'] ?? undefined;
-  const since = linked === undefined ? undefined : timeOf(linked);
+  // None without a link too.
+  const since = timeOf(linked);
   return isText(domain) &&
     isText(name) &&
     isText(address) &&

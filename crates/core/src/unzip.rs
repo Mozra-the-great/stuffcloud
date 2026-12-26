@@ -217,6 +217,8 @@ pub enum ArchiveFault {
     Type,
     /// It has more entries, or more comes out of it, than there may be.
     TooMuch,
+    /// Too many times its own size comes out of it. How many times it may be is a setting of the admin.
+    Ratio,
     /// There is no `index.html` at the top, nor in the one folder that everything lies in.
     NoIndex,
 }
@@ -246,9 +248,8 @@ impl Reason {
             Self::Path(PathError::HiddenComponent) => ArchiveFault::HiddenName,
             Self::Path(_) | Self::NotUtf8 => ArchiveFault::Name,
             Self::Type => ArchiveFault::Type,
-            Self::Entries | Self::Names | Self::Ratio(..) | Self::Blocks(_) | Self::LeftOut => {
-                ArchiveFault::TooMuch
-            }
+            Self::Entries | Self::Names | Self::Blocks(_) | Self::LeftOut => ArchiveFault::TooMuch,
+            Self::Ratio(..) => ArchiveFault::Ratio,
             Self::NoIndex => ArchiveFault::NoIndex,
         }
     }
@@ -292,7 +293,7 @@ pub struct ZipLimits {
     pub left_out_bytes: u64,
     /// This much may come out of any archive, however small it is; an upload has [`FREE_BYTES`].
     pub free_bytes: u64,
-    /// Beyond that, how many bytes may come out for each byte of the archive. Text packs to a tenth or a twentieth. DEFLATE can say up
+    /// Beyond that, how many bytes may come out for each byte of the archive ([`crate::archive_settings::ArchiveSettings::ratio`]). Text packs to a tenth or a twentieth. DEFLATE can say up
     /// to 1 032 bytes with one, which takes somebody no time to send and the server a disk to store.
     pub ratio: u64,
     /// So many blocks of DEFLATE behind which another follows are free; an upload has [`FREE_BLOCKS`].
@@ -799,6 +800,13 @@ impl ZipReader {
             entry,
             reason: Reason::Truncated,
         })
+    }
+
+    /// How many entries were read, and how many bytes their names have. That is what the reader keeps until the end, whatever is in the
+    /// archive.
+    #[must_use]
+    pub const fn kept(&self) -> (usize, usize) {
+        (self.seen.len(), self.names.len())
     }
 
     /// The files that were left out so far.

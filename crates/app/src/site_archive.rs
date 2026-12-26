@@ -21,10 +21,11 @@ use axum::http::request::Parts;
 use axum::http::{Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
+use stuffcloud_core::archive_settings::ArchiveSettings;
 use stuffcloud_core::settings::BYTES_PER_ENTRY;
 use stuffcloud_db::{
-    Preconditions, Site, SiteStep, SiteTarget, SiteUsage, UploadRequest, UploadRoom, UsageChange,
-    WriteContext,
+    Database, Preconditions, Site, SiteStep, SiteTarget, SiteUsage, UploadRequest, UploadRoom,
+    UsageChange, WriteContext,
 };
 use stuffcloud_storage::{DraftId, Limits, StorageError, Stored, Tree, Usage};
 use tokio::io::{AsyncRead, AsyncReadExt as _, ReadBuf};
@@ -33,10 +34,10 @@ use tokio::task::JoinHandle;
 use utoipa::ToSchema;
 
 use crate::archive_trial::{
-    ArchiveDocument, Batch, Fault, Outcome, PIECE_BYTES, Piece, Trial, most_bytes,
+    ArchiveDocument, Batch, Fault, Outcome, PIECE_BYTES, Piece, Trial, most_bytes, while_unpacking,
 };
 use crate::auth::Authentication;
-use crate::hosting::{Hosting, Room, site_limits, storage_problem};
+use crate::hosting::{Hosting, Memory, Room, site_limits, storage_problem};
 use crate::incoming::Incoming;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::preconditions;
@@ -80,6 +81,8 @@ struct Archive {
     key: SiteKeyPath,
     preconditions: Preconditions,
     ctx: WriteContext,
+    /// Those that held when the request started.
+    settings: ArchiveSettings,
     draft: DraftId,
     length: u64,
     body: Body,
@@ -395,9 +398,9 @@ struct Reading {
 }
 
 impl Reading {
-    fn new(limits: Limits) -> Self {
+    fn new(limits: Limits, settings: &ArchiveSettings) -> Self {
         Self {
-            trial: Trial::new(limits),
+            trial: Trial::new(limits, settings),
             input: vec![0; PIECE_BYTES],
             from: 0,
             to: 0,
@@ -429,11 +432,11 @@ async fn blocking<T: Send + 'static>(
 /// Reads the whole archive, and gives `sink` what comes out; `None` in a dry run.
 async fn unpack(
     incoming: &mut Incoming,
-    limits: Limits,
-    hosting: &Hosting,
+    (limits, settings): (Limits, &ArchiveSettings),
+    (hosting, memory): (&Hosting, &mut Memory),
     mut sink: Option<&mut Sink>,
 ) -> Result<(Outcome, Usage), Problem> {
-    let mut reading = Reading::new(limits);
+    let mut reading = Reading::new(limits, settings);
     loop {
         reading.from = 0;
         reading.to = match incoming.read(&mut reading.input).await {
@@ -452,6 +455,7 @@ async fn unpack(
             reading = after;
             let batch = batch.map_err(|fault| fault.problem(&limits))?;
             more = batch.more;
+            hosting.hold_archive_memory(memory, reading.trial.memory())?;
             if let Some(sink) = &mut sink {
                 sink.reserve(reading.trial.usage()).await?;
                 sink.take(batch.pieces).await?;
@@ -484,6 +488,7 @@ async fn receive(state: AppState, archive: Archive) -> Result<SiteArchiveWritten
         key,
         preconditions,
         ctx,
+        settings,
         draft,
         length,
         body,
@@ -526,9 +531,13 @@ async fn receive(state: AppState, archive: Archive) -> Result<SiteArchiveWritten
         .await?
     };
     let mut incoming = Incoming::new(body, length, hosting.upload_limits());
+    let limits = (started.limits, &settings);
+    // Until the end of this: the store keeps the names of a version that is being filled too.
+    let mut memory = hosting.begin_archive_memory();
+    let memory = (&*hosting, &mut memory);
     if ctx.dry_run {
         // As the unpacking counts it, with the folder that everything lies in: it is lifted when all files are there.
-        let (outcome, usage) = unpack(&mut incoming, started.limits, &hosting, None).await?;
+        let (outcome, usage) = unpack(&mut incoming, limits, memory, None).await?;
         let wanted = SiteUsage {
             bytes: usage.bytes,
             files: usage.files,
@@ -545,14 +554,14 @@ async fn receive(state: AppState, archive: Archive) -> Result<SiteArchiveWritten
         site: started.site.id,
         draft,
         limits: started.limits,
-        unpacking: Trial::new(started.limits).limits_while_unpacking(),
+        unpacking: while_unpacking(started.limits),
         reserved: SiteUsage::default(),
         rooms: [None, None],
         open: None,
         state: state.clone(),
     };
     let unpacked = match files.create(&sink.draft).await {
-        Ok(()) => match unpack(&mut incoming, started.limits, &hosting, Some(&mut sink)).await {
+        Ok(()) => match unpack(&mut incoming, limits, memory, Some(&mut sink)).await {
             Ok((outcome, _usage)) => sink
                 .finish(&outcome, &ctx)
                 .await
@@ -599,8 +608,9 @@ async fn start_inner(
     let _files = hosting.files()?;
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|error| Problem::internal(&error))?;
+    let settings = state.db(Database::archive_settings).await?;
     let places = (
-        hosting.begin_archive(host.user_id())?,
+        hosting.begin_archive(host.user_id(), &settings)?,
         hosting.begin_upload(host.user_id())?,
     );
     let archive = Archive {
@@ -609,6 +619,7 @@ async fn start_inner(
         key,
         preconditions,
         ctx,
+        settings,
         draft: DraftId::from_bytes(bytes),
         length,
         body,
@@ -662,7 +673,7 @@ async fn start_inner(
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "The body is no ZIP archive by its Content-Type", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "It is no ZIP archive that this server reads, or no site can have what is in it (archive-refused); `entry` says which entry is at fault. Nothing of it is kept", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Another archive of the account is being unpacked, too many are in all, or too many changes or files in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "As many archives of the account, or in all, are being unpacked as the settings group archives allows, or too many changes or files in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used or has no room to spare (storage-unavailable), or the archive came too slowly (timeout)", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]

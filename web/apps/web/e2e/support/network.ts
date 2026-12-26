@@ -151,6 +151,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/admin/usage',
   '/admin/lifetimes',
   '/admin/texts',
+  '/admin/archives',
   '/admin/service-accounts',
   '/admin/tokens',
   '/admin/token-limits',

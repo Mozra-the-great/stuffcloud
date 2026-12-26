@@ -19,6 +19,7 @@
 //! - A write elsewhere that would strand sites is refused with the list of them ([`StrandedSites`]).
 
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params};
+use stuffcloud_core::archive_settings::ArchiveSettings;
 use stuffcloud_core::body::{Writable, canonical, parse_stored, parse_writable};
 use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::hosting::{HostingDenial, HostingGrant, Visibility, may_host};
@@ -792,6 +793,15 @@ pub(crate) fn text_settings(conn: &Connection) -> Result<TextSettings, DbError> 
     )
 }
 
+/// What archives may take.
+pub(crate) fn archive_settings(conn: &Connection) -> Result<ArchiveSettings, DbError> {
+    group(
+        conn,
+        ArchiveSettings::GROUP,
+        "the settings group archives cannot be read",
+    )
+}
+
 /// Adds the sites whose name is one of `names`: of the zone `zone_id`, or of all zones.
 pub(crate) fn add_named(
     conn: &Connection,
@@ -1344,8 +1354,8 @@ impl Database {
     }
 
     /// What is wrong with the settings that decide about sites, a sentence for each group that cannot be read. While
-    /// there is one, no site is created, with `lifetimes` none gets an end or is deleted after it, or with `texts` no text is
-    /// stored and none shows pictures, until an admin replaces it, which works all the same.
+    /// there is one, no site is created, with `lifetimes` none gets an end or is deleted after it, with `texts` no text is
+    /// stored and none shows pictures, or with `archives` no archive is taken, until an admin replaces it, which works all the same.
     ///
     /// # Errors
     ///
@@ -1357,6 +1367,7 @@ impl Database {
             quotas(&conn).map(|_quotas| ()),
             lifetimes(&conn).map(|_lifetimes| ()),
             text_settings(&conn).map(|_settings| ()),
+            archive_settings(&conn).map(|_settings| ()),
         ];
         let mut broken = Vec::new();
         for group in groups {

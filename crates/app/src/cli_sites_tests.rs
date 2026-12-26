@@ -391,6 +391,24 @@ fn the_operator_checks_an_archive() {
     let (code, out, err) = call(&["check-archive", path], &env);
     assert_eq!((code, out.as_str()), (EXIT_FAILURE, ""));
     assert!(err.contains("1 files"), "{err}");
+    // The settings of archives count here too.
+    for (group, document) in [
+        ("quotas", json!({"sites_per_account": 5})),
+        (
+            "archives",
+            json!({"ratio": 20, "at_once": 1, "at_once_per_account": 1}),
+        ),
+    ] {
+        let none = Preconditions::default();
+        let _written = db
+            .put("settings", group, &document.to_string(), &none, &ctx)
+            .unwrap();
+    }
+    let zeros = vec![0; 17_000_000];
+    std::fs::write(&file, crafted::site([Entry::packed("zero.bin", &zeros)])).unwrap();
+    let (code, _out, err) = call(&["check-archive", path], &env);
+    assert_eq!(code, EXIT_FAILURE);
+    assert!(err.contains("it can be 20 times its size"), "{err}");
     std::fs::write(&file, crafted::site([Entry::stored("../x", b"x")])).unwrap();
     let (code, _out, err) = call(&["check-archive", path], &env);
     assert_eq!(code, EXIT_FAILURE);

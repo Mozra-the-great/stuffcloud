@@ -63,7 +63,10 @@ async fn a_place_is_waited_for() {
     }
     let refused = no_place(&answers, 5).await;
     let said = refused.body().detail.unwrap();
-    assert!(said.starts_with("as many answers with a text"), "{said}");
+    assert!(
+        said.starts_with("4 answers with a text are running, and the server takes 4 at once"),
+        "{said}"
+    );
 
     // One that ends in time is enough.
     let waiting = tokio::spawn({

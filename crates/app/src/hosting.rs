@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use stuffcloud_core::archive_settings::ArchiveSettings;
 use stuffcloud_core::settings::Quotas;
 use stuffcloud_core::throttle::Pace;
 use stuffcloud_db::{SiteFiles, SiteUsage, UsageChange};
@@ -115,23 +116,10 @@ impl Default for UploadLimits {
     }
 }
 
-/// What archives may take of the server, on top of what an upload may ([`UploadLimits`]). How much a site has room for is not here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ArchiveLimits {
-    /// How many are unpacked at once. Each is one of the uploads ([`UploadLimits::total`]) too, and keeps the names of its files in memory.
-    pub total: usize,
-    /// How many of them for one account. One archive is a whole version, and unpacking keeps a thread busy.
-    pub per_account: usize,
-    /// How many times its own size may come out of one, after a first part that is free ([`stuffcloud_core::unzip::ZipLimits::ratio`]).
-    pub ratio: u64,
-}
-
-/// The limits of every instance.
-pub const ARCHIVE_LIMITS: ArchiveLimits = ArchiveLimits {
-    total: 8,
-    per_account: 1,
-    ratio: 100,
-};
+/// The memory that all archives together may keep while they are unpacked, whatever the settings say: the names of their files, as
+/// `Trial::memory` in `archive_trial.rs` reckons them. Sixteen ordinary sites of 5000 files need 90 MB. Two archives of the largest sites that an admin can allow
+/// fit, and sixteen of those would take 3 GB.
+pub const ARCHIVE_MEMORY: usize = 520_000_000;
 
 /// How many requests use the store at once for something else than an upload: to list files, to remove one, to start a
 /// version, to publish one. Each can go through a whole site and has a thread of the pool that the database needs too, so
@@ -291,6 +279,9 @@ pub struct Hosting {
     uploading: Arc<Places>,
     /// The archives that are being unpacked.
     unpacking: Arc<Places>,
+    /// How much memory they may keep ([`ARCHIVE_MEMORY`]), and what they keep.
+    archive_memory_bytes: usize,
+    archive_memory: Arc<AtomicUsize>,
     /// The other calls of the store that run.
     calling: Arc<Places>,
     copies: CopyLimits,
@@ -339,6 +330,8 @@ impl Hosting {
             uploads: UploadLimits::default(),
             uploading: Arc::default(),
             unpacking: Arc::default(),
+            archive_memory_bytes: ARCHIVE_MEMORY,
+            archive_memory: Arc::default(),
             calling: Arc::default(),
             copies: CopyLimits::default(),
             copying: Arc::default(),
@@ -385,6 +378,13 @@ impl Hosting {
     #[must_use]
     pub const fn upload_limits(&self) -> UploadLimits {
         self.uploads
+    }
+
+    /// The same with other memory for archives than [`ARCHIVE_MEMORY`].
+    #[must_use]
+    pub const fn with_archive_memory(mut self, bytes: usize) -> Self {
+        self.archive_memory_bytes = bytes;
+        self
     }
 
     /// The same with other limits for copies of accounts.
@@ -584,17 +584,24 @@ impl Hosting {
             .take(user_id, (total, per_account), "uploads")
     }
 
-    /// A place for an archive of the account that is unpacked, on top of the one for an upload.
+    /// A place for an archive of the account that is unpacked, on top of the one for an upload. `settings` are those of this moment: after
+    /// a lower number the archives that run keep their places, and no other gets one until there are few enough.
     ///
     /// # Errors
     ///
     /// As [`Hosting::begin_upload`].
-    pub(crate) fn begin_archive(&self, user_id: i64) -> Result<Place, Problem> {
-        self.unpacking.take(
-            user_id,
-            (ARCHIVE_LIMITS.total, ARCHIVE_LIMITS.per_account),
-            "archives",
-        )
+    pub(crate) fn begin_archive(
+        &self,
+        user_id: i64,
+        settings: &ArchiveSettings,
+    ) -> Result<Place, Problem> {
+        // The settings have small bounds. A number that does not fit is no place rather than any number of them.
+        let places = |number: u32| usize::try_from(number).unwrap_or_default();
+        let limits = (
+            places(settings.at_once),
+            places(settings.at_once_per_account),
+        );
+        self.unpacking.take(user_id, limits, "archives")
     }
 
     /// A place for a request of the account that uses the store and is no upload. It has to be dropped by whoever waits for the
@@ -626,16 +633,33 @@ impl Hosting {
 
     /// `bytes` of the memory that all copies share, until the answer is dropped. `None`: the others have taken too much of it.
     pub(crate) fn copy_memory(&self, bytes: usize) -> Option<Memory> {
-        let most = self.copies.memory_bytes;
-        self.copy_memory
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
-                used.checked_add(bytes).filter(|used| *used <= most)
-            })
-            .ok()
-            .map(|_before| Memory {
-                shared: Arc::clone(&self.copy_memory),
-                bytes,
-            })
+        let mut memory = Memory::none_of(&self.copy_memory);
+        memory
+            .hold(bytes, self.copies.memory_bytes)
+            .then_some(memory)
+    }
+
+    /// The memory of an archive, none at first. It belongs to the archive until it is dropped.
+    pub(crate) fn begin_archive_memory(&self) -> Memory {
+        Memory::none_of(&self.archive_memory)
+    }
+
+    /// Sees to it that `memory` is at least `bytes`.
+    ///
+    /// # Errors
+    ///
+    /// 429 when the other archives have taken too much of it.
+    pub(crate) fn hold_archive_memory(
+        &self,
+        memory: &mut Memory,
+        bytes: usize,
+    ) -> Result<(), Problem> {
+        if memory.hold(bytes, self.archive_memory_bytes) {
+            return Ok(());
+        }
+        Err(Problem::places(
+            "the archives that are being unpacked have so many files that the server has no memory left for this one",
+        ))
     }
 
     /// The right to publish the site, for one task at a time. `None`: another one is at it.
@@ -829,11 +853,34 @@ impl Drop for Room {
     }
 }
 
-/// Memory that belongs to a copy ([`Hosting::copy_memory`]).
+/// A part of a memory that several share: that of the copies ([`Hosting::copy_memory`]) or of the archives ([`Hosting::hold_archive_memory`]).
 #[derive(Debug)]
 pub(crate) struct Memory {
     shared: Arc<AtomicUsize>,
     bytes: usize,
+}
+
+impl Memory {
+    fn none_of(shared: &Arc<AtomicUsize>) -> Self {
+        Self {
+            shared: Arc::clone(shared),
+            bytes: 0,
+        }
+    }
+
+    /// Makes it `bytes`, unless it has as many already. `false`: all together would have more than `most`, and nothing has changed.
+    fn hold(&mut self, bytes: usize, most: usize) -> bool {
+        let more = bytes.saturating_sub(self.bytes);
+        let taken = self
+            .shared
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                used.checked_add(more).filter(|used| *used <= most)
+            });
+        if taken.is_ok() {
+            self.bytes = self.bytes.max(bytes);
+        }
+        taken.is_ok()
+    }
 }
 
 impl Drop for Memory {
@@ -868,12 +915,12 @@ impl Places {
         let all: usize = running.values().sum();
         if own >= per_account {
             return Err(Problem::places(&format!(
-                "{own} {what} of this account are running, and no more can at once"
+                "{own} {what} of this account are running, and it can have {per_account} at once"
             )));
         }
         if all >= total {
             return Err(Problem::places(&format!(
-                "as many {what} are running as the server takes at once"
+                "{all} {what} are running, and the server takes {total} at once"
             )));
         }
         let _before = running.insert(user_id, own.saturating_add(1));

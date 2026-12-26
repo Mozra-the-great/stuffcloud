@@ -129,12 +129,13 @@ export type Group =
   | 'quotas'
   | 'lifetimes'
   | 'texts'
+  | 'archives'
   | 'appearance'
   | 'tools'
   | 'legal';
 const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>(['signup', 'smtp', 'oidc']);
 const SETTINGS =
-  /^(GET|PUT|DELETE) \/settings\/(signup|smtp|oidc|reserved-names|tokens|quotas|lifetimes|texts|appearance|tools|legal)$/;
+  /^(GET|PUT|DELETE) \/settings\/(signup|smtp|oidc|reserved-names|tokens|quotas|lifetimes|texts|archives|appearance|tools|legal)$/;
 
 /** The periods of the mocked server: other ones than the defaults. */
 export const RETENTION = {
@@ -259,6 +260,7 @@ const HOSTING: Body<'HostingDocument'> = {
   max_days: 365,
   grace_days: 7,
   texts: { files: 50, file_bytes: 1_000_000, bytes: 2_000_000, pictures: true },
+  archives: { ratio: 100, free_bytes: 16_000_000, at_once: 1 },
   entry_bytes: 4096,
   storage_bytes: 5_000_000_000,
   storage_used_bytes: 0,

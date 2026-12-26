@@ -4,6 +4,7 @@ Domain types and validation, API building blocks. No I/O.
 
 ## Hosting (`src/`)
 
+- `archive_settings.rs`: what archives that become sites may take of the server, the settings group `archives`; ADR 0065
 - `caddy.rs`: the text of `docker/caddy/serving.caddy`; ADR 0049
 - `content_type.rs`: which files a site may hold and as what they are served, a table of `docs/security/hosting.md`
 - `headers.rs`: the response headers of the app and of sites, a table of `docs/security/hosting.md`

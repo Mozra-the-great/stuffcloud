@@ -988,6 +988,25 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/settings/archives": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/settings/archives`. */
+        readonly get: operations["getArchiveSettings"];
+        /** `PUT /api/v1/settings/archives`. */
+        readonly put: operations["putArchiveSettings"];
+        readonly post?: never;
+        /** `DELETE /api/v1/settings/archives` (reset to the defaults). */
+        readonly delete: operations["deleteArchiveSettings"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/settings/legal": {
         readonly parameters: {
             readonly query?: never;
@@ -1954,7 +1973,54 @@ export interface components {
          *     language of the person who sent it.
          * @enum {string}
          */
-        readonly ArchiveFault: "unreadable" | "ambiguous" | "encrypted" | "link" | "hidden-name" | "name" | "duplicate" | "type" | "too-much" | "no-index";
+        readonly ArchiveFault: "unreadable" | "ambiguous" | "encrypted" | "link" | "hidden-name" | "name" | "duplicate" | "type" | "too-much" | "ratio" | "no-index";
+        /** @description What an archive may take that is sent now (`POST /api/v1/sites/{domain}/{name}/archive`). */
+        readonly ArchiveLimitsDocument: {
+            /**
+             * Format: int32
+             * @description How many the account can have unpacked at once.
+             * @example 1
+             */
+            readonly at_once: number;
+            /**
+             * Format: int64
+             * @description So many bytes may come out of every archive, however small it is.
+             * @example 16000000
+             */
+            readonly free_bytes: number;
+            /**
+             * Format: int32
+             * @description How many times its own size may come out of it, after the first `free_bytes`.
+             * @example 100
+             */
+            readonly ratio: number;
+        };
+        /**
+         * @description Settings group `archives`: what an archive may take while it becomes a site (SPEC 8.1). A group that was never written means the defaults.
+         *
+         *     It is read when a request with an archive starts. One that is being unpacked goes on as it began.
+         */
+        readonly ArchiveSettings: {
+            /**
+             * Format: int32
+             * @description How many archives are unpacked at once (1 to 16, default 8). Each keeps a processor busy and the names of its files in memory.
+             * @example 8
+             */
+            readonly at_once: number;
+            /**
+             * Format: int32
+             * @description How many of them for one account (1 to 4, default 1), never more than `at_once`.
+             * @example 1
+             */
+            readonly at_once_per_account: number;
+            /**
+             * Format: int32
+             * @description How many times its own size may come out of an archive (20 to 1000, default 100), after the first 16 MB, which are free. A higher
+             *     number lets somebody fill the storage of an account with less traffic. What a site and an account can have stays the limit.
+             * @example 100
+             */
+            readonly ratio: number;
+        };
         /** @description The answer of an authenticator that signed (`AuthenticatorAssertionResponseJSON`). */
         readonly AssertionAnswer: {
             /** @description The authenticator data, base64url. */
@@ -2198,6 +2264,31 @@ export interface components {
              *     decoration off for themselves in their browser.
              */
             readonly season: components["schemas"]["SeasonChoice"];
+        } & {
+            /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
+            readonly meta: components["schemas"]["ResourceMeta"];
+        };
+        /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
+        readonly Envelope_ArchiveSettings: {
+            /**
+             * Format: int32
+             * @description How many archives are unpacked at once (1 to 16, default 8). Each keeps a processor busy and the names of its files in memory.
+             * @example 8
+             */
+            readonly at_once: number;
+            /**
+             * Format: int32
+             * @description How many of them for one account (1 to 4, default 1), never more than `at_once`.
+             * @example 1
+             */
+            readonly at_once_per_account: number;
+            /**
+             * Format: int32
+             * @description How many times its own size may come out of an archive (20 to 1000, default 100), after the first 16 MB, which are free. A higher
+             *     number lets somebody fill the storage of an account with less traffic. What a site and an account can have stays the limit.
+             * @example 100
+             */
+            readonly ratio: number;
         } & {
             /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
             readonly meta: components["schemas"]["ResourceMeta"];
@@ -2846,6 +2937,8 @@ export interface components {
         };
         /** @description `GET /api/v1/hosting`: what an account can do here. */
         readonly HostingDocument: {
+            /** @description What a new version from an archive can take (`POST /api/v1/sites/{domain}/{name}/archive`). */
+            readonly archives: components["schemas"]["ArchiveLimitsDocument"];
             /** @description The lifetime of a site for which none is chosen. */
             readonly default_lifetime: components["schemas"]["Preset"];
             /** @description Whether this instance hosts sites. `false`: every write that needs their files is refused. */
@@ -4657,6 +4750,26 @@ export interface components {
             readonly dry_run: boolean;
             readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Appearance"] | null;
+            /** @description What happened. */
+            readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description What happened (or would happen) to each stored secret; absent when none was touched. A new
+             *     value is always `set` or `replaced`, never compared with the stored one.
+             */
+            readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
+        };
+        /** @description The answer to a write. */
+        readonly WriteResult_ArchiveSettings: {
+            /**
+             * @description Every field that changed (or would change). When the stored document was changed outside the app, also what
+             *     is lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.
+             *     A value that may be a secret shows as `[redacted]`.
+             */
+            readonly diff: readonly components["schemas"]["FieldChange"][];
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
+            readonly resource?: components["schemas"]["Envelope_ArchiveSettings"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
             /**
@@ -10232,6 +10345,233 @@ export interface operations {
             };
         };
     };
+    readonly getArchiveSettings: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description What archives that become sites may take */
+            readonly 200: {
+                headers: {
+                    /** @description Strong entity tag, for If-Match */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["Envelope_ArchiveSettings"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:settings:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written; the defaults apply (100 times the size, 8 archives at once and 1 of an account) */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putArchiveSettings: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report the diff, change nothing */
+                readonly dry_run?: boolean;
+                /** @description Set (true) or clear (false) the mark "managed as code" (meta.managed); without it the mark stays as it is */
+                readonly managed?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description `*`: create only */
+                readonly "If-None-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The full writable shape; a `meta` member is ignored */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ArchiveSettings"];
+            };
+        };
+        readonly responses: {
+            /** @description Updated or unchanged (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_ArchiveSettings"];
+                };
+            };
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_ArchiveSettings"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields, all of them listed */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly deleteArchiveSettings: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would be deleted, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Delete only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Deleted (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_ArchiveSettings"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly getLegal: {
         readonly parameters: {
             readonly query?: never;
@@ -13046,7 +13386,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Another archive of the account is being unpacked, too many are in all, or too many changes or files in a short time; see Retry-After */
+            /** @description As many archives of the account, or in all, are being unpacked as the settings group archives allows, or too many changes or files in a short time; see Retry-After */
             readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;

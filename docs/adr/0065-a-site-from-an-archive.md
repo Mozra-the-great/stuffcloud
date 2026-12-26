@@ -47,15 +47,15 @@
    Their paths have to be safe all the same, and they are unpacked, checked and counted. They do not decide whether there is one folder around everything: `.nojekyll` next to `garden/` leaves `garden/` the only one. Every other hidden
    name refuses the archive: `.env` or `.git/` in it is a mistake its owner should hear about.
 7. **Room is reserved by what comes out**, up to 8 MB, 256 files and 256 directories ahead so that not every file asks the database, exactly when that does not fit, and settled in the end. A site or an account that would have too much ends the archive in the middle.
-8. **Limits.** Constants for now. How much may come out, and how many archives at once and for an account (`ARCHIVE_LIMITS` in `crates/app/src/hosting.rs`), become settings of the admin with fixed upper bounds, in a change of its own.
-   - After the first 16 MB at most 100 times the bytes that came in. DEFLATE reaches about 1 000; pages and scripts stay below 20.
+8. **Limits.** How much may come out, and how many archives at once in all and for an account, are settings of the admin with fixed bounds (group `archives`, see the addendum about them). The rest are constants.
+   - After the first 16 MB at most 100 times the bytes that came in (`ratio`). DEFLATE reaches about 1 000; pages and scripts stay below 20.
    - After the first 65 536 blocks of DEFLATE at least 64 bytes for each block, over the whole archive; the last block of an entry does not count. Inside a block the work is as much as what goes in and comes out, but a block can be empty, so
      an archive of empty blocks took the server minutes and gave nothing. Programs make blocks of some thousand bytes. Who flushes after each piece makes two of them, which is fine from pieces of 128 bytes on, and below that for the first 32 768.
      A limit on the packed bytes would be weaker: content that packs well pays for any number of empty blocks.
    - No loop depends on one condition to end: a step of the reader does one thing, and the archive is refused when more than eight steps in a row neither read nor unpack anything.
    - Entries: twice the files and directories that a site can have, and 16. Names: 16 MiB together. What is left out: as many bytes as a site.
    - The archive itself: twice the size of a site and 16 MiB, by `Content-Length`, before anything is read.
-   - 8 archives at once, 1 for an account, and each is one of the uploads as well.
+   - 8 archives at once, 1 for an account, and each is one of the uploads as well. All archives together keep at most 520 MB of names.
 9. **On the host** `stuffcloud-app site check-archive <file>` says what the route would say, with the limits that every account has. It does not upload: commands never open the store (ADR 0057, decision 2). From the host as from anywhere, `curl` with a token sends an archive.
 10. **No TAR and no TAR.GZ.** A TAR reader would be a second parser of hostile input with more dialects than ZIP: pax headers, the long names and the sparse files of GNU, base-256 numbers, links as normal entries. gzip adds a third. Whoever builds with `tar` can
     write a ZIP too (`zip -r`, `python -m zipfile`, `bsdtar --format zip`). The route takes the type from `Content-Type`, so TAR can come later without a change for anybody.
@@ -77,10 +77,6 @@
 - Negative: an archive that breaks off starts from the beginning.
 - Negative: about 1 000 lines of our own that read hostile input. A corpus, properties, a fuzz target and mutation tests hold them.
 
-## Open points
-
-- The three limits of decision 8 as settings.
-
 ## Addendum: the page (2026-12-25)
 
 `/account/upload` makes a folder, files or an archive the new version of an own site. The part for one site (`src/account/upload/SiteUpload.svelte`) knows nothing of its page, so the way to a new site ([#58](https://github.com/Mozra-the-great/stuffcloud/issues/58)) can take it in. Sites that are a text are not offered: they take no files ([ADR 0067](0067-texts-as-sites.md)).
@@ -91,10 +87,47 @@
    it can be the one that was sent, or one that a program made at the same moment, and only the person knows. They publish it or throw it away. Publishing names the version and the state of the site that the page shows (`If-Match`).
 3. **Publishing is a step of its own**, after the page has shown what the site gets and which files were left out. So the page has no dry run: it would send the whole archive twice to say what the first time says too, and the first time puts nothing online.
 4. **What is seen from names and sizes is said before anything is packed**: no `index.html`, names that begin with a dot, too many files, too much content. These are no second set of rules, the server checks everything again, and a test compares the names that are left out.
-5. **`archive-refused` has a `reason`**, one of ten words. `detail` is an English sentence for one of about thirty causes, and the page has a text in both languages for each thing that there is to do about it. A client shows a text of its own for a word that it does not know.
+5. **`archive-refused` has a `reason`**, one of eleven words. `detail` is an English sentence for one of about thirty causes, and the page has a text in both languages for each thing that there is to do about it. A client shows a text of its own for a word that it does not know.
 6. **The archive is sent with an `XMLHttpRequest`** behind the generated client. `fetch` cannot say how much has gone, and a body as a stream has no length, which the server wants to know first.
 
+## Addendum: the settings (2026-12-26)
+
+The settings group `archives` has the three numbers of decision 8. The owner decided that they are settings and have fixed upper bounds.
+
+| | Default | From | To |
+|---|---|---|---|
+| `ratio` | 100 | 20 | 1000 |
+| `at_once` | 8 | 1 | 16 |
+| `at_once_per_account` | 1 | 1 | 4, and never more than `at_once` |
+
+1. **A group of its own, not fields of `quotas`.** `quotas` says what an account may have, and an account can have limits of its own there. These numbers are about the server. A new group also breaks no stored document: one that was never
+   written means the defaults.
+2. **`ratio` ends at 1000** because DEFLATE ends at 1 032: more would be no limit. At 1000 an archive of nothing but zeros is still refused after its first 16 MB. It begins at 20 because ordinary pages come close to that. **It switches nothing else off**: the bytes, files
+   and directories of a site, the storage of the account, the bytes that are left out and the limit for blocks count at every ratio. A higher one means that filling an account costs less traffic (200 MB with 200 KB), not that it can have more.
+3. **`at_once` ends at 16**, half of the 32 places for uploads, so single files still have places. **`at_once_per_account` ends at 4** because an account has no more uploads at once.
+4. **What 16 archives cost** (release build, 16 threads of a processor, dry runs unless it says stored):
+
+   | Archives | Memory | Threads of 512 | Slowest answer to another request |
+   |---|---|---|---|
+   | 16 times 190 MB of zeros, stored | 46 MB | 105 | 15 ms |
+   | 1 with the worst names for the default limits of a site (5000 files, 5000 directories) | 23 MB, stored 37 MB | 21 | 1 ms |
+   | 16 of these | 453 MB | 73 | 5 ms |
+   | 1 with the worst names for the largest limits (100 000 files, 100 000 directories) | 140 MB, stored 206 MB | 22 | 1 ms |
+
+   This was measured before there was the shared memory of number 5, which now ends such a crowd earlier. The contents cost nothing. The names stay until the end, and a client may take an hour for its upload.
+5. **So all archives share 520 MB for their names** (`ARCHIVE_MEMORY`). Without it 16 archives of the largest sites would take 3 GB, and even the 8 of the default 1.6 GB, when the admin has raised the limits of a site. Each counts what it keeps as its names come, reckoned
+   rather too high (258 MB for the largest one there can be, so two fit; 58 MB for the worst one of the default limits). One that finds no memory left is refused with 429, leaves nothing and can come again. Sixteen ordinary sites of 5 000 files need about 90 MB of it. It is a constant: a small server
+   gets by with less by allowing fewer archives or smaller sites.
+6. **The group is read once, when a request starts.** An archive goes on as it began, whatever is written meanwhile. After lower numbers nobody loses a place, and nobody gets one before there are few enough.
+7. **When the group cannot be read, no archive is taken** (500), as with the other groups about sites: nobody guesses a limit. Single files go on, the log says so at the start, and writing the group again helps.
+8. **Everybody hears the number that holds**: the refusals of an upload, of a dry run and of `site check-archive` name it, `GET /api/v1/hosting` has it (`archives`), and the page takes it from there. A refusal because of the ratio has a `reason` of its own, `ratio`, because
+   somebody can do something about it: ask the admin.
+
 ## Alternatives considered
+
+- **The settings in `quotas`**: see the addendum, number 1.
+- **A bound for `at_once` that is safe without a shared memory**: with the largest sites it would be 2, for a case that nearly no instance has.
+- **Reserving the memory for the largest archive of an account at the start**: simpler, but it would keep places free for names that nearly never come.
 
 - **The crate `zip`** (9.10): it needs `Seek`, so the archive would have to be stored first, which takes room that nobody counts. It reads from the end, takes archives with gaps, prefixes and duplicates, and
   has nine advisories in the RustSec database on 2026-12-24 (path traversal, links, bombs). Its defaults bring AES, bzip2, LZMA, PPMd and zstd along.

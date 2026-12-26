@@ -1255,6 +1255,27 @@ fn the_ratio_is_exact() {
     assert_eq!(refused.reason, Reason::Ratio(free - 1, 100));
 }
 
+/// What stays in memory is said, so that somebody can bound it for many archives together.
+#[test]
+fn the_reader_says_what_it_keeps() {
+    let packed = site([
+        Entry::folder("img/"),
+        Entry::stored("img/.DS_Store", b"x"),
+        Entry::packed("a.txt", b"some text"),
+    ]);
+    let mut reader = ZipReader::new(WIDE);
+    assert_eq!(reader.kept(), (0, 0));
+    let mut out = [0; 64];
+    let mut rest = &*packed;
+    while !rest.is_empty() {
+        let step = reader.step(rest, &mut out).unwrap();
+        rest = &rest[step.taken..];
+    }
+    reader.finish().unwrap();
+    let names = "index.html".len() + "img/".len() + "img/.DS_Store".len() + "a.txt".len();
+    assert_eq!(reader.kept(), (4, names));
+}
+
 #[test]
 fn a_refusal_says_which_entry_and_why() {
     let refusal = |entry: Option<&str>, reason| {
@@ -1349,11 +1370,11 @@ fn each_reason_is_of_a_kind() {
             vec![
                 Reason::Entries,
                 Reason::Names,
-                Reason::Ratio(1, 2),
                 Reason::Blocks(1),
                 Reason::LeftOut,
             ],
         ),
+        ("ratio", vec![Reason::Ratio(1, 2)]),
         ("no-index", vec![Reason::NoIndex]),
     ];
     for (name, reasons) in kinds {

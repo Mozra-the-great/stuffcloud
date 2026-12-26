@@ -16,6 +16,7 @@ const FAULTS: Readonly<Record<ArchiveFault, UploadKey>> = {
   duplicate: 'upload.fault.duplicate',
   type: 'upload.fault.type',
   'too-much': 'upload.fault.too-much',
+  ratio: 'upload.fault.ratio',
   'no-index': 'upload.noIndex',
 };
 
@@ -24,10 +25,14 @@ function about(text: string, entry: string | undefined): string {
   return entry === undefined ? text : `${text} ${t('upload.at', { entry })}`;
 }
 
-export function archiveText(reason: string | undefined, entry: string | undefined): string {
+/** Why the server does not take an archive. `ratio`: how many times its own size may come out of one. */
+export function archiveText(
+  { reason, entry }: Pick<Extract<Sent, { kind: 'archive-refused' }>, 'reason' | 'entry'>,
+  ratio: number,
+): string {
   const key = Object.entries(FAULTS).find(([name]) => name === reason)?.[1];
   // A newer server can know a reason that this page does not.
-  return about(t(key ?? 'upload.fault.other'), entry);
+  return about(t(key ?? 'upload.fault.other', { ratio }), entry);
 }
 
 /** So many names are shown of a long list. */

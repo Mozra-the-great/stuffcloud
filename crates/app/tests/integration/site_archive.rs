@@ -966,3 +966,190 @@ async fn only_so_many_archives_are_unpacked_at_once() {
         assert_eq!(running.await.unwrap().status(), 201);
     }
 }
+
+/// The admin sets what archives may take.
+async fn put_settings(hosted: &Hosted, [ratio, all, own]: [u32; 3]) {
+    let document = json!({"ratio": ratio, "at_once": all, "at_once_per_account": own});
+    let path = "/api/v1/settings/archives";
+    let reply = hosted
+        .ask(&hosted.root, Method::PUT, path, Some(document))
+        .await;
+    assert!(reply.status.is_success(), "{}", reply.text());
+}
+
+/// A dry run, an upload and what the account is told go by the same number, and an archive that has begun goes on as it began.
+#[tokio::test]
+async fn the_ratio_of_the_settings_counts_from_the_next_archive_on() {
+    let hosted = with_a_site().await;
+    let zeros = vec![0; 19_000_000];
+    let packed = site([Entry::packed("zero.bin", &zeros)]);
+    let path = format!("{GARDEN}/archive");
+    let dry = format!("{path}?dry_run=true");
+    let ratio = async || hosted.get("/api/v1/hosting").await.json()["archives"]["ratio"].clone();
+    for (settings, said) in [(None, 100), (Some([20, 8, 1]), 20)] {
+        if let Some(settings) = settings {
+            put_settings(&hosted, settings).await;
+        }
+        assert_eq!(ratio().await, said);
+        for path in [&dry, &path] {
+            let request = request(&hosted.alice, path, &packed);
+            let problem = hosted
+                .app
+                .send(request)
+                .await
+                .problem(422, "archive-refused");
+            assert_eq!(problem["reason"], "ratio", "{problem}");
+            let detail = problem["detail"].as_str().unwrap();
+            assert!(
+                detail.ends_with(&format!("it can be {said} times its size")),
+                "{detail}"
+            );
+        }
+        nothing_is_left(&hosted, "refused").await;
+    }
+    put_settings(&hosted, [1000, 8, 1]).await;
+    assert_eq!(ratio().await, 1000);
+    let tried = hosted.app.send(request(&hosted.alice, &dry, &packed)).await;
+    assert_eq!(tried.status, 200, "{}", tried.text());
+    let gate = hosted.store.hold("create", When::Before);
+    let running = send(&hosted, request(&hosted.alice, &path, &packed));
+    gate.arrived().await;
+    put_settings(&hosted, [20, 1, 1]).await;
+    gate.open();
+    assert_eq!(running.await.unwrap().status(), 201);
+}
+
+/// Lower numbers take no place away. They count for whoever comes next.
+#[tokio::test]
+async fn places_for_archives_are_a_setting() {
+    let hosted = with_a_site().await;
+    hosted.create(MEADOW).await;
+    let shed = "/api/v1/sites/example.org/shed";
+    hosted.create(shed).await;
+    let carol = hosted.app.login("carol", Role::User);
+    let body = json!({"visibility": "internal"});
+    let foreign = "/api/v1/sites/example.org/carols";
+    let made = hosted.ask(&carol, Method::PUT, foreign, Some(body)).await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let refused = async |who: &Browser, site: &str| {
+        let request = request(who, &format!("{site}/archive"), &around());
+        let problem = hosted
+            .app
+            .send(request)
+            .await
+            .problem(429, "too-many-requests");
+        problem["detail"].as_str().unwrap().to_owned()
+    };
+
+    put_settings(&hosted, [100, 2, 2]).await;
+    assert_eq!(
+        hosted.get("/api/v1/hosting").await.json()["archives"],
+        json!({"ratio": 100, "free_bytes": 16_000_000, "at_once": 2})
+    );
+    let mut held = Vec::new();
+    for site in [GARDEN, MEADOW] {
+        let gate = hosted.store.hold("create", When::Before);
+        let path = format!("{site}/archive");
+        let running = send(&hosted, request(&hosted.alice, &path, &around()));
+        gate.arrived().await;
+        held.push((gate, running));
+    }
+    let detail = refused(&carol, foreign).await;
+    assert!(
+        detail.starts_with("2 archives are running, and the server takes 2 at once"),
+        "{detail}"
+    );
+    put_settings(&hosted, [100, 1, 1]).await;
+    let detail = refused(&hosted.alice, shed).await;
+    assert!(
+        detail.starts_with("2 archives of this account are running, and it can have 1 at once"),
+        "{detail}"
+    );
+    let mut number = 2;
+    for (gate, running) in held {
+        assert!(
+            refused(&carol, foreign)
+                .await
+                .starts_with(&number.to_string())
+        );
+        gate.open();
+        assert_eq!(running.await.unwrap().status(), 201);
+        number -= 1;
+    }
+    let done = hosted
+        .app
+        .send(request(&carol, &format!("{foreign}/archive"), &around()))
+        .await;
+    assert_eq!(done.status, 201, "{}", done.text());
+}
+
+/// Nobody guesses the limits: no archive is taken until an admin has written the group again. Everything else goes on.
+#[tokio::test]
+async fn settings_that_cannot_be_read_take_no_archive() {
+    let hosted = with_a_site().await;
+    put_settings(&hosted, [100, 8, 1]).await;
+    hosted.tamper("UPDATE resources SET body = '{}' WHERE key = 'archives'");
+    let path = format!("{GARDEN}/archive");
+    for path in [&path, &format!("{path}?dry_run=true")] {
+        let request = request(&hosted.alice, path, &around());
+        let reply = hosted.app.send(request).await;
+        assert_eq!(reply.status, 500, "{}", reply.text());
+    }
+    nothing_is_left(&hosted, "unreadable").await;
+    let version = hosted.version(GARDEN, b"two").await;
+    let dropped = hosted
+        .ask(&hosted.alice, Method::DELETE, &version, None)
+        .await;
+    assert_eq!(dropped.status, 200, "{}", dropped.text());
+    put_settings(&hosted, [100, 8, 1]).await;
+    let _version = version_in(&unpack(&hosted, &around()).await);
+}
+
+/// The archives share a memory for their names. One that finds too little left of it ends like any other that is refused, and can come again.
+#[tokio::test]
+async fn an_archive_without_memory_leaves_nothing() {
+    // Enough for one of these, and not for two.
+    let hosted = Hosted::with_archive_memory(30_000).await;
+    hosted.publish(GARDEN, b"one").await;
+    let many =
+        |number: usize| site((0..number).map(|index| Entry::stored(&format!("{index}.txt"), b"x")));
+    let made = hosted
+        .ask(
+            &hosted.bob,
+            Method::PUT,
+            "/api/v1/sites/example.org/bobs",
+            Some(json!({"visibility": "internal"})),
+        )
+        .await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    // The names of a version are in the store until it is done with it.
+    let gate = hosted.store.hold("usage", When::Before);
+    let path = "/api/v1/sites/example.org/bobs/archive";
+    let running = send(&hosted, request(&hosted.bob, path, &many(20)));
+    gate.arrived().await;
+    let (counted, served) = (hosted.counted(), hosted.served());
+    let refused = unpack(&hosted, &many(20)).await;
+    let problem = refused.problem(429, "too-many-requests");
+    assert!(
+        problem["detail"]
+            .as_str()
+            .unwrap()
+            .contains("no memory left"),
+        "{problem}"
+    );
+    // The other one is still there, and nothing of this one is.
+    assert_eq!(meta(&hosted, GARDEN).await.get("version"), None);
+    assert_eq!((hosted.counted(), hosted.served()), (counted, served));
+    gate.open();
+    assert_eq!(running.await.unwrap().status(), 201);
+    let _version = version_in(&unpack(&hosted, &many(20)).await);
+    // A dry run keeps the names too.
+    let dry = format!("{GARDEN}/archive?dry_run=true");
+    hosted.create(MEADOW).await;
+    let dry = dry.replace("garden", "meadow");
+    let reply = hosted
+        .app
+        .send(request(&hosted.alice, &dry, &many(60)))
+        .await;
+    reply.assert_problem(429, "too-many-requests");
+}

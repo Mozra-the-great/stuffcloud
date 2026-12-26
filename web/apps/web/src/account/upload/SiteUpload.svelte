@@ -22,16 +22,18 @@
     target: Target;
     /** What one version of a site may have. */
     most: Files;
+    /** How many times its own size may come out of an archive. */
+    ratio: number;
     /** Something is on its way: the site must not be changed. */
     busy?: boolean;
     onsignedout: () => void;
   }
 
-  let { session, target, most, busy = $bindable(false), onsignedout }: Props = $props();
+  let { session, target, most, ratio, busy = $bindable(false), onsignedout }: Props = $props();
 
   const runner = createBundleRunner();
   // svelte-ignore state_referenced_locally
-  const upload = new SiteUpload({ session, target, most, runner, onsignedout });
+  const upload = new SiteUpload({ session, target, most, ratio, runner, onsignedout });
   let heading: HTMLElement | undefined = $state();
   let folder: HTMLInputElement | undefined = $state();
   /** A drop is being handled whose files come from its entries, which know the folders. Without entries `FileDrop` has the files. */

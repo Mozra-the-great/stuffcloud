@@ -14,16 +14,16 @@ use stuffcloud_storage::StorageError;
 use crate::common::{Browser, EPOCH, Policy, Reply, TestApp, bearer};
 use crate::crafted::{Entry, site};
 use crate::hosted::{
-    DAY, Fault, GARDEN, HOUR, Hosted, MEADOW, Piece, Script, When, eventually, killed, open_zone,
-    put_zone, runtime, send,
+    DAY, Fault, GARDEN, Gate, HOUR, Hosted, MEADOW, Piece, Script, When, eventually, killed,
+    open_zone, put_zone, runtime, send,
 };
 
-fn path(site: &str) -> String {
+pub(crate) fn path(site: &str) -> String {
     format!("{site}/text")
 }
 
 /// A text with one Markdown file.
-fn notes(content: &str) -> Value {
+pub(crate) fn notes(content: &str) -> Value {
     json!({
         "title": "Notes",
         "files": [{"name": "notes.md", "language": null, "content": content}],
@@ -42,7 +42,7 @@ fn sent(who: &Browser, path: &str, body: impl Into<Body>) -> Request<Body> {
 }
 
 impl Hosted {
-    async fn put_text(&self, site: &str, text: &Value) -> Reply {
+    pub(crate) async fn put_text(&self, site: &str, text: &Value) -> Reply {
         self.ask(&self.alice, Method::PUT, &path(site), Some(text.clone()))
             .await
     }
@@ -57,24 +57,24 @@ impl Hosted {
     }
 
     /// Creates the site and gives it a text.
-    async fn text(&self, site: &str, content: &str) {
+    pub(crate) async fn text(&self, site: &str, content: &str) {
         self.create(site).await;
         let reply = self.put_text(site, &notes(content)).await;
         assert_eq!(reply.status, 201, "{}", reply.text());
     }
 
     /// The content of the first file, as the API has it.
-    async fn first_file(&self, site: &str) -> Value {
+    pub(crate) async fn first_file(&self, site: &str) -> Value {
         let reply = self.get(&path(site)).await;
         assert_eq!(reply.status, 200, "{}", reply.text());
         reply.json()["files"][0]["content"].clone()
     }
 
-    async fn meta(&self, site: &str) -> Value {
+    pub(crate) async fn meta(&self, site: &str) -> Value {
         self.get(site).await.json()["meta"].clone()
     }
 
-    fn on_disk(&self, path: &str) -> String {
+    pub(crate) fn on_disk(&self, path: &str) -> String {
         std::fs::read_to_string(self.app.sites_dir().join("example.org").join(path)).unwrap()
     }
 
@@ -782,7 +782,9 @@ async fn whoever_sends_slowly_has_to_pause() {
     let refused = hosted.put_text(GARDEN, &notes("two")).await;
     refused.assert_problem(429, "too-many-requests");
     assert!(
-        refused.text().contains("sent its texts too slowly"),
+        refused
+            .text()
+            .contains("this account sent texts too slowly"),
         "{}",
         refused.text()
     );
@@ -904,7 +906,7 @@ async fn one_account_does_not_hold_a_place_all_the_time() {
     assert!(
         refused
             .text()
-            .contains("took its answers with a text too slowly"),
+            .contains("this account took answers with a text too slowly"),
         "{}",
         refused.text()
     );
@@ -1542,7 +1544,7 @@ fn settings(max_files: u32, sizes: (u32, u32), pictures: bool) -> Value {
 
 impl Hosted {
     /// The admin writes the settings group `texts`, or deletes it.
-    async fn admin_sets(&self, settings: Option<Value>) {
+    pub(crate) async fn admin_sets(&self, settings: Option<Value>) {
         let method = if settings.is_some() {
             Method::PUT
         } else {
@@ -1812,7 +1814,7 @@ async fn raw_files_that_grew_are_not_read() {
 async fn eventually_paused(hosted: &Hosted) {
     for _ in 0..40 {
         let reply = hosted.get(&path(GARDEN)).await;
-        if reply.text().contains("took its answers with a text") {
+        if reply.text().contains("took answers with a text") {
             return reply.assert_problem(429, "too-many-requests");
         }
         assert_ne!(reply.status, 200, "there was time left");
@@ -1824,10 +1826,18 @@ async fn eventually_paused(hosted: &Hosted) {
 /// Somebody waits for a small text, and it is a large one when it is their turn. Its answer needs more memory than was asked for.
 #[tokio::test]
 async fn a_text_that_grows_while_somebody_waits_for_it_gets_the_places_it_needs() {
-    let second = Duration::from_secs(1);
-    let hosted = Hosted::with_answers(AnswerLimits {
-        least: 2 * second,
-        reserve: 2 * second,
+    // How long the server needs for the large text says nothing here: nobody is cut off or sent away meanwhile, and what counts is `least`, not the
+    // time. The free time is that of five places, ten minutes.
+    let minute = Duration::from_mins(1);
+    let hosted = Hosted::with_answers_in_no_hurry(AnswerLimits {
+        patience: Patience {
+            stalled: 10 * minute,
+            grace: 10 * minute,
+            ..AnswerLimits::default().patience
+        },
+        wait: 10 * minute,
+        least: 3 * minute,
+        reserve: 2 * minute,
         ..AnswerLimits::default()
     })
     .await;
@@ -1849,7 +1859,7 @@ async fn a_text_that_grows_while_somebody_waits_for_it_gets_the_places_it_needs(
     assert_eq!(next.status(), 200);
     let body = axum::body::to_bytes(next.into_body(), usize::MAX).await;
     assert!(body.unwrap().len() > 9_000_000);
-    // It counted for five places, so now it is more than the reserve of ten seconds. A small one would have left room for more.
+    // It counted for five places: a quarter of an hour on top of the three minutes of the first one. A small one would have made it six minutes, which leaves room for more.
     eventually_paused(&hosted).await;
 }
 
@@ -1886,22 +1896,24 @@ async fn a_larger_text_may_take_longer() {
 async fn a_text_is_checked_by_the_settings_of_the_moment_when_it_is_there() {
     let hosted = Hosted::new().await;
     hosted.create(GARDEN).await;
-    let slow = || {
+    let begun = |gate: &Gate| {
         let body = Script::body([
             Piece::Data(
                 br#"{"title": "", "pictures": false, "files": [{"name": "a", "content": ""}"#,
             ),
-            Piece::Pause(Duration::from_millis(600)),
+            Piece::Held(gate.clone()),
             Piece::Data(br#", {"name": "b", "content": ""}]}"#),
         ]);
         send(&hosted, sent(&hosted.alice, &path(GARDEN), body))
     };
     for (files, status) in [(1, 422), (2, 201)] {
-        let arriving = slow();
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let gate = Gate::new();
+        let arriving = begun(&gate);
+        gate.arrived().await;
         hosted
             .admin_sets(Some(settings(files, (1000, 10_000), true)))
             .await;
+        gate.open();
         assert_eq!(arriving.await.unwrap().status(), status);
     }
 }

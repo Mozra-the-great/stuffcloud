@@ -33,6 +33,8 @@ export function open(
     | 'data'
     | 'upload'
     | 'usage'
+    | 'texts'
+    | 'edit'
     | 'admin',
   prepare: (server: FakeServer) => void,
   query = '',

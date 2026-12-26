@@ -8,10 +8,13 @@
 //! login. Such a header says nothing about who started the request, so it must not switch the
 //! checks off.
 //!
-//! [`classify`] therefore sorts the header into four cases:
+//! [`classify`] therefore sorts the header into five cases:
 //!
 //! - [`Authorization::Absent`]: no header;
-//! - [`Authorization::Other`]: a scheme other than `Bearer`. The app does not use it, ignores
+//! - [`Authorization::EditLink`]: exactly one header with the scheme `EditLink`, the secret of the edit link of a text (ADR 0069).
+//!   No browser adds it on its own either, but it **keeps the CSRF checks**: only `Bearer` is free of them. The cookies of the
+//!   request count for nothing;
+//! - [`Authorization::Other`]: any other scheme. The app does not use it, ignores
 //!   it and treats the request as if it had no `Authorization` header: cookies work and every
 //!   state-changing request needs the `Origin` and CSRF checks;
 //! - [`Authorization::Bearer`]: exactly one header, the scheme `Bearer` (case-insensitive,
@@ -34,17 +37,24 @@ pub const MAX_CREDENTIAL_LEN: usize = 512;
 /// The scheme that carries API tokens.
 pub const BEARER_SCHEME: &str = "Bearer";
 
+/// The scheme that carries the secret of an edit link. A header and not the body, because the server has to know the link before it
+/// takes a text; this one, because proxies leave it out of their logs.
+pub const EDIT_LINK_SCHEME: &str = "EditLink";
+
 /// What the `Authorization` header fields of a request amount to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Authorization<'a> {
     /// No `Authorization` header.
     Absent,
-    /// One header with a scheme other than `Bearer`: ignored, the request is handled as if it
+    /// One header with a scheme that is none of the app: ignored, the request is handled as if it
     /// had none.
     Other,
     /// One well-formed `Bearer` credential (the bytes after `Bearer `).
     Bearer(&'a [u8]),
+    /// One header with the scheme `EditLink`, and what follows it. Whether that has the form of a secret, and is one, is looked at in the
+    /// app: a wrong one is refused like an unknown one.
+    EditLink(&'a [u8]),
     /// More than one header, or a `Bearer` header without a well-formed credential.
     Malformed,
 }
@@ -93,6 +103,9 @@ fn classify_one(value: &[u8]) -> Authorization<'_> {
         }
         None => (value, None),
     };
+    if scheme.eq_ignore_ascii_case(EDIT_LINK_SCHEME.as_bytes()) {
+        return Authorization::EditLink(rest.unwrap_or_default());
+    }
     if !scheme.eq_ignore_ascii_case(BEARER_SCHEME.as_bytes()) {
         return Authorization::Other;
     }
@@ -208,6 +221,33 @@ mod tests {
         ] {
             assert_eq!(classify(&[value]), Authorization::Other, "{}", text(value));
         }
+    }
+
+    /// What follows is handed on as it is: the app refuses what is no secret like an unknown one.
+    #[test]
+    fn an_edit_link_is_one_whatever_follows() {
+        for (value, secret) in [
+            (&b"EditLink 0f3a"[..], &b"0f3a"[..]),
+            (b"editlink 0f3a", b"0f3a"),
+            (b"EDITLINK \xff b", b"\xff b"),
+            (b"EditLink  a", b" a"),
+            (b"EditLink ", b""),
+            (b"EditLink", b""),
+        ] {
+            assert_eq!(classify(&[value]), Authorization::EditLink(secret));
+        }
+        for other in [
+            &b"EditLinks a"[..],
+            b"Edit-Link a",
+            b" EditLink a",
+            b"EditLink\ta",
+        ] {
+            assert_eq!(classify(&[other]), Authorization::Other, "{}", text(other));
+        }
+        assert_eq!(
+            classify(&[b"EditLink a", b"EditLink a"]),
+            Authorization::Malformed
+        );
     }
 
     #[test]

@@ -144,7 +144,7 @@ echo '{"max_files":50,"file_kilobytes":5000,"text_kilobytes":5000,"pictures":tru
 
 Every upload needs a `Content-Length`; `curl -T <file>` sends one. The app takes a site offline when its time is over and deletes it after the
 grace, both within a minute. It drops a new version that nobody has touched for 7 days. While `STUFFCLOUD_SITES_DIR` is not set nobody deletes files, so
-accounts that have some cannot be deleted ([what to do](docs/ACCOUNT-DATA.md#while-hosting-is-switched-off)). `stuffcloud-app site list|get|take-down|delete|set-password|remove-password` is for the
+accounts that have some cannot be deleted ([what to do](docs/ACCOUNT-DATA.md#while-hosting-is-switched-off)). `stuffcloud-app site list|get|take-down|delete|set-password|remove-password|set-edit-link|remove-edit-link` is for the
 operator: it changes the database and what is served, and the running app deletes the files. Watch `stuffcloud_site_storage_closed`,
 `stuffcloud_site_storage_unsettled` and `stuffcloud_site_removals_oldest_seconds` in `/metrics`: all three should be 0 or small.
 `/metrics` needs no login and is not behind Caddy: a scraper reaches it on the port of the app, inside the container network. Do not publish that port.
@@ -237,7 +237,9 @@ listed proxy that sends no usable `X-Forwarded-For` or has an unlisted one in fr
 passes the chain on. Caddy does not by default: it drops the `X-Forwarded-For` it receives and names
 its own peer, so a second proxy in front of it looks like one client to the app, without a warning.
 With two proxies in a row, name the outer one in Caddy's global option `servers { trusted_proxies
-static <address> }` and both in `STUFFCLOUD_TRUSTED_PROXIES`. For a request through a proxy it
+static <address> }` and both in `STUFFCLOUD_TRUSTED_PROXIES`. A proxy that asks for a password itself (Basic
+Auth) does not go together with the edit links of texts: both use the header `Authorization`, so the page `/edit`
+probably does not work behind it, and neither do API tokens. For a request through a proxy it
 recognises as missing no address is exempt from the per-account rule, and the app logs a warning
 that "STUFFCLOUD_TRUSTED_PROXIES does not list" every proxy (once an hour; without the variable only
 for requests with forwarding headers). The smoke test proves that a client inside the Caddy

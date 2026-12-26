@@ -38,7 +38,7 @@ The last row was not in the issue. Each answer made the whole document again, an
 
    | Who | Places | When all are taken |
    |---|---|---|
-   | Not logged in, a login itself too | 192 | the one goes whose JSON body has been awaited for the longest |
+   | Not logged in, a login itself too, and the edit link of a text ([ADR 0069](0069-edit-links-of-texts.md), decision 9) | 192 | the one goes whose JSON body has been awaited for the longest |
    | Accounts, with a session or a token | 256, and 64 for one account | the same. When it is the account that has no more, one **of this account** goes |
    | `/healthz`, `/readyz`, `/metrics` | 32 | as for strangers |
 

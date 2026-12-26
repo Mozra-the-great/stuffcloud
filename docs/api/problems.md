@@ -42,7 +42,9 @@ unknown, expired or ended) and the operation needs an account. The `detail` name
 permission the operation needs. It is also the answer to an `Authorization` header that is not
 exactly one well-formed `Bearer` token (a `Bearer` without a credential, a bad character, a
 credential over 512 bytes, or several `Authorization` headers): such a request is never
-treated as anonymous. Other schemes (`Basic`, ...) are ignored. A well-formed `Bearer` value
+treated as anonymous. `EditLink` carries the edit link of a text (ADR 0069): one that opens no text
+gets this answer too, always with the same `detail`, and one that does is good for the two operations of
+`/api/v1/edit-link/text` only. Other schemes (`Basic`, ...) are ignored. A well-formed `Bearer` value
 that is no live API token (A-08, ADR 0023: not a secret at all, never issued, revoked, rotated
 away or expired) gets the detail "the bearer token is not a valid API token (unknown, revoked or
 expired)"; the request never falls back to the session cookie, and every request looks the
@@ -117,7 +119,7 @@ answer (the detail says so; a recovery code still works).
 
 A state-changing request (any method other than `GET`, `HEAD`, `OPTIONS`) that is not an API-token
 request (no `Authorization: Bearer` header; an `Authorization` header of another scheme such as
-`Basic` does not count) failed the cross-site request checks of SPEC 5.5:
+`Basic` or `EditLink` does not count) failed the cross-site request checks of SPEC 5.5:
 
 - the `Origin` header must be present once and equal the app address
   (`STUFFCLOUD_APP_URL`); `null`, a foreign or a malformed origin is refused;

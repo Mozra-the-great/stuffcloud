@@ -40,7 +40,7 @@ pub struct BodyPace {
 /// How many requests there are at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RequestLimits {
-    /// Of clients that are not logged in, those who want to log in among them.
+    /// Of clients that are not logged in: those who want to log in are among them, and whoever has the edit link of a text.
     pub strangers: usize,
     /// Of accounts. Uploads, copies and texts are some of them, and have limits of their own that are much lower.
     pub accounts: usize,
@@ -71,7 +71,8 @@ impl Default for RequestLimits {
 /// Whose request it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Who {
-    /// Somebody who is not logged in.
+    /// Somebody who is not logged in, also with the edit link of a text: whoever has one must not take the places of its owner. Such a request
+    /// is a text and never goes for another one, and few of them run at once (ADR 0069).
     Stranger,
     /// An account, with a session or an API token.
     Account(i64),

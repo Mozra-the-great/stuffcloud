@@ -346,6 +346,11 @@ describe('the words of a row', () => {
     ] as const) {
       expect(actorText(actor)).toBe(text);
     }
+    expect(actorText('site:4/edit-link')).toBe('Somebody with the edit link of site 4');
+    expect(actorText('site:42/edit-link')).toBe('Somebody with the edit link of site 42');
+    for (const other of ['site:4', 'site:4/edit-links', 'xsite:4/edit-link', 'site:/edit-link']) {
+      expect(actorText(other)).toBe(other);
+    }
     expect(actorText('user:7/token:3', 'alice')).toBe('alice, with API token 3');
     expect(actorText('user:7', 'alice')).toBe('alice');
   });

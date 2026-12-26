@@ -23,6 +23,7 @@ checks it), and a tool never imports anything from here. The `.ts` files are mut
 - `paths.ts`: the addresses of the account pages
 - `session.ts`: the session store on the API client; read only on these pages, ADR 0028
 - `sign-in-changes.ts`: the last changes to the login, as the account page shows them
+- `sites.ts`: all own sites, page by page, for every page that needs them
 - `step-up.ts`: the confirmation of an older session, shared
 - `wait.ts`: a wait in the unit people think in
 - `webauthn.ts`: passkeys: the browser prompt and byte conversion
@@ -45,6 +46,11 @@ checks it), and a tool never imports anything from here. The `.ts` files are mut
 - `provider/trip-mark.ts`: the entry of the trip in the storage of the tab, which the shell ends
 - `provider/trip.ts`: the way there and back
 - `second-factor/`: set-up, recovery codes, turning off, with the QR code of `src/tools/qr`, #347
+- `texts/`: the edit links of texts, #51, ADR 0069
+- `texts/Edit.svelte`: the page `/edit` of whoever has a link
+- `texts/linked.ts`: reading and saving a text with a link
+- `texts/Texts.svelte`: the page `/account/texts`, the own texts and their links
+- `texts/texts.ts`: what it asks the API
 - `tokens/`: the page `/account/tokens` of the own API tokens (#418) and what the admin area shares with it
 - `tokens/token-form.ts`: rights in words, which a role can give
 - `tokens/TokenDesk.svelte`: the list of tokens with its steps

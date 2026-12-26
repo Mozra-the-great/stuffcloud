@@ -217,6 +217,10 @@ async fn slow_requests_hit_the_time_limit() {
             "/api/v1/sites/{domain}/{name}/text",
             axum::routing::put(a_while).get(a_while),
         )
+        .route(
+            "/api/v1/edit-link/text",
+            axum::routing::put(a_while).get(a_while),
+        )
         .layer(axum::middleware::from_fn_with_state(
             state,
             stuffcloud_app::middleware::timeout,
@@ -246,6 +250,8 @@ async fn slow_requests_hit_the_time_limit() {
         (Request::post(format!("{site}/versions")), 503),
         (Request::put(format!("{site}/text")), 200),
         (Request::get(format!("{site}/text")), 503),
+        (Request::put("/api/v1/edit-link/text"), 200),
+        (Request::get("/api/v1/edit-link/text"), 503),
         (Request::put("/api/v1/sites/example.org/garden"), 503),
     ] {
         let request = request.body(Body::empty()).unwrap();

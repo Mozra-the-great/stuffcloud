@@ -29,6 +29,7 @@ use stuffcloud_core::scope::{Scopes, beyond};
 use stuffcloud_core::session::UserKind;
 
 use crate::auth::User;
+use crate::edit_links::{ActingLink, still_opens};
 use crate::tokens::{ActingToken, acting_row, effective_scopes};
 use crate::{Database, DbError, TokenHash};
 
@@ -56,6 +57,8 @@ pub enum Credential {
         /// the role of its account.
         permissions: Scopes,
     },
+    /// The edit link of a text (ADR 0069).
+    EditLink(ActingLink),
 }
 
 /// Which kind of credential ended while its request ran.
@@ -65,6 +68,8 @@ pub enum CredentialKind {
     Session,
     /// An API token: revoked, rotated or expired.
     Token,
+    /// An edit link: withdrawn, replaced, or its text is not served any more.
+    EditLink,
 }
 
 impl CredentialKind {
@@ -74,6 +79,7 @@ impl CredentialKind {
         match self {
             Self::Session => "session",
             Self::Token => "API token",
+            Self::EditLink => "edit link",
         }
     }
 }
@@ -105,6 +111,13 @@ impl Acting {
                     Ok(())
                 } else {
                     Err(DbError::CredentialEnded(CredentialKind::Session))
+                }
+            }
+            Credential::EditLink(link) => {
+                if still_opens(conn, link, self.now)? {
+                    Ok(())
+                } else {
+                    Err(DbError::CredentialEnded(CredentialKind::EditLink))
                 }
             }
             Credential::Token { token, permissions } => {
@@ -176,13 +189,14 @@ impl Database {
         Ok(tx)
     }
 
-    /// The person whose session or API token this handle writes with; `None` for the operator and for a
-    /// token of a service account.
+    /// The person whose session or API token this handle writes with; `None` for the operator, for a
+    /// token of a service account, and for an edit link, which says nothing about who has it.
     pub(crate) fn person_acting(&self, conn: &Connection) -> Result<Option<i64>, DbError> {
         let Some(acting) = &self.acting else {
             return Ok(None);
         };
         match &acting.credential {
+            Credential::EditLink(_) => Ok(None),
             Credential::Session(session) => Ok(conn
                 .query_row(
                     "SELECT user_id FROM sessions WHERE id = ?1",
@@ -207,7 +221,7 @@ impl Database {
     ) -> Result<Option<i64>, DbError> {
         match self.acting.as_ref().map(|acting| &acting.credential) {
             Some(Credential::Session(_)) => self.person_acting(conn),
-            Some(Credential::Token { .. }) => Ok(None),
+            Some(Credential::Token { .. } | Credential::EditLink(_)) => Ok(None),
             None => Ok((owner.kind == UserKind::Person).then_some(owner.id)),
         }
     }

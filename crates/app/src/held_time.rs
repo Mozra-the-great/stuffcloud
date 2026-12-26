@@ -5,8 +5,35 @@
 //! more has to pause, but never for longer than [`HeldTime::new`] says: an honest client on a slow line looks the same.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+
+/// Whose places and time count together. Whoever comes with an edit link (ADR 0069) has no account, so what the links of all texts of an account
+/// take is counted for itself: they do not hold up the account, and many texts with a link get no more than one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Holder {
+    /// An account.
+    Account(i64),
+    /// The edit links of the texts of this account.
+    Links(i64),
+}
+
+impl From<i64> for Holder {
+    fn from(user_id: i64) -> Self {
+        Self::Account(user_id)
+    }
+}
+
+/// As the answers call it.
+impl fmt::Display for Holder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Account(_) => "this account",
+            Self::Links(_) => "the edit links of the same owner",
+        })
+    }
+}
 
 /// How long an account held places, each counted for itself, as it was at a moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,7 +50,7 @@ pub(crate) struct HeldTime {
     /// After how many seconds an account has one of them back.
     regain: u32,
     longest_pause: Duration,
-    accounts: Mutex<BTreeMap<i64, Held>>,
+    accounts: Mutex<BTreeMap<Holder, Held>>,
 }
 
 impl HeldTime {
@@ -36,7 +63,7 @@ impl HeldTime {
         }
     }
 
-    fn accounts(&self) -> MutexGuard<'_, BTreeMap<i64, Held>> {
+    fn accounts(&self) -> MutexGuard<'_, BTreeMap<Holder, Held>> {
         // Plain numbers; a panic elsewhere cannot leave them half written.
         self.accounts.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -49,9 +76,9 @@ impl HeldTime {
     }
 
     /// How long the account has to wait at `now` before it may have a place again.
-    pub(crate) fn pause(&self, user_id: i64, now: Instant) -> Duration {
+    pub(crate) fn pause(&self, holder: impl Into<Holder>, now: Instant) -> Duration {
         self.accounts()
-            .get(&user_id)
+            .get(&holder.into())
             .map_or(Duration::ZERO, |held| {
                 self.left(held, now)
                     .saturating_sub(held.reserve)
@@ -60,7 +87,14 @@ impl HeldTime {
     }
 
     /// Counts that the account held a place for `time` until `now`, where `reserve` is free.
-    pub(crate) fn count(&self, user_id: i64, time: Duration, reserve: Duration, now: Instant) {
+    pub(crate) fn count(
+        &self,
+        holder: impl Into<Holder>,
+        time: Duration,
+        reserve: Duration,
+        now: Instant,
+    ) {
+        let holder = holder.into();
         let most = reserve.saturating_add(
             self.longest_pause
                 .checked_div(self.regain)
@@ -68,10 +102,10 @@ impl HeldTime {
         );
         let mut accounts = self.accounts();
         let before = accounts
-            .get(&user_id)
+            .get(&holder)
             .map_or(Duration::ZERO, |held| self.left(held, now));
         let _before = accounts.insert(
-            user_id,
+            holder,
             Held {
                 at: now,
                 time: before.saturating_add(time).min(most),
@@ -90,7 +124,7 @@ impl HeldTime {
     #[cfg(test)]
     pub(crate) fn counted(&self, user_id: i64, now: Instant) -> Option<Duration> {
         self.accounts()
-            .get(&user_id)
+            .get(&user_id.into())
             .map(|held| self.left(held, now))
     }
 }
@@ -104,6 +138,21 @@ mod tests {
 
     fn table() -> HeldTime {
         HeldTime::new(5, Duration::from_mins(5))
+    }
+
+    /// The links of an account and the account do not hold each other up.
+    #[test]
+    fn the_links_of_an_account_count_for_themselves() {
+        let (held, now) = (table(), Instant::now());
+        held.count(Holder::Links(1), Duration::MAX, RESERVE, now);
+        assert_eq!(held.pause(Holder::Links(1), now), 300 * SECOND);
+        assert_eq!(held.pause(1, now), Duration::ZERO);
+        assert_eq!(held.pause(Holder::Links(2), now), Duration::ZERO);
+        assert_eq!(Holder::from(1).to_string(), "this account");
+        assert_eq!(
+            Holder::Links(1).to_string(),
+            "the edit links of the same owner"
+        );
     }
 
     #[test]

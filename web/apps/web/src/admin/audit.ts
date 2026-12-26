@@ -255,6 +255,8 @@ export const ACTION_TEXTS = {
   'session.rotated': 'audit.action.sessionRotated',
   'step_up.granted': 'audit.action.stepUp',
   'step_up.second_factor_failed': 'audit.action.stepUpFactorFailed',
+  'site.edit_link_removed': 'audit.action.siteEditLinkRemoved',
+  'site.edit_link_set': 'audit.action.siteEditLinkSet',
   'site.end_changed': 'audit.action.siteEndChanged',
   'site.expired': 'audit.action.siteExpired',
   'site.password_removed': 'audit.action.sitePasswordRemoved',

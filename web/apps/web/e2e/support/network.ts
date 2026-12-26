@@ -137,6 +137,8 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/account/data',
   '/account/usage',
   '/account/upload',
+  '/account/texts',
+  '/edit',
   '/admin',
   '/admin/users',
   '/admin/sign-up',
@@ -219,6 +221,8 @@ const OWN_USAGE_PAGE = '/account/usage';
 /** The upload to an own site (#52), and the one request that is no `fetch`, because that cannot say how much has gone. */
 const UPLOAD_PAGE = '/account/upload';
 const ARCHIVE = /^\/api\/v1\/sites\/[a-z0-9.-]+\/[a-z0-9-]+\/archive$/;
+/** The own texts and their edit links (#51): the page goes through the list too. */
+const TEXTS_PAGE = '/account/texts';
 const OWN_SITES_TURN: Readonly<Record<string, RegExp>> = { after: /^\d{1,19}$/ };
 const USAGE = `${API_PREFIX}admin/usage`;
 const USAGE_PAGE = '/admin/usage';
@@ -280,7 +284,7 @@ function isListSearch(request: RecordedRequest, url: URL, page: URL): boolean {
     request.method === 'GET' &&
     ((page.pathname === PEOPLE_PAGE && url.pathname === PEOPLE && hasOnly(url, PEOPLE_FILTERS)) ||
       (page.pathname === AUDIT_PAGE && url.pathname === AUDIT && hasOnly(url, AUDIT_FILTERS)) ||
-      ([OWN_USAGE_PAGE, UPLOAD_PAGE].includes(page.pathname) &&
+      ([OWN_USAGE_PAGE, UPLOAD_PAGE, TEXTS_PAGE].includes(page.pathname) &&
         url.pathname === SITES &&
         hasOnly(url, OWN_SITES_TURN)) ||
       (page.pathname === USAGE_PAGE && url.pathname === USAGE && hasOnly(url, USAGE_TURN)))

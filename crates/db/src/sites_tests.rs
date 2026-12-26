@@ -312,6 +312,7 @@ fn a_site_is_created_as_the_policy_says() {
             version: None,
             password: None,
             text: None,
+            edit_link_at: None,
         }
     );
     assert_eq!(

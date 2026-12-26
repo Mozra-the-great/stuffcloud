@@ -123,7 +123,7 @@ as somebody else would, with a new version) and the keys for secrets (`api.keys`
 it is based on, in exactly one way, or the mock throws; another version is answered with `412`, a dry run changes nothing, and
 `signup` and `smtp` want a step-up (`api.fresh`). It also has pending invitations (`api.invitations`), service accounts
 (`api.services`) and API tokens (`api.tokens`; `madeBy` names the token that made one, which goes with it, `maker` the other account whose rights it needs; those of `ALICE` are also the own tokens of `/account/tokens`), and one other person, `bob`. What an account uses is
-`api.limitsUsed`, its limits `api.ownLimits`, the own sites are `api.ownSites` and the disk `api.disk`. The list of accounts is
+`api.limitsUsed`, its limits `api.ownLimits`, the own sites are `api.ownSites`, the own texts with their edit links `api.texts` (`support/mock-texts.ts`) and the disk `api.disk`. The list of accounts is
 `api.people`, on pages of `api.peoplePerPage`, with the rules of the last admin and of the own account. The audit log is
 `api.audit`, newest first; an answer looks at `api.auditScan` rows, so a filter makes it short or empty. `api.managed` has the groups
 that are managed as code.
@@ -148,7 +148,7 @@ Asking for `api` also switches on the one exemption of the privacy check (ADR 00
   `/account/data` may add exactly `?files=true` to `POST /api/v1/account/export`;
   `/admin/users` may filter the list of accounts (`search`, `role`, `state`, `after`) and `/admin/audit` the audit log (`actor`, `action`,
   `kind`, `key`, `category`, `from`, `until`, `after`), each once, with a value of the right form, and nothing else;
-  `/account/usage` and `/account/upload` may turn the list of the own sites and `/admin/usage` the one of the accounts (`after`);
+  `/account/usage`, `/account/upload` and `/account/texts` may turn the list of the own sites and `/admin/usage` the one of the accounts (`after`);
   `/admin/zones` may add exactly `?former_app=true` to the `DELETE` of one kept name.
 
 Everything else stays a violation, on account pages too: another origin, another path, data in a query string, and a

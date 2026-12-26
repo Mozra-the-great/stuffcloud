@@ -84,7 +84,7 @@ pub struct SiteKeyPath {
 }
 
 impl SiteKeyPath {
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         format!("{}/{}", self.domain, self.name)
     }
 
@@ -188,10 +188,14 @@ pub struct SiteTextFacts {
     /// the old one, and the server tries again a day later. Absent: nothing failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rewrite_failed_at: Option<String>,
+    /// Since when there is an edit link (RFC 3339, UTC): whoever has it can change the title and the files. Absent: there is none,
+    /// and only the owner of the site changes the text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit_link_since: Option<String>,
 }
 
 impl SiteTextFacts {
-    fn new(text: &SavedText, view: View<'_>) -> Result<Self, Problem> {
+    fn new(text: &SavedText, edit_link_at: Option<i64>, view: View<'_>) -> Result<Self, Problem> {
         let own = view == View::Own;
         Ok(Self {
             title: own.then(|| text.record.title.clone()),
@@ -199,6 +203,7 @@ impl SiteTextFacts {
             etag: own.then(|| format!("\"{}\"", text.record.etag)),
             pictures_shown: text.shows_pictures,
             rewrite_failed_at: text.rewrite_failed_at.map(rfc3339).transpose()?,
+            edit_link_since: edit_link_at.map(rfc3339).transpose()?,
         })
     }
 }
@@ -274,7 +279,7 @@ impl SiteDocument {
                 text: site
                     .text
                     .as_ref()
-                    .map(|text| SiteTextFacts::new(text, view))
+                    .map(|text| SiteTextFacts::new(text, site.edit_link_at, view))
                     .transpose()?,
                 version: site
                     .version
@@ -368,7 +373,8 @@ impl Host {
     /// The guard lets only requests with an account in.
     pub(crate) fn of(parts: &Parts) -> Result<Self, Problem> {
         match Authentication::of(parts) {
-            Authentication::Anonymous => Err(Problem::with_detail(
+            // The guard keeps an edit link from every route that asks for this.
+            Authentication::Anonymous | Authentication::EditLink(_) => Err(Problem::with_detail(
                 ProblemKind::Unauthenticated,
                 "this needs a login or an API token",
             )),
@@ -1094,6 +1100,19 @@ pub(crate) async fn act(
     + Send
     + 'static,
 ) -> Result<Response, Problem> {
+    change(state, key, parts, ctx, step).await.map(response)
+}
+
+/// [`act`], for an answer that says more.
+pub(crate) async fn change(
+    state: &AppState,
+    key: SiteKeyPath,
+    parts: &Parts,
+    ctx: WriteContext,
+    step: impl FnOnce(&Database, SiteTarget<'_>, &Host, &WriteContext) -> Result<SiteStep, DbError>
+    + Send
+    + 'static,
+) -> Result<SiteWritten, Problem> {
     let host = Host::of(parts)?;
     let preconditions = preconditions(&parts.headers)?;
     let written = write(state, parts, move |db| {
@@ -1111,7 +1130,7 @@ pub(crate) async fn act(
     if written.result == WriteChange::Deleted && !written.dry_run {
         state.hosting().wake();
     }
-    Ok(response(written))
+    Ok(written)
 }
 
 /// `DELETE /api/v1/sites/{domain}/{name}`.

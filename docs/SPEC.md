@@ -520,8 +520,9 @@ Authentication
   of the clock is over (ADR 0005, addendum of 2026-12-25).
   The client gets the CSRF token from `GET /api/v1/auth/session` and sends
   it as `X-CSRF-Token`; requests with a well-formed `Authorization: Bearer` header (tokens) are
-  not cookie authenticated and skip these checks, any other `Authorization` scheme is ignored
-  (the request is handled as if it had none), and a malformed one is refused with 401 (ADR 0005,
+  not cookie authenticated and skip these checks; `Authorization: EditLink` (the edit link of a text, ADR 0069) is not
+  cookie authenticated either, but keeps them; any other `Authorization` scheme is ignored
+  (the request is handled as if it had none), and a malformed `Bearer` one is refused with 401 (ADR 0005,
   addenda A-02 and #134). API tokens for the CLI and automation (hashed at
   rest, scoped incl. admin scopes, revocable; A-08, ADR 0023) and service accounts without
   interactive login (section 10.4).
@@ -597,12 +598,14 @@ Rules
    a sanitiser (no raw HTML); **multiple files per paste**; raw link per file.
    Editing is selectable per paste: *anyone with the edit link* or *only the
    logged-in creator*. Anonymous pastes use a secret edit token shown once.
+   Only the creator can, until they make an edit link: `POST`/`DELETE .../{name}/text/edit-link`, page `/account/texts`. It is shown once, stored hashed, and can be replaced and
+   withdrawn. Whoever has it reads and saves title and files at `/edit` (`GET`/`PUT /api/v1/edit-link/text`) while the text is online, and nothing else ([ADR 0069](adr/0069-edit-links-of-texts.md)).
    The server writes the page when the text is saved: one page with everything, without scripts and without
    anything from elsewhere ([ADR 0064](adr/0064-the-page-of-a-text.md)). At most 50 files, 1 MB a file and 2 MB a text by default; the admin can
    allow less, or more up to 200 files and 10 MB (settings group `texts`: `max_files`, `file_kilobytes`, `text_kilobytes`, `pictures`). A picture in Markdown is a link, unless the admin allows pictures (on at first) and the
    owner wants them for this text (off at first): it is loaded from its own server, which learns the network address of every reader ([ADR 0068](adr/0068-pictures-in-texts.md)).
    A text is a site with one request for its whole version, `GET`/`PUT .../{name}/text`, and an update of the renderer writes its page again
-   ([ADR 0067](adr/0067-texts-as-sites.md)). Until #54 only an account can send one, and only its owner changes it.
+   ([ADR 0067](adr/0067-texts-as-sites.md)). Until #54 only an account can send one. Only its owner changes it, and whoever has the edit link that the owner made.
 2. **Code upload**: individual files or folders by drag and drop or a dialog (the browser
    bundles them, page `/account/upload`); CLI/API deploy (`stuffcloud deploy ./dist`). `index.html`
    required at the top of an archive; a version of single files needs none. A whole folder comes as one ZIP archive
@@ -705,8 +708,8 @@ run at once, 4 for one account; lists of files come in pages (ADR 0057).
 `invitations` and `password_resets` (token hashes, expiry, single use),
 `api_tokens` (owner, name, scopes, expiry), `sites` (id, owner?, zone, name, kind, state, expires_at, visibility,
 password_hash?, burn_after_read, usage), `site_drafts` (the version on its way in), `site_removals` (files that have to go),
-`site_name_holds` (chosen names of deleted sites), `site_files`, `pastes`
-(edit mode, token hash), `builder_projects`, `reports`, `blocklist`, `zones` (domain,
+`site_name_holds` (chosen names of deleted sites), `site_files`, `site_texts` (what is a text), `site_edit_links`
+(hash of the secret of an edit link), `builder_projects`, `reports`, `blocklist`, `zones` (domain,
 sub-level?, enabled, hosting roles, anonymous allowed, public allowed, interstitial,
 DNS provider reference), `zone_reserved_names`, `zone_hosters` (allow-list of accounts),
 `settings`, `secrets` (write-only secret values, AEAD ciphertext only; section 10.2),
@@ -881,7 +884,7 @@ configuration can be managed as code.
   document; so do `user list|get|put` and `reset-link` for the accounts of persons and
   `settings get|put|delete <group>` for every settings group (A-09, ADR 0038; `put --managed <true|false>` for the mark of section
   10.2), `zone list|get|put|delete` for the zones (H-02; a command that changes what is served warns when it does not know `STUFFCLOUD_ROUTES_DIR`), and `invitation list|create|revoke` for the invitations.
-  `site list|get|take-down|delete` is for the sites of everybody (H-05), and so are `site set-password|remove-password`; `site replace-keys` ends all access that was given for a password (ADR 0063). It has no upload: the storage belongs to the running app, which also deletes
+  `site list|get|take-down|delete` is for the sites of everybody (H-05), and so are `site set-password|remove-password` and `site set-edit-link|remove-edit-link` (ADR 0069); `site replace-keys` ends all access that was given for a password (ADR 0063). It has no upload: the storage belongs to the running app, which also deletes
   the files after a command, and the API takes them from the host as from anywhere.
 
 ### 10.6 Declarative configuration

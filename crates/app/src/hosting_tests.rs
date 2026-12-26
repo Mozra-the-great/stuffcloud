@@ -249,7 +249,10 @@ fn whoever_is_long_at_sending_texts_has_to_pause() {
         .body()
         .detail
         .unwrap();
-    assert!(refused.contains("sent its texts too slowly"), "{refused}");
+    assert!(
+        refused.contains("this account sent texts too slowly"),
+        "{refused}"
+    );
     assert!(hosting.begin_text_body(2, usual, Shares::ONE).is_ok());
 
     // 10 MB at 1 Mbit/s are 80 seconds, for five shares, and that is free too.
@@ -300,7 +303,7 @@ fn archives_have_places_of_their_own() {
     assert!(full.starts_with("8 archives are running, and the server takes 8 at once"));
     drop(all.pop());
     let own = said(hosting.begin_archive(1, &settings));
-    assert!(own.starts_with("1 archives of this account are running, and it can have 1 at once"));
+    assert!(own.starts_with("1 archives of this account are running, and 1 can at once"));
     assert!(hosting.begin_archive(9, &settings).is_ok());
     // Uploads of single files go on.
     assert!(hosting.begin_upload(1).is_ok());

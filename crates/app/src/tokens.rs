@@ -490,7 +490,9 @@ impl Grantor {
                 token_id: caller.token_id,
                 token_hash: caller.token_hash,
             },
-            Authentication::Anonymous | Authentication::Session(_) => Self::Session(has),
+            Authentication::Anonymous
+            | Authentication::Session(_)
+            | Authentication::EditLink(_) => Self::Session(has),
         }
     }
 

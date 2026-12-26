@@ -15,7 +15,8 @@ use stuffcloud_db::{CredentialKind, DbError};
 use utoipa::ToSchema;
 
 use crate::accounts::INVALID_CREDENTIALS;
-use crate::auth::{session_ended, token_ended, token_reduced};
+use crate::auth::{edit_link_refused, session_ended, token_ended, token_reduced};
+use crate::held_time::Holder;
 use crate::stranded::AffectedSites;
 
 /// Media type of problem documents.
@@ -523,19 +524,28 @@ impl Problem {
         )
     }
 
-    /// The account held answers with a text for too long (#51): the same 429.
+    /// Somebody held answers with a text for too long (#51): the same 429.
     #[must_use]
-    pub fn text_answer_rate(wait_ms: i64) -> Self {
+    pub(crate) fn text_answer_rate(who: Holder, wait_ms: i64) -> Self {
         Self::retry_later(
             wait_ms,
-            "this account took its answers with a text too slowly, or read too many in a short time",
+            &format!("{who} took answers with a text too slowly, or read too many in a short time"),
         )
     }
 
-    /// The account was at sending texts for too long.
+    /// Somebody was at sending texts for too long.
     #[must_use]
-    pub fn text_body_rate(wait_ms: i64) -> Self {
-        Self::retry_later(wait_ms, "this account sent its texts too slowly")
+    pub(crate) fn text_body_rate(who: Holder, wait_ms: i64) -> Self {
+        Self::retry_later(wait_ms, &format!("{who} sent texts too slowly"))
+    }
+
+    /// Too many changes through the edit links of the texts of one account in a short time (ADR 0069): the same 429.
+    #[must_use]
+    pub(crate) fn edit_link_rate(wait_ms: i64) -> Self {
+        Self::retry_later(
+            wait_ms,
+            "too many changes came through the edit links of the same owner in a short time",
+        )
     }
 
     /// No upload and no request for files can begin before another one ends (H-05): the same 429, and a guess at when.
@@ -640,6 +650,7 @@ impl Problem {
         match error {
             DbError::CredentialEnded(CredentialKind::Session) => session_ended(),
             DbError::CredentialEnded(CredentialKind::Token) => token_ended(),
+            DbError::CredentialEnded(CredentialKind::EditLink) => edit_link_refused(),
             DbError::PermissionsReduced => token_reduced(),
             // Whatever proved who the person is: the answer does not say that the account exists.
             DbError::AccountDisabled(_) => {

@@ -79,21 +79,31 @@ async fn a_place_is_waited_for() {
     let said = refused.body().detail.unwrap();
     assert!(said.starts_with("as many answers with a text"), "{said}");
 
-    // One that ends in time is enough.
+    // One that ends in time is enough, and here there is time.
+    drop((first, others));
+    let answers = Arc::new(TextAnswers::new(AnswerLimits {
+        wait: 600 * SECOND,
+        ..AnswerLimits::default()
+    }));
+    let first = answers.begin(1, usual(), Shares::ONE).await.unwrap();
+    let mut others = Vec::new();
+    for user_id in 2..=4 {
+        others.push(answers.begin(user_id, usual(), Shares::ONE).await.unwrap());
+    }
     let waiting = tokio::spawn({
         let answers = Arc::clone(&answers);
         async move { answers.begin(5, usual(), Shares::ONE).await.is_ok() }
     });
     tokio::time::sleep(Duration::from_millis(20)).await;
     drop(first);
-    assert!(waiting.await.unwrap());
+    assert!(in_time(waiting).await.unwrap());
 }
 
 /// The finding: thousands of requests of one account waited at once, and each took memory.
 #[tokio::test]
 async fn few_requests_of_an_account_wait() {
     let answers = Arc::new(TextAnswers::new(AnswerLimits {
-        wait: Duration::from_secs(2),
+        wait: 600 * SECOND,
         ..AnswerLimits::default()
     }));
     let first = answers.begin(1, usual(), Shares::ONE).await.unwrap();
@@ -103,10 +113,8 @@ async fn few_requests_of_an_account_wait() {
     };
     let waiting: Vec<_> = (0..4).map(|_| wait(1)).collect();
     tokio::time::sleep(Duration::from_millis(100)).await;
-    // The fifth is told at once why there is no place.
-    let began = Instant::now();
+    // The fifth is told why there is no place, and does not wait: `no_place` would give up long before.
     let refused = no_place(&answers, 1).await;
-    assert!(began.elapsed() < SECOND);
     let said = refused.body().detail.unwrap();
     assert!(
         said.starts_with("1 answers with a text of this account"),
@@ -134,7 +142,7 @@ async fn whoever_held_a_place_for_long_has_to_pause() {
     drop(place);
     let refused = no_place(&answers, 1).await;
     let said = refused.body().detail.unwrap();
-    assert!(said.contains("took its answers with a text"), "{said}");
+    assert!(said.contains("took answers with a text"), "{said}");
     assert!(answers.begin(2, usual(), Shares::ONE).await.is_ok());
     let now = Instant::now();
     assert!(answers.held.counted(1, now).is_some());

@@ -918,6 +918,24 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/edit-link/text": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/edit-link/text`. */
+        readonly get: operations["getLinkedText"];
+        /** `PUT /api/v1/edit-link/text`. */
+        readonly put: operations["putLinkedText"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/features": {
         readonly parameters: {
             readonly query?: never;
@@ -1350,6 +1368,24 @@ export interface paths {
         readonly put: operations["putSiteText"];
         readonly post?: never;
         readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/sites/{domain}/{name}/text/edit-link": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/sites/{domain}/{name}/text/edit-link`. */
+        readonly post: operations["setEditLink"];
+        /** `DELETE /api/v1/sites/{domain}/{name}/text/edit-link`. */
+        readonly delete: operations["removeEditLink"];
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -2244,6 +2280,14 @@ export interface components {
              */
             readonly reserve_files: number;
         };
+        /** @description The answer that makes an edit link: the only one with its secret. */
+        readonly EditLinkWritten: components["schemas"]["SiteWritten"] & {
+            /**
+             * @description The link. Whoever has it can read and change the title and the files of the text, without an account. It is not shown again.
+             *     Absent in a dry run.
+             */
+            readonly link?: string | null;
+        };
         /** @description `DELETE /api/v1/auth/sessions`. */
         readonly EndedSessions: {
             /**
@@ -2742,6 +2786,8 @@ export interface components {
         };
         /** @description The text that a site shows. */
         readonly ExportedText: {
+            /** @description Since when it has an edit link, with which others can change it; null: it has none. The link itself is stored nowhere. */
+            readonly edit_link_since?: string | null;
             /** @description Its files, in the order of the page. */
             readonly files: readonly components["schemas"]["ExportedTextFile"][];
             /** @description Whether its pictures were wanted on the page. */
@@ -3247,6 +3293,45 @@ export interface components {
              * @example 1250000
              */
             readonly storage_bytes: number;
+        };
+        /** @description A text as `GET /api/v1/edit-link/text` returns it: the writable shape plus `meta`. */
+        readonly LinkedTextDocument: components["schemas"]["LinkedTextSpec"] & {
+            /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
+            readonly meta: components["schemas"]["LinkedTextMeta"];
+        };
+        /** @description The read-only facts of a text for whoever has its edit link. */
+        readonly LinkedTextMeta: {
+            /**
+             * @description Where its page is.
+             * @example garden.example.org
+             */
+            readonly address: string;
+            /** @description The entity tag of the text, as in the `ETag` header. A `PUT` has to send it as `If-Match`. */
+            readonly etag: string;
+            /**
+             * @description Whether the page shows the pictures that Markdown names. Each is loaded from the server that it is on, which learns the network address of
+             *     every reader. Only the owner of the text switches that.
+             */
+            readonly pictures_shown: boolean;
+        };
+        /** @description `PUT /api/v1/edit-link/text`: what whoever has the edit link of a text can change of it. */
+        readonly LinkedTextSpec: {
+            /** @description The files, in the order of the page, with the limits that the owner of the text has too. */
+            readonly files: readonly components["schemas"]["TextFileSpec"][];
+            /**
+             * @description The title of the page, 200 characters at most. Empty: the name of the first file.
+             * @example Tomatoes in May
+             */
+            readonly title: string;
+        };
+        /** @description The answer to a `PUT` with an edit link. */
+        readonly LinkedTextWritten: {
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            /** @description The entity tag of the text after it, as in the `ETag` header. */
+            readonly etag: string;
+            /** @description `updated`, or `unchanged` when the site showed this very text already. */
+            readonly result: components["schemas"]["WriteChange"];
         };
         /** @description `POST /api/v1/auth/login`. */
         readonly LoginRequest: {
@@ -4180,6 +4265,11 @@ export interface components {
         readonly SiteState: "draft" | "published" | "expired" | "unpublished";
         /** @description What a site says of its text. */
         readonly SiteTextFacts: {
+            /**
+             * @description Since when there is an edit link (RFC 3339, UTC): whoever has it can change the title and the files. Absent: there is none,
+             *     and only the owner of the site changes the text.
+             */
+            readonly edit_link_since?: string | null;
             /** @description The `ETag` of the text, not that of the site. Absent for admins: whoever guesses a text could check it with this. */
             readonly etag?: string | null;
             /** @description How many files it has. */
@@ -10063,6 +10153,203 @@ export interface operations {
             };
         };
     };
+    readonly getLinkedText: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description `EditLink`, a space, and the secret of the edit link: the 64 characters after `#text=` */
+                readonly Authorization: string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The text that the link opens. A client that takes it too slowly is cut off */
+            readonly 200: {
+                headers: {
+                    /** @description The entity tag of the text */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["LinkedTextDocument"];
+                };
+            };
+            /** @description The link opens no text: it is wrong, was withdrawn or replaced, or the text is not online. The answer does not say which */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description This instance hosts no sites (hosting-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests through the edit links of the same account, too slow ones, or too many texts at once; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The storage of the sites cannot be used, or the files are not those of the text */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putLinkedText: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header: {
+                /** @description `EditLink`, a space, and the secret of the edit link: the 64 characters after `#text=` */
+                readonly Authorization: string;
+                /** @description The ETag of the text that was changed. `*` is refused */
+                readonly "If-Match": string;
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The title and all files; a `meta` member is ignored. The body may be larger than that of other requests */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["LinkedTextSpec"];
+            };
+        };
+        readonly responses: {
+            /** @description The site shows this text, or did already (or a dry run). Its end, its name, who may see it, and whether it shows pictures stay as they are */
+            readonly 200: {
+                headers: {
+                    /** @description The entity tag of the text */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["LinkedTextWritten"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The link opens no text: it is wrong, was withdrawn or replaced, or the text is not online. The answer does not say which */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The owner of the text may not host it there any more (forbidden), or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The text is being published (conflict), there is no room for it (limit-reached), or this instance hosts no sites (hosting-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody has changed the text meanwhile */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No If-Match with an entity tag */
+            readonly 428: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests or changes through the edit links of the same account, or too many texts at once; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The storage of the sites failed or has no room to spare (storage-unavailable), or the text came too slowly (timeout) */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly getFeatures: {
         readonly parameters: {
             readonly query?: never;
@@ -14326,6 +14613,205 @@ export interface operations {
             };
             /** @description The storage of the sites failed or has no room to spare (storage-unavailable), or the text came too slowly (timeout). When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done */
             readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly setEditLink: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Check only, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag of the site matches. Every change through the link makes another one, so leave this out to end a link */
+                readonly "If-Match"?: string | null;
+                /** @description Write only if the current ETag of the site does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /**
+                 * @description The domain of the zone in lower case.
+                 * @example example.org
+                 */
+                readonly domain: string;
+                /**
+                 * @description The name of the site in lower case.
+                 * @example garden
+                 */
+                readonly name: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description A dry run */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["EditLinkWritten"];
+                };
+            };
+            /** @description The text has this edit link. The one that it had before opens nothing any more */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["EditLinkWritten"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The token lacks the permission sites:write, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller has no such site */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The site is not a text (conflict) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many changes to the sites of the account in a short time; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly removeEditLink: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Check only, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag of the site matches. Every change through the link makes another one, so leave this out to end a link */
+                readonly "If-Match"?: string | null;
+                /** @description Write only if the current ETag of the site does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /**
+                 * @description The domain of the zone in lower case.
+                 * @example example.org
+                 */
+                readonly domain: string;
+                /**
+                 * @description The name of the site in lower case.
+                 * @example garden
+                 */
+                readonly name: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The link takes no change any more (or a dry run). What came through it before stays, and a version that is being published at this moment still appears: `resource.meta.version.state` is `publishing` then */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteWritten"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The token lacks the permission sites:write, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller has no such site */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

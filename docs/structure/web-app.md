@@ -38,6 +38,7 @@ German and English, typed keys, checked in CI.
 - `pages/passkeys.ts`: of the passkey page
 - `pages/provider.ts`: of the way back from a provider and of the linked account
 - `pages/second-factor.ts`: of the pages of the second factor
+- `pages/texts.ts`: of the edit links of texts, and of the page of whoever has one
 - `pages/tokens.ts`: of the own API tokens and of every page with a list
 - `pages/upload.ts`: of the upload to an own site
 - `pages/usage.ts`: of the storage of the own sites

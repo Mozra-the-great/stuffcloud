@@ -47,7 +47,8 @@ account. A password change needs a session that confirmed its password in the la
 
 - An invitation or reset page that is reloaded needs the link again.
 - The minimum length is configurable and the API does not publish it, so the hint names the default and says that it can differ.
-- A new kind of link uses `takeSecret` and gets a case in `e2e/specs/account-links.spec.ts`.
+- A new kind of link uses `takeSecret` and gets a case in `e2e/specs/account-links.spec.ts`. The edit link of a text is used more than once, so its secret goes into a
+  header and not into a body ([ADR 0069](0069-edit-links-of-texts.md), decision 3).
 
 ## Alternatives considered
 

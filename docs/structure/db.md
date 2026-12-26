@@ -40,6 +40,7 @@ SQLite (rusqlite, WAL).
 ## Hosting (`src/`)
 
 - `app_addresses.rs`: the hold of former addresses of the app
+- `edit_links.rs`: the edit links of texts, hashed, and which text one opens; ADR 0069
 - `held_names.rs`: the held names for an admin
 - `routes.rs`: which route files there should be, hooks that notice writes to zones and sites; ADR 0050
 - `site_files.rs`: the room for uploads, lists of sites, files that have to go; ADR 0057

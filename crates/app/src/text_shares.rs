@@ -122,7 +122,7 @@ impl Room {
     }
 
     /// Those for bodies, on their way in or waiting for their turn: in all, and for one account. One account has room for the largest text, and
-    /// it takes four accounts to hold all of it.
+    /// it takes four accounts to hold all of it, or two when both have given away an edit link: the links of an account have as much of their own.
     pub(crate) fn bodies(self) -> (usize, usize) {
         let own = self.largest().count().max(2);
         (own.saturating_mul(3).saturating_add(2), own)

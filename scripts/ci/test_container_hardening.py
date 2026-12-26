@@ -123,6 +123,16 @@ class GroupTests(unittest.TestCase):
                 ["service edge: user '65531' has no group; write `uid:gid` (without one it is that of root)"], user,
             )
 
+    def test_a_missing_group_hides_nobody(self) -> None:
+        services = {"a": service(user="1"), "b": service(user="2:7"), "c": service(user="3:7")}
+        self.assertEqual(
+            ch.check_groups(services),
+            [
+                "service a: user '1' has no group; write `uid:gid` (without one it is that of root)",
+                "service c: its group 7 is that of b, which runs as another user",
+            ],
+        )
+
     def test_a_missing_user_is_reported_once_and_hides_nobody(self) -> None:
         services = {"a": service(user=None), "b": service(user="1:2"), "c": service(user="3:2")}
         self.assertEqual(ch.check_groups(services), ["service c: its group 2 is that of b, which runs as another user"])
@@ -456,6 +466,15 @@ class RuntimeTests(unittest.TestCase):
 
     def test_good_container(self) -> None:
         self.assertEqual(self.one(), [])
+
+    def test_the_additional_groups_are_those_of_the_service(self) -> None:
+        labels = {"com.docker.compose.service": "app"}
+        self.assertEqual(self.one(**{"Config.Labels": labels, "HostConfig.GroupAdd": ["65531"]}), [])
+        labels = {"com.docker.compose.service": "edge"}
+        self.assertEqual(
+            self.one(**{"Config.Labels": labels, "HostConfig.GroupAdd": ["65531"]}),
+            ["container edge: the additional group '65531' is not in ADDED_GROUPS"],
+        )
 
     def test_each_runtime_rule(self) -> None:
         cases = {

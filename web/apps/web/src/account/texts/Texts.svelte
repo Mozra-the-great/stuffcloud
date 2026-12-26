@@ -216,11 +216,8 @@
             copy={t('once.copyLink')}
             name={t('once.link')}
             ondone={() => {
-              // The list does not know the new link yet, so the rows are locked until it is read again: a first link would be replaced unasked.
-              void desk.run(async () => {
-                await show({ kind: 'list' });
-                await desk.load();
-              });
+              phase = { kind: 'list' };
+              void desk.renew();
             }}
           />
         {/if}

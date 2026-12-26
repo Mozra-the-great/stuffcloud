@@ -174,6 +174,10 @@ struct Stepping {
 }
 
 impl crate::state::Clock for Stepping {
+    fn steady_millis(&self) -> i64 {
+        self.now_millis()
+    }
+
     fn now_millis(&self) -> i64 {
         self.next
             .fetch_add(self.step, std::sync::atomic::Ordering::SeqCst)

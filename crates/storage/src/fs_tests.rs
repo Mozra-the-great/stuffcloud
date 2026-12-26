@@ -2243,6 +2243,34 @@ async fn nothing_is_remembered_about_a_draft_that_is_gone() {
 }
 
 #[tokio::test]
+async fn a_draft_is_forgotten_when_its_caller_is_done() {
+    let world = world(ways()[0]).await;
+    let store = Arc::clone(&world.storage.store);
+    let known = || lock(&store.known).len();
+    let before = world.storage.usage(&Tree::Draft(id(2))).await.unwrap();
+    assert_eq!(known(), 1);
+    // One that is not there is not remembered by that either.
+    world.storage.forget(&id(9)).await.unwrap();
+    assert_eq!(known(), 1);
+    world.storage.forget(&id(2)).await.unwrap();
+    assert_eq!(known(), 0);
+    let after = world.storage.usage(&Tree::Draft(id(2))).await.unwrap();
+    assert_eq!(after, before);
+    // Its names and its size count as before.
+    let error = write(&world.storage, &id(2), "INDEX.html", "")
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StorageError::Collision { .. }));
+    // A file that is on its way keeps its place in the limits, but not the names.
+    let upload = Upload::begin(&store, id(2), path("late"), Limits::NONE).unwrap();
+    world.storage.forget(&id(2)).await.unwrap();
+    assert_eq!(known(), 1);
+    assert!(lock(&store.known(&id(2)).index).is_none());
+    drop(upload);
+    assert_eq!(known(), 0);
+}
+
+#[tokio::test]
 async fn a_draft_nobody_uses_is_forgotten_by_the_second_sweep() {
     let world = world(ways()[0]).await;
     let store = &world.storage.store;

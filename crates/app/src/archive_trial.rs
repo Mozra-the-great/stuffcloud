@@ -5,6 +5,7 @@
 use std::io::Read;
 
 use serde::Serialize;
+use stuffcloud_core::archive_settings::ArchiveSettings;
 use stuffcloud_core::hosting::SiteClass;
 use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::unzip::{
@@ -14,7 +15,7 @@ use stuffcloud_core::unzip::{
 use stuffcloud_storage::{Limits, Rehearsal, StorageError, Usage};
 use utoipa::ToSchema;
 
-use crate::hosting::{ARCHIVE_LIMITS, noted, storage_problem};
+use crate::hosting::{noted, storage_problem};
 use crate::problem::{Problem, ProblemKind};
 use crate::sites::UsageDocument;
 
@@ -28,6 +29,25 @@ const RECORD_BYTES: u64 = 16 * 1024 * 1024;
 pub(crate) const fn most_bytes(limits: &Limits) -> u64 {
     limits.bytes.saturating_mul(2).saturating_add(RECORD_BYTES)
 }
+
+/// What the store lets the files of an archive take while they are unpacked: the folder that everything lies in is not counted in the end.
+pub(crate) const fn while_unpacking(limits: Limits) -> Limits {
+    Limits {
+        folders: limits.folders.saturating_add(1),
+        ..limits
+    }
+}
+
+/// What the memory of an archive is reckoned with, rather too much than too little (measured in a release build, ADR 0065). A name is
+/// kept for the directory, and twice in the names of the site and in those of the store.
+const NAME_COPIES: usize = 4;
+/// See [`NAME_COPIES`]: what the reader keeps of an entry besides.
+const ENTRY_MEMORY: usize = 128;
+/// See [`NAME_COPIES`]: a place that the reader notes, eight bytes in a list that doubles when it is full.
+const MARK_MEMORY: usize = 16;
+/// See [`NAME_COPIES`]: what a file or a directory of the site takes besides, here and in the store. Directories with one thing in each are
+/// the worst: 940 bytes, and 1250 for the moment at the end when the store counts what is there.
+const NODE_MEMORY: usize = 1_300;
 
 /// The files of an archive that are not in the version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -136,8 +156,8 @@ pub(crate) struct Trial {
 }
 
 impl Trial {
-    /// For a site of an account with these limits.
-    pub(crate) fn new(limits: Limits) -> Self {
+    /// For a site of an account with these limits, on an instance with these settings.
+    pub(crate) fn new(limits: Limits, settings: &ArchiveSettings) -> Self {
         // Every file and every directory, once more what is left out, and a few for the smallest limits.
         let entries = limits.files.saturating_add(limits.folders);
         let entries = entries.saturating_mul(2).saturating_add(16);
@@ -146,7 +166,7 @@ impl Trial {
                 entries: usize::try_from(entries).unwrap_or(usize::MAX),
                 left_out_bytes: limits.bytes,
                 free_bytes: FREE_BYTES,
-                ratio: ARCHIVE_LIMITS.ratio,
+                ratio: u64::from(settings.ratio),
                 free_blocks: FREE_BLOCKS,
                 name_bytes: MAX_NAME_BYTES,
                 class: SiteClass::Account,
@@ -159,17 +179,26 @@ impl Trial {
         }
     }
 
-    /// What the store lets the files take while they are unpacked: the folder that everything lies in is not counted in the end.
-    pub(crate) const fn limits_while_unpacking(&self) -> Limits {
-        Limits {
-            folders: self.limits.folders.saturating_add(1),
-            ..self.limits
-        }
+    /// See [`while_unpacking`].
+    const fn limits_while_unpacking(&self) -> Limits {
+        while_unpacking(self.limits)
     }
 
     /// What the files that came so far use, with the one that is still coming.
     pub(crate) const fn usage(&self) -> Usage {
         self.usage
+    }
+
+    /// The memory that belongs to it, at most: the names of its files. The pieces of their contents are few and small.
+    pub(crate) fn memory(&self) -> usize {
+        let kept = self.reader.kept();
+        let nodes = self.usage.files.saturating_add(self.usage.folders);
+        let nodes = usize::try_from(nodes).unwrap_or(usize::MAX);
+        kept.name_bytes
+            .saturating_mul(NAME_COPIES)
+            .saturating_add(kept.entries.saturating_mul(ENTRY_MEMORY))
+            .saturating_add(kept.marks.saturating_mul(MARK_MEMORY))
+            .saturating_add(nodes.saturating_mul(NODE_MEMORY))
     }
 
     /// Reads on in `input`, until there is nothing left of it or enough has come out.
@@ -261,8 +290,12 @@ impl Trial {
 }
 
 /// Reads a whole archive and stores nothing: for the command on the host.
-pub(crate) fn check(archive: &mut impl Read, limits: Limits) -> Result<ArchiveDocument, Problem> {
-    let mut trial = Trial::new(limits);
+pub(crate) fn check(
+    archive: &mut impl Read,
+    limits: Limits,
+    settings: &ArchiveSettings,
+) -> Result<ArchiveDocument, Problem> {
+    let mut trial = Trial::new(limits, settings);
     let mut input = vec![0; PIECE_BYTES];
     loop {
         let read = archive.read(&mut input).map_err(|error| {

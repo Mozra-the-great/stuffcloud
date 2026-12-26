@@ -16,6 +16,7 @@ use stuffcloud_core::account::{
 use stuffcloud_core::account_limits::AccountLimits;
 use stuffcloud_core::admin_account::AdminAccountSpec;
 use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
+use stuffcloud_core::archive_settings::ArchiveSettings;
 use stuffcloud_core::body::{Action, MAX_VALUES, Writable, parse_action, parse_writable};
 use stuffcloud_core::legal::{Legal, MAX_ADDITIONS_CHARS, MAX_IMPRINT_CHARS};
 use stuffcloud_core::lifetime::Lifetimes;
@@ -257,6 +258,9 @@ fn largest(method: &Method, path: &str) -> Largest {
             })),
             Some("texts") => resource::<TextSettings>(json!({
                 "max_files": 50, "file_kilobytes": 1000, "text_kilobytes": 2000, "pictures": false,
+            })),
+            Some("archives") => resource::<ArchiveSettings>(json!({
+                "ratio": 1000, "at_once": 16, "at_once_per_account": 4,
             })),
             Some("tokens") => resource::<TokenLimits>(json!({"admin_max_days": 365})),
             Some("tools") => resource::<ToolSwitches>(json!({"disabled": TOOL_IDS[..]})),

@@ -55,6 +55,7 @@ macro_rules! contract {
             long_and_deep_paths_work
             many_files_work
             a_folder_becomes_the_draft
+            a_forgotten_draft_is_as_it_was
             a_page_is_a_piece_of_the_list
             a_store_keeps_its_id
             a_sweep_takes_nothing_that_is_used
@@ -918,6 +919,25 @@ pub(crate) async fn a_lookup_is_exact(backend: Backend) {
         let error = backend.stat(&tree, &path(name)).await.unwrap_err();
         assert!(matches!(error, StorageError::FileNotFound), "{name}");
     }
+}
+
+/// To forget a draft changes nothing about it.
+pub(crate) async fn a_forgotten_draft_is_as_it_was(backend: Backend) {
+    backend.forget(&draft()).await.unwrap();
+    let id = filled(&backend, &[("a/x", b"one"), ("b", b"two")]).await;
+    let tree = Tree::Draft(id.clone());
+    let before = backend.usage(&tree).await.unwrap();
+    backend.forget(&id).await.unwrap();
+    assert_eq!(backend.usage(&tree).await.unwrap(), before);
+    let collision = put(&backend, &id, "B", b"").await.unwrap_err();
+    assert!(matches!(collision, StorageError::Collision { .. }));
+    let _size = put(&backend, &id, "c", b"three").await.unwrap();
+    backend.forget(&id).await.unwrap();
+    let site = site("forgotten");
+    let _done = backend.publish(&id, &site, Limits::NONE).await.unwrap();
+    let live = all(&backend, &Tree::Site(site)).await;
+    let files: &[(&str, &[u8])] = &[("a/x", b"one"), ("b", b"two"), ("c", b"three")];
+    assert_eq!(live, owned(files));
 }
 
 pub(crate) async fn a_folder_becomes_the_draft(backend: Backend) {

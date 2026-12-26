@@ -566,6 +566,11 @@ fn two_documents(group: &str) -> (Value, Value) {
         }
         "oidc" => (oidc("Login"), oidc("Sign in")),
         "quotas" => (quotas(5), quotas(6)),
+        "archives" => {
+            let archives =
+                |ratio: u32| json!({"ratio": ratio, "at_once": 4, "at_once_per_account": 2});
+            (archives(50), archives(60))
+        }
         "texts" => {
             let texts = |files: u32| json!({"max_files": files, "file_kilobytes": 100, "text_kilobytes": 200, "pictures": false});
             (texts(10), texts(11))

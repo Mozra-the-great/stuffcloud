@@ -739,7 +739,9 @@ async fn only_so_many_uploads_run_at_once() {
     let refused = hosted.app.send(request(2)).await;
     refused.assert_problem(429, "too-many-requests");
     assert!(
-        refused.text().contains("as the server takes"),
+        refused
+            .text()
+            .contains("2 uploads are running, and the server takes 2 at once"),
         "{}",
         refused.text()
     );

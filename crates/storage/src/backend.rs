@@ -141,6 +141,10 @@ pub trait StorageBackend: Send + Sync {
     /// crash; calling it again until it returns `Ok` settles both.
     fn discard<'a>(&'a self, draft: &'a DraftId) -> BoxFuture<'a, ()>;
 
+    /// Frees the memory in which the store remembers what the draft holds, for a caller that has put many files into it and is done.
+    /// Changes nothing else: what is needed later is read from the disk again. One that is not there is no error.
+    fn forget<'a>(&'a self, draft: &'a DraftId) -> BoxFuture<'a, ()>;
+
     /// Makes the draft the site, in one step, instead of what was served there. The draft is gone
     /// afterwards. Of two publishes of one site at once, the later one stays, whole.
     ///

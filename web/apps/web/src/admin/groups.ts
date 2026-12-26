@@ -50,6 +50,7 @@ type TokenLimits = components['schemas']['TokenLimits'];
 type Quotas = components['schemas']['Quotas'];
 type Lifetimes = components['schemas']['Lifetimes'];
 type TextSettings = components['schemas']['TextSettings'];
+type ArchiveSettings = components['schemas']['ArchiveSettings'];
 type Appearance = components['schemas']['Appearance'];
 
 export const SIGNUP_MODES = [
@@ -405,6 +406,78 @@ export const texts: SettingsGroup<TextSettings, Record<TextSize, string> & { pic
           ],
     invalid: textsInvalid,
   };
+
+/** The bounds of the numbers for archives. */
+export const ARCHIVE_BOUNDS = {
+  ratio: { min: 20, max: 1000 },
+  at_once: { min: 1, max: 16 },
+  at_once_per_account: { min: 1, max: 4 },
+} as const;
+
+type ArchiveNumber = keyof typeof ARCHIVE_BOUNDS;
+const ARCHIVE_NUMBERS = ['ratio', 'at_once', 'at_once_per_account'] as const;
+
+const archivesInvalid: Readonly<Record<ArchiveNumber, () => string>> = {
+  ratio: () => t('admin.archives.invalid', ARCHIVE_BOUNDS.ratio),
+  at_once: () => t('admin.archives.invalid', ARCHIVE_BOUNDS.at_once),
+  // The server has one more reason, and both are said together.
+  at_once_per_account: () => t('admin.archives.invalidOwn', ARCHIVE_BOUNDS.at_once_per_account),
+};
+
+export const archives: SettingsGroup<ArchiveSettings, Record<ArchiveNumber, string>> = {
+  api: {
+    get: (client) => client.GET('/api/v1/settings/archives'),
+    put: (client, body, params) => client.PUT('/api/v1/settings/archives', { body, params }),
+    remove: (client, params) => client.DELETE('/api/v1/settings/archives', { params }),
+    parse: ({ ratio, at_once: all, at_once_per_account: own }) =>
+      typeof ratio !== 'number' || typeof all !== 'number' || typeof own !== 'number'
+        ? undefined
+        : { ratio, at_once: all, at_once_per_account: own },
+  },
+  defaults: { ratio: 100, at_once: 8, at_once_per_account: 1 },
+  toDraft: (value) => ({
+    ratio: String(value?.ratio ?? 100),
+    at_once: String(value?.at_once ?? 8),
+    at_once_per_account: String(value?.at_once_per_account ?? 1),
+  }),
+  check: (draft) => {
+    const outside = (name: ArchiveNumber): boolean => {
+      const number = wholeNumber(draft[name]);
+      return !(number >= ARCHIVE_BOUNDS[name].min && number <= ARCHIVE_BOUNDS[name].max);
+    };
+    // A number for all that is wrong itself is no reason to blame the one for an account.
+    const moreThanAll =
+      !outside('at_once') && wholeNumber(draft.at_once_per_account) > wholeNumber(draft.at_once);
+    return Object.fromEntries(
+      ARCHIVE_NUMBERS.filter(
+        (name) => outside(name) || (name === 'at_once_per_account' && moreThanAll),
+      ).map((name) => [name, archivesInvalid[name]]),
+    );
+  },
+  toValue: (draft) => ({
+    ratio: wholeNumber(draft.ratio),
+    at_once: wholeNumber(draft.at_once),
+    at_once_per_account: wholeNumber(draft.at_once_per_account),
+  }),
+  describe: (value) =>
+    value === undefined
+      ? []
+      : [
+          {
+            label: 'admin.archives.ratio',
+            text: t('admin.archives.times', { count: value.ratio }),
+          },
+          {
+            label: 'admin.archives.atOnce',
+            text: t('admin.archives.count', { count: value.at_once }),
+          },
+          {
+            label: 'admin.archives.ownAtOnce',
+            text: t('admin.archives.count', { count: value.at_once_per_account }),
+          },
+        ],
+  invalid: archivesInvalid,
+};
 
 /** A number typed into a field; `NaN` for anything but digits. */
 export function wholeNumber(text: string): number {

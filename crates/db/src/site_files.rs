@@ -14,6 +14,7 @@
 use std::num::NonZeroU32;
 
 use rusqlite::{OptionalExtension, params};
+use stuffcloud_core::archive_settings::ArchiveSettings;
 use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::settings::Quotas;
@@ -24,8 +25,8 @@ use stuffcloud_core::text_settings::TextSettings;
 use crate::account_limits::quotas_of;
 use crate::site_life::{hosting_usage, stored};
 use crate::sites::{
-    Site, SiteHost, SiteOwner, SiteUsage, Whose, decide, delete_in, lifetimes, select,
-    select_readable, text_settings,
+    Site, SiteHost, SiteOwner, SiteUsage, Whose, archive_settings, decide, delete_in, lifetimes,
+    select, select_readable, text_settings,
 };
 use crate::store::WriteContext;
 use crate::zones::{StoredZone, read_readable_zones};
@@ -113,6 +114,8 @@ pub struct HostingOptions {
     pub lifetimes: Lifetimes,
     /// What a text can be.
     pub texts: TextSettings,
+    /// What archives may take.
+    pub archives: ArchiveSettings,
     /// The limits of the account, its own included.
     pub quotas: Quotas,
     /// The ids of the zones that cannot be read. Nobody can host there.
@@ -308,8 +311,18 @@ impl Database {
             unreadable_zones,
             lifetimes: lifetimes(&conn)?,
             texts: text_settings(&conn)?,
+            archives: archive_settings(&conn)?,
             quotas: quotas_of(&conn, owner.user_id())?,
         })
+    }
+
+    /// The settings group `archives`.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] when it cannot be read, or [`DbError::Poisoned`].
+    pub fn archive_settings(&self) -> Result<ArchiveSettings, DbError> {
+        archive_settings(&*self.lock()?)
     }
 
     /// The settings group `lifetimes`.

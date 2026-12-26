@@ -70,6 +70,7 @@ pub mod account_limits;
 pub mod account_usage;
 pub mod admin_account;
 pub mod api_token;
+pub mod archive_settings;
 pub mod audit;
 pub mod authorization;
 pub mod base32;

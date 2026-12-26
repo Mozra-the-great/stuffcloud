@@ -41,6 +41,8 @@ export interface Hosting {
   readonly enabled: boolean;
   /** What one version of a site may have. */
   readonly most: Files;
+  /** How many times its own size may come out of an archive. */
+  readonly ratio: number;
 }
 
 const isText = (value: unknown): value is string => typeof value === 'string';
@@ -48,10 +50,14 @@ const isText = (value: unknown): value is string => typeof value === 'string';
 export async function readHosting(session: SessionStore): Promise<Hosting | undefined> {
   const reply = await session.ask((client) => client.GET('/api/v1/hosting'));
   const data: unknown = reply?.data;
-  const most = isRecord(data) ? filesOf(data['site_limits']) : undefined;
-  return isRecord(data) && most !== undefined
-    ? { enabled: data['enabled'] === true, most }
-    : undefined;
+  if (!isRecord(data) || !isRecord(data['archives'])) {
+    return undefined;
+  }
+  const most = filesOf(data['site_limits']);
+  const { ratio } = data['archives'];
+  return most === undefined || typeof ratio !== 'number'
+    ? undefined
+    : { enabled: data['enabled'] === true, most, ratio };
 }
 
 /** A site of the list, and whether it is a text: that one is replaced as a whole and takes no files (ADR 0067). */

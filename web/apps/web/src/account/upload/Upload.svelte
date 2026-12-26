@@ -78,7 +78,14 @@
             />
           {/if}
           {#key target.address}
-            <SiteUpload {session} {target} most={hosting.most} bind:busy onsignedout={signedOut} />
+            <SiteUpload
+              {session}
+              {target}
+              most={hosting.most}
+              ratio={hosting.ratio}
+              bind:busy
+              onsignedout={signedOut}
+            />
           {/key}
         {/if}
       {/snippet}

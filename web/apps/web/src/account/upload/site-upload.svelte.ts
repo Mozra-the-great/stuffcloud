@@ -80,6 +80,8 @@ export interface UploadOptions {
   readonly session: SessionStore;
   readonly target: Target;
   readonly most: Files;
+  /** How many times its own size may come out of an archive. */
+  readonly ratio: number;
   readonly runner: BundleRunner;
   readonly onsignedout: () => void;
 }
@@ -296,7 +298,7 @@ export class SiteUpload {
     } else {
       this.phase = { kind: 'choosing' };
       if (sent.kind === 'archive-refused') {
-        this.notice = (): string => archiveText(sent.reason, sent.entry);
+        this.notice = (): string => archiveText(sent, this.#options.ratio);
       } else if (sent.kind === 'full') {
         this.notice = (): string => mistakeText(sent, this.#options.most);
       } else {

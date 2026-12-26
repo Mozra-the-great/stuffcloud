@@ -21,8 +21,8 @@ use drive::{Unpacked, WIDE, blame, read, read_in};
 use stuffcloud_core::hosting::SiteClass;
 use stuffcloud_core::path::{MAX_PATH_BYTES, PathError, SafeRelPath};
 use stuffcloud_core::unzip::{
-    ArchiveFault, BYTES_PER_BLOCK, Event, FREE_BLOCKS, FREE_BYTES, LeftOut, MAX_LEFT_OUT_NAMES,
-    MAX_NAME_BYTES, Reason, Refused, ZipLimits, ZipReader,
+    ArchiveFault, BYTES_PER_BLOCK, Event, FREE_BLOCKS, FREE_BYTES, Kept, LeftOut,
+    MAX_LEFT_OUT_NAMES, MAX_NAME_BYTES, Reason, Refused, ZipLimits, ZipReader,
 };
 
 /// The sizes of the pieces that an archive is read in after it was read at once. Miri needs seconds for each time, and there is no other code to see
@@ -1255,6 +1255,39 @@ fn the_ratio_is_exact() {
     assert_eq!(refused.reason, Reason::Ratio(free - 1, 100));
 }
 
+/// What stays in memory is said, so that somebody can bound it for many archives together.
+#[test]
+fn the_reader_says_what_it_keeps() {
+    let packed = site([
+        Entry::folder("img/"),
+        Entry::stored("img/.DS_Store", b"x"),
+        Entry::packed("a.txt", b"some text"),
+        Entry::stored("b.txt", &b"PK\x01\x02".repeat(3)),
+    ]);
+    let mut reader = ZipReader::new(WIDE);
+    let nothing = Kept {
+        entries: 0,
+        name_bytes: 0,
+        marks: 0,
+    };
+    assert_eq!(reader.kept(), nothing);
+    let mut out = [0; 64];
+    let mut rest = &*packed;
+    while !rest.is_empty() {
+        let step = reader.step(rest, &mut out).unwrap();
+        rest = &rest[step.taken..];
+    }
+    reader.finish().unwrap();
+    let names = ["index.html", "img/", "img/.DS_Store", "a.txt", "b.txt"];
+    let kept = Kept {
+        entries: names.len(),
+        name_bytes: names.concat().len(),
+        // Three in the content, and one in the directory for each entry.
+        marks: 3 + names.len(),
+    };
+    assert_eq!(reader.kept(), kept);
+}
+
 #[test]
 fn a_refusal_says_which_entry_and_why() {
     let refusal = |entry: Option<&str>, reason| {
@@ -1349,11 +1382,11 @@ fn each_reason_is_of_a_kind() {
             vec![
                 Reason::Entries,
                 Reason::Names,
-                Reason::Ratio(1, 2),
                 Reason::Blocks(1),
                 Reason::LeftOut,
             ],
         ),
+        ("ratio", vec![Reason::Ratio(1, 2)]),
         ("no-index", vec![Reason::NoIndex]),
     ];
     for (name, reasons) in kinds {

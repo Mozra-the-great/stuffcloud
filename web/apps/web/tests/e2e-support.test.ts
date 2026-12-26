@@ -741,6 +741,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/admin/usage',
       '/admin/lifetimes',
       '/admin/texts',
+      '/admin/archives',
       '/admin/service-accounts',
       '/admin/tokens',
       '/admin/token-limits',

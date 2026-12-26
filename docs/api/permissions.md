@@ -127,6 +127,9 @@ limits of their own (`GET /api/v1/hosting`, ADR 0057, ADR 0065, ADR 0067). `none
 | DELETE | `/api/v1/settings/appearance` | `admin:settings:write` | none |
 | GET | `/api/v1/settings/appearance` | public | none |
 | PUT | `/api/v1/settings/appearance` | `admin:settings:write` | 16 KiB |
+| DELETE | `/api/v1/settings/archives` | `admin:settings:write` | none |
+| GET | `/api/v1/settings/archives` | `admin:settings:read` | none |
+| PUT | `/api/v1/settings/archives` | `admin:settings:write` | 16 KiB |
 | DELETE | `/api/v1/settings/legal` | `admin:settings:write` | none |
 | GET | `/api/v1/settings/legal` | public | none |
 | PUT | `/api/v1/settings/legal` | `admin:settings:write` | 320 KiB |

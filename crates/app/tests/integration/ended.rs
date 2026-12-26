@@ -289,6 +289,9 @@ fn settings_document(path: &str) -> Value {
         "/api/v1/settings/texts" => json!({
             "max_files": 10, "file_kilobytes": 100, "text_kilobytes": 200, "pictures": true
         }),
+        "/api/v1/settings/archives" => {
+            json!({"ratio": 200, "at_once": 4, "at_once_per_account": 2})
+        }
         "/api/v1/settings/quotas" => json!({
             "sites_per_account": 5,
             "site_megabytes": 200,

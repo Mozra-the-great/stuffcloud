@@ -34,7 +34,7 @@ let opened: Opened;
 function start(prepare: (server: FakeServer) => void = () => undefined): Opened {
   opened = open('upload', (server) => {
     server.on('GET /auth/session', signedIn());
-    server.on(HOSTING, json({ enabled: true, site_limits: MOST }));
+    server.on(HOSTING, json({ enabled: true, site_limits: MOST, archives: { ratio: 70 } }));
     server.on('GET /sites', json({ sites: [site()] }));
     server.on(SITE, json(site()));
     server.on(SEND, stored());
@@ -333,7 +333,7 @@ describe('without a site to upload to', () => {
     expect(await screen.findByText('You have no site to upload to.')).toBeDefined();
     opened.unmount();
     start((server) => {
-      server.on(HOSTING, json({ enabled: false, site_limits: MOST }));
+      server.on(HOSTING, json({ enabled: false, site_limits: MOST, archives: { ratio: 70 } }));
     });
     expect(await screen.findByText('This server hosts no sites at the moment.')).toBeDefined();
     opened.unmount();

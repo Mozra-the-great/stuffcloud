@@ -19,6 +19,7 @@ const row = (page: Page, name: string): Locator =>
 
 /** Presses a button with the keyboard. */
 async function hit(page: Page, name: string): Promise<void> {
+  await expect(button(page, name)).toBeEnabled();
   await button(page, name).focus();
   await page.keyboard.press('Enter');
 }

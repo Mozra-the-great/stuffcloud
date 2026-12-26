@@ -605,7 +605,7 @@ Rules
    allow less, or more up to 200 files and 10 MB (settings group `texts`: `max_files`, `file_kilobytes`, `text_kilobytes`, `pictures`). A picture in Markdown is a link, unless the admin allows pictures (on at first) and the
    owner wants them for this text (off at first): it is loaded from its own server, which learns the network address of every reader ([ADR 0068](adr/0068-pictures-in-texts.md)).
    A text is a site with one request for its whole version, `GET`/`PUT .../{name}/text`, and an update of the renderer writes its page again
-   ([ADR 0067](adr/0067-texts-as-sites.md)). Until #54 only an account can send one, and only its owner changes it.
+   ([ADR 0067](adr/0067-texts-as-sites.md)). Until #54 only an account can send one. Only its owner changes it, and whoever has the edit link that the owner made.
 2. **Code upload**: individual files or folders by drag and drop or a dialog (the browser
    bundles them, page `/account/upload`); CLI/API deploy (`stuffcloud deploy ./dist`). `index.html`
    required at the top of an archive; a version of single files needs none. A whole folder comes as one ZIP archive

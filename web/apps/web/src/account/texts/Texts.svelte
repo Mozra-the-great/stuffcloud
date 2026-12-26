@@ -215,8 +215,11 @@
             copy={t('once.copyLink')}
             name={t('once.link')}
             ondone={() => {
-              void desk.load();
-              void show({ kind: 'list' });
+              // The new link has changed the version of the site, so the rows are locked until the list is read again.
+              void desk.run(async () => {
+                await show({ kind: 'list' });
+                await desk.load();
+              });
             }}
           />
         {/if}

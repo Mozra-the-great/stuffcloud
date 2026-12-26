@@ -477,6 +477,42 @@ describe('the page of the owner', () => {
     expect(server.operations()).toEqual([READ, SITES, MAKE, READ, SITES]);
   });
 
+  it('takes nothing on until it knows the list after a new link', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    const { user, server } = start((fake) => {
+      fake.on(
+        SITES,
+        sites([linkedSite()]),
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+        sites([site(1)]),
+      );
+      fake.on(MAKE, json({ result: 'updated', link: URL_ }, 201));
+      fake.on(WITHDRAW, json({ result: 'updated' }));
+    });
+    await screen.findByText('garden.example.org');
+    await press(user, 'New link for garden.example.org');
+    await press(user, 'New link');
+    await screen.findByText(URL_);
+    await press(user, 'Done');
+    // The secret goes at once; the row still has the version before the new link.
+    expect(document.body.innerHTML).not.toContain(SECRET);
+    const withdraw = (): HTMLButtonElement =>
+      screen.getByRole('button', { name: 'Withdraw the link of garden.example.org' });
+    expect(withdraw().disabled).toBe(true);
+    const now = { title: 'Notes', edit_link_since: SINCE };
+    answer(sites([site(1, { etag: '"two"' }, now)]));
+    await vi.waitFor(() => {
+      expect(withdraw().disabled).toBe(false);
+    });
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Your texts' }));
+    await press(user, 'Withdraw the link of garden.example.org');
+    await press(user, 'Withdraw the link');
+    await screen.findByText('The edit link of garden.example.org is withdrawn.');
+    expect(server.seen.find(({ operation }) => operation === WITHDRAW)?.based).toBe('"two"');
+  });
+
   it('asks before it replaces one, and does nothing when the visitor does not want it', async () => {
     const { user, server } = start((fake) => {
       fake.on(SITES, sites([linkedSite()]));

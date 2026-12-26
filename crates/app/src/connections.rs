@@ -4,8 +4,8 @@
 //! limited time for the head of a request, for the pause between two requests, and to take an answer.
 //!
 //! **When all connections are taken, the one goes that has been without a request for the longest**: one that says nothing, has sent half a head or is kept
-//! for the next request. A connection with a request never goes for another one, but for the answers of strangers
-//! ([`crate::request_places`]). So whoever opens connections and says nothing cannot keep the others out, wherever it comes from; behind a reverse proxy all of
+//! for the next request. A connection with a request never goes for another one. **A request is over here when the HTTP library has taken all of its answer**, and it takes one
+//! of one piece at once. So a connection whose client is still taking such an answer is one that can go; one whose answer is sent while it is made (a copy, a text) is not. So whoever opens connections and says nothing cannot keep the others out, wherever it comes from; behind a reverse proxy all of
 //! them have the same address anyway.
 //!
 //! How long a request may take is not the matter of this file.
@@ -90,7 +90,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Table {
     open: usize,
     /// Those without a request.
-    line: Line,
+    line: Line<()>,
 }
 
 /// The open connections.
@@ -106,11 +106,11 @@ pub struct Connections {
 enum Phase {
     /// Before its first request.
     First,
-    /// Between two requests.
+    /// Between two requests. The client may still be taking the last answer.
     Idle,
     /// A part of the next head is here.
     Head,
-    /// A request is here, and its answer is not gone.
+    /// A request is here, and the HTTP library does not have all of its answer.
     Busy,
     /// Another one needs the connection.
     SentAway,
@@ -128,16 +128,12 @@ struct Standing {
 struct Connection {
     connections: Arc<Connections>,
     signal: Arc<Notify>,
-    /// Its answer is gone, so it has to listen again: hyper does so by itself only when something arrives.
+    /// A request is over, so it has to listen again: hyper does so by itself only when something arrives.
     listens: Notify,
     standing: Mutex<Standing>,
 }
 
-/// Ends the connection of a request (an extension of it).
-#[derive(Debug, Clone)]
-pub(crate) struct HangUp(pub(crate) Arc<Notify>);
-
-/// The request of a connection, until its answer is gone.
+/// The request of a connection, until the HTTP library has its answer.
 #[derive(Debug)]
 struct Answering(Arc<Connection>);
 
@@ -164,17 +160,18 @@ impl Connections {
         let signal = Arc::<Notify>::default();
         let mut table = lock(&self.table);
         // Those that were sent away count until they are gone, and each made room for one.
-        if table.open >= self.limits.connections {
-            if !table.line.send_first_away() {
-                drop(table);
-                self.turned_away.note(Reason::NoConnection);
-                return None;
-            }
-            self.turned_away.note(Reason::ConnectionNeeded);
+        let full = table.open >= self.limits.connections;
+        if full && !table.line.send_first_away(|()| true) {
+            drop(table);
+            self.turned_away.note(Reason::NoConnection);
+            return None;
         }
         table.open = table.open.saturating_add(1);
-        let turn = table.line.join(Arc::clone(&signal));
+        let turn = table.line.join((), Arc::clone(&signal));
         drop(table);
+        if full {
+            self.turned_away.note(Reason::ConnectionNeeded);
+        }
         let _open = self.turned_away.connections().inc();
         Some(Arc::new(Connection {
             connections: Arc::clone(self),
@@ -205,7 +202,7 @@ impl Connection {
             return false;
         }
         if phase != Phase::Busy {
-            standing.turn = Some(table.line.join(Arc::clone(&self.signal)));
+            standing.turn = Some(table.line.join((), Arc::clone(&self.signal)));
         }
         standing.phase = phase;
         standing.since = Instant::now();
@@ -217,6 +214,14 @@ impl Connection {
         let idle = lock(&self.standing).phase == Phase::Idle;
         if idle {
             let _stays = self.enter(Phase::Head);
+        }
+    }
+
+    /// The client took more of an answer. The pause between two requests begins when it has the last of it.
+    fn took(&self) {
+        let mut standing = lock(&self.standing);
+        if standing.phase == Phase::Idle {
+            standing.since = Instant::now();
         }
     }
 
@@ -298,6 +303,7 @@ impl<S> Watched<S> {
         };
         if let Some(since) = self.blocked_since.take() {
             self.waited = self.waited.saturating_add(since.elapsed());
+            self.connection.took();
         }
         if let Ok(length) = &sent {
             let length = u64::try_from(*length).unwrap_or(u64::MAX);
@@ -387,11 +393,9 @@ async fn converse<S>(
                 // The signal is on its way, and nothing of this request may be done.
                 return pending().await;
             }
-            let hang_up = HangUp(Arc::clone(&connection.signal));
             let answering = Answering(connection);
             let mut request = request.map(Body::new);
             let _none = request.extensions_mut().insert(ConnectInfo(peer));
-            let _none = request.extensions_mut().insert(hang_up);
             let response = router.oneshot(request).await?;
             Ok::<_, Infallible>(response.map(|body| keeping(body, answering)))
         }

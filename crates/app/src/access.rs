@@ -40,7 +40,6 @@ use stuffcloud_db::{
 use utoipa::openapi::OpenApi as Document;
 
 use crate::auth::{Authentication, note_rejection};
-use crate::connections::HangUp;
 use crate::problem::{Problem, ProblemKind};
 use crate::request_body::Takes;
 use crate::request_places::Who;
@@ -238,14 +237,13 @@ async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Re
                 Ok(place) => place,
                 Err(problem) => return problem.into_response(),
             };
-            let hang_up = request.extensions().get::<HangUp>().cloned();
             let request = match guard.takes {
                 Takes::Json(_) => place.receive(request),
                 Takes::Nothing | Takes::Pieces => request,
             };
             let most = guard.state.limits().max_body_bytes;
             let response = next.run(guard.takes.limit(request, most)).await;
-            place.answer(response, hang_up)
+            place.answer(response)
         }
         Decision::Deny(denial) => {
             refuse(

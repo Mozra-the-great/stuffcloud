@@ -62,10 +62,10 @@ async fn result(read: Read) -> Result<Vec<u8>, Problem> {
     tokio::time::timeout(LIMIT, read).await.unwrap().unwrap()
 }
 
-/// Waits until so many requests of strangers are waited for.
-async fn waited_for(requests: &Requests, count: usize) {
+/// Waits until so many requests in the pool of `who` are waited for.
+async fn waited_for(requests: &Requests, who: Who, count: usize) {
     tokio::time::timeout(LIMIT, async {
-        while requests.table().strangers.line.len() != count {
+        while requests.table().pool(who).line.len() != count {
             sleep(Duration::from_millis(2)).await;
         }
     })
@@ -184,9 +184,9 @@ async fn the_time_counts_over_all_pieces() {
 async fn a_stranger_who_keeps_a_place_makes_room() {
     let requests = requests(NEVER);
     let (first, first_read) = reading(requests.begin(Who::Stranger).unwrap());
-    waited_for(&requests, 1).await;
+    waited_for(&requests, Who::Stranger, 1).await;
     let (second, second_read) = reading(requests.begin(Who::Stranger).unwrap());
-    waited_for(&requests, 2).await;
+    waited_for(&requests, Who::Stranger, 2).await;
     first.send(Bytes::from_static(b"a")).await.unwrap();
     // It is read, and the next piece is waited for.
     while first.capacity() < first.max_capacity() {
@@ -211,50 +211,96 @@ async fn a_stranger_who_keeps_a_place_makes_room() {
     let _fifth = requests.begin(Who::Stranger).unwrap();
 }
 
-async fn told(signal: &Notify) -> bool {
-    tokio::time::timeout(Duration::from_millis(20), signal.notified())
-        .await
-        .is_ok()
-}
-
+/// When an account has no more places, one of its own requests goes, and none of another account.
 #[tokio::test]
-async fn a_stranger_who_does_not_take_the_answer_makes_room() {
-    let requests = requests(NEVER);
-    let signals: [Arc<Notify>; 2] = Default::default();
-    let answers = signals.each_ref().map(|signal| {
-        let place = requests.begin(Who::Stranger).unwrap();
-        place.answer(
-            Body::from("answer").into_response(),
-            Some(HangUp(Arc::clone(signal))),
-        )
-    });
-    let _place = requests.begin(Who::Stranger).unwrap();
-    assert!(told(&signals[0]).await);
-    assert!(!told(&signals[1]).await);
-    drop(answers);
-    let table = requests.table();
-    assert_eq!((table.strangers.taken, table.strangers.line.len()), (1, 0));
-}
-
-#[tokio::test]
-async fn an_account_may_take_its_time_with_an_answer() {
-    let requests = requests(NEVER);
-    let signal = Arc::<Notify>::default();
-    let answers = [1, 1, 2].map(|id| {
-        let place = requests.begin(Who::Account(id)).unwrap();
-        place.answer(
-            Body::from("answer").into_response(),
-            Some(HangUp(Arc::clone(&signal))),
-        )
-    });
-    let _refused = refused(requests.begin(Who::Account(3)));
-    assert!(!told(&signal).await);
-    drop(answers);
+async fn an_account_makes_room_for_itself() {
+    let requests = Requests::new(
+        RequestLimits {
+            accounts: 8,
+            ..limits(NEVER)
+        },
+        Arc::clone(Metrics::new().turned_away()),
+    );
+    // The one of somebody else has been waited for the longest of all.
+    let (other, other_read) = reading(requests.begin(Who::Account(2)).unwrap());
+    waited_for(&requests, Who::Account(1), 1).await;
+    let (_first, first_read) = reading(requests.begin(Who::Account(1)).unwrap());
+    waited_for(&requests, Who::Account(1), 2).await;
+    let (_second, second_read) = reading(requests.begin(Who::Account(1)).unwrap());
+    waited_for(&requests, Who::Account(1), 3).await;
+    let third = requests.begin(Who::Account(1)).unwrap();
+    let problem = result(first_read).await.unwrap_err();
+    assert!(format!("{problem:?}").contains("needed the place"));
+    let fourth = requests.begin(Who::Account(1)).unwrap();
+    let _gone = result(second_read).await.unwrap_err();
+    // Both are at work now.
+    assert!(refused(requests.begin(Who::Account(1))).contains("2 requests of this account"));
+    assert_eq!(requests.turned_away.count(Reason::PlaceNeeded), 2);
+    assert_eq!(requests.turned_away.count(Reason::AccountFull), 1);
+    assert_eq!(requests.turned_away.count(Reason::NoPlace), 0);
+    other.send(Bytes::from_static(b"o")).await.unwrap();
+    drop(other);
+    assert_eq!(result(other_read).await.unwrap(), b"o");
+    drop((third, fourth));
     assert_eq!(requests.table().accounts.taken, 0);
-    // Without a connection, as in other tests, there is nobody to hang up on.
-    let place = requests.begin(Who::Stranger).unwrap();
-    let _answer = place.answer(Body::from("answer").into_response(), None);
-    assert_eq!(requests.table().strangers.line.len(), 0);
+}
+
+/// When all places of accounts are taken, one request goes, whoever comes and whosever it is.
+#[tokio::test]
+async fn accounts_make_room_for_each_other() {
+    let requests = requests(NEVER);
+    let mut reads = Vec::new();
+    for (id, count) in [(1, 1), (2, 2), (2, 3)] {
+        reads.push(reading(requests.begin(Who::Account(id)).unwrap()));
+        waited_for(&requests, Who::Account(id), count).await;
+    }
+    // The account and the server are full, and one that goes is enough for both.
+    let own = requests.begin(Who::Account(2)).unwrap();
+    assert_eq!(requests.table().accounts.line.len(), 2);
+    let (_sender, second) = reads.remove(1);
+    let _gone = result(second).await.unwrap_err();
+    let third = requests.begin(Who::Account(3)).unwrap();
+    let (_sender, first) = reads.remove(0);
+    let _gone = result(first).await.unwrap_err();
+    assert_eq!(requests.turned_away.count(Reason::PlaceNeeded), 2);
+    drop((own, third));
+}
+
+/// The place belongs to the answer until there is no more of it to come, and nobody is sent away for it.
+#[tokio::test]
+async fn an_answer_keeps_the_place() {
+    let requests = requests(NEVER);
+    for who in [Who::Stranger, Who::Account(1)] {
+        let answers = [(); 2].map(|()| {
+            let place = requests.begin(who).unwrap();
+            place.answer(Body::from("answer").into_response())
+        });
+        let _refused = refused(requests.begin(who));
+        for answer in answers {
+            let body = axum::body::to_bytes(answer.into_body(), 100).await;
+            assert_eq!(body.unwrap(), "answer");
+        }
+        let _place = requests.begin(who).unwrap();
+        assert_eq!(requests.table().pool(who).taken, 1);
+    }
+}
+
+/// A handler that gave up on the body, for example because it is too large, does not wait for it any more.
+#[tokio::test]
+async fn nobody_waits_for_a_body_after_the_answer() {
+    let requests = requests(NEVER);
+    for who in [Who::Stranger, Who::Account(1)] {
+        let place = requests.begin(who).unwrap();
+        let (_sender, receiver) = mpsc::channel(8);
+        let request = place.receive(Request::new(Body::from_stream(Pieces(receiver))));
+        let mut body = request.into_body();
+        let first =
+            std::future::poll_fn(|cx| Poll::Ready(Pin::new(&mut body).poll_frame(cx).is_pending()));
+        assert!(first.await);
+        assert_eq!(requests.table().pool(who).line.len(), 1);
+        let _answer = place.answer(Body::from("too large").into_response());
+        assert_eq!(requests.table().pool(who).line.len(), 0);
+    }
 }
 
 #[tokio::test]

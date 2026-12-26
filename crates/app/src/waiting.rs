@@ -16,19 +16,28 @@ use tokio::sync::Notify;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Turn(u64);
 
-/// Those the server waits for, in the order in which that began.
-#[derive(Debug, Default)]
-pub(crate) struct Line {
+/// Those the server waits for, in the order in which that began. `W` says who it is.
+#[derive(Debug)]
+pub(crate) struct Line<W> {
     next: u64,
-    waiting: BTreeMap<Turn, Arc<Notify>>,
+    waiting: BTreeMap<Turn, (W, Arc<Notify>)>,
 }
 
-impl Line {
+impl<W> Default for Line<W> {
+    fn default() -> Self {
+        Self {
+            next: 0,
+            waiting: BTreeMap::new(),
+        }
+    }
+}
+
+impl<W> Line<W> {
     /// Joins at the end. `signal` is what [`Line::send_first_away`] uses.
-    pub(crate) fn join(&mut self, signal: Arc<Notify>) -> Turn {
+    pub(crate) fn join(&mut self, who: W, signal: Arc<Notify>) -> Turn {
         let turn = Turn(self.next);
         self.next = self.next.saturating_add(1);
-        let _new = self.waiting.insert(turn, signal);
+        let _new = self.waiting.insert(turn, (who, signal));
         turn
     }
 
@@ -37,11 +46,15 @@ impl Line {
         self.waiting.remove(&turn).is_some()
     }
 
-    /// Tells the one who waits for the longest to go; `false`: there is nobody.
-    pub(crate) fn send_first_away(&mut self) -> bool {
+    /// Tells the one of `those` who has been waited for the longest to go; `false`: there is nobody.
+    pub(crate) fn send_first_away(&mut self, those: impl Fn(&W) -> bool) -> bool {
+        let first = self.waiting.iter().find(|(_, (who, _))| those(who));
+        let Some(turn) = first.map(|(turn, _)| *turn) else {
+            return false;
+        };
         self.waiting
-            .pop_first()
-            .map(|(_turn, signal)| signal.notify_one())
+            .remove(&turn)
+            .map(|(_who, signal)| signal.notify_one())
             .is_some()
     }
 
@@ -52,7 +65,10 @@ impl Line {
     }
 }
 
-/// The body of an answer that keeps something until the client has it, or is gone.
+/// The body of an answer that keeps something until the HTTP library has taken all of it, or the client is gone.
+///
+/// That is not when the client has it: the library takes a body of one piece at once, before anything is sent. One that is sent while it is made
+/// is kept until its last piece.
 struct Keeping<T> {
     body: Body,
     _kept: T,
@@ -98,22 +114,39 @@ mod tests {
     #[tokio::test]
     async fn the_first_one_goes() {
         let mut line = Line::default();
-        assert!(!line.send_first_away());
+        assert!(!line.send_first_away(|_| true));
         let signals: Vec<Arc<Notify>> = (0..3).map(|_| Arc::default()).collect();
-        let turns: Vec<Turn> = signals
-            .iter()
-            .map(|signal| line.join(Arc::clone(signal)))
+        let turns: Vec<Turn> = (0..)
+            .zip(&signals)
+            .map(|(who, signal)| line.join(who, Arc::clone(signal)))
             .collect();
         assert!(line.leave(turns[0]));
         assert!(!line.leave(turns[0]));
-        assert!(line.send_first_away());
+        assert!(line.send_first_away(|_| true));
         assert!(!line.leave(turns[1]), "it was sent away");
         assert!(!told(&signals[0]).await);
         assert!(told(&signals[1]).await);
         assert!(!told(&signals[2]).await);
-        assert!(line.send_first_away());
+        assert!(line.send_first_away(|_| true));
         assert!(told(&signals[2]).await);
-        assert!(!line.send_first_away());
+        assert!(!line.send_first_away(|_| true));
+    }
+
+    #[tokio::test]
+    async fn the_first_one_of_some_goes() {
+        let mut line = Line::default();
+        let signals: Vec<Arc<Notify>> = (0..4).map(|_| Arc::default()).collect();
+        for (who, signal) in ["a", "b", "a", "b"].iter().zip(&signals) {
+            let _turn = line.join(*who, Arc::clone(signal));
+        }
+        assert!(!line.send_first_away(|who| *who == "c"));
+        assert!(line.send_first_away(|who| *who == "b"));
+        assert!(told(&signals[1]).await);
+        assert!(line.send_first_away(|who| *who == "b"));
+        assert!(told(&signals[3]).await);
+        assert!(!line.send_first_away(|who| *who == "b"));
+        assert_eq!(line.len(), 2);
+        assert!(!told(&signals[0]).await && !told(&signals[2]).await);
     }
 
     #[tokio::test]

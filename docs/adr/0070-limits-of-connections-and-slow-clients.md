@@ -32,15 +32,21 @@ The last row was not in the issue. Each answer made the whole document again, an
    - **A request that the server is working on never goes for another one.**
 2. **512 connections.** Those without a request can go: before the first one, in half a head, between two requests. When every connection has a request, the new one is closed. That does not happen as long as decision 3 holds, because
    all places for requests are fewer (480). `app` serves HTTP/1.1, so behind a proxy one connection is one request.
-3. **A request has a place from the moment in which it is allowed until its answer is gone**, and who asks decides out of which pool:
+   - **A connection whose client is still taking an answer of one piece is one without a request**, so under a flood of connections such an answer can be cut off. They go in the order of their age, as all others. To let the unused ones go first
+     would be easy, and worse: whoever holds some hundred connections with answers that are not taken would then keep them, and every new client would be the first to go before its head is here.
+3. **A request has a place from the moment in which it is allowed until hyper has all of its answer**, and who asks decides out of which pool:
 
    | Who | Places | When all are taken |
    |---|---|---|
-   | Not logged in, a login itself too | 192 | the one goes whose JSON body has been awaited, or whose answer has not been taken, for the longest |
-   | Accounts, with a session or a token | 256, and 64 for one account | the one goes whose JSON body has been awaited for the longest |
+   | Not logged in, a login itself too | 192 | the one goes whose JSON body has been awaited for the longest |
+   | Accounts, with a session or a token | 256, and 64 for one account | the same. When it is the account that has no more, one **of this account** goes |
    | `/healthz`, `/readyz`, `/metrics` | 32 | as for strangers |
 
-   So strangers never take a place from somebody who is logged in, and neither of them one from the health check. When nobody can go, and for the 65th request of an account, the answer is `429` with `Retry-After`.
+   So strangers never take a place from somebody who is logged in, and neither of them one from the health check. When nobody can go, the answer is `429` with `Retry-After`: for an account, when the server is working on all 64.
+   - **Somebody with a stolen token cannot lock the owner out** by holding half requests, however few or many rights it has: the next request of the owner sends one of them away. What else a token can hold has limits of its own, and all of it together
+     is less than half of the 64: four uploads, five bodies and five answers with a text, four requests for files, one copy, and nine passwords of sites that wait to be hashed.
+   - **hyper takes an answer of one piece at once**, before the client has read any of it, and then the request is over for `app`. Only an answer that is sent while it is made (a copy, a text) keeps its place until the last piece. So the places do not bound the
+     clients that do not take an ordinary answer. The number of connections does, and the limit for answers in decision 4.
    - **Uploads, copies and texts are among the requests of accounts, never go for another one, and are not measured by the speed of JSON bodies.** Their own limits (32 uploads and 16 copies in all, 4 and 1 for one account, and those of ADR 0067) are so much
      lower that more than 100 places are always left for everything else.
 4. **Time, and what a client may be slow with:**
@@ -48,7 +54,7 @@ The last row was not in the issue. Each answer made the whole document again, an
    | What | Limit |
    |---|---|
    | The head of a request | 10 s from its first byte; for the first one from the beginning of the connection. 64 KiB, as in `edge` |
-   | The pause between two requests | 150 s, longer than Caddy keeps a connection that nobody uses (120 s). So the proxy hangs up first, and no request meets a connection that is just being closed |
+   | The pause between two requests | 150 s from the last part of the answer, longer than Caddy keeps a connection that nobody uses (120 s). So the proxy hangs up first, and no request meets a connection that is just being closed |
    | A JSON body | it may keep the server waiting for 10 s, and a second longer for each KiB that is here. The time limit for the request stays |
    | An answer | 30 s without a byte taken, and 8 KiB/s after five minutes. Looser than every limit that a copy or a text has, so it cuts off none of them |
 
@@ -56,7 +62,7 @@ The last row was not in the issue. Each answer made the whole document again, an
 5. **What a client sees.** When there is a request, a problem document: `503 timeout` for a body that is too slow, `429 too-many-requests` with `Retry-After` for one that made room or found no place. In half a head there is no request, so the
    connection is closed; so it is when an answer is not taken. A head that is too large gets the bare `431` of the HTTP library.
 6. **`/api/v1/openapi.json` is in memory once** and all answers share it.
-7. **A stop takes 8 seconds at most.** Connections without a request are closed at once, requests that run get this time, and what is left is cut off. Before, half a head could hold up the stop until somebody killed the process, which
+7. **A stop waits 8 seconds for clients and requests at most.** Work on the database or the disk that has begun by then is not cut off, and the process ends after it. Connections without a request are closed at once, requests that run get this time, and what is left is cut off. Before, half a head could hold up the stop until somebody killed the process, which
    `docker stop` does after 10 seconds. An upload that is cut off leaves nothing, as when its client goes away, and a publish that has begun is finished at the next start (ADR 0056).
 8. **For the operator**: `stuffcloud_connections_open`, `stuffcloud_clients_turned_away_total` by reason, and one line a minute in the log for each reason, without an address or an account.
 9. **The numbers are constants** (`ConnectionLimits`, `RequestLimits`), not settings. They are bounds against abuse, not a size that somebody has to choose, and a variable can be added without breaking anything.
@@ -77,18 +83,20 @@ The document of the API now fits into the buffers of the system (it has about 40
 ## Consequences
 
 - Positive: a login works while strangers hold every place for strangers, also from one address, and also behind a proxy.
-- Positive: a stop always ends in time.
+- Positive: no client can hold up a stop.
 - Negative: while all places are taken, somebody who is honest and slow can be the one who goes. An attacker who begins `r` requests a second leaves a stranger `192 / r` seconds for the body.
-- Negative: more than 64 requests of one account at once get a `429`, also when all of them are quick.
+- Negative: more than 64 requests of one account that the server works on at once get a `429`, also when all of them are quick.
 - Negative: hyper has to be told about the end of an answer, because by itself it listens again only when something arrives. A test holds this (`an_unused_connection_ends`).
 
 ## Open points
 
 - **A flood of whole requests** is another matter: it takes no waiting, and only the work of each request bounds it (the throttles of the logins, the paces of tokens). A request is looked at for its session before it has a place, so a flood of made-up
   sessions costs a look into the database each.
-- **Several accounts together** can hold the 256 places of accounts with answers that they take slowly: four of them, if the answers are larger than the buffers of the connection. An admin can disable them.
+- **Several accounts together** can fill the 256 places of accounts, if the server is at work for all of these requests. An admin uses the same places, in the browser and with a token. When they are full, only the command line on the host is certain to work, for
+  example to disable an account.
+- **The memory of answers of one piece that nobody takes** is bounded by the 512 connections and their time only. Those that need no login are small or shared (decision 6).
 - **Caddy itself has no bound for connections.** `docs/CONNECTIONS.md` says what an operator can do. The tunnel listener does not lead to `app`.
-- Whether the numbers should be settings, and whether they fit, is for the owner to say.
+- The numbers stay constants for now. Whether they fit will show in use; the metrics of decision 8 say when they do not.
 
 ## Alternatives considered
 

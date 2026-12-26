@@ -4,8 +4,9 @@
   `stuffcloud_clients_turned_away_total`. `docs/CONNECTIONS.md` says what the reverse proxy does and what the app does. (#541)
 
 ### Changed
-- The head of a request has 10 seconds and 64 KiB, and a JSON body has to arrive with a lowest speed. An account can have 64 requests at once, and a client has to take its answers. (#541)
-- The app stops within 8 seconds. Before, a client with half a request could hold that up without an end. (#541)
+- The head of a request has 10 seconds and 64 KiB, and a JSON body has to arrive with a lowest speed. An account can have 64 requests at once, where a new one takes the place
+  of one whose body does not come, and a client has to take its answers. (#541)
+- A stop waits 8 seconds for clients and requests at most. Before, a client with half a request could hold it up without an end. (#541)
 
 ### Fixed
 - `GET /api/v1/openapi.json` made the whole document again for each client: 300 of them that did not take the answer cost 800 MB, without a login. (#541)

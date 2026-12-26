@@ -11,7 +11,7 @@ use stuffcloud_core::session::Role;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::common::{Policy, TestApp, csrf_headers};
+use crate::common::{Policy, TestApp, bearer, csrf_headers};
 use crate::hosted::Hosted;
 
 /// Longer than any test takes.
@@ -201,38 +201,89 @@ async fn an_upload_may_take_its_time() {
     until_counted(address, "stuffcloud_connections_open 1\n").await;
 }
 
-/// One account cannot take the places of the others.
+/// Sends `head`, which has to expect it, and waits until the server asks for the body: the request has its place by then.
+async fn asked_for_the_body(address: SocketAddr, head: &str) -> TcpStream {
+    let mut stream = sends(address, head).await;
+    let mut said = [0; 25];
+    let read = tokio::time::timeout(LIMIT, stream.read_exact(&mut said)).await;
+    let _length = read.unwrap().unwrap();
+    assert_eq!(&said, b"HTTP/1.1 100 Continue\r\n\r\n");
+    stream
+}
+
+fn expecting(headers: Vec<(String, String)>) -> Vec<(String, String)> {
+    let expect = ("expect".to_owned(), "100-continue".to_owned());
+    [headers, vec![expect]].concat()
+}
+
+/// Whoever got hold of a token with few rights sends half requests with it, and more whenever one ends. The owner can still withdraw it.
 #[tokio::test]
-async fn an_account_has_so_many_requests_at_once() {
+async fn a_token_with_few_rights_does_not_lock_its_owner_out() {
     let app = TestApp::new(Policy::Production);
     let alice = app.login("alice", Role::User);
-    let bob = app.login("bob", Role::User);
-    let address = listen(&app, requests(NEVER), 12).await;
-    let step_up = head(
-        "POST",
-        "/api/v1/auth/step-up",
-        &[
-            json_headers(alice.write_headers()),
-            vec![("expect".to_owned(), "100-continue".to_owned())],
-        ]
-        .concat(),
-        100,
+    let token = app.token_for(alice.session.user.id, "ci", &["sites:write"], None);
+    let limits = RequestLimits::default();
+    let most = limits.per_account;
+    let bodies = BodyPace {
+        grace: NEVER,
+        ..limits.bodies
+    };
+    let limits = RequestLimits { bodies, ..limits };
+    let address = listen(&app, limits, 200).await;
+    let half = head(
+        "PUT",
+        "/api/v1/sites/example.org/x",
+        &expecting(json_headers(vec![bearer(&token)])),
+        1000,
     );
     let mut held = Vec::new();
-    for _ in 0..2 {
-        let mut stream = sends(address, &step_up).await;
-        // It is said when the body is read for the first time, and the request has its place by then.
-        let mut said = [0; 25];
-        let _length = stream.read_exact(&mut said).await.unwrap();
-        assert_eq!(&said, b"HTTP/1.1 100 Continue\r\n\r\n");
+    for _ in 0..most {
+        let mut stream = asked_for_the_body(address, &half).await;
+        stream.write_all(b"{").await.unwrap();
         held.push(stream);
     }
-    let (status, text) = get(address, ACCOUNT, &alice.read_headers()).await;
+    let withdraw = head(
+        "DELETE",
+        "/api/v1/tokens/ci?dry_run=true",
+        &alice.write_headers(),
+        0,
+    );
+    for _ in 0..10 {
+        held.push(asked_for_the_body(address, &half).await);
+        let (status, text) = answer(sends(address, &withdraw).await).await;
+        assert_eq!(status, 200, "{text}");
+    }
+    let (status, text) = answer(held.remove(0)).await;
+    assert_eq!(status, 429, "{text}");
+    assert!(text.contains("needed the place"), "{text}");
+}
+
+/// One account cannot take the places of the others, and what the server is at does not go for another request.
+#[tokio::test]
+async fn an_account_has_so_many_requests_at_once() {
+    let hosted = Hosted::new().await;
+    let garden = crate::hosted::GARDEN;
+    hosted.create(garden).await;
+    let version = hosted.start(garden).await;
+    let address = listen(&hosted.app, requests(NEVER), 12).await;
+    let mut uploads = Vec::new();
+    for name in ["a", "b"] {
+        let path = format!("{version}/files/{name}.html");
+        let upload = head("PUT", &path, &expecting(hosted.alice.write_headers()), 4);
+        uploads.push(asked_for_the_body(address, &upload).await);
+    }
+    let (status, text) = get(address, ACCOUNT, &hosted.alice.read_headers()).await;
     assert_eq!(status, 429, "{text}");
     assert!(text.contains("2 requests of this account"), "{text}");
-    assert_eq!(get(address, ACCOUNT, &bob.read_headers()).await.0, 200);
+    let others = hosted.bob.read_headers();
+    assert_eq!(get(address, ACCOUNT, &others).await.0, 200);
     assert_eq!(get(address, FEATURES, &[]).await.0, 200);
-    drop(held);
+    for mut upload in uploads {
+        upload.write_all(b"done").await.unwrap();
+        let (status, text) = answer(upload).await;
+        assert_eq!(status, 201, "{text}");
+    }
     until_counted(address, "stuffcloud_connections_open 1\n").await;
-    assert_eq!(get(address, ACCOUNT, &alice.read_headers()).await.0, 200);
+    let own = hosted.alice.read_headers();
+    assert_eq!(get(address, ACCOUNT, &own).await.0, 200);
 }

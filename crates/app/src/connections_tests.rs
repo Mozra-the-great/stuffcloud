@@ -32,6 +32,19 @@ fn patient() -> ConnectionLimits {
     }
 }
 
+/// So many pieces of 64 KiB, each made when the one before is gone.
+struct Pieces(usize);
+
+impl futures_core::Stream for Pieces {
+    type Item = Result<Vec<u8>, Infallible>;
+
+    fn poll_next(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let left = self.0.checked_sub(1);
+        self.0 = left.unwrap_or_default();
+        Poll::Ready(left.map(|_| Ok(vec![b'a'; 64 * 1024])))
+    }
+}
+
 struct Server {
     address: SocketAddr,
     turned_away: Arc<TurnedAway>,
@@ -60,6 +73,10 @@ impl Server {
             .route("/quick", get(async || "quick"))
             .route("/wait", get(wait))
             .route("/large", get(async || vec![b'a'; LARGE]))
+            .route(
+                "/pieces",
+                get(async || Body::from_stream(Pieces(LARGE / (64 * 1024)))),
+            )
             .route("/length", post(async |body: String| body.len().to_string()));
         let metrics = Metrics::new();
         let connections = Connections::new(limits, &metrics);
@@ -451,6 +468,62 @@ async fn without_a_connection_that_can_go_the_new_one_is_closed() {
     assert_eq!(server.turned_away.count(Reason::NoConnection), 1);
     server.go_on.notify_one();
     assert!(works.answer().await.ends_with("waited"));
+}
+
+/// What the HTTP library has of an answer does not hold the connection, but what is still to come does.
+#[tokio::test]
+async fn an_answer_that_nobody_takes_holds_the_connection_only_while_it_is_made() {
+    for (path, holds) in [("/large", false), ("/pieces", true)] {
+        let server = Server::start(ConnectionLimits {
+            connections: 1,
+            ..patient()
+        })
+        .await;
+        let mut client = server.client().await;
+        client
+            .send(&format!("GET {path} HTTP/1.1\r\nHost: a\r\n\r\n"))
+            .await;
+        // The first byte is on its way after the library took all that there is.
+        let first = tokio::time::timeout(LIMIT, client.0.read_u8()).await;
+        assert_eq!(first.unwrap().unwrap(), b'H');
+        let mut next = server.client().await;
+        if holds {
+            assert_eq!(next.rest().await, 0);
+            assert_eq!(server.turned_away.count(Reason::NoConnection), 1);
+            assert_eq!(server.turned_away.count(Reason::ConnectionNeeded), 0);
+        } else {
+            next.is_answered().await;
+            assert!(client.rest().await < LARGE, "it was cut off");
+            assert_eq!(server.turned_away.count(Reason::ConnectionNeeded), 1);
+            assert_eq!(server.turned_away.count(Reason::NoConnection), 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_pause_begins_when_the_client_has_the_answer() {
+    let (connections, _) = table(1);
+    let connection = connections.open().unwrap();
+    let since = || lock(&connection.standing).since;
+    let mut watched = Watched::new(Ended::default(), Arc::clone(&connection));
+    for (phase, moves) in [(Phase::Busy, false), (Phase::Idle, true)] {
+        assert!(connection.enter(phase));
+        for (blocked, moves) in [(false, false), (true, moves)] {
+            let before = since();
+            std::future::poll_fn(|cx| {
+                if blocked {
+                    assert!(watched.sent(cx, Poll::Pending).is_pending());
+                }
+                Poll::Ready(())
+            })
+            .await;
+            sleep(Duration::from_millis(5)).await;
+            let _taken = std::future::poll_fn(|cx| watched.sent(cx, Poll::Ready(Ok(1))))
+                .await
+                .unwrap();
+            assert_eq!(since() > before, moves, "{phase:?}, {blocked}");
+        }
+    }
 }
 
 #[tokio::test]

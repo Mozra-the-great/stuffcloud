@@ -1,11 +1,11 @@
 //! How many requests the app has at once, whose they are, and how slowly a JSON document may arrive (#541, ADR 0070).
 //!
 //! Strangers, accounts and the probes of the operator have places of their own, so none of them can keep another one waiting. A request has its place from the
-//! moment in which it is allowed until its answer is gone.
+//! moment in which it is allowed until the HTTP library has its answer. It takes an answer of one piece at once, whether the client reads it or not; one that is sent while it is
+//! made (a copy, a text) keeps the place until its last piece. A client that does not take its answer is the matter of [`crate::connections`].
 //!
-//! **When the places of strangers are all taken, the one goes that has been waited for the longest**: whose body is not here, or who has not taken the answer. Among accounts only
-//! the first of these goes, because what an account downloads may take its time (copies and texts have limits of their own). A request that the server itself is
-//! at is never ended for another one.
+//! **When the places are all taken, the request goes whose JSON body has been awaited for the longest**, among those of an account when it is the account that has no more. A request
+//! that the server itself is at is never ended for another one, nor an upload, which has limits of its own.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -24,7 +24,6 @@ use tokio::sync::Notify;
 use tokio::sync::futures::OwnedNotified;
 use tokio::time::{Instant, Sleep, sleep};
 
-use crate::connections::HangUp;
 use crate::problem::Problem;
 use crate::turned_away::{Reason, TurnedAway};
 use crate::waiting::{Line, Turn, keeping};
@@ -83,8 +82,8 @@ pub(crate) enum Who {
 #[derive(Debug, Default)]
 struct Pool {
     taken: usize,
-    /// Those the server waits for.
-    line: Line,
+    /// Those whose body the server waits for.
+    line: Line<Who>,
 }
 
 #[derive(Debug, Default)]
@@ -132,7 +131,7 @@ impl Requests {
     ///
     /// # Errors
     ///
-    /// 429 when the account has enough of them, or when nobody can go.
+    /// 429 when nobody can go: none of the account when it has enough of them, or none at all.
     pub(crate) fn begin(self: &Arc<Self>, who: Who) -> Result<Arc<RequestPlace>, Problem> {
         let most = match who {
             Who::Stranger => self.limits.strangers,
@@ -144,30 +143,34 @@ impl Requests {
             Who::Account(id) => table.by_account.get(&id).copied().unwrap_or_default(),
             Who::Stranger | Who::Probe => 0,
         };
-        if own >= self.limits.per_account {
-            drop(table);
-            self.turned_away.note(Reason::AccountFull);
-            return Err(Problem::places(&format!(
-                "{own} requests of this account are running, and no more can at once"
-            )));
-        }
         let pool = table.pool(who);
-        // Those that were sent away count until they are gone, and each made room for one.
-        if pool.taken >= most {
-            if !pool.line.send_first_away() {
-                drop(table);
+        // Those that were sent away count until they are gone, and each made room for one. So one is enough when the account and the server are full.
+        let account_full = own >= self.limits.per_account;
+        let full = account_full || pool.taken >= most;
+        if full
+            && !pool
+                .line
+                .send_first_away(|other| !account_full || *other == who)
+        {
+            drop(table);
+            return Err(if account_full {
+                self.turned_away.note(Reason::AccountFull);
+                Problem::places(&format!(
+                    "{own} requests of this account are running, and no more can at once"
+                ))
+            } else {
                 self.turned_away.note(Reason::NoPlace);
-                return Err(Problem::places(
-                    "as many requests are running as the server takes at once",
-                ));
-            }
-            self.turned_away.note(Reason::PlaceNeeded);
+                Problem::places("as many requests are running as the server takes at once")
+            });
         }
         pool.taken = pool.taken.saturating_add(1);
         if let Who::Account(id) = who {
             let _before = table.by_account.insert(id, own.saturating_add(1));
         }
         drop(table);
+        if full {
+            self.turned_away.note(Reason::PlaceNeeded);
+        }
         Ok(Arc::new(RequestPlace {
             requests: Arc::clone(self),
             who,
@@ -195,7 +198,7 @@ impl RequestPlace {
         let mut turn = self.turn();
         if turn.is_none() {
             let mut table = self.requests.table();
-            *turn = Some(table.pool(self.who).line.join(Arc::clone(signal)));
+            *turn = Some(table.pool(self.who).line.join(self.who, Arc::clone(signal)));
         }
     }
 
@@ -211,13 +214,10 @@ impl RequestPlace {
         request.map(|body| Body::new(Arriving::new(body, Arc::clone(self))))
     }
 
-    /// The answer, which keeps the place until the client has it. While it is sent to somebody who is not logged in, `hang_up` can end that.
-    pub(crate) fn answer(self: Arc<Self>, response: Response, hang_up: Option<HangUp>) -> Response {
-        if let (Some(HangUp(signal)), Who::Stranger | Who::Probe) = (hang_up, self.who) {
-            // Whatever is left of the body does not matter now.
-            self.goes_on();
-            self.waits(&signal);
-        }
+    /// The answer, which keeps the place until the HTTP library has all of it.
+    pub(crate) fn answer(self: Arc<Self>, response: Response) -> Response {
+        // Whatever is left of the body does not matter now, and nothing would be won by ending this one.
+        self.goes_on();
         response.map(|body| keeping(body, self))
     }
 }

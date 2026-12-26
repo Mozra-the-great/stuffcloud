@@ -1387,6 +1387,9 @@ async fn listen(app: &TestApp) -> std::net::SocketAddr {
     address
 }
 
+/// When a held request gives up on its answer. Nothing that works comes near it.
+const LIMIT: Duration = Duration::from_secs(30);
+
 /// A request that has sent everything but its body.
 struct Held {
     stream: tokio::net::TcpStream,
@@ -1416,7 +1419,9 @@ impl Held {
         stream.write_all(head.as_bytes()).await.unwrap();
         let expected = b"HTTP/1.1 100 Continue\r\n\r\n";
         let mut answer = vec![0; expected.len()];
-        let _read = stream.read_exact(&mut answer).await.unwrap();
+        let read = tokio::time::timeout(LIMIT, stream.read_exact(&mut answer));
+        // The server asks for the body.
+        let _read = read.await.unwrap().unwrap();
         assert_eq!(
             String::from_utf8_lossy(&answer),
             String::from_utf8_lossy(expected)
@@ -1428,7 +1433,8 @@ impl Held {
     async fn finish(mut self) -> (u16, String) {
         self.stream.write_all(self.body.as_bytes()).await.unwrap();
         let mut answer = String::new();
-        let _read = self.stream.read_to_string(&mut answer).await.unwrap();
+        let read = tokio::time::timeout(LIMIT, self.stream.read_to_string(&mut answer));
+        let _read = read.await.unwrap().unwrap();
         let (head, body) = answer.split_once("\r\n\r\n").unwrap();
         let status = head.split(' ').nth(1).unwrap().parse().unwrap();
         (status, body.to_owned())

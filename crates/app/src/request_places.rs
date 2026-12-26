@@ -215,7 +215,7 @@ impl Table {
         if own >= large {
             line.send_first_away(same) || line.send_first_away(others(own.saturating_add(1)))
         } else {
-            line.send_first_away(others(own.max(large)))
+            line.send_first_away(others(large))
                 || line.send_first_away(others(own))
                 || line.send_first_away(others(0))
                 || line.send_first_away(same)

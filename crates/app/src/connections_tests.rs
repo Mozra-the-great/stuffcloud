@@ -146,7 +146,21 @@ struct Client(TcpStream);
 
 impl Client {
     async fn send(&mut self, text: &str) {
-        self.0.write_all(text.as_bytes()).await.unwrap();
+        self.tries_to_send(text).await.unwrap();
+    }
+
+    /// The same when the server may have hung up.
+    async fn tries_to_send(&mut self, text: &str) -> io::Result<()> {
+        tokio::time::timeout(LIMIT, self.0.write_all(text.as_bytes()))
+            .await
+            .expect("the server takes what is sent")
+    }
+
+    /// Takes what there is of an answer, as much as fits into `piece`.
+    async fn takes(&mut self, piece: &mut [u8]) -> io::Result<usize> {
+        tokio::time::timeout(LIMIT, self.0.read(piece))
+            .await
+            .expect("the server says something or hangs up")
     }
 
     /// The next answer: its head and as much of the body as `Content-Length` says.
@@ -303,7 +317,7 @@ async fn half_a_head_is_not_awaited_forever() {
     // One that always sends a little.
     let mut little = server.client().await;
     let began = Clock::now();
-    while little.0.write_all(b"G").await.is_ok() {
+    while little.tries_to_send("G").await.is_ok() {
         assert!(began.elapsed() < LIMIT);
         sleep(Duration::from_millis(10)).await;
     }
@@ -483,10 +497,10 @@ async fn small_requests_win_no_time_for_a_slow_answer() {
     let began = Clock::now();
     while server.turned_away.count(Reason::AnswerTooSlow) == 0 {
         assert!(began.elapsed() < LIMIT);
-        let _sent = client.0.write_all(GET.as_bytes()).await;
+        let _sent = client.tries_to_send(GET).await;
         sleep(Duration::from_millis(25)).await;
         // It takes more than ten seconds at this speed.
-        let _taken = client.0.read(&mut piece).await;
+        let _taken = client.takes(&mut piece).await;
     }
     server.counted(Reason::AnswerTooSlow, 1).await;
 }
@@ -517,7 +531,7 @@ async fn a_large_head_is_refused() {
     let mut client = server.client().await;
     client.send(&with(8 * 1024)).await;
     assert!(client.answer().await.ends_with("quick"));
-    let _broken = client.0.write_all(with(64 * 1024).as_bytes()).await;
+    let _broken = client.tries_to_send(&with(64 * 1024)).await;
     let answer = client.answer().await;
     assert!(answer.starts_with("http/1.1 431"), "{answer}");
 }

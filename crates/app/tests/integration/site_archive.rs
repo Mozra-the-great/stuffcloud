@@ -1339,6 +1339,10 @@ async fn archives_that_run_at_once_are_made_up_for_together() {
         gate.open();
         assert_eq!(sent.await.unwrap().status(), 201);
     }
-    let refused = hosted.app.send(request(&hosted.alice, &format!("{GARDEN}/archive"), &files(0)));
+    let refused = hosted.app.send(request(
+        &hosted.alice,
+        &format!("{GARDEN}/archive"),
+        &files(0),
+    ));
     assert_eq!(refused.await.header("retry-after"), Some("20"));
 }

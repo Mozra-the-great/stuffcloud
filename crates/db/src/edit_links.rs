@@ -7,7 +7,7 @@
 //! - **It is looked at again inside every write** of the request that came with it ([`crate::caller`]), so none begins once the answer to
 //!   the withdrawal is out. A text whose publish had begun by then still appears: the app finishes every publish by itself (ADR 0049).
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use stuffcloud_core::site_state::Refusal;
 
 use crate::site_life::{SiteStep, close};
@@ -146,17 +146,51 @@ impl Database {
     }
 }
 
+/// Ends the edit links of all texts of an account; returns how many. Each is written down like one that is withdrawn. The links to texts of the service
+/// accounts are not among them: those belong to accounts of their own.
+pub(crate) fn end_account_links(
+    tx: &Transaction<'_>,
+    user_id: i64,
+    actor: Option<&str>,
+    now: i64,
+) -> Result<usize, DbError> {
+    let sites: Vec<i64> = {
+        let mut statement = tx.prepare(
+            "SELECT s.id FROM site_edit_links l JOIN sites s ON s.id = l.site_id WHERE s.owner_id = ?1 ORDER BY s.id",
+        )?;
+        let rows = statement.query_map([user_id], |row| row.get(0))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let ctx = WriteContext {
+        now,
+        actor: actor.map(str::to_owned),
+        dry_run: false,
+    };
+    for site in &sites {
+        let _link = tx.execute("DELETE FROM site_edit_links WHERE site_id = ?1", [site])?;
+        touch(tx, *site, now)?;
+        audit(tx, &ctx, EDIT_LINK_REMOVED, SITE_KIND, &site.to_string())?;
+    }
+    Ok(sites.len())
+}
+
+/// The site has changed, so its entity tag is another one.
+fn touch(conn: &Transaction<'_>, site: i64, now: i64) -> Result<(), DbError> {
+    let _rows = conn.execute(
+        "UPDATE sites SET updated_at = ?2 WHERE id = ?1",
+        params![site, now],
+    )?;
+    Ok(())
+}
+
 /// Notes the change at the site, so its entity tag is another one.
 fn moved(
-    conn: &rusqlite::Transaction<'_>,
+    conn: &Transaction<'_>,
     site: Site,
     edit_link_at: Option<i64>,
     now: i64,
 ) -> Result<Site, DbError> {
-    let _rows = conn.execute(
-        "UPDATE sites SET updated_at = ?2 WHERE id = ?1",
-        params![site.id, now],
-    )?;
+    touch(conn, site.id, now)?;
     Ok(Site {
         edit_link_at,
         updated_at: now,

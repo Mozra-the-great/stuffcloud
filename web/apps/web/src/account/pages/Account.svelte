@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Mascot, StatusMessage, toast } from '@mozra-the-great/kern';
+  import { Button, Checkbox, Mascot, StatusMessage, toast } from '@mozra-the-great/kern';
   import { onMount, tick } from 'svelte';
   import '../../app/pages/page.css';
   import { getNavigate } from '../../app/context.ts';
@@ -57,8 +57,11 @@
   let provider = $state(false);
   let unreachable = $state(false);
   let working = $state<Scope | undefined>();
+  let endEditLinks = $state(false);
   let failure = $state<'unreachable' | 'refused' | undefined>();
   let open = true;
+  /** A sign-out everywhere whose answer was lost: the server may have done it, and with `links` ended the edit links too. */
+  let lost: { readonly links: boolean } | undefined;
 
   const message = $derived(
     failure === undefined
@@ -132,32 +135,49 @@
     return i18n.date(new Date(time), { dateStyle: 'medium' });
   }
 
-  function report(result: Exclude<SignOutResult, { kind: 'unreachable' | 'refused' }>): void {
+  function report(
+    result: Exclude<SignOutResult, { kind: 'unreachable' | 'refused' }>,
+    links: boolean,
+  ): void {
     if (result.kind === 'replaced') {
       // The next page asks who is signed in, and says it.
       return;
     }
     if (result.kind === 'no-session') {
-      toast.warn(t('account.noSession'), { duration: 0 });
+      const said = [t(lost === undefined ? 'account.noSession' : 'account.noSessionOpen')];
+      if (lost?.links === true) {
+        said.push(t('account.linksOpen'));
+      } else if (links) {
+        said.push(t('account.linksNotEnded'));
+      }
+      toast.warn(said.join(' '), { duration: 0 });
     } else if (result.ended === undefined) {
       toast.ok(t('account.signedOut'));
     } else {
-      toast.ok(t('account.signedOutEverywhere', { count: result.ended }));
+      const said = [t('account.signedOutEverywhere', { count: result.ended })];
+      if (links) {
+        said.push(t('account.linksEnded', { count: result.editLinks ?? 0 }));
+      }
+      toast.ok(said.join(' '));
     }
   }
 
   async function signOut(scope: Scope): Promise<void> {
     failure = undefined;
     working = scope;
+    const links = scope === 'everywhere' && endEditLinks;
     await keepingFocus(async () => {
-      const result = await session.signOut(scope);
+      const result = await session.signOut(scope, links);
       if (result.kind !== 'unreachable' && result.kind !== 'refused') {
         // Said even when the visitor has left the page: they asked for it.
-        report(result);
+        report(result, links);
         if (open) {
           navigate(LOGIN_PATH, { replace: true });
         }
         return;
+      }
+      if (scope === 'everywhere' && result.kind === 'unreachable') {
+        lost = { links: links || lost?.links === true };
       }
       failure = result.kind;
       working = undefined;
@@ -227,6 +247,13 @@
       {#if profile?.role === 'admin'}
         <p class="hint"><a href={ADMIN_PATH}>{t('account.admin')}</a></p>
       {/if}
+      <Checkbox
+        label={t('account.linksToo')}
+        hint={t('account.linksHint')}
+        name="end-edit-links"
+        disabled={working !== undefined}
+        bind:checked={endEditLinks}
+      />
       <div class="actions">
         <Button
           loading={working === 'here'}

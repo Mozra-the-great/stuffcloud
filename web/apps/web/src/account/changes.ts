@@ -74,16 +74,17 @@ export async function requestReset(
 
 export type ResetResult = { readonly kind: 'done' } | WrongFields | Failure;
 
-/** Sets a new password with the secret of a reset link. */
+/** Sets a new password with the secret of a reset link. The edit links of the texts end only with `endEditLinks`. */
 export async function resetPassword(
   session: SessionStore,
   secret: string,
   password: string,
+  endEditLinks: boolean,
 ): Promise<ResetResult> {
   const reply = await session.writeAsAnybody((client, token) =>
     client.POST('/api/v1/auth/password-reset', {
       params: tokenParams(token),
-      body: { token: secret, password },
+      body: { token: secret, password, ...(endEditLinks ? { end_edit_links: true } : {}) },
     }),
   );
   return reply?.response.status === 204 ? { kind: 'done' } : problemOf(reply);

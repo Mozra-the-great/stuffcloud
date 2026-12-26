@@ -1019,24 +1019,6 @@ impl Database {
         Ok(true)
     }
 
-    /// Ends every session of an account (logout everywhere); returns how many.
-    ///
-    /// # Errors
-    ///
-    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
-    pub fn end_user_sessions(
-        &self,
-        user_id: i64,
-        actor: Option<&str>,
-        now: i64,
-    ) -> Result<usize, DbError> {
-        let mut conn = self.lock()?;
-        let tx = self.begin(&mut conn)?;
-        let ended = end_all(&tx, user_id, actor, "session.ended_all", now)?;
-        tx.commit()?;
-        Ok(ended)
-    }
-
     /// Deletes every session that has expired at `now` (at start-up and every
     /// `PURGE_INTERVAL` of the app; a login purges only its own account's).
     ///

@@ -576,7 +576,10 @@ async fn logout_everywhere_ends_every_session_of_the_account() {
         .call(Method::DELETE, SESSIONS, &phone.write_headers(), None)
         .await;
     assert_eq!(reply.status.as_u16(), 200, "{}", reply.text());
-    assert_eq!(reply.json(), json!({"ended": 3, "revoked_tokens": 0}));
+    assert_eq!(
+        reply.json(),
+        json!({"ended": 3, "revoked_tokens": 0, "ended_edit_links": 0})
+    );
     assert_eq!(reply.set_cookies().len(), 2);
     for browser in [&alice, &laptop, &phone] {
         let (_, state) = session_state(&app, &browser.read_headers()).await;
@@ -605,7 +608,10 @@ async fn logout_everywhere_keeps_the_tokens_unless_asked_to_revoke_them() {
     let plain = app
         .call(Method::DELETE, SESSIONS, &alice.write_headers(), None)
         .await;
-    assert_eq!(plain.json(), json!({"ended": 1, "revoked_tokens": 0}));
+    assert_eq!(
+        plain.json(),
+        json!({"ended": 1, "revoked_tokens": 0, "ended_edit_links": 0})
+    );
     let explicit = app.session_for(id);
     let no = app
         .call(
@@ -615,7 +621,10 @@ async fn logout_everywhere_keeps_the_tokens_unless_asked_to_revoke_them() {
             None,
         )
         .await;
-    assert_eq!(no.json(), json!({"ended": 1, "revoked_tokens": 0}));
+    assert_eq!(
+        no.json(),
+        json!({"ended": 1, "revoked_tokens": 0, "ended_edit_links": 0})
+    );
     assert!(usable(&app, &kept).await);
     // A flag that is not `true` or `false` is refused, and nothing is ended.
     let phone = app.session_for(id);
@@ -624,6 +633,8 @@ async fn logout_everywhere_keeps_the_tokens_unless_asked_to_revoke_them() {
         "revoke_token=true",
         "dry_run=true",
         "revoke_tokens",
+        "end_edit_links=1",
+        "end_edit_link=true",
     ] {
         app.call(
             Method::DELETE,
@@ -671,7 +682,10 @@ async fn logout_everywhere_revokes_the_tokens_and_what_they_made_when_asked() {
         )
         .await;
     assert_eq!(all.status.as_u16(), 200, "{}", all.text());
-    assert_eq!(all.json(), json!({"ended": 2, "revoked_tokens": 2}));
+    assert_eq!(
+        all.json(),
+        json!({"ended": 2, "revoked_tokens": 2, "ended_edit_links": 0})
+    );
     assert!(!usable(&app, &kept).await);
     assert!(!usable(&app, &child).await);
     assert!(usable(&app, &bobs).await);
@@ -699,7 +713,10 @@ async fn logout_everywhere_revokes_the_tokens_and_what_they_made_when_asked() {
             None,
         )
         .await;
-    assert_eq!(none.json(), json!({"ended": 1, "revoked_tokens": 0}));
+    assert_eq!(
+        none.json(),
+        json!({"ended": 1, "revoked_tokens": 0, "ended_edit_links": 0})
+    );
 }
 
 #[tokio::test]

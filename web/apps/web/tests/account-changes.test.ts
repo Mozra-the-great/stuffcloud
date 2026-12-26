@@ -315,11 +315,14 @@ describe('requestReset', () => {
 });
 
 describe('resetPassword', () => {
-  it('sends the secret in the body', async () => {
+  it.each([
+    [false, {}],
+    [true, { end_edit_links: true }],
+  ])('sends the secret in the body, with the choice about edit links: %s', async (links, more) => {
     const { server, session } = setup();
     server.on(RESET, done());
-    await expect(resetPassword(session, SECRET, NEXT)).resolves.toEqual({ kind: 'done' });
-    expect(bodies(server, RESET)).toEqual([{ token: SECRET, password: NEXT }]);
+    await expect(resetPassword(session, SECRET, NEXT, links)).resolves.toEqual({ kind: 'done' });
+    expect(bodies(server, RESET)).toEqual([{ token: SECRET, password: NEXT, ...more }]);
     expect(server.seen.some((call) => call.url.includes(SECRET))).toBe(false);
   });
 
@@ -333,7 +336,7 @@ describe('resetPassword', () => {
   ] as const)('says what happened for %s', async (_name, step, expected) => {
     const { server, session } = setup();
     server.on(RESET, step);
-    await expect(resetPassword(session, SECRET, NEXT)).resolves.toEqual(expected);
+    await expect(resetPassword(session, SECRET, NEXT, false)).resolves.toEqual(expected);
   });
 });
 

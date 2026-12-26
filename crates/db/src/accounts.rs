@@ -35,6 +35,7 @@ use crate::auth::{
     NewSession, Session, USER_KIND, User, actor, audit, audit_sparsely, end_all, insert_session,
     read_user, user_from,
 };
+use crate::edit_links::end_account_links;
 use crate::passkeys::{IsUsable, has_usable_passkey, second_step_on};
 use crate::second_factor::{
     LOGIN_SECOND_STEP_STARTED, forget_challenges, insert_challenge, is_active, purge_challenges,
@@ -1087,7 +1088,8 @@ impl Database {
     /// promotion to admin does not, #307), sets the password, deletes the
     /// token and the account's open sign-in challenges, ends every session of the account and
     /// revokes every API token of it and what they made (a reset is what a person does when a
-    /// credential may be lost, and a thief's token would outlive it). `None` when the token is
+    /// credential may be lost, and a thief's token would outlive it). The edit links of its texts end only
+    /// with `end_edit_links`: whoever has one is not signed in (ADR 0069). `None` when the token is
     /// unknown, used or expired.
     ///
     /// # Errors
@@ -1097,6 +1099,7 @@ impl Database {
         &self,
         hash: &TokenHash,
         password_hash: &str,
+        end_edit_links: bool,
         now: i64,
     ) -> Result<Option<User>, DbError> {
         let mut conn = self.lock()?;
@@ -1126,6 +1129,9 @@ impl Database {
             now,
         )?;
         let _revoked = revoke_account_tokens(&tx, user_id, Some(&who), now)?;
+        if end_edit_links {
+            let _links = end_account_links(&tx, user_id, Some(&who), now)?;
+        }
         tx.commit()?;
         Ok(Some(user))
     }

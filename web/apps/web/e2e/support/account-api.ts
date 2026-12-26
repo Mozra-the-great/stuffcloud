@@ -190,6 +190,7 @@ function isStored(secret: unknown): boolean {
   return typeof secret === 'object' && secret !== null && 'stored' in secret;
 }
 
+type ResetBody = components['schemas']['PasswordResetRequest'];
 type Body<Name extends keyof components['schemas']> = components['schemas'][Name];
 
 /** The account of a person, as the list of the admin area shows it. */
@@ -541,7 +542,7 @@ export class AccountApi {
       case 'POST /auth/password-reset/request':
         return this.mail ? { status: 202 } : problem(409, 'mail-not-configured');
       case 'POST /auth/password-reset':
-        return this.#reset(request.postDataJSON() as { token: string; password: string });
+        return this.#reset(request.postDataJSON() as ResetBody);
       case 'POST /auth/step-up':
         return this.#stepUp(request.postDataJSON() as { password: string; code?: string });
       case 'POST /account/password':
@@ -568,7 +569,7 @@ export class AccountApi {
       case 'DELETE /auth/session':
         return this.#leave({ status: 204 });
       case 'DELETE /auth/sessions':
-        return this.#leave({ status: 200, body: { ended: 3, revoked_tokens: 0 } });
+        return this.#leaveEverywhere(request);
       default:
         this.unknown.push(operation);
         return problem(404, 'not-found');
@@ -1844,7 +1845,17 @@ export class AccountApi {
     return { ...this.#enter({}), status: 201 };
   }
 
-  #reset({ token, password }: { token: string; password: string }): Answer {
+  /** Signs out everywhere, and ends the edit links when the request says so. */
+  #leaveEverywhere(request: Request): Answer {
+    const all = new URL(request.url()).searchParams.get('end_edit_links') === 'true';
+    const ended = this.signedIn && all ? this.texts.endLinks() : 0;
+    return this.#leave({
+      status: 200,
+      body: { ended: 3, revoked_tokens: 0, ended_edit_links: ended },
+    });
+  }
+
+  #reset({ token, password, end_edit_links }: ResetBody): Answer {
     if (!this.#redeem(token, RESET_LINK)) {
       return wrongField('token');
     }
@@ -1854,6 +1865,9 @@ export class AccountApi {
     this.#spent.add(RESET_LINK);
     this.password = password;
     this.signedIn = false;
+    if (end_edit_links === true) {
+      this.texts.endLinks();
+    }
     return { status: 204 };
   }
 

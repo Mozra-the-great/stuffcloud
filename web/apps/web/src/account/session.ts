@@ -69,13 +69,25 @@ export type SignInResult =
   | Refusal;
 
 export type SignOutResult =
-  | { readonly kind: 'signed-out'; readonly ended: number | undefined }
+  | {
+      readonly kind: 'signed-out';
+      readonly ended: number | undefined;
+      /** How many edit links of texts ended with the sessions. */
+      readonly editLinks?: number | undefined;
+    }
   /** "Everywhere" found that this browser had no session any more: the others were not ended. */
   | { readonly kind: 'no-session' }
   /** The session is one of another account by now, which was not signed out. */
   | { readonly kind: 'replaced' }
   | { readonly kind: 'unreachable' }
   | { readonly kind: 'refused' };
+
+/** The answer to one request to sign out. */
+interface Ended {
+  readonly status: number;
+  readonly ended: number | undefined;
+  readonly editLinks?: number | undefined;
+}
 
 /** How often a sign-out is sent while the server keeps saying that there is a session. */
 export const SIGN_OUT_ATTEMPTS = 5;
@@ -304,19 +316,21 @@ export class SessionStore {
    * gone, which is not the same as being signed out: another tab may have signed in again or rotated the
    * session while the request was under way. So the server is asked, and the request repeated while there
    * is a session of the same account.
+   *
+   * With `endEditLinks` the edit links of the texts end with all sessions.
    */
-  async signOut(scope: 'here' | 'everywhere'): Promise<SignOutResult> {
+  async signOut(scope: 'here' | 'everywhere', endEditLinks = false): Promise<SignOutResult> {
     const mine = loginOf(this.#view);
     for (let attempt = 0; attempt < SIGN_OUT_ATTEMPTS; attempt += 1) {
-      let answer: { readonly status: number; readonly ended: number | undefined };
+      let answer: Ended;
       try {
-        answer = await this.#end(scope);
+        answer = await this.#end(scope, endEditLinks);
       } catch {
         return { kind: 'unreachable' };
       }
       if (answer.status < 300) {
         this.left();
-        return { kind: 'signed-out', ended: answer.ended };
+        return { kind: 'signed-out', ended: answer.ended, editLinks: answer.editLinks };
       }
       if (answer.status === 403 && this.#replaced) {
         return { kind: 'replaced' };
@@ -338,15 +352,16 @@ export class SessionStore {
     return { kind: 'refused' };
   }
 
-  async #end(
-    scope: 'here' | 'everywhere',
-  ): Promise<{ readonly status: number; readonly ended: number | undefined }> {
+  async #end(scope: 'here' | 'everywhere', endEditLinks: boolean): Promise<Ended> {
     if (scope === 'here') {
       const { response } = await this.#client.DELETE('/api/v1/auth/session');
       return { status: response.status, ended: undefined };
     }
-    const { data, response } = await this.#client.DELETE('/api/v1/auth/sessions');
-    return { status: response.status, ended: data?.ended };
+    const { data, response } = await this.#client.DELETE(
+      '/api/v1/auth/sessions',
+      endEditLinks ? { params: { query: { end_edit_links: true } } } : {},
+    );
+    return { status: response.status, ended: data?.ended, editLinks: data?.ended_edit_links };
   }
 
   /** Asks the server something that needs no CSRF token; `undefined` when no answer came. */

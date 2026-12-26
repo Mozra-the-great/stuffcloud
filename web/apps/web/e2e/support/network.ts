@@ -264,6 +264,20 @@ function isCopyWithFiles(request: RecordedRequest, { pathname, search }: URL, pa
   );
 }
 
+/** Whether `url` ends all sessions of the own account and the edit links of its texts, asked for by the account page (#51). */
+function isSignOutWithLinks(
+  request: RecordedRequest,
+  { pathname, search }: URL,
+  page: URL,
+): boolean {
+  return (
+    request.method === 'DELETE' &&
+    search === '?end_edit_links=true' &&
+    page.pathname === '/account' &&
+    pathname === `${API_PREFIX}auth/sessions`
+  );
+}
+
 /** Whether `url` is the release of a former address of the server, with the confirmation it needs (SF53). */
 function isFormerAppRelease(
   request: RecordedRequest,
@@ -422,8 +436,8 @@ function isArchive(request: RecordedRequest, { pathname }: URL, page: URL): bool
  * exactly `?dry_run=true` to a write of a settings group, of the stored secrets, of one account or of its API
  * tokens or of a zone, the page of the own tokens the same to a write of those, `isDryRun`, the pages of the accounts
  * and of the audit log may filter their list, `isListSearch`, the page of the zones confirms the release of a former
- * address of the server, `isFormerAppRelease`, and the page of the own data asks for its copy with the files of the
- * sites, `isCopyWithFiles`). The archive of a site is sent with an `XMLHttpRequest` (`isArchive`). It may
+ * address of the server, `isFormerAppRelease`, the page of the own data asks for its copy with the files of the
+ * sites, `isCopyWithFiles`, and the account page signs out everywhere with the edit links, `isSignOutWithLinks`). The archive of a site is sent with an `XMLHttpRequest` (`isArchive`). It may
  * be a write with a body. A tool page, a frame inside one, the service worker, another origin, another path and a query
  * string stay violations, and a watched file must not be in such a request either.
  */
@@ -442,6 +456,7 @@ function isAccountCall(request: RecordedRequest, url: URL, appOrigin: string): b
       isListSearch(request, url, page) ||
       isDryRun(request, url, page) ||
       isCopyWithFiles(request, url, page) ||
+      isSignOutWithLinks(request, url, page) ||
       isFormerAppRelease(request, url, page))
   );
 }

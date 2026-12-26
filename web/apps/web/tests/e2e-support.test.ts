@@ -894,6 +894,29 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
     }
   });
 
+  it('lets the account page end the edit links with all sessions, and nothing wider', () => {
+    const strict = ['method', 'body', 'path'];
+    const page = `${ORIGIN}/account`;
+    const sessions = `${ORIGIN}/api/v1/auth/sessions`;
+    const url = `${sessions}?end_edit_links=true`;
+    const method = 'DELETE';
+    expect(check(call({ page, url, method }))).toEqual([]);
+    expect(check(call({ page, url, method }), false)).toEqual(strict);
+    expect(check(call({ page, url, method: 'POST' }))).toEqual(strict);
+    for (const other of ['/account/texts', '/account/data', '/admin', '/tools/base64']) {
+      expect(check(call({ page: `${ORIGIN}${other}`, url, method })), other).toEqual(strict);
+    }
+    for (const other of [
+      `${sessions}?end_edit_links=false`,
+      `${url}&x=1`,
+      `${sessions}?revoke_tokens=true`,
+      `${sessions}/x?end_edit_links=true`,
+      `${ORIGIN}/api/v1/auth/session?end_edit_links=true`,
+    ]) {
+      expect(check(call({ page, url: other, method })), other).toEqual(strict);
+    }
+  });
+
   it('lets the page of the own tokens ask for a dry run of those, and nothing wider', () => {
     const strict = ['method', 'body', 'path'];
     const page = `${ORIGIN}/account/tokens`;

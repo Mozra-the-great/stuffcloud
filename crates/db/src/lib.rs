@@ -147,9 +147,9 @@ pub use store::{
     REPAIRED, Stored, WriteContext, Written, etag_for,
 };
 pub use tokens::{
-    ActingToken, ApiToken, BootstrapToken, IssuedSecret, MAX_TOKENS_PER_ACCOUNT, ServiceDelete,
-    ServiceWrite, TokenFields, TokenLookup, TokenRevoke, TokenRevokeAll, TokenRotate, TokenWrite,
-    WrittenToken,
+    ActingToken, Along, ApiToken, BootstrapToken, IssuedSecret, MAX_TOKENS_PER_ACCOUNT,
+    ServiceDelete, ServiceWrite, SignedOut, TokenFields, TokenLookup, TokenRevoke, TokenRevokeAll,
+    TokenRotate, TokenWrite, WrittenToken,
 };
 pub use totp_secrets::{StoredTotp, TotpForm, TotpRewrap};
 pub use zones::{StoredZone, ZONE_KIND, ZoneDelete, ZoneWrite};

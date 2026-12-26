@@ -397,6 +397,24 @@ describe('the reset link', () => {
     ).toBeTruthy();
   });
 
+  it('ends the edit links too when the visitor wants that, and says it', async () => {
+    const { server, user } = withLink((s) => {
+      s.on(RESET, done());
+    });
+    const box = screen.getByRole<HTMLInputElement>('checkbox', {
+      name: 'Also end the edit links of my texts',
+    });
+    expect(box.checked).toBe(false);
+    await user.click(box);
+    await typeNew(user);
+    await press(user, button);
+    await screen.findByText(
+      /last changes\. The edit links of your texts have ended\. If you cannot sign in, ask the admin/,
+    );
+    expect(screen.queryByText(/still work too/)).toBeNull();
+    expect(sent(server, RESET)).toEqual([{ token: SECRET, password: NEXT, end_edit_links: true }]);
+  });
+
   it('checks the two fields first', async () => {
     const { server, user } = withLink(() => undefined);
     await press(user, button);

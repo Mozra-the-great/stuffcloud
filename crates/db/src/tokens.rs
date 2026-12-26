@@ -37,7 +37,7 @@
 //!   every descendant, in the same transaction, one audit row each. Revoking every token of an
 //!   account ([`Database::revoke_all_tokens`]) takes their descendants with them, and so do
 //!   deleting a service account, redeeming a password reset and ending every session with
-//!   the tokens ([`Database::end_user_sessions_and_tokens`]).
+//!   the tokens ([`Database::sign_out_everywhere`]).
 //! - A token that sends a write ([`ActingToken`], #317) changes or rotates only itself and the
 //!   tokens it made, directly or through others, so nothing it can reach escapes the cascade.
 //!   The write selects it by its id and the hash of the secret the request authenticated with,
@@ -75,6 +75,7 @@ use crate::admin_accounts::{is_disabled, revoke_own_invitations};
 use crate::auth::{
     USER_KIND, User, audit, audit_role, end_all, read_user, token_actor, touch_due, user_from,
 };
+use crate::edit_links::end_account_links;
 use crate::sign_in_changes::record as record_change;
 use crate::site_life::restart_grace_of_account;
 use crate::sites::{StrandedSites, files_wait_of, stranded_by_account};
@@ -286,6 +287,26 @@ pub enum TokenRevokeAll {
     Revoked(Vec<ApiToken>),
     /// The account does not exist (any more).
     UnknownOwner,
+}
+
+/// What else ends when a person signs out everywhere, when they ask for it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Along {
+    /// Every API token of the account, and what they made.
+    pub tokens: bool,
+    /// Every edit link of the texts of the account.
+    pub edit_links: bool,
+}
+
+/// What ended with [`Database::sign_out_everywhere`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedOut {
+    /// How many sessions.
+    pub sessions: usize,
+    /// The live tokens that were revoked.
+    pub tokens: Vec<ApiToken>,
+    /// How many edit links.
+    pub edit_links: usize,
 }
 
 /// Result of [`Database::put_service_account`].
@@ -1356,27 +1377,38 @@ impl Database {
         Ok(TokenRevokeAll::Revoked(revoked))
     }
 
-    /// Ends every session of an account and revokes every token of it (and what they made) in
-    /// one transaction: "log out everywhere" that also cuts the tokens. Returns how many sessions
-    /// ended and the live tokens revoked. `actor` is the audit actor of the session events and
-    /// `token_actor` the one of the revocations (the credential, #299).
+    /// Ends every session of an account in one transaction with what goes `along`: "log out everywhere". `actor` is the audit actor of the
+    /// session events and `credential` the one of the revocations and of the links that ended (#299).
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
-    pub fn end_user_sessions_and_tokens(
+    pub fn sign_out_everywhere(
         &self,
         user_id: i64,
-        actor: Option<&str>,
-        token_actor: Option<&str>,
+        along: Along,
+        (actor, credential): (Option<&str>, Option<&str>),
         now: i64,
-    ) -> Result<(usize, Vec<ApiToken>), DbError> {
+    ) -> Result<SignedOut, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let ended = end_all(&tx, user_id, actor, "session.ended_all", now)?;
-        let revoked = revoke_account_tokens(&tx, user_id, token_actor, now)?;
+        let sessions = end_all(&tx, user_id, actor, "session.ended_all", now)?;
+        let tokens = if along.tokens {
+            revoke_account_tokens(&tx, user_id, credential, now)?
+        } else {
+            Vec::new()
+        };
+        let edit_links = if along.edit_links {
+            end_account_links(&tx, user_id, credential, now)?
+        } else {
+            0
+        };
         tx.commit()?;
-        Ok((ended, revoked))
+        Ok(SignedOut {
+            sessions,
+            tokens,
+            edit_links,
+        })
     }
 
     /// Looks a token up by the hash of its secret at `now`. A valid token's use is recorded at

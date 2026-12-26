@@ -514,7 +514,7 @@ Authentication
   end after an idle and an absolute timeout (deployment configuration, defaults 8 hours and
   7 days), are never reused across a login (fixation) and end on logout, "logout everywhere"
   (`DELETE /api/v1/auth/sessions`; with `?revoke_tokens=true` it revokes the account's API
-  tokens too) and a role change. At most `STUFFCLOUD_SESSION_MAX_PER_USER` sessions per account (default 10):
+  tokens too, with `?end_edit_links=true` it ends the edit links of its texts, as a password reset does on request) and a role change. At most `STUFFCLOUD_SESSION_MAX_PER_USER` sessions per account (default 10):
   a login beyond it ends the oldest. Expired sessions and tokens are purged every 10 minutes.
   A session, invitation, reset link, sign-in challenge or open set-up of an authenticator app that begins more than 60 seconds ahead
   of the clock is over (ADR 0005, addendum of 2026-12-25).

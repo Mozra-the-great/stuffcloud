@@ -750,11 +750,12 @@ async fn reset_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         "password",
     )?;
     let new_hash = passwords.hash(&form.password).await?;
+    let end_edit_links = form.end_edit_links;
     let now = state.now_millis();
     let counts = state.clone();
     let redeemed = state
         .db(move |db| {
-            let redeemed = db.redeem_password_reset(&hash, &new_hash, now)?;
+            let redeemed = db.redeem_password_reset(&hash, &new_hash, end_edit_links, now)?;
             if let Some(user) = &redeemed {
                 // Every session of the account has ended, and its failed attempts with it (#331).
                 // In here, because this runs to its end also when the client hangs up (#342).
@@ -781,7 +782,7 @@ async fn reset_inner(state: &AppState, request: Request<Body>) -> Result<Respons
     ),
     request_body(content = PasswordResetRequest, description = "The token of the reset link and the new password"),
     responses(
-        (status = 204, description = "The password is set; every session of the account has ended (log in with the new password)"),
+        (status = 204, description = "The password is set; every session and every API token of the account has ended, and with `end_edit_links` every edit link of its texts (log in with the new password)"),
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
@@ -1204,7 +1205,11 @@ mod tests {
             .passwords()
             .hash_now("the new long passphrase")
             .unwrap();
-        assert!(db.redeem_password_reset(&link, &new, 2).unwrap().is_some());
+        assert!(
+            db.redeem_password_reset(&link, &new, false, 2)
+                .unwrap()
+                .is_some()
+        );
         drop(held);
         let response = racing.await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
@@ -1360,7 +1365,7 @@ mod tests {
             )
             .unwrap();
         assert!(
-            db.redeem_password_reset(&link, "reset-phc", now)
+            db.redeem_password_reset(&link, "reset-phc", false, now)
                 .unwrap()
                 .is_some()
         );

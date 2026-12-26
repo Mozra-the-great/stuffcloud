@@ -36,6 +36,7 @@
 "dry_run"
 "managed"
 "revoke_tokens"
+"end_edit_links"
 "files"
 "=true"
 "=false"

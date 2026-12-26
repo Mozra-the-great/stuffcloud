@@ -24,6 +24,10 @@ const LOGIN = 'POST /auth/login';
 const CONFIRM = 'POST /auth/login/second-factor';
 const LEAVE = 'DELETE /auth/session';
 const LEAVE_ALL = 'DELETE /auth/sessions';
+const linksBox = (): HTMLInputElement =>
+  screen.getByRole('checkbox', {
+    name: 'When I sign out everywhere, also end the edit links of my texts',
+  });
 
 const nameField = (): HTMLInputElement =>
   screen.getByRole('textbox', { name: 'Login name or e-mail address' });
@@ -665,20 +669,122 @@ describe('the account page', () => {
   });
 
   it('signs out everywhere, says what that covers and how many sessions it ended', async () => {
-    const { user, navigations } = await openAccount((s) => {
-      s.on(LEAVE_ALL, json({ ended: 1, revoked_tokens: 0 }));
+    const { server, user, navigations } = await openAccount((s) => {
+      s.on(LEAVE_ALL, json({ ended: 1, revoked_tokens: 0, ended_edit_links: 0 }));
     });
     const button = screen.getByRole('button', { name: 'Sign out everywhere' });
     expect(
       document.getElementById(must(button.getAttribute('aria-describedby')))?.textContent,
-    ).toBe(
-      'Ends the sessions of all your browsers and devices. API tokens stay valid, and so do the edit links of your texts.',
-    );
+    ).toBe('Ends the sessions of all your browsers and devices. API tokens stay valid.');
     await user.click(button);
     await waitFor(() => {
       expect(navigations).toEqual([['/login', { replace: true }]]);
     });
     expect(screen.getByText('You are signed out. 1 session was ended.')).toBeTruthy();
+    expect(server.seen.at(-1)?.url).not.toContain('end_edit_links');
+  });
+
+  it.each([
+    [1, '1 edit link was ended.'],
+    [0, '0 edit links were ended.'],
+  ])(
+    'ends the edit links with the sessions when the visitor wants that: %i',
+    async (ended, said) => {
+      const { server, user } = await openAccount((s) => {
+        s.on(LEAVE_ALL, json({ ended: 2, revoked_tokens: 0, ended_edit_links: ended }));
+      });
+      const box = linksBox();
+      expect(box.checked).toBe(false);
+      expect(
+        document.getElementById(must(box.getAttribute('aria-describedby')))?.textContent,
+      ).toMatch(/The links stay valid unless you tick this\.$/);
+      await user.click(box);
+      await press(user, 'Sign out everywhere');
+      expect(
+        await screen.findByText(`You are signed out. 2 sessions were ended. ${said}`),
+      ).toBeTruthy();
+      expect(server.seen.at(-1)?.url).toMatch(/\/auth\/sessions\?end_edit_links=true$/);
+    },
+  );
+
+  it('ends no edit link when only this browser is signed out', async () => {
+    const { server, user } = await openAccount((s) => {
+      s.on(LEAVE, new Response(null, { status: 204 }));
+    });
+    await user.click(linksBox());
+    await press(user, 'Sign out');
+    expect(await screen.findByText('You are signed out.')).toBeTruthy();
+    expect(server.operations().at(-1)).toBe(LEAVE);
+  });
+
+  it('says that the edit links did not end either when the session was gone already', async () => {
+    const { user } = await openAccount((s) => {
+      s.on(LEAVE_ALL, problem(401, 'unauthenticated'));
+      s.on(READ, signedIn(), signedOut());
+    });
+    await user.click(linksBox());
+    await press(user, 'Sign out everywhere');
+    expect(
+      await screen.findByText(/Sign in to end them\. The edit links of your texts were not ended/),
+    ).toBeTruthy();
+  });
+
+  const SESSIONS_OPEN = 'it is not certain whether your other sessions were ended.';
+  const LINKS_OPEN = 'Nor is it certain whether the edit links of your texts were ended.';
+  const LINKS_STAYED = 'The edit links of your texts were not ended.';
+  it.each([
+    ['with the links both times', [true, true], [SESSIONS_OPEN, LINKS_OPEN]],
+    ['with the links only at first', [true, false], [SESSIONS_OPEN, LINKS_OPEN]],
+    ['with the links only at last', [false, true], [SESSIONS_OPEN, LINKS_STAYED]],
+    ['with the links in between', [false, true, false], [SESSIONS_OPEN, LINKS_OPEN]],
+    ['without the links', [false, false], [SESSIONS_OPEN]],
+  ])(
+    'says that it is not certain what ended when an answer was lost before: %s',
+    async (_, choices, said) => {
+      const { user } = await openAccount((s) => {
+        const lost = choices.slice(1).map(() => 'lost' as const);
+        s.on(LEAVE_ALL, ...lost, problem(401, 'unauthenticated'));
+        s.on(READ, signedIn(), signedOut());
+      });
+      for (const [n, links] of choices.entries()) {
+        if (linksBox().checked !== links) {
+          await user.click(linksBox());
+        }
+        await press(user, 'Sign out everywhere');
+        if (n < choices.length - 1) {
+          await waitFor(() => {
+            expect(alertText()).toBe('The server does not answer. You may still be signed in.');
+          });
+        }
+      }
+      const text = (await screen.findByText(/^This browser is signed out\./)).textContent;
+      for (const sentence of [SESSIONS_OPEN, LINKS_OPEN, LINKS_STAYED]) {
+        expect(text.includes(sentence), sentence).toBe(said.includes(sentence));
+      }
+      expect(text).not.toContain('signed out already');
+    },
+  );
+
+  it.each([
+    ['only this browser was to be signed out', 'Sign out', LEAVE, 'lost' as const],
+    ['the server refused it', 'Sign out everywhere', LEAVE_ALL, problem(400, 'bad-request')],
+  ])('is certain that nothing else ended when %s before', async (_, button, operation, step) => {
+    const { server, user } = await openAccount((s) => {
+      s.on(operation, step);
+      s.on(READ, signedIn(), signedOut());
+    });
+    await user.click(linksBox());
+    await press(user, button);
+    await waitFor(() => {
+      expect(alertText()).not.toBe('');
+    });
+    server.on(LEAVE_ALL, problem(401, 'unauthenticated'));
+    await press(user, 'Sign out everywhere');
+    expect(
+      await screen.findByText(
+        /so your other sessions were not ended.*links of your texts were not/,
+      ),
+    ).toBeTruthy();
   });
 
   it('does not claim that the other sessions ended when this one was gone already', async () => {

@@ -4,7 +4,21 @@ use stuffcloud_core::session::{Role, SessionAge, Timeouts, UserKind};
 use stuffcloud_core::token::Token;
 
 use super::*;
-use crate::{AuditEntry, BUSY_TIMEOUT};
+use crate::{Along, AuditEntry, BUSY_TIMEOUT};
+
+impl Database {
+    /// Logout everywhere that takes nothing else along; returns how many sessions ended.
+    pub(crate) fn end_user_sessions(
+        &self,
+        user_id: i64,
+        actor: Option<&str>,
+        now: i64,
+    ) -> Result<usize, DbError> {
+        let ended = self.sign_out_everywhere(user_id, Along::default(), (actor, None), now)?;
+        assert_eq!((ended.tokens, ended.edit_links), (vec![], 0));
+        Ok(ended.sessions)
+    }
+}
 
 const T: Timeouts = Timeouts {
     idle_ms: 10 * TOUCH_INTERVAL_MS,

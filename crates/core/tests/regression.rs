@@ -202,7 +202,7 @@ fn write_query_attacks_are_rejected() {
     }
 }
 
-/// #299: the flag that makes "log out everywhere" revoke the API tokens too must never be read
+/// #299: the flags that make "log out everywhere" revoke the API tokens or end the edit links too must never be read
 /// as set by a misspelling, an odd spelling or a repeat, and never as unset by one either: a
 /// caller that did not get exactly what it asked for gets an error instead.
 const SESSIONS_QUERY_ATTACKS: &[&str] = &[
@@ -221,6 +221,11 @@ const SESSIONS_QUERY_ATTACKS: &[&str] = &[
     "revoke_tokens",
     "dry_run=true",
     "revoke_tokens=true&dry_run=true",
+    "end_edit_link=true",
+    "end_edit_links=1",
+    "end_edit_links",
+    "end_edit_links=true&end_edit_links=false",
+    "revoke_tokens=true&end_edit_links=yes",
 ];
 
 #[test]

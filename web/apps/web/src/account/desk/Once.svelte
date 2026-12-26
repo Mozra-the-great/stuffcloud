@@ -16,6 +16,7 @@
     copy: string;
     /** What the confirmation calls it: never the value itself. */
     name: string;
+    /** Leaves this step. A page with a list calls `desk.renew()`: the list does not know the change yet. */
     ondone: () => void;
     children?: Snippet;
   }

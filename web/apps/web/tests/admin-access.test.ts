@@ -93,7 +93,7 @@ afterEach(() => {
 describe('invitations', () => {
   const list = async (
     prepare: (server: FakeServer) => void,
-    ...answers: Response[]
+    ...answers: (Response | Promise<Response>)[]
   ): Promise<Opened> => {
     const opened = admin('invitations', (server) => {
       server.on(`GET ${INVITATIONS}`, ...answers);
@@ -102,6 +102,29 @@ describe('invitations', () => {
     await heading('Pending invitations');
     return opened;
   };
+
+  it('shows no list of before while it reads the one with the new invitation', async () => {
+    const late = later();
+    const { user } = await list(
+      (server) => {
+        server.on(`POST ${INVITATIONS}`, link());
+      },
+      invitations(),
+      late.answer,
+    );
+    await press(user, 'Create the invitation');
+    await heading('The invitation is ready');
+    await press(user, 'Done');
+    expect(screen.queryByRole('heading', { name: 'Pending invitations' })).toBeNull();
+    expect(document.body.innerHTML).not.toContain('a'.repeat(64));
+    expect(document.activeElement?.textContent).toBe('Loading the list');
+    late.send(invitations(1));
+    const shown = await heading('Pending invitations');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(shown);
+    });
+    expect(rows()).toHaveLength(1);
+  });
 
   it('shows the link of a new one once', async () => {
     const opened = await list(

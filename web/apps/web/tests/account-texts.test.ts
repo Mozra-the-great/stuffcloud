@@ -511,16 +511,13 @@ describe('the page of the owner', () => {
     await press(user, 'New link');
     await screen.findByText(URL_);
     await press(user, 'Done');
-    // The secret goes at once; the row does not know the new link yet.
+    // The secret goes at once, and so does the row, which does not know the new link yet.
     expect(document.body.innerHTML).not.toContain(SECRET);
-    const withdraw = (): HTMLButtonElement =>
-      screen.getByRole('button', { name: 'Withdraw the link of garden.example.org' });
-    expect(withdraw().disabled).toBe(true);
+    const name = 'Withdraw the link of garden.example.org';
+    expect(screen.queryByRole('button', { name })).toBeNull();
     const now = { title: 'Notes', edit_link_since: SINCE };
     answer(sites([site(1, {}, now)]));
-    await vi.waitFor(() => {
-      expect(withdraw().disabled).toBe(false);
-    });
+    await screen.findByRole('button', { name });
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Your texts' }));
     await press(user, 'Withdraw the link of garden.example.org');
     await press(user, 'Withdraw the link');

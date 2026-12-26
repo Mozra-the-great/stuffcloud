@@ -226,6 +226,30 @@ describe('the page', () => {
     expect(document.body.innerHTML).not.toContain(SECRET);
   });
 
+  it('shows no row of before while it reads the list after a new secret', async () => {
+    const late = later();
+    const { user } = mine((server) => {
+      server.on(`POST ${ONE}/rotate`, json({ dry_run: true }), json({ secret: SECRET }));
+      server.on(LIST, tokens(token('nightly')), late.answer);
+    });
+    await heading('Your tokens');
+    await press(user, 'New secret for nightly');
+    await heading('Make a new secret for nightly?');
+    await press(user, 'New secret');
+    await heading('The token nightly is ready');
+    await press(user, 'Done');
+    // The row of before has an old version: a change of it would be refused.
+    expect(screen.queryByRole('button', { name: 'Revoke nightly' })).toBeNull();
+    expect(document.body.innerHTML).not.toContain(SECRET);
+    expect(document.activeElement?.textContent).toBe('Loading the list');
+    late.send(tokens(token('nightly')));
+    const shown = await heading('Your tokens');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(shown);
+    });
+    expect(screen.getByRole('button', { name: 'Revoke nightly' })).toBeTruthy();
+  });
+
   it('asks before it revokes one, and names the tokens of others that go with it', async () => {
     const opened = mine((server) => {
       const cascaded = [token('child'), token('robot', {}, { owner: 'backup-bot' })];

@@ -1,10 +1,12 @@
 use std::io;
 
 use stuffcloud_core::archive_settings::{MOST_AT_ONCE, MOST_AT_ONCE_PER_ACCOUNT};
-use stuffcloud_core::text_settings::TextSettings;
+use stuffcloud_core::settings::{DEFAULT_SITE_FILES, MAX_SITE_ENTRIES};
+use stuffcloud_core::text_settings::{MOST_FILES, TextSettings};
 use stuffcloud_storage::DraftId;
 
 use super::*;
+use crate::archive_trial::while_unpacking;
 
 const USAGE: Usage = Usage {
     bytes: 10,
@@ -262,7 +264,7 @@ fn whoever_is_long_at_sending_texts_has_to_pause() {
     assert!(hosting.begin_text_body(4, large, Shares::ONE).is_ok());
     let most = send(3, large, whole, 150 * second);
     assert!(most > 299 * second && most <= 300 * second, "{most:?}");
-    hosting.sweep_paces(0);
+    hosting.sweep_paces(0, 0);
     assert!(hosting.text_sending.counted(3, Instant::now()).is_some());
 }
 
@@ -532,20 +534,20 @@ fn who_made_no_site_for_a_while_is_forgotten() {
     let refused = hosting.admit_creation(1, 1000).unwrap_err();
     assert_eq!(refused.kind(), ProblemKind::TooManyRequests);
     assert_eq!(hosting.creations.len(), 1);
-    hosting.sweep_paces(1000 + 20 * 60_000 - 1);
+    hosting.sweep_paces(1000 + 20 * 60_000 - 1, 1000 + 20 * 60_000 - 1);
     assert_eq!(hosting.creations.len(), 1);
-    hosting.sweep_paces(1000 + 20 * 60_000);
+    hosting.sweep_paces(1000 + 20 * 60_000, 1000 + 20 * 60_000);
     assert_eq!(hosting.creations.len(), 0);
     // The same for the other paces.
     hosting.admit_write(1, 1000).unwrap();
     hosting.admit_file(1, 1000).unwrap();
-    hosting.sweep_paces(1000 + 100 - 1);
+    hosting.sweep_paces(1000 + 100 - 1, 1000 + 100 - 1);
     assert_eq!((hosting.writes.len(), hosting.file_writes.len()), (1, 1));
-    hosting.sweep_paces(1000 + 100);
+    hosting.sweep_paces(1000 + 100, 1000 + 100);
     assert_eq!((hosting.writes.len(), hosting.file_writes.len()), (1, 0));
-    hosting.sweep_paces(1000 + 30_000 - 1);
+    hosting.sweep_paces(1000 + 30_000 - 1, 1000 + 30_000 - 1);
     assert_eq!(hosting.writes.len(), 1);
-    hosting.sweep_paces(1000 + 30_000);
+    hosting.sweep_paces(1000 + 30_000, 1000 + 30_000);
     assert_eq!(hosting.writes.len(), 0);
 }
 
@@ -581,6 +583,91 @@ fn files_take_nothing_from_the_changes_of_an_account() {
     // Somebody else has a budget of their own.
     hosting.admit_write(2, now).unwrap();
     hosting.admit_file(2, now).unwrap();
+}
+
+/// #544: with the numbers of every instance: which archives begin, and how long the next one waits.
+#[test]
+fn an_archive_begins_when_a_file_could_be_sent() {
+    let now = 1000;
+    let wait = |hosting: &Hosting, now| {
+        let refused = hosting.check_archive(1, now).unwrap_err();
+        assert_eq!(refused.kind(), ProblemKind::TooManyRequests);
+        let said = refused.body().detail.unwrap();
+        assert!(
+            said.contains("Nothing of this archive was unpacked"),
+            "{said}"
+        );
+        refused.retry_after().unwrap()
+    };
+    // Eighteen of the largest default sites one after the other, without a wait. The next needs its first file to be made up for.
+    let hosting = Hosting::default();
+    for _ in 0..18 {
+        hosting.check_archive(1, now).unwrap();
+        hosting.count_entries(1, now, u64::from(DEFAULT_SITE_FILES));
+    }
+    assert_eq!(wait(&hosting, now), 1);
+    hosting.check_archive(1, now + 100).unwrap();
+    hosting.count_entries(1, now + 100, u64::from(DEFAULT_SITE_FILES));
+    assert_eq!(wait(&hosting, now + 100), 500);
+    // Somebody else has a pace of their own.
+    hosting.check_archive(2, now).unwrap();
+
+    // The largest site there can be goes through when the account has one file left.
+    let hosting = Hosting::default();
+    for _ in 0..89_999 {
+        hosting.admit_file(1, now).unwrap();
+    }
+    hosting.check_archive(1, now).unwrap();
+    let largest = u64::from(MAX_SITE_ENTRIES);
+    hosting.count_entries(1, now, largest);
+    hosting.count_entries(1, now, largest);
+    // 199 999 are beyond the burst, and one more is the next file.
+    assert_eq!(wait(&hosting, now), 20_000);
+    let refused = hosting.admit_file(1, now).unwrap_err();
+    assert_eq!(refused.retry_after(), Some(20_000));
+    assert_eq!(wait(&hosting, now + 19_999_999), 1);
+    hosting.check_archive(1, now + 20_000_000).unwrap();
+}
+
+/// The overdraft is what one account can take beyond the burst, so none of it is forgotten: its archives at once, with the folder around each,
+/// and the texts that the pace of changes lets through at once.
+#[test]
+fn the_overdraft_holds_all_that_never_waits() {
+    let archives = i64::from(MOST_AT_ONCE_PER_ACCOUNT) * (2 * i64::from(MAX_SITE_ENTRIES) + 1);
+    let largest = while_unpacking(Limits {
+        bytes: 1,
+        files: u64::from(MAX_SITE_ENTRIES),
+        folders: u64::from(MAX_SITE_ENTRIES),
+    });
+    assert_eq!(largest.files + largest.folders, 200_001);
+    // Its files, the page, and the directory of the files.
+    let text = i64::from(MOST_FILES) + 2;
+    let entries = archives + WRITE_PACE.burst * text;
+    assert_eq!(FILE_PACE.overdraft, entries);
+    // While something is made up for, texts take less than is given back, so they never add to it for long.
+    assert!(text * FILE_PACE.interval_ms < WRITE_PACE.interval_ms);
+
+    let hosting = Hosting::default();
+    for _ in 0..90_000 {
+        hosting.admit_file(1, 0).unwrap();
+    }
+    hosting.count_entries(1, 0, u64::try_from(entries - 1).unwrap());
+    let wait = |hosting: &Hosting| hosting.admit_file(1, 0).unwrap_err().retry_after();
+    assert_eq!(wait(&hosting), Some(86_061));
+    assert_eq!(hosting.file_writes.check(1, 0), Err(86_060_400));
+    hosting.count_entries(1, 0, 1);
+    assert_eq!(hosting.file_writes.check(1, 0), Err(86_060_500));
+    hosting.count_entries(1, 0, u64::MAX);
+    assert_eq!(hosting.file_writes.check(1, 0), Err(86_060_500));
+}
+
+/// What comes through edit links counts for nobody, because their pace of changes keeps it below the pace of files.
+#[test]
+fn what_edit_links_can_write_stays_below_the_pace_of_files() {
+    let text = i64::from(MOST_FILES) + 2;
+    assert_eq!(WRITE_PACE.burst * text, 60_600);
+    assert!(WRITE_PACE.burst * text < FILE_PACE.burst);
+    assert!(text * FILE_PACE.interval_ms < WRITE_PACE.interval_ms);
 }
 
 const NOTHING: Needed = Needed {

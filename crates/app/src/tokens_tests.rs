@@ -91,6 +91,7 @@ fn a_pace_admits_a_burst_then_the_sustained_rate() {
     let pace = Pace {
         interval_ms: 100,
         burst: 3,
+        overdraft: 0,
     };
     let paces = TokenPaces::new(pace);
     assert!(paces.is_empty());
@@ -112,12 +113,45 @@ fn a_pace_admits_a_burst_then_the_sustained_rate() {
     assert!(paces.is_empty());
 }
 
+/// #544: a question counts nothing, and what is counted without a question makes the next one wait. With and without a place in the table.
+#[test]
+fn what_is_counted_at_once_makes_the_next_one_wait() {
+    let pace = Pace {
+        interval_ms: 100,
+        burst: 3,
+        overdraft: 10,
+    };
+    for capacity in [1, 0] {
+        let paces = TokenPaces::with_capacity(pace, capacity);
+        for _ in 0..5 {
+            assert_eq!(paces.check(1, 1000), Ok(()), "{capacity}");
+        }
+        assert!(paces.is_empty(), "nothing was counted: {capacity}");
+        paces.charge(1, 1000, 2);
+        assert_eq!(paces.len(), capacity);
+        assert_eq!(paces.check(1, 1000), Ok(()), "{capacity}");
+        paces.charge(1, 1000, 4);
+        assert_eq!(paces.check(1, 1000), Err(400), "{capacity}");
+        assert_eq!(paces.admit(1, 1000), Err(400), "{capacity}");
+        assert_eq!(paces.check(1, 1399), Err(1), "{capacity}");
+        assert_eq!(paces.check(1, 1400), Ok(()), "{capacity}");
+        assert_eq!(paces.admit(1, 1400), Ok(()), "{capacity}");
+        assert_eq!(paces.check(1, 1400), Err(100), "{capacity}");
+        // The clock is set back: the question alone brings the state down, so the wait runs out.
+        paces.charge(1, 1_000_000, 1);
+        assert_eq!(paces.check(1, 1000), Err(1100), "{capacity}");
+        assert_eq!(paces.check(1, 2099), Err(1), "{capacity}");
+        assert_eq!(paces.check(1, 2100), Ok(()), "{capacity}");
+    }
+}
+
 /// #337: a token that was busy when the clock was set back waited until the clock had caught up.
 #[test]
 fn a_clock_that_is_set_back_costs_one_interval() {
     let pace = Pace {
         interval_ms: 100,
         burst: 3,
+        overdraft: 0,
     };
     for capacity in [1, 0] {
         // Without a place in the table the shared pace follows the same rule.
@@ -140,6 +174,10 @@ struct Stepping {
 }
 
 impl crate::state::Clock for Stepping {
+    fn steady_millis(&self) -> i64 {
+        self.now_millis()
+    }
+
     fn now_millis(&self) -> i64 {
         self.next
             .fetch_add(self.step, std::sync::atomic::Ordering::SeqCst)
@@ -208,6 +246,7 @@ fn a_full_pace_table_forgets_idle_tokens_and_never_grows() {
     let pace = Pace {
         interval_ms: 100,
         burst: 2,
+        overdraft: 0,
     };
     let paces = TokenPaces::with_capacity(pace, 2);
     assert_eq!(paces.admit(1, 0), Ok(()));
@@ -235,6 +274,7 @@ fn the_tokens_without_a_place_share_one_pace() {
     let pace = Pace {
         interval_ms: 100,
         burst: 2,
+        overdraft: 0,
     };
     let paces = TokenPaces::with_capacity(pace, 1);
     // One token whose reserve is spent until 100 000, and so never idle here.
@@ -262,6 +302,7 @@ fn a_full_table_is_searched_at_most_once_a_second() {
     let pace = Pace {
         interval_ms: 100,
         burst: 2,
+        overdraft: 0,
     };
     assert_eq!(PACE_SWEEP_MS, 1000);
     let paces = TokenPaces::with_capacity(pace, 1);
@@ -304,6 +345,7 @@ fn only_a_new_token_in_a_full_table_sweeps_idle_ones() {
     let pace = Pace {
         interval_ms: 100,
         burst: 2,
+        overdraft: 0,
     };
     let paces = TokenPaces::with_capacity(pace, 3);
     assert_eq!(paces.admit(1, 0), Ok(()));
@@ -1627,7 +1669,7 @@ proptest::proptest! {
         requests in proptest::collection::vec((0_i64..12, 0_i64..400), 0..200),
         capacity in 1_usize..6,
     ) {
-        let paces = TokenPaces::with_capacity(Pace { interval_ms: 100, burst: 3 }, capacity);
+        let paces = TokenPaces::with_capacity(Pace { interval_ms: 100, burst: 3, overdraft: 0 }, capacity);
         let mut now = 0_i64;
         for (token, step) in requests {
             now += step;
@@ -1645,7 +1687,7 @@ proptest::proptest! {
         requests in proptest::collection::vec(0_i64..1000, 1..400),
         capacity in 1_usize..6,
     ) {
-        let pace = Pace { interval_ms: 100, burst: 3 };
+        let pace = Pace { interval_ms: 100, burst: 3, overdraft: 0 };
         let paces = TokenPaces::with_capacity(pace, capacity);
         // All at one instant: nothing is idle, nothing catches up.
         let admitted = requests
@@ -1662,7 +1704,7 @@ proptest::proptest! {
     fn a_remembered_token_never_beats_its_pace(
         requests in proptest::collection::vec((0_i64..4, 0_i64..250), 1..300),
     ) {
-        let pace = Pace { interval_ms: 100, burst: 3 };
+        let pace = Pace { interval_ms: 100, burst: 3, overdraft: 0 };
         let paces = TokenPaces::with_capacity(pace, 4);
         let mut now = 0_i64;
         let mut admitted = [0_i64; 4];

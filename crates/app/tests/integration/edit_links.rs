@@ -65,7 +65,7 @@ impl Hosted {
     }
 
     /// Changes the text as it is now.
-    async fn change_with(&self, secret: &str, text: &Value) -> Reply {
+    pub(crate) async fn change_with(&self, secret: &str, text: &Value) -> Reply {
         let etag = self.read_with(secret).await;
         let etag = etag.header("etag").unwrap_or("\"none\"").to_owned();
         self.change_if(secret, LINKED, Some(&etag), text).await

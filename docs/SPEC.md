@@ -666,7 +666,8 @@ storage every file and every directory counts 4 096 bytes on top of its content,
 numbers for anonymous users come with anonymous hosting (#54); until then every write needs an account.
 
 Rate limits per IP (in memory, not persisted) and per account. An account makes 20 sites at once, then one a minute. Its other changes
-of sites have a pace too (300 at once, then 2 a minute), and so have its files (90 000 at once, then 10 a second). Taking a site offline, deleting it and dropping a version never wait. 32 uploads run at once, 4 for
+of sites have a pace too (300 at once, then 2 a minute), and so have its files and directories (90 000 at once, then 10 a second). An archive begins when one file could be sent and is not stopped
+by this pace; what it takes beyond it has to be made up for before the next file or archive (ADR 0057). What comes through the edit links of its texts does not count for it. Taking a site offline, deleting it and dropping a version never wait. 32 uploads run at once, 4 for
 one account; one that sends nothing for 30 seconds, less than 8 KiB a second after the first minute, or for longer than an hour ends. 16 other requests that use the store (list files, remove one, start or publish a version)
 run at once, 4 for one account; lists of files come in pages (ADR 0057).
 

@@ -328,6 +328,7 @@ async fn store(state: AppState, upload: Upload) -> Result<FileWritten, Problem> 
     let files = hosting.files()?;
     let (site, length, now) = (upload.site, upload.length, state.now_millis());
     let (host, version) = (upload.host, upload.version.clone());
+    let user_id = host.user_id();
     let needs = needs(&upload.path, length);
     let room = state
         .db_as(&upload.caller, move |db| {
@@ -386,6 +387,17 @@ async fn store(state: AppState, upload: Upload) -> Result<FileWritten, Problem> 
         Err(StorageError::Io { .. }) => None,
         Err(_nothing_changed) => Some(UsageChange::default()),
     };
+    // The file was counted when it was announced; now the directories that were made for it.
+    let folders = match &stored {
+        Ok(stored) => {
+            let change = stored.change;
+            change.after.folders.saturating_sub(change.before.folders)
+        }
+        // Nobody knows how many of them were there before the disk failed or was full.
+        Err(StorageError::Io { .. } | StorageError::Full) => needs.folders,
+        Err(_nothing_changed) => 0,
+    };
+    hosting.count_entries(user_id, state.steady_millis(), folders);
     if let Some(change) = change {
         settle(&state, &upload.version, needs, change).await?;
     }
@@ -422,7 +434,7 @@ async fn put_file_inner(
     let host = Host::of(&parts)?;
     state
         .hosting()
-        .admit_file(host.user_id(), state.now_millis())?;
+        .admit_file(host.user_id(), state.steady_millis())?;
     plain(&parts)?;
     let (site, version, path) = key.split()?;
     if ContentRule::of(&path).delivery(SiteClass::Account) == Delivery::Refuse {
@@ -477,7 +489,7 @@ async fn put_file_inner(
         (status = 404, description = "The caller has no such site, or it has no such version", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The site or the account would have too much (limit-reached; a file that is replaced counts until the new one is there), the name collides with one that is there, or the version is being published or an archive is being unpacked into it (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 411, description = "No Content-Length", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many uploads at once, of the account or in all, or too many files in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many uploads at once, of the account or in all, or too many files in a short time, where directories and what came out of archives count too; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used or has no room to spare (storage-unavailable), or the file came too slowly (timeout)", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -502,7 +514,7 @@ async fn delete_file_inner(
     let host = Host::of(&parts)?;
     state
         .hosting()
-        .admit_file(host.user_id(), state.now_millis())?;
+        .admit_file(host.user_id(), state.steady_millis())?;
     plain(&parts)?;
     let (site, version, path) = key.split()?;
     let _files = state.hosting().files()?;
@@ -567,7 +579,7 @@ async fn delete_file_inner(
         (status = 403, description = "The token lacks the permission sites:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site, it has no such version, or that has no such file", body = ProblemBody, content_type = "application/problem+json"),
         (status = 409, description = "The version is being published or an archive is being unpacked into it (conflict), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many requests for files at once, of the account or in all, or too many files in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests for files at once, of the account or in all, or too many files in a short time, where directories and what came out of archives count too; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]

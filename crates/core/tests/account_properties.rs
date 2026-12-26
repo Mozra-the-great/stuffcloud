@@ -14,7 +14,7 @@ use stuffcloud_core::account::{
     PasswordProblem, normalize_identifier, normalize_password,
 };
 use stuffcloud_core::client_ip::{Bucket, ProxyList, client_address, is_internal, unlisted_proxy};
-use stuffcloud_core::throttle::{Failures, Rule};
+use stuffcloud_core::throttle::{Failures, Pace, Rule};
 
 const RULE: Rule = Rule {
     free: 5,
@@ -130,6 +130,45 @@ proptest! {
             if refused {
                 prop_assert_eq!(checked, RULE.free + 1);
             }
+        }
+    }
+
+    /// #544: however requests and pieces of work follow each other, an account never gets more than the burst, the sustained rate, and
+    /// once the largest work that can run at a time. The overdraft does not come again with each new work.
+    #[test]
+    fn work_that_overdraws_a_pace_is_made_up_for(
+        steps in proptest::collection::vec((0_i64..400, 0_u8..3, 1_i64..=20), 1..300),
+    ) {
+        const AT_ONCE: usize = 3;
+        const LARGEST: i64 = 20;
+        let pace = Pace { interval_ms: 100, burst: 5, overdraft: 60 };
+        let (start, mut now, mut tat, mut taken) = (1_000_000, 1_000_000, 0, 0);
+        let mut running: Vec<i64> = Vec::new();
+        for (step, kind, size) in steps {
+            now += step;
+            match (kind, pace.admit(tat, now)) {
+                (0, Ok(next)) => {
+                    tat = next;
+                    taken += 1;
+                }
+                // It begins, and nothing of it is counted yet.
+                (1, Ok(_)) if running.len() < AT_ONCE => running.push(LARGEST),
+                (2, _) => if let Some(left) = running.pop() {
+                    let part = left.min(size);
+                    tat = pace.charge(tat, now, part);
+                    taken += part;
+                    if left > part {
+                        running.insert(0, left - part);
+                    }
+                },
+                (_, Ok(_)) => {}
+                (_, Err(wait)) => {
+                    prop_assert!(wait > 0 && wait <= pace.interval_ms * (1 + pace.overdraft));
+                    prop_assert!(pace.admit(tat, now + wait - 1).is_err());
+                    prop_assert!(pace.admit(tat, now + wait).is_ok());
+                }
+            }
+            prop_assert!(taken <= pace.burst + pace.overdraft + (now - start) / pace.interval_ms);
         }
     }
 

@@ -83,6 +83,8 @@ pub(crate) fn cheap_accounts_behind(proxies: &str) -> stuffcloud_app::accounts::
 pub(crate) struct SteppingClock {
     offset: AtomicI64,
     step: i64,
+    /// How far the time of the day was set back.
+    behind: AtomicI64,
 }
 
 impl Default for SteppingClock {
@@ -90,6 +92,7 @@ impl Default for SteppingClock {
         Self {
             offset: AtomicI64::new(0),
             step: 1000,
+            behind: AtomicI64::new(0),
         }
     }
 }
@@ -101,11 +104,21 @@ impl SteppingClock {
     pub(crate) fn advance(&self, millis: i64) {
         let _ = self.offset.fetch_add(millis, Ordering::SeqCst);
     }
+
+    /// Somebody sets the time of the day back. What only passes does not notice.
+    pub(crate) fn set_back(&self, millis: i64) {
+        let _ = self.behind.fetch_add(millis, Ordering::SeqCst);
+    }
 }
 
 impl Clock for SteppingClock {
     fn now_millis(&self) -> i64 {
         EPOCH + self.offset.fetch_add(self.step, Ordering::SeqCst)
+            - self.behind.load(Ordering::SeqCst)
+    }
+
+    fn steady_millis(&self) -> i64 {
+        self.offset.load(Ordering::SeqCst)
     }
 }
 
@@ -243,6 +256,7 @@ impl TestApp {
             SteppingClock {
                 offset: AtomicI64::new(0),
                 step: 0,
+                behind: AtomicI64::new(0),
             },
         )
     }
@@ -255,6 +269,7 @@ impl TestApp {
             SteppingClock {
                 offset: AtomicI64::new(0),
                 step: 0,
+                behind: AtomicI64::new(0),
             },
             MailMode::Off,
             proxies,
@@ -267,6 +282,7 @@ impl TestApp {
         let frozen = SteppingClock {
             offset: AtomicI64::new(0),
             step: 0,
+            behind: AtomicI64::new(0),
         };
         Self::build_at(
             origin,
@@ -306,6 +322,7 @@ impl TestApp {
             SteppingClock {
                 offset: AtomicI64::new(0),
                 step: 0,
+                behind: AtomicI64::new(0),
             },
             MailMode::Working(
                 MapEnvironment::default().with("STUFFCLOUD_SECRET_SMTP", SMTP_PASSWORD),

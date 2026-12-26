@@ -130,14 +130,19 @@ impl Rule {
 /// A request at `now` is admitted when that moment, plus one more interval, lies at most
 /// `burst` intervals ahead of `now`; it then moves the moment by one interval. A key that has
 /// been quiet catches up, but never collects more than `burst` requests in reserve.
-/// A moment further ahead than `burst` intervals comes from a clock that was set back since; it
-/// counts as `burst` intervals ([`Pace::current`]).
+/// Work whose size is known only while it goes on is counted as it comes ([`Pace::charge`]) and is not
+/// stopped: it may *begin* when one request would be admitted, and what it takes beyond the burst has to
+/// be made up for before anything else is admitted. So the sustained rate holds over any longer time.
+/// A moment further ahead than `burst` and `overdraft` intervals comes from a clock that was set back
+/// since; it counts as that many intervals ([`Pace::current`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pace {
     /// Milliseconds per request at the sustained rate (100 means 10 requests a second).
     pub interval_ms: i64,
     /// How many requests may come at once after a quiet time.
     pub burst: i64,
+    /// How many more than the burst work that has begun can take ([`Pace::charge`]); 0 where there is none.
+    pub overdraft: i64,
 }
 
 impl Pace {
@@ -146,12 +151,15 @@ impl Pace {
         now.saturating_add(self.interval_ms.saturating_mul(self.burst))
     }
 
-    /// The state `tat` as it counts at `now`: never further ahead than a spent burst. Whoever
+    /// The state `tat` as it counts at `now`: never further ahead than a spent burst and overdraft. Whoever
     /// keeps the state has to keep this one, also when [`Pace::admit`] refuses: otherwise a key
     /// that was busy before the clock was set back waits until the clock has caught up (#337).
     #[must_use]
     pub fn current(&self, tat: i64, now: i64) -> i64 {
-        tat.min(self.limit(now))
+        tat.min(
+            self.limit(now)
+                .saturating_add(self.interval_ms.saturating_mul(self.overdraft)),
+        )
     }
 
     /// Admits a request at `now` for a key whose theoretical arrival time is `tat` (0 for a
@@ -159,8 +167,8 @@ impl Pace {
     ///
     /// # Errors
     ///
-    /// The wait in milliseconds until the request would be admitted, at most one interval; the
-    /// state is [`Pace::current`] then.
+    /// The wait in milliseconds until the request would be admitted, at most one interval and the
+    /// overdraft; the state is [`Pace::current`] then.
     pub fn admit(&self, tat: i64, now: i64) -> Result<i64, i64> {
         let limit = self.limit(now);
         let next = self
@@ -172,6 +180,16 @@ impl Pace {
         } else {
             Ok(next)
         }
+    }
+
+    /// The state after `count` more at `now`, by work that was admitted when it began. Nothing is refused:
+    /// what is beyond the burst makes everything wait that comes afterwards.
+    #[must_use]
+    pub fn charge(&self, tat: i64, now: i64, count: i64) -> i64 {
+        let spent = tat
+            .max(now)
+            .saturating_add(self.interval_ms.saturating_mul(count));
+        self.current(spent, now)
     }
 
     /// Whether a key with this state can be forgotten at `now` (it would start fresh anyway).
@@ -310,6 +328,7 @@ mod tests {
     const PACE: Pace = Pace {
         interval_ms: 100,
         burst: 3,
+        overdraft: 0,
     };
 
     #[test]
@@ -333,6 +352,7 @@ mod tests {
         let single = Pace {
             interval_ms: 1000,
             burst: 1,
+            overdraft: 0,
         };
         assert_eq!(single.admit(0, 5000), Ok(6000));
         assert_eq!(single.admit(6000, 5000), Err(1000));
@@ -357,7 +377,34 @@ mod tests {
         let huge = Pace {
             interval_ms: i64::MAX,
             burst: i64::MAX,
+            overdraft: 0,
         };
         assert_eq!(huge.admit(0, 0), Ok(i64::MAX));
+    }
+
+    /// #544: what has begun is counted and not stopped, and has to be made up for before anything else.
+    #[test]
+    fn work_that_has_begun_overdraws_a_pace() {
+        let pace = Pace {
+            overdraft: 5,
+            ..PACE
+        };
+        let now = 10_000;
+        assert_eq!(pace.charge(0, now, 0), now);
+        assert_eq!(pace.charge(0, now, 2), now + 200);
+        let spent = pace.charge(now + 200, now, 4);
+        assert_eq!(spent, now + 600);
+        assert_eq!(pace.current(spent, now), spent);
+        // Three were the burst, three are beyond it, and the next one needs its own interval.
+        assert_eq!(pace.admit(spent, now), Err(400));
+        assert_eq!(pace.admit(spent, now + 399), Err(1));
+        assert_eq!(pace.admit(spent, now + 400), Ok(now + 700));
+        // A clock that was set back costs the burst and the overdraft at most.
+        assert_eq!(pace.current(now + 800, now), now + 800);
+        assert_eq!(pace.current(now + 801, now), now + 800);
+        assert_eq!(pace.charge(spent, now, 2), now + 800);
+        assert_eq!(pace.charge(spent, now, 3), now + 800);
+        assert_eq!(pace.admit(i64::MAX, now), Err(600));
+        assert_eq!(pace.charge(0, now, i64::MAX), now + 800);
     }
 }

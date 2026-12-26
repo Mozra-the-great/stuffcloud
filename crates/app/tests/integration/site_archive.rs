@@ -11,15 +11,16 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Method, Request};
 use serde_json::{Value, json};
-use stuffcloud_app::hosting::UploadLimits;
+use stuffcloud_app::hosting::{FILE_PACE, UploadLimits};
 use stuffcloud_core::session::Role;
+use stuffcloud_core::throttle::Pace;
 use stuffcloud_storage::StorageError;
 use tokio::io::AsyncWriteExt;
 
 use crate::common::{Browser, Reply, bearer};
 use crate::crafted::{Entry, LINK, archive, field, site};
 use crate::hosted::{
-    Fault, GARDEN, Hosted, MEADOW, Piece, Script, When, eventually, killed, runtime, send,
+    Fault, GARDEN, HOUR, Hosted, MEADOW, Piece, Script, When, eventually, killed, runtime, send,
 };
 
 static ZEROS: [u8; 1_000_000] = [0; 1_000_000];
@@ -1176,4 +1177,259 @@ async fn the_store_forgets_the_names_before_the_archive_is_over() {
     hosted.store.fail("forget", Fault::Broken(When::Before));
     let version = version_in(&unpack(&hosted, &around()).await);
     assert_eq!(publish(&hosted, &version).await.status, 200);
+}
+
+/// Few files at once, and a second for each more.
+fn slow(burst: i64) -> Pace {
+    Pace {
+        interval_ms: 1000,
+        burst,
+        overdraft: 1000,
+    }
+}
+
+/// `number` files and the page.
+fn files(number: usize) -> Vec<u8> {
+    site((0..number).map(|index| Entry::stored(&format!("{index}.txt"), b"x")))
+}
+
+/// Archives, for real and as a dry run, wait for so many seconds, and nothing of them comes to the store.
+async fn waits(hosted: &Hosted, seconds: &str) {
+    let _before = hosted.store.calls();
+    for query in ["", "?dry_run=true"] {
+        let path = format!("{GARDEN}/archive{query}");
+        let request = request(&hosted.alice, &path, &files(0));
+        let reply = hosted.app.send(request).await;
+        assert_eq!(reply.header("retry-after"), Some(seconds), "{query}");
+        let problem = reply.problem(429, "too-many-requests");
+        let detail = problem["detail"].as_str().unwrap();
+        assert!(
+            detail.contains("Nothing of this archive was unpacked"),
+            "{detail}"
+        );
+    }
+    assert_eq!(hosted.store.calls(), Vec::<&str>::new());
+    assert_eq!(meta(hosted, GARDEN).await.get("version"), None);
+}
+
+/// #544: an archive goes through however many files it has when the account can send one more. Then everything waits until that is made up for.
+#[tokio::test]
+async fn an_archive_is_not_stopped_by_the_pace_of_files() {
+    let hosted = Hosted::with_file_pace(slow(4)).await;
+    hosted.publish(GARDEN, b"one").await;
+    let path = format!("{GARDEN}/archive");
+    // A dry run writes nothing, so it counts nothing.
+    for _ in 0..3 {
+        let dry = format!("{path}?dry_run=true");
+        let reply = hosted
+            .app
+            .send(request(&hosted.alice, &dry, &files(20)))
+            .await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+    }
+    let version = version_in(&unpack(&hosted, &files(20)).await);
+    // The page before, and 21 files; four of them were free, and the next one needs a second of its own.
+    let refused = hosted.upload(&version, "more.txt", b"x").await;
+    assert_eq!(refused.header("retry-after"), Some("19"));
+    refused.assert_problem(429, "too-many-requests");
+    assert_eq!(publish(&hosted, &version).await.status, 200);
+    waits(&hosted, "19").await;
+    hosted.app.clock.advance(18_999);
+    waits(&hosted, "1").await;
+    hosted.app.clock.advance(1);
+    let version = version_in(&unpack(&hosted, &files(1)).await);
+    let dropped = hosted
+        .ask(&hosted.alice, Method::DELETE, &version, None)
+        .await;
+    assert_eq!(dropped.status, 200, "{}", dropped.text());
+    // What is dropped has been written all the same.
+    waits(&hosted, "2").await;
+    // Others do not wait for this account.
+    let bobs = "/api/v1/sites/example.org/bobs";
+    let body = json!({"visibility": "internal"});
+    let made = hosted.ask(&hosted.bob, Method::PUT, bobs, Some(body)).await;
+    assert_eq!(made.status, 201, "{}", made.text());
+    let reply = hosted
+        .app
+        .send(request(&hosted.bob, &format!("{bobs}/archive"), &files(1)))
+        .await;
+    assert_eq!(reply.status, 201, "{}", reply.text());
+}
+
+/// #544: whoever lets archives fail in the middle, or drops them while they are unpacked, has made these files too.
+#[tokio::test]
+async fn an_archive_that_fails_has_counted() {
+    let hosted = Hosted::with_file_pace(slow(1)).await;
+    hosted.create(GARDEN).await;
+    // The large file comes out in several parts, so what is before it is stored when the fault comes.
+    let large = vec![7; 200_000];
+    let broken = site([
+        Entry::stored("a/b/small.txt", b"x"),
+        Entry::stored("large.bin", &large),
+        Entry::stored("a/../b", b"x"),
+    ]);
+    unpack(&hosted, &broken)
+        .await
+        .assert_problem(422, "archive-refused");
+    // Three files and two directories.
+    waits(&hosted, "5").await;
+    hosted.app.clock.advance(5000);
+
+    let gate = hosted.store.hold("put", When::Before);
+    let path = format!("{GARDEN}/archive");
+    let running = send(&hosted, request(&hosted.alice, &path, &files(9)));
+    gate.arrived().await;
+    let id = meta(&hosted, GARDEN).await["version"]["id"].clone();
+    let version = format!("{GARDEN}/versions/{}", id.as_str().unwrap());
+    let dropped = hosted
+        .ask(&hosted.alice, Method::DELETE, &version, None)
+        .await;
+    assert_eq!(dropped.status, 200, "{}", dropped.text());
+    hosted.keep_store().await;
+    gate.open();
+    assert_eq!(running.await.unwrap().status(), 409);
+    waits(&hosted, "10").await;
+}
+
+/// #544: whoever has much to make up for can take a site offline, publish, drop a version and delete, however often archives were refused meanwhile.
+#[tokio::test]
+async fn what_has_no_pace_goes_on_while_files_are_made_up_for() {
+    let hosted = Hosted::with_file_pace(slow(2)).await;
+    hosted.publish(GARDEN, b"one").await;
+    let version = version_in(&unpack(&hosted, &files(20)).await);
+    // More often than an account can change its sites.
+    for _ in 0..151 {
+        let path = format!("{GARDEN}/archive");
+        for query in ["", "?dry_run=true"] {
+            let request = request(&hosted.alice, &format!("{path}{query}"), &files(0));
+            let reply = hosted.app.send(request).await;
+            assert_eq!(reply.header("retry-after"), Some("21"), "{}", reply.text());
+        }
+    }
+    assert_eq!(publish(&hosted, &version).await.status, 200);
+    let down = hosted.post(&format!("{GARDEN}/take-down"), None).await;
+    assert_eq!(down.status, 200, "{}", down.text());
+    let version = hosted.start(GARDEN).await;
+    for path in [version.as_str(), GARDEN] {
+        let gone = hosted.ask(&hosted.alice, Method::DELETE, path, None).await;
+        assert_eq!(gone.status, 200, "{path}: {}", gone.text());
+    }
+    let refused = hosted.upload(&version, "more.txt", b"x").await;
+    assert_eq!(refused.header("retry-after"), Some("21"));
+}
+
+/// #544: what an account has to make up for can take hours, so a clock that is set back must not make it more, nor one that is set forward less.
+#[tokio::test]
+async fn a_clock_that_is_set_changes_no_wait() {
+    let mut hosted = Hosted::with_file_pace(Pace {
+        burst: 1,
+        ..FILE_PACE
+    })
+    .await;
+    hosted.create(GARDEN).await;
+    let version = version_in(&unpack(&hosted, &files(200)).await);
+    // 201 files at ten a second. Nobody is logged in any more after such a change of the clock.
+    for (back, passed, wait) in [
+        (0, 0, Some("21")),
+        (12 * HOUR, 0, Some("21")),
+        (-36 * HOUR, 0, Some("21")),
+        (0, 20_099, Some("1")),
+        (12 * HOUR, 1, None),
+    ] {
+        hosted.app.clock.set_back(back);
+        hosted.app.clock.advance(passed);
+        hosted.logins_again();
+        let sent = hosted.upload(&version, "more.txt", b"x").await;
+        assert_eq!(sent.header("retry-after"), wait, "{back} {passed}");
+        assert_eq!(sent.status, if wait.is_some() { 429 } else { 201 });
+    }
+}
+
+/// #544: directories count for single files as they do in an archive, and only those that are made.
+#[tokio::test]
+async fn the_directories_of_a_file_count() {
+    let hosted = Hosted::with_file_pace(slow(2)).await;
+    hosted.create(GARDEN).await;
+    let version = hosted.start(GARDEN).await;
+    let send = async |file: &str, status: u16, wait: Option<&str>| {
+        let reply = hosted.upload(&version, file, b"x").await;
+        assert_eq!(reply.status, status, "{file}: {}", reply.text());
+        assert_eq!(reply.header("retry-after"), wait, "{file}");
+    };
+    send("a/b/c/one.txt", 201, None).await;
+    send("a/b/c/two.txt", 429, Some("3")).await;
+    hosted.app.clock.advance(3000);
+    // The directories are there already: this is one file, and one second makes room for the next.
+    send("a/b/c/two.txt", 201, None).await;
+    send("three.txt", 429, Some("1")).await;
+    hosted.app.clock.advance(1000);
+    // A name that the store refuses makes none.
+    send("a/b/c/one.txt/d/e.txt", 409, None).await;
+    send("three.txt", 429, Some("1")).await;
+    hosted.app.clock.advance(1000);
+    // Nobody knows how far a broken disk came, so all of them count.
+    hosted.store.fail("put", Fault::Broken(When::Before));
+    send("d/e/four.txt", 503, None).await;
+    send("three.txt", 429, Some("3")).await;
+    hosted.app.clock.advance(3000);
+    // Neither when it became full on the way.
+    let full = Fault::Instead(|| StorageError::Full);
+    hosted.store.fail("put", full);
+    send("f/g/five.txt", 503, None).await;
+    send("three.txt", 429, Some("3")).await;
+}
+
+/// Whoever has to wait for the files hears that, also when there is no place: the refused archive never asked for one.
+#[tokio::test]
+async fn an_archive_that_has_to_wait_asks_for_no_place() {
+    let hosted = Hosted::with_file_pace(slow(1)).await;
+    put_settings(&hosted, [100, 8, 1]).await;
+    hosted.create(MEADOW).await;
+    let version = hosted.start(MEADOW).await;
+    hosted.create(GARDEN).await;
+    let gate = hosted.store.hold("create", When::Before);
+    let path = format!("{GARDEN}/archive");
+    let running = send(&hosted, request(&hosted.alice, &path, &files(1)));
+    gate.arrived().await;
+    let asked = async || {
+        let refused = request(&hosted.alice, &path, &files(0));
+        let refused = hosted.app.send(refused).await;
+        refused.assert_problem(429, "too-many-requests");
+        refused.header("retry-after").map(str::to_owned)
+    };
+    // The only place is taken.
+    assert_eq!(asked().await.as_deref(), Some("5"));
+    let sent = hosted.upload(&version, "a.txt", b"x").await;
+    assert_eq!(sent.status, 201, "{}", sent.text());
+    assert_eq!(asked().await.as_deref(), Some("1"));
+    gate.open();
+    assert_eq!(running.await.unwrap().status(), 201);
+}
+
+/// #544: the settings that hold when an archive begins hold for all of it, and two at once overdraw the pace once each.
+#[tokio::test]
+async fn archives_that_run_at_once_are_made_up_for_together() {
+    let hosted = Hosted::with_file_pace(slow(1)).await;
+    put_settings(&hosted, [100, 8, 2]).await;
+    let mut running = Vec::new();
+    for site in [GARDEN, MEADOW] {
+        hosted.create(site).await;
+        let gate = hosted.store.hold("create", When::Before);
+        let path = format!("{site}/archive");
+        let sent = send(&hosted, request(&hosted.alice, &path, &files(9)));
+        gate.arrived().await;
+        running.push((gate, sent));
+    }
+    put_settings(&hosted, [100, 8, 1]).await;
+    put_quotas(&hosted, [1, 1, 1, 100]).await;
+    for (gate, sent) in running {
+        gate.open();
+        assert_eq!(sent.await.unwrap().status(), 201);
+    }
+    let refused = hosted.app.send(request(
+        &hosted.alice,
+        &format!("{GARDEN}/archive"),
+        &files(0),
+    ));
+    assert_eq!(refused.await.header("retry-after"), Some("20"));
 }

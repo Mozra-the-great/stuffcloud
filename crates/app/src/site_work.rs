@@ -64,7 +64,7 @@ pub(crate) const fn by_itself(now: i64) -> WriteContext {
 /// What the database says, or `still-served` when a site that is over may still be served. The next pass goes on.
 pub async fn keep_time(state: &AppState) -> Result<(), Problem> {
     let now = state.now_millis();
-    state.hosting().sweep_paces(now);
+    state.hosting().sweep_paces(now, state.steady_millis());
     for _pass in 0..MAX_PASSES {
         let settled = state.db(move |db| db.settle_sites(now, BATCH)).await?;
         report(&settled);

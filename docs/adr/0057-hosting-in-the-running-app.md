@@ -6,6 +6,7 @@
   [#50](https://github.com/Mozra-the-great/stuffcloud/issues/50). The owner has not confirmed the numbers of decision 6 yet
 - Addendum of 2026-12-25 ([#503](https://github.com/Mozra-the-great/stuffcloud/issues/503)): what one account can take from the others, and which
   directory belongs to which database
+- Addendum of 2026-12-26 ([#544](https://github.com/Mozra-the-great/stuffcloud/issues/544)): the pace of files and large archives
 - Fills open points of [ADR 0048](0048-filesystem-storage.md) (a limit for directories) and [ADR 0056](0056-the-life-of-a-site.md) (part 2)
 
 ## Context
@@ -181,3 +182,49 @@ Alternatives for 5:
 - **A command of the host or a route of the API**: both would change the database, so they say "take any directory" and not "take this one". While the disk is away they
   would accept its empty place. The host commands also never open the store (decision 2). So this is a step on the disk, like the other repairs of SPEC 11, and no action of the API.
 - **Copying the id by hand**: works as well, but the database it was copied from would still fit too.
+
+## Addendum: the pace of files and large archives (2026-12-26, #544)
+
+The pace of number 3 of the first addendum of 2026-12-25 (90 000 files at once, then 10 a second) counted every file of an archive and ended the archive in the middle when nothing was left. The quotas let a site have 100 000
+files. So the largest archives never went through on a fast disk, and any other one could end after minutes, with a `Retry-After` of one second that did not help.
+
+What it protects is the disk: every file and every directory is a write that has to reach the disk before the next one. Measured on ext4 in a virtual disk (create, sync, rename; make, sync the parent), 5 000 of each:
+
+| | In a second | Writes to the disk |
+|---|---|---|
+| Files of one byte | 84 | 3 |
+| Directories | 84 to 88 | 2 |
+
+The app itself wrote 38 to 55 entries a second there, so 10 a second are a fifth to a quarter of such a disk. **A directory costs as much as a file, and was not counted.** 162 files can have 5 000 directories, so only the pace of changes held whoever
+sent such archives again and again: 1.5 million directories at once and then 14 million a day, where files ended at 0.86 million a day.
+
+1. **An archive begins when the account could send one file, and the pace never ends it.** What comes out of it is counted as it comes, also beyond the 90 000. Until that is made up for, at 10 a second, the account begins no archive and sends or removes no file.
+2. **So 10 a second hold over any longer time**, whatever is sent. In a time of `t` seconds an account makes at most 90 000 + 10 `t` files and directories, and once what its archives that run at the same time have in them. That comes once and not
+   with each archive, because none begins before the last is made up for. A property test says so.
+3. **What was made counts for good**: an archive that fails, breaks off or is dropped is not given back, because the disk has done the work. One that is refused before its first file counts nothing, and neither does a dry run.
+4. **Directories count like files**, in archives and with single files. Only those that are made count: a file in a directory that is there is one.
+5. **The rule has no number from the settings.** It needs no guess how much an archive will have, and a quota that changes while one is unpacked changes nothing. Only the end of the overdraft comes from the largest numbers that an admin can set: 4 archives at once with 100 000 files and
+   100 000 directories each, 800 000. A test compares it with them. It is only there for a clock that was set back, after which an account would otherwise wait until the clock has caught up.
+6. **The refusal comes before anything of the archive is read**, for a dry run too, and `Retry-After` is the time after which the archive begins, not the time to the next file of it.
+
+| Archives one after the other, each version dropped | Before | Now |
+|---|---|---|
+| 5 000 files, 500 directories | 18, the 19th ends in the middle | 17, then one in 9 minutes |
+| 5 000 files, 5 000 directories (the most by default) | 18 | 10, then one in 17 minutes |
+| 200 files, 5 000 directories | 300 (pace of changes), then 2 a minute | 18, then one in 9 minutes |
+| 100 000 files | none on a fast disk | 1; the next after 17 minutes at most, then one in 2 hours 47 minutes |
+| 100 000 files, 100 000 directories (the most there can be) | none on a fast disk | 1; the next after 3 hours, then one in 5 hours 33 minutes |
+
+Consequences:
+
+- Positive: which archive goes through no longer depends on how fast the disk is.
+- Negative: after a very large archive the account cannot change a single file for hours. It can publish, take offline, delete, drop versions and edit texts. Such sites need an admin who has raised the quotas twentyfold.
+- Negative: the paces are in memory. A restart forgets them, as before.
+- **Not solved:** an upload ends after an hour in all, and the time of the disk counts. At 40 files a second no archive with more than about 150 000 files and directories goes through, whatever the pace says.
+
+Alternatives:
+
+- **A burst that follows the quota** (`site_files` of the account): the number has to be read with every file, a lower quota would end an archive that runs, and an archive that finds half of the burst used still ends in the middle.
+- **Reserving the most that a site can have at the start, and giving back the rest**: an archive of ten files would keep the account from everything else for as long as it takes, up to an hour.
+- **No pace for archives, only that of the changes**: two archives a minute with 10 000 entries are 330 a second, for days.
+- **A second pace, for archives only**: whoever wants to write much would use both.

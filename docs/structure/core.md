@@ -54,7 +54,7 @@ Domain types and validation, API building blocks. No I/O.
 - `policy.rs`: the permission matrix + `decide`
 - `scope.rs`: permission names + token scopes
 - `session.rs`: timeouts, the rule for what begins ahead of the clock, roles
-- `throttle.rs`: backoff rule; `throttle::Pace`: per-token rate
+- `throttle.rs`: backoff rule; `throttle::Pace`: a rate with a burst (tokens, files, passwords), which work that has begun can overdraw
 - `token.rs`: opaque secret tokens (session IDs, CSRF tokens)
 
 ## Accounts (`src/`)

@@ -402,7 +402,8 @@ minute: the detail is "too many requests with unknown, revoked or expired API to
 address". A valid token from the same address is not held back; only one made less than a second ago
 may have to try again.
 Hosting has limits of its own (ADR 0057): an account makes 20 sites at once, then one a minute. Its other changes of sites
-have a pace too: 300 at once, then 2 a minute; and files that are sent or removed have one: 90 000 at once, then 10 a second. Taking a site offline, deleting it and dropping
+have a pace too: 300 at once, then 2 a minute; and files that are sent or removed have one, together with the directories made for them: 90 000 at once, then 10 a second.
+An archive is refused because of that pace only before anything of it is read (a dry run too), and is not ended by it later. What came out of it counts, so after a very large one `Retry-After` can be some hours. Taking a site offline, deleting it and dropping
 a version have none. Refused requests and dry runs count
 too. `Retry-After` says when the next one passes. Reading a text has a pace of its own, which counts the seconds that its answers take: 30 at once, then one in five. And no more uploads, or other requests for files (list, remove, start or publish a version), run at once than an
 account or the server has places for. Then `Retry-After` is five seconds. The same holds for all requests together (ADR 0070): an account has 64 at once, and

@@ -4,6 +4,7 @@
 - Date: 2026-12-25
 - Decided in: issue [#52](https://github.com/Mozra-the-great/stuffcloud/issues/52). The owner decided on 2026-12-25 which hidden files are left out
   (decision 6), that only an archive needs an `index.html` (decision 5), that three numbers of decision 8 become settings later, and that names with backslashes stay refused
+- Addendum of 2026-12-26 ([#544](https://github.com/Mozra-the-great/stuffcloud/issues/544)): the pace of files refuses an archive before it is read, and never ends one
 - Builds on [ADR 0048](0048-files-of-hosted-sites.md), [ADR 0056](0056-the-life-of-a-site.md) and [ADR 0057](0057-hosting-in-the-running-app.md)
 
 ## Context
@@ -129,6 +130,18 @@ The settings group `archives` has the three numbers of decision 8. The owner dec
 7. **When the group cannot be read, no archive is taken** (500), as with the other groups about sites: nobody guesses a limit. Single files go on, the log says so at the start, and writing the group again helps.
 8. **Everybody hears the number that holds**: the refusals of an upload, of a dry run and of `site check-archive` name it, `GET /api/v1/hosting` has it (`archives`), and the page takes it from there. A refusal because of the ratio has a `reason` of its own, `ratio`, because
    somebody can do something about it: ask the admin.
+
+## Addendum: the pace of files (2026-12-26, #544)
+
+Decision 1 said that an archive has the pace of files that single files have. It ended archives in the middle that the quotas allow. The rule and the numbers are in
+[ADR 0057](0057-hosting-in-the-running-app.md#addendum-the-pace-of-files-and-large-archives-2026-12-26-544). For the route it means:
+
+1. **The pace refuses an archive only before it is read**, with 429 and a `Retry-After` after which the same archive begins. The number of entries is not needed for that, which matters because a ZIP archive says it at its end. A client that asks with
+   `Expect: 100-continue`, as `curl` does with large bodies, sends nothing of it.
+2. **A dry run is refused in the same moment**, so it says what the upload would hear. It counts no files itself.
+3. **An archive that has begun is never ended by the pace**, also when others of the account began beside it.
+4. **It is asked when the archive has its place**, so among several requests at once none slips in with an answer from before the last archive.
+5. `site check-archive` on the host says nothing about it: it knows no account, and the pace is in the memory of the running app.
 
 ## Alternatives considered
 

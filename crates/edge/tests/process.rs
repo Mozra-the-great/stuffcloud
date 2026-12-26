@@ -103,9 +103,10 @@ fn the_images_give_edge_a_group_of_its_own() {
         assert!(text.lines().any(|found| found.trim() == line), "{line}");
     };
     has("docker/edge/Dockerfile", "USER 65531:65531");
+    // That of root: a new volume that `edge` starts with first must not become its own.
     has(
         "docker/edge/Dockerfile",
-        "COPY --from=build --chown=65531:65531 /out/edge /edge",
+        "COPY --from=build /out/edge /edge",
     );
     has("docker/app/Dockerfile", "USER 65532:65532");
     has(
@@ -132,6 +133,21 @@ mod lifecycle {
 
     /// Kills the process when a test fails before its end.
     struct Running(Child);
+
+    impl Running {
+        /// The lines of the log as they come, so that nobody waits for ever for one that does not.
+        fn log(&mut self) -> mpsc::Receiver<serde_json::Value> {
+            let output = BufReader::new(self.0.stdout.take().unwrap());
+            let (send, lines) = mpsc::channel();
+            let _reader = std::thread::spawn(move || {
+                for line in output.lines() {
+                    let line = serde_json::from_str(&line.unwrap()).unwrap();
+                    let _nobody_listens = send.send(line);
+                }
+            });
+            lines
+        }
+    }
 
     impl Drop for Running {
         fn drop(&mut self) {
@@ -164,10 +180,8 @@ mod lifecycle {
                 .spawn()
                 .unwrap(),
         );
-        let mut lines = BufReader::new(running.0.stdout.take().unwrap()).lines();
-        let mut next = || -> serde_json::Value {
-            serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap()
-        };
+        let lines = running.log();
+        let next = || lines.recv_timeout(SOON).unwrap();
         let first = next();
         let message = first.pointer("/fields/message").unwrap();
         assert_eq!(message, "listening");
@@ -224,15 +238,8 @@ mod lifecycle {
                 .spawn()
                 .unwrap(),
         );
-        let output = BufReader::new(running.0.stdout.take().unwrap());
-        let (send, lines) = mpsc::channel();
-        let _reader = std::thread::spawn(move || {
-            for line in output.lines() {
-                let line: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
-                let _nobody_listens = send.send(line["fields"].clone());
-            }
-        });
-        let next = || lines.recv_timeout(SOON).unwrap();
+        let lines = running.log();
+        let next = || lines.recv_timeout(SOON).unwrap()["fields"].clone();
         let mut ports = HashMap::new();
         for _ in 0..2 {
             let line = next();
@@ -268,7 +275,7 @@ mod lifecycle {
         assert!(killed.success());
         let mut messages = Vec::new();
         while let Ok(line) = lines.recv_timeout(SOON) {
-            messages.push(line["message"].as_str().unwrap().to_owned());
+            messages.push(line["fields"]["message"].as_str().unwrap().to_owned());
         }
         assert_eq!(messages.last().unwrap(), "stopped");
         assert!(messages.contains(&"stopping".to_owned()));

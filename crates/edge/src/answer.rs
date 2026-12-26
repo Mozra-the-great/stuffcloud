@@ -7,9 +7,7 @@ use hyper::header::{CONTENT_TYPE, HeaderName, HeaderValue, LOCATION, RETRY_AFTER
 use hyper::{Response, StatusCode};
 use stuffcloud_core::cookie::SetCookie;
 use stuffcloud_core::headers::HeaderSet;
-use stuffcloud_core::platform_page::{
-    ERROR, PASSWORD, Page, TOO_MANY_ATTEMPTS, UNKNOWN, WRONG_PASSWORD,
-};
+use stuffcloud_core::platform_page::{ERROR, PASSWORD, Page, UNKNOWN, WRONG_PASSWORD, WaitTexts};
 
 /// An answer of `edge`.
 pub type Answer = Response<Full<Bytes>>;
@@ -28,7 +26,7 @@ fn with_headers(status: StatusCode, set: HeaderSet, body: String) -> Answer {
     answer
 }
 
-fn page(status: StatusCode, page: &Page) -> Answer {
+fn page(status: StatusCode, page: &Page<'_>) -> Answer {
     let set = if page.asks_password {
         HeaderSet::PageForm
     } else {
@@ -86,8 +84,9 @@ pub fn wrong_password() -> Answer {
 /// The password was not looked at. `wait_ms` is the time until the next attempt.
 #[must_use]
 pub fn too_many_attempts(wait_ms: i64) -> Answer {
-    let mut answer = page(StatusCode::TOO_MANY_REQUESTS, &TOO_MANY_ATTEMPTS);
-    let seconds = wait_ms.max(1).saturating_add(999).div_euclid(1000);
+    let seconds = wait_ms.max(1).unsigned_abs().div_ceil(1000);
+    let texts = WaitTexts::new(seconds);
+    let mut answer = page(StatusCode::TOO_MANY_REQUESTS, &texts.page());
     let _new = answer
         .headers_mut()
         .insert(RETRY_AFTER, HeaderValue::from(seconds));

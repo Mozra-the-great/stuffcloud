@@ -48,16 +48,16 @@ fn a_client_waits_longer_after_each_wrong_password_and_is_never_locked_out() {
             .is_ok()
     );
     assert!(attempts.begin(None, SITE, now).is_ok());
-    // Forgotten after a quarter of an hour.
-    now += 900_000;
+    // Forgotten after a while.
+    now += FORGOTTEN_AFTER_MS;
     for _ in 0..6 {
         assert_eq!(begin(now), Ok(()));
     }
     assert_eq!(begin(now), Err(1_000));
 }
 
-/// #104: a wait is over long before the failures are forgotten, so nobody waits for something that does not count any more, and nobody
-/// starts anew by waiting.
+/// #104: a wait is over long before the failures are forgotten, so nobody waits for something that does not count any more. Whoever pauses for
+/// that long does start anew: [`what_somebody_can_guess_in_a_day`].
 #[test]
 fn no_wait_lasts_until_the_failures_are_forgotten() {
     for (rule, longest) in [
@@ -84,10 +84,10 @@ fn no_wait_lasts_until_the_failures_are_forgotten() {
     assert_eq!(begin(now), Err(600_000));
     assert_eq!(begin(now + 599_999), Err(1));
     // One millisecond before they are forgotten the failures count, so the next one has the longest wait again.
-    now += 899_999;
+    now += FORGOTTEN_AFTER_MS - 1;
     assert_eq!(begin(now), Ok(()));
     assert_eq!(begin(now), Err(600_000));
-    now += 900_000;
+    now += FORGOTTEN_AFTER_MS;
     for _ in 0..6 {
         assert_eq!(begin(now), Ok(()));
     }
@@ -111,6 +111,126 @@ fn a_line_waits_for_a_minute_at_most() {
     assert_eq!(begin(40, now), Err(60_000));
     assert_eq!(begin(40, now + 59_999), Err(1));
     assert_eq!(begin(40, now + 60_000), Ok(()));
+}
+
+/// The numbers of ADR 0073 and `docs/EDGE.md`.
+#[test]
+fn what_somebody_can_guess_in_a_day() {
+    /// The most wrong passwords that are checked in a day, with the best number of them between two pauses in which they are forgotten.
+    fn guesses_in_a_day(begin: impl Fn(&Attempts, usize, i64) -> Result<Attempt, i64>) -> usize {
+        let end = NOW + 86_400_000;
+        let with_pauses_after = |most: usize| {
+            let attempts = Attempts::new(CAPACITY);
+            let (mut now, mut count) = (NOW, 0);
+            while now < end {
+                match begin(&attempts, count, now) {
+                    Err(wait) => now += wait,
+                    Ok(_wrong) => {
+                        count += 1;
+                        if count % most == 0 {
+                            now += FORGOTTEN_AFTER_MS;
+                        }
+                    }
+                }
+            }
+            count
+        };
+        (1..=40)
+            .chain([usize::MAX])
+            .map(with_pauses_after)
+            .max()
+            .unwrap()
+    }
+
+    let address =
+        |attempts: &Attempts, _count: usize, now| attempts.begin(Some(client(1)), SITE, now);
+    // Another /64 of the /56 each time.
+    let line = |attempts: &Attempts, count: usize, now| {
+        let address = format!("2001:db8:0:{:x}::1", count % 256).parse().unwrap();
+        attempts.begin(Some(address), SITE, now)
+    };
+    assert_eq!(
+        (guesses_in_a_day(address), guesses_in_a_day(line)),
+        (1_105, 2_403)
+    );
+}
+
+/// The review of #558: an attempt that nobody checked cost the whole wait again.
+#[test]
+fn whoever_was_not_checked_need_not_wait_again() {
+    let attempts = Attempts::new(CAPACITY);
+    let begin = |now| attempts.begin(Some(client(1)), SITE, now);
+    let mut now = NOW;
+    for count in 0..16 {
+        now += CLIENT_RULE.delay_ms(count);
+        let _wrong = begin(now).unwrap();
+    }
+    now += 600_000;
+    let busy = begin(now).unwrap();
+    assert_eq!(begin(now), Err(600_000), "it counts until it is decided");
+    attempts.undo(busy);
+    let busy = begin(now + 1).unwrap();
+    attempts.undo(busy);
+    // It costs no more than before, and the next wrong one costs all of it.
+    let _wrong = begin(now + 2).unwrap();
+    assert_eq!(begin(now + 2), Err(600_000));
+}
+
+/// Of two attempts at the same time one is wrong and nobody checks the other: the wait is that of the wrong one, whichever is taken back.
+#[test]
+fn an_attempt_takes_back_only_itself() {
+    const BEFORE: i64 = NOW - 5_000;
+    for (first, second, undone, last_at) in [
+        (NOW, NOW, &[0][..], NOW),
+        (NOW, NOW, &[1], NOW),
+        (NOW, NOW + 500, &[0], NOW + 500),
+        (NOW, NOW + 500, &[1], NOW),
+        (NOW, NOW, &[0, 1], BEFORE),
+        (NOW, NOW + 500, &[0, 1], BEFORE),
+        (NOW, NOW + 500, &[1, 0], BEFORE),
+    ] {
+        let attempts = Attempts::new(CAPACITY);
+        let begin = |now| attempts.begin(Some(client(1)), SITE, now).unwrap();
+        for _ in 0..4 {
+            let _wrong = begin(BEFORE);
+        }
+        let both = [begin(first), begin(second)];
+        for number in undone {
+            attempts.undo(both[*number]);
+        }
+        let count = 6 - u32::try_from(undone.len()).unwrap();
+        let expected = Failures { count, last_at };
+        let tables = attempts.tables.lock().unwrap();
+        for map in [&tables.clients, &tables.lines_here, &tables.networks_here] {
+            let known: Vec<_> = map.values().map(Wrong::failures).collect();
+            assert_eq!(known, [expected], "{undone:?}");
+        }
+    }
+}
+
+#[test]
+fn only_the_times_of_the_last_attempts_are_kept() {
+    let mut wrong = Wrong::default();
+    for time in 1..=20 {
+        wrong.add(time);
+    }
+    assert_eq!(wrong.times, (12..=20).collect::<Vec<_>>());
+    // One whose time is gone stays counted.
+    wrong.take_back(11);
+    assert_eq!((wrong.count, wrong.times.len()), (20, 9));
+    for time in 12..=20 {
+        wrong.take_back(time);
+    }
+    // Eleven are left, and they are not forgotten for want of a time.
+    let left = Failures {
+        count: 11,
+        last_at: 20,
+    };
+    assert_eq!(wrong.failures(), left);
+    let mut one = Wrong::default();
+    one.add(5);
+    one.take_back(5);
+    assert_eq!((one.count, one.times.len()), (0, 0));
 }
 
 #[test]
@@ -205,7 +325,11 @@ fn what_is_over_is_forgotten() {
         .unwrap();
     assert_eq!(sizes(&attempts), (2, 1));
     let _other = attempts
-        .begin(Some(client(2)), "other.example.org", NOW + 900_000)
+        .begin(
+            Some(client(2)),
+            "other.example.org",
+            NOW + FORGOTTEN_AFTER_MS,
+        )
         .unwrap();
     assert_eq!(sizes(&attempts), (1, 1));
 }
@@ -455,7 +579,11 @@ fn clients_that_nobody_knows_share_only_the_pace_of_the_site() {
 
 /// An attempt at a site.
 fn at(site: u64) -> Attempt {
-    Attempt { client: None, site }
+    Attempt {
+        client: None,
+        site,
+        at: 0,
+    }
 }
 
 #[tokio::test]

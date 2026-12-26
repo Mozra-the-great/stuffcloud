@@ -13,7 +13,7 @@ Without `edge` everything else works. Then leave `STUFFCLOUD_EDGE_DIR` away: nob
 | Image | `docker/edge/Dockerfile` |
 | User | one of its own, **with a group of its own**. The image has `65531:65531`; `app` is `65532:65532` |
 | Group of the file | the directory below belongs to `app` **and to the group of `edge`** (`65532:65531`, mode `0750`), and `app` has that group as an additional one: `group_add: ["65531"]` in Compose, `--group-add 65531` for `docker run`, `SupplementaryGroups=` in systemd. `app` gives the file to the group of the directory. Nothing else of `app` belongs to it, and nobody else should be in it |
-| Volume | the directory that `app` writes to as `STUFFCLOUD_EDGE_DIR`, **read-only**, at `/edge`. Nothing else, least of all the data directory of `app` |
+| Volume | the directory that `app` writes to as `STUFFCLOUD_EDGE_DIR`, **read-only**, at `/edge`, and in Compose with `volume: {nocopy: true}`: a new volume gets its owner from the image of `app` then, whichever of the two starts first. Nothing else, least of all the data directory of `app` |
 | Network | one that it shares with Caddy alone, without a way out (`internal: true` in Docker, as in `compose.dev.yml`). It opens no connection itself. The LAN listener of Caddy should not listen there (`bind` with the address of the other network): otherwise a taken-over `edge` reaches the app through it, like anybody in the LAN |
 | Memory | about 20 MB, and for each password check the memory of one hash: `STUFFCLOUD_ARGON2_MEMORY_KIB` of **`app`** (19 MiB by default) × `STUFFCLOUD_EDGE_PASSWORD_CHECKS` (2) × 2 listeners |
 | Hardening | read-only root file system, `cap_drop: ALL`, `no-new-privileges`, as in `compose.dev.yml` |
@@ -56,13 +56,20 @@ Until #104 `edge` ran with the group of `app` (`65531:65532`). Who sets it up no
 
 Instead of step 2 you can delete a named volume: a new one gets the group from the image of the new `app`. Then all visitors have to give their password again. Deleting only the file is not enough, because the group is that of the directory.
 
-If a step is missing, nothing opens:
+**If you only update the images and do none of this, everything runs on as before**, with `user: "65531:65532"` in your file: `edge` still has the group of `app`. Only a warning of `app` at its start tells you.
+
+If you do some of the steps and not all, nothing opens:
 
 | What is missing | What happens |
 |---|---|
 | step 2 | `edge` cannot read the file: sites with a password answer 503, and its log names the group that the directory has. `app` warns at its start that the directory belongs to its own group |
-| the group for `app` | `app` cannot give the file away and says so in its log every minute. `edge` cannot read it, and answers 503 |
+| the group for `app` | `app` cannot give the file away and says so in its log every minute. `edge` cannot read it, and answers 503. `stuffcloud_site_routes_missing` counts all sites with a password |
 | `user` of `edge` | it still runs with the group of `app` and cannot read the file: 503 |
+
+With **rootless Docker or `userns-remap`** the numbers in a container are others on the host. Then use the command with `docker run` for a directory too (`--volume <directory>:/edge`), and not `chgrp 65531` on the host.
+
+**A command on the host that is not in the group** (`stuffcloud-app site ...` as a user without it) changes the database, but cannot write the file. If the old file says something that is over, such as an old password, the command deletes it. `app` makes a new one within a minute, with
+new keys: all visitors have to give their password again.
 
 ## How long somebody waits after wrong passwords
 
@@ -70,6 +77,8 @@ Five wrong passwords for a site are free. Each one after that costs a wait, 1 se
 
 - **People behind one IPv4 address share this**: an office, or the customers of a mobile provider. One of them can keep the others there out of a site, with sixteen wrong passwords in 17 minutes and then one every 10 minutes. With IPv6 it is the /64, usually one home. Nobody else is affected, and the LAN counts on
   its own. A restart of `edge` forgets all of it.
+- **Behind another proxy in front of Caddy the whole LAN can be one address.** Then one person keeps everybody there waiting. Name the proxy in `trusted_proxies`, so Caddy knows the real addresses.
+- It slows guessing down and does not stop it: one address has about 1,100 guesses a day for a site, and a /56 of IPv6 about 2,400, because whoever pauses for 15 minutes starts anew. A password has to be good enough for that.
 - Addresses of one /56 of IPv6 together have twenty, and wait a minute at most, because some providers give each customer a /64 only.
 
 ## When something is wrong

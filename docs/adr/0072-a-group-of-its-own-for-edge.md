@@ -23,14 +23,17 @@
 3. **A directory that gets another group** is noticed by the next pass: the same file is written once more, with the same keys.
 4. **When the group is missing, nothing opens, and the log says which one.** `edge` reads the file once at its start and names the groups of directory and file. `app`
    names the group that it is not in, and warns when the directory still belongs to its own.
-5. **The hardening gate** refuses a service that has the group of a service with another user, a user without a group, and every additional group but that of `app`.
+5. **The hardening gate** refuses a service that has the group of a service with another user, a user without a group, and every additional group but that of `app`. `edge`
+   shares neither user nor group with any other service.
+6. **`/edge` in the image of `edge` belongs to root.** A new volume that `edge` starts with first would otherwise become its own, and it could write the file.
 
 ## Consequences
 
 - Positive: a taken-over `edge` can read its own file and nothing else of `app`, even where a mount is wrong. Tests without root use a second group of whoever runs them
   (`tests/serving/test_site_passwords.py` looks at every file of the real `app`), and the dev stack looks at all four volumes with the user and group of `edge`.
-- Negative: an instance that already has `edge` needs a step by hand ([EDGE.md](../EDGE.md), "Updating"). Until it is done, sites with a password are closed.
-- Negative: `app` is in the group of `edge`. That gives `app` nothing that it did not have: `edge` owns no files.
+- Negative: an instance that already has `edge` needs steps by hand ([EDGE.md](../EDGE.md), "Updating"). With some of them missing, sites with a password are closed. With none of
+  them done everything runs on with the group of `app`, and only a warning of `app` at its start says so.
+- Negative: `app` is in the group of `edge`. Today that gives `app` nothing that it did not have, because `edge` owns no files.
 
 ## Open points
 

@@ -261,6 +261,8 @@ pub fn write(directory: &Path, contents: &Contents) -> Result<(), EdgeDbError> {
     if contents.keys.is_empty() {
         return Err(EdgeDbError::NoKey);
     }
+    // Only the directory may be reached through a link.
+    let directory = &directory.canonicalize()?;
     let new = directory.join(NEW_FILE_NAME);
     // Left behind by a writer that was cut off.
     remove_file(&new)?;
@@ -274,13 +276,20 @@ pub fn write(directory: &Path, contents: &Contents) -> Result<(), EdgeDbError> {
     Ok(settle(directory)?)
 }
 
+/// Opens the new file for SQLite, but no link that somebody put in its place.
+fn open_new(new: &Path) -> rusqlite::Result<Connection> {
+    Connection::open_with_flags(
+        new,
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+            .union(OpenFlags::SQLITE_OPEN_NO_MUTEX)
+            .union(OpenFlags::SQLITE_OPEN_NOFOLLOW),
+    )
+}
+
 /// Makes the complete file at `new`, for the group of `directory`, and brings it to the disk.
 fn fill(new: &Path, directory: &Path, contents: &Contents) -> Result<(), EdgeDbError> {
     let file = create_private(new)?;
-    let mut conn = Connection::open_with_flags(
-        new,
-        OpenFlags::SQLITE_OPEN_READ_WRITE.union(OpenFlags::SQLITE_OPEN_NO_MUTEX),
-    )?;
+    let mut conn = open_new(new)?;
     // Nobody reads this file before it is complete and on the disk, so SQLite needs no journal.
     conn.execute_batch("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF;")?;
     let tx = conn.transaction()?;

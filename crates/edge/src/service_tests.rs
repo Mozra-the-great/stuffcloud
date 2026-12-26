@@ -11,7 +11,7 @@ use http_body_util::Full;
 use hyper::body::Frame;
 use hyper::header::{LOCATION, RETRY_AFTER};
 use stuffcloud_core::headers::HeaderSet;
-use stuffcloud_core::platform_page::{ERROR, PASSWORD, TOO_MANY_ATTEMPTS, UNKNOWN, WRONG_PASSWORD};
+use stuffcloud_core::platform_page::{ERROR, PASSWORD, UNKNOWN, WRONG_PASSWORD, WaitTexts};
 use stuffcloud_core::site_pass::{PassKey, PasswordVersion};
 use stuffcloud_edge_db::{Contents, DatedKey, FILE_NAME, Mark, ProtectedSite, write};
 use tracing_subscriber::filter::LevelFilter;
@@ -614,7 +614,10 @@ async fn wrong_passwords_slow_a_visitor_down() {
         assert_eq!(got.headers, set(HeaderSet::PageForm, &[HTML]));
     }
     let got = unlock(service, NOW, OPEN, RIGHT).await;
-    assert_eq!((got.status, got.body), (429, TOO_MANY_ATTEMPTS.html()));
+    assert_eq!(
+        (got.status, got.body),
+        (429, WaitTexts::new(1).page().html())
+    );
     assert_eq!(
         got.headers,
         set(HeaderSet::PageForm, &[HTML, ("retry-after", "1")])
@@ -658,6 +661,30 @@ async fn a_hash_that_cannot_be_used_costs_nobody_an_attempt() {
         let got = unlock(&fixture.lan, NOW, OPEN, RIGHT).await;
         assert_eq!((got.status, got.body), (503, ERROR.html()));
     }
+}
+
+/// The answer says one second, so one second is enough, also for somebody who had to wait for ten minutes before.
+#[tokio::test]
+async fn whoever_met_a_busy_process_gets_in_a_second_later() {
+    let fixture = fixture();
+    let mut service = service(Side::Lan, fixture.directory.path(), Scheme::Https);
+    let mut now = NOW;
+    let mut waited = 0;
+    while waited < 600 {
+        let got = unlock(&service, now, OPEN, "wrong").await;
+        if got.status == 429 {
+            waited = got.header(&RETRY_AFTER).unwrap().parse().unwrap();
+            assert_eq!(got.body, WaitTexts::new(waited).page().html());
+            now += i64::try_from(waited).unwrap() * 1_000;
+        } else {
+            assert_eq!(got.status, 403);
+        }
+    }
+    let checks = std::mem::replace(&mut service.checks, Checks::new(0, MAX_WAIT));
+    let got = unlock(&service, now, OPEN, RIGHT).await;
+    assert_eq!((got.status, got.header(&RETRY_AFTER)), (429, Some("1")));
+    service.checks = checks;
+    assert_eq!(unlock(&service, now + 1_000, OPEN, RIGHT).await.status, 303);
 }
 
 #[tokio::test]

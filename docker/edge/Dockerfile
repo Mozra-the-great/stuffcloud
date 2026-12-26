@@ -28,7 +28,7 @@ FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872
 
 COPY --from=build /out/stuffcloud-edge /usr/local/bin/stuffcloud-edge
 # Empty: without a mount every site with a password stays closed, and the health check fails.
-COPY --from=build --chown=65531:65531 /out/edge /edge
+COPY --from=build /out/edge /edge
 
 # Port 8001 for the LAN listener of Caddy. The one for the tunnel listener is off until STUFFCLOUD_EDGE_TUNNEL_LISTEN is set.
 ENV STUFFCLOUD_EDGE_LAN_LISTEN=0.0.0.0:8001 \

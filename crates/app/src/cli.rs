@@ -164,7 +164,7 @@ use crate::accounts::Accounts;
 use crate::auth::AuthSettings;
 use crate::config::{self, Config, Environment, ProcessEnvironment};
 use crate::connections::{self, ConnectionLimits, Connections};
-use crate::edge_file::{lacks_edge, lends_own_group};
+use crate::edge_file::{lacks_edge, lends_own_group, others_may_write};
 use crate::hosting::Hosting;
 use crate::invitations::{Issued, issue_reset_link};
 use crate::mail::{Delivery, Mailer, QUEUE_CAPACITY};
@@ -529,6 +529,7 @@ fn start_routes(config: &Config, db: &Database) -> Arc<SiteRoutes> {
     if routes.enabled() {
         let _said = routes.apply(db);
         let _warned = warn_about_group_of_edge(config.edge_dir.as_deref());
+        let _warned = warn_about_writers_for_edge(config.edge_dir.as_deref());
         if lacks_edge(&routes, db) {
             tracing::warn!(
                 target: "stuffcloud::routes",
@@ -551,6 +552,18 @@ fn warn_about_group_of_edge(directory: Option<&Path>) -> bool {
         );
     }
     lent
+}
+
+/// Logs a warning when others than `app` may write into the directory of the file. Returns whether it did.
+fn warn_about_writers_for_edge(directory: Option<&Path>) -> bool {
+    let open = directory.is_some_and(others_may_write);
+    if open {
+        tracing::warn!(
+            target: "stuffcloud::routes",
+            "the directory of STUFFCLOUD_EDGE_DIR can be written by its group or by everybody, so others could replace the file with the site passwords: give it the mode 0750 (docs/EDGE.md)"
+        );
+    }
+    open
 }
 
 /// Logs a warning when there are zones and nowhere to write their routes. Returns whether it did.
@@ -1340,6 +1353,22 @@ mod tests {
         assert!(warn_about_group_of_edge(Some(dir.path())));
         // It belongs to root.
         assert!(!warn_about_group_of_edge(Some(Path::new("/"))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_for_edge_that_others_may_write_is_worth_a_warning() {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert!(!warn_about_writers_for_edge(None));
+        let dir = tempfile::tempdir().unwrap();
+        for (mode, warns) in [(0o755, false), (0o750, false), (0o770, true), (0o702, true)] {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(
+                warn_about_writers_for_edge(Some(dir.path())),
+                warns,
+                "{mode:o}"
+            );
+        }
     }
 
     /// #492: a command that knows no directory of the routes says that it changed the database only, and nothing else

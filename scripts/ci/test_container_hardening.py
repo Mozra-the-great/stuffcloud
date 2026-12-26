@@ -113,7 +113,11 @@ class GroupTests(unittest.TestCase):
         self.assertEqual(ch.check_groups(services), [])
         services["edge"] = service(user="65531:65532")
         self.assertEqual(
-            ch.check_groups(services), ["service edge: its group 65532 is that of app, which runs as another user"],
+            ch.check_groups(services),
+            [
+                "service edge: its group 65532 is that of app, which runs as another user",
+                "service web: its group 65532 is that of edge, which runs as another user",
+            ],
         )
 
     def test_a_user_without_a_group_is_in_that_of_root(self) -> None:
@@ -122,6 +126,28 @@ class GroupTests(unittest.TestCase):
                 ch.check_groups({"edge": service(user=user), "web": service()}),
                 ["service edge: user '65531' has no group; write `uid:gid` (without one it is that of root)"], user,
             )
+
+    def test_each_service_is_compared_with_all_others(self) -> None:
+        services = {"a": service(user="1:2"), "b": service(user="3:4"), "c": service(user="5:2")}
+        self.assertEqual(ch.check_groups(services), ["service c: its group 2 is that of a, which runs as another user"])
+
+    def test_numbers_are_compared_and_not_their_texts(self) -> None:
+        services = {"a": service(user="65531:065532"), "b": service(user="65532:65532")}
+        self.assertEqual(ch.check_groups(services), ["service b: its group 65532 is that of a, which runs as another user"])
+        self.assertEqual(ch.check_groups({"a": service(user="065532:65532"), "b": service()}), [])
+        self.assertEqual(ch.added_groups("app", ["065531"]), [])
+        self.assertEqual(ch.added_groups("app", ["edge"]), ["the additional group 'edge' is not in ADDED_GROUPS"])
+
+    def test_edge_shares_its_user_with_nobody(self) -> None:
+        said = ", but one of the two has to be alone (ALONE)"
+        self.assertEqual(
+            ch.check_groups({"app": service(), "edge": service(), "web": service()}),
+            [f"service edge: its user 65532 is that of app{said}", f"service web: its user 65532 is that of edge{said}"],
+        )
+        self.assertEqual(
+            ch.check_groups({"app": service(user="7:8"), "edge": service(user="7:9")}),
+            [f"service edge: its user 7 is that of app{said}"],
+        )
 
     def test_a_missing_group_hides_nobody(self) -> None:
         services = {"a": service(user="1"), "b": service(user="2:7"), "c": service(user="3:7")}

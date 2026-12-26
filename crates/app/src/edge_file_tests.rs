@@ -610,6 +610,14 @@ fn another_group_of_the_directory_is_given_to_the_file() {
     assert!(!lends_own_group(&instance.edge()));
     let file = instance.edge().join(FILE_NAME);
     assert_eq!(group(&file), own);
+    // As long as it cannot be handed over, `edge` can read none of it, though nothing in it is wrong.
+    let failing = Failing::default();
+    failing.steps().push("write");
+    let stuck = EdgeFile::new(instance.edge()).with_files(Box::new(failing));
+    let left = instance.follow(&stuck);
+    assert!(left.error.is_some());
+    assert_eq!((left.stale, left.closed), (None, 1));
+    assert!(instance.there());
     assert_eq!(instance.follow(&edge), Left::default());
     assert_eq!(group(&file), other);
     let after = instance.contents();

@@ -269,6 +269,12 @@ fn the_file_is_no_link_and_the_directory_may_be_one() {
     fs::create_dir(&planted).unwrap();
     std::os::unix::fs::symlink(real.join(FILE_NAME), planted.join(FILE_NAME)).unwrap();
     assert!(matches!(check(&planted), Err(EdgeDbError::Sqlite(_))));
+    // The one that is being written neither.
+    assert!(open_new(&planted.join(FILE_NAME)).is_err());
+    let real = real.canonicalize().unwrap();
+    assert!(open_new(&real.join(FILE_NAME)).is_ok());
+    // Writing goes through the link of a directory.
+    write(&link, &contents()).unwrap();
 }
 
 /// The acceptance criterion of #104: no accounts, sessions or credentials.

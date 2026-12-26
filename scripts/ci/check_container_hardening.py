@@ -101,31 +101,42 @@ def uid_problem(user: object) -> str | None:
 
 # Additional groups, by service: `app` gives the file with the site passwords to the group of `edge` (ADR 0072).
 # Before a new entry: what else can that group read?
-ADDED_GROUPS = {"app": frozenset({"65531"})}
+ADDED_GROUPS = {"app": frozenset({65531})}
+
+# Services that share neither user nor group with any other one: the internet can reach `edge`.
+ALONE = frozenset({"edge"})
 
 
 def added_groups(name: str, groups: object) -> list[str]:
     """One problem for each additional group that nobody reviewed for this service."""
     allowed = ADDED_GROUPS.get(name, frozenset())
-    return [f"the additional group {str(group)!r} is not in ADDED_GROUPS" for group in _as_list(groups) if str(group) not in allowed]
+    return [
+        f"the additional group {str(group)!r} is not in ADDED_GROUPS"
+        for group in _as_list(groups)
+        if not str(group).isdecimal() or int(str(group)) not in allowed
+    ]
 
 
 def check_groups(services: Mapping[str, Mapping[str, Any]]) -> list[str]:
     """Services with different users have different groups, so nobody reads what another one gives to its group."""
     out: list[str] = []
-    owners: dict[str, tuple[str, str]] = {}
+    known: list[tuple[str, int, int]] = []
     for name in sorted(services):
         service = services[name]
         out.extend(f"service {name}: {problem}" for problem in added_groups(name, service.get("group_add")))
         if uid_problem(service.get("user")):
             continue  # check_service says so
-        uid, _, gid = str(service["user"]).partition(":")
-        if not gid.isdigit() or int(gid) == 0:
-            out.append(f"service {name}: user {uid!r} has no group; write `uid:gid` (without one it is that of root)")
+        user, _, group = str(service["user"]).partition(":")
+        if not group.isdecimal() or int(group) == 0:
+            out.append(f"service {name}: user {user!r} has no group; write `uid:gid` (without one it is that of root)")
             continue
-        first, owner = owners.setdefault(gid, (name, uid))
-        if owner != uid:
-            out.append(f"service {name}: its group {gid} is that of {first}, which runs as another user")
+        uid, gid = int(user), int(group)
+        for other, other_uid, other_gid in known:
+            if gid == other_gid and uid != other_uid:
+                out.append(f"service {name}: its group {gid} is that of {other}, which runs as another user")
+            elif uid == other_uid and ALONE & {name, other}:
+                out.append(f"service {name}: its user {uid} is that of {other}, but one of the two has to be alone (ALONE)")
+        known.append((name, uid, gid))
     return out
 
 

@@ -258,7 +258,12 @@ impl EdgeFile {
             return Left {
                 error: Some(reason),
                 stale: None,
-                closed: wanted.len().saturating_sub(old.sites.len()),
+                // Without its group `edge` can read none of it.
+                closed: if self.files.has_its_group(&self.directory) {
+                    wanted.len().saturating_sub(old.sites.len())
+                } else {
+                    wanted.len()
+                },
             };
         }
         match self.files.remove(&self.directory) {
@@ -288,6 +293,20 @@ pub(crate) fn lends_own_group(directory: &Path) -> bool {
     #[cfg(not(unix))]
     {
         let _no_groups = directory;
+        false
+    }
+}
+
+/// Whether somebody besides `app` may write into the directory, and so put another file there or take ours away.
+pub(crate) fn others_may_write(directory: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::metadata(directory).is_ok_and(|found| found.mode() & 0o022 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _no_modes = directory;
         false
     }
 }

@@ -1,6 +1,6 @@
 # ADR 0067: A text is a site whose version is stored and published in one request, and its raw files are the text
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0071](0071-converting-texts-and-files.md) (decision 1: a site can change what it is when its owner asks for it)
 - Date: 2026-12-25
 - Decided in: issue [#51](https://github.com/Mozra-the-great/stuffcloud/issues/51), part 2 (SPEC 8.1)
 - Uses the page of [ADR 0064](0064-the-page-of-a-text.md), the versions of [ADR 0056](0056-the-life-of-a-site.md) and the store of

@@ -29,7 +29,7 @@ export class Desk<Item> {
   working = $state(false);
   notice = $state.raw<Text | undefined>();
   result = $state.raw<Text | undefined>();
-  /** The heading of the step the page is at. */
+  /** The heading of the step the page is at; `undefined` while none is shown, and after the page is left. */
   heading = $state<HTMLElement | undefined>();
   #open = true;
   readonly #read: () => Promise<ListResult<Item>>;
@@ -80,6 +80,21 @@ export class Desk<Item> {
       await this.arrive();
     }
     return false;
+  }
+
+  /**
+   * Reads the list again after a change that it does not show yet. The one of before is not shown meanwhile:
+   * an action on one of its rows would be about a version that is no longer there.
+   */
+  async renew(): Promise<void> {
+    this.items = undefined;
+    await this.arrive();
+    await this.load();
+    await tick();
+    // Unless the visitor has gone on to something else.
+    if (document.activeElement === document.body) {
+      this.heading?.focus();
+    }
   }
 
   /**

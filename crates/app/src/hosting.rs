@@ -802,8 +802,18 @@ impl Hosting {
         room: TextRoom,
         shares: Shares,
     ) -> Result<Place, Problem> {
-        let holder = holder.into();
-        let pause = self.text_sending.pause(holder, Instant::now());
+        self.begin_text_body_at(holder.into(), room, shares, Instant::now())
+    }
+
+    /// [`Hosting::begin_text_body`] at the time `now`.
+    fn begin_text_body_at(
+        &self,
+        holder: Holder,
+        room: TextRoom,
+        shares: Shares,
+        now: Instant,
+    ) -> Result<Place, Problem> {
+        let pause = self.text_sending.pause(holder, now);
         if !pause.is_zero() {
             return Err(Problem::text_body_rate(
                 holder,

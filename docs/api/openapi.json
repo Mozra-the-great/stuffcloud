@@ -12682,6 +12682,15 @@
             "example": "30d"
           },
           {
+            "name": "replace_files",
+            "in": "query",
+            "description": "`true`: a site that has files of its own becomes a text, and its files are gone for good. Without it such a site refuses a text",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "dry_run",
             "in": "query",
             "description": "Validate and report the diff, change nothing",
@@ -12693,7 +12702,7 @@
           {
             "name": "If-Match",
             "in": "header",
-            "description": "Write only if the current ETag of the text matches; that of the site is another one",
+            "description": "Write only if the current ETag of the text matches; that of the site is another one. Only with `replace_files=true`, and while the site has files of its own, it is the ETag of the site",
             "required": false,
             "schema": {
               "type": [
@@ -12752,7 +12761,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SiteWritten"
+                  "$ref": "#/components/schemas/TextWritten"
                 }
               }
             }
@@ -12770,7 +12779,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SiteWritten"
+                  "$ref": "#/components/schemas/TextWritten"
                 }
               }
             }
@@ -12816,7 +12825,7 @@
             }
           },
           "409": {
-            "description": "The site has files of its own, has a new version or is being published (conflict), the site or the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured)",
+            "description": "The site has files of its own and `replace_files` is not true, has a new version or is being published (conflict), the site or the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13181,6 +13190,233 @@
           },
           "412": {
             "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sites/{domain}/{name}/text/to-files": {
+      "post": {
+        "tags": [
+          "sites"
+        ],
+        "summary": "`POST /api/v1/sites/{domain}/{name}/text/to-files`.",
+        "operationId": "convertTextToFiles",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "path",
+            "description": "The domain of the zone in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "example.org"
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "The name of the site in lower case.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "garden"
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Say what would go and which files would get another type, change nothing. It needs no `accept_types`",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Only while the ETag of the text matches; that of the site is another one. Required with an entity tag as soon as a file gets another type",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Only while the ETag of the text does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Whether files may get another type, or `{}`",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToFilesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The site has the raw files of its text as its files, and is no text any more (or a dry run). Its name, who may see it, its password and its end stay. Its page, its title and its edit link are gone. A site that was taken offline stays offline",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The entity tag of the site"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextToFiles"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token lacks the permission sites:write, the caller may not host such a site there any more, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The caller has no such site, or it is not a text",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No site can have one of the files, the site is over and needs a new end first, it has a new version or is being published (conflict), the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed: it is another text by now",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields, or files get another type and `accept_types` is not true; the detail names them",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Files get another type, and there is no If-Match with an entity tag",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests for files at once, or too many changes to the sites of the account in a short time; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The storage of the sites failed or has no room to spare (storage-unavailable). When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done; otherwise the site is the text that it was",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16529,6 +16765,36 @@
           "userVerification": {
             "type": "string",
             "description": "Always `required`: a PIN, a fingerprint or a face."
+          }
+        }
+      },
+      "ConvertedFile": {
+        "type": "object",
+        "description": "A file of a text as a file of the site.",
+        "required": [
+          "path",
+          "content_type",
+          "download",
+          "changes_type"
+        ],
+        "properties": {
+          "changes_type": {
+            "type": "boolean",
+            "description": "Whether that is something else than now: in a text every file is shown as plain text. A page or a script runs then."
+          },
+          "content_type": {
+            "type": "string",
+            "description": "The `Content-Type` that it is served with then.",
+            "example": "text/plain; charset=utf-8"
+          },
+          "download": {
+            "type": "boolean",
+            "description": "Whether browsers save it instead of showing it."
+          },
+          "path": {
+            "type": "string",
+            "description": "Where it is, below the address of the site.",
+            "example": "notes.md"
           }
         }
       },
@@ -21367,6 +21633,76 @@
             "type": "string",
             "description": "The title of the page, 200 characters at most. Empty: the name of the first file.",
             "example": "Tomatoes in May"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TextToFiles": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SiteWritten",
+            "description": "The site after it. `diff` has the text that goes, and with it `edit_link_since` when there was an edit link, which ends."
+          },
+          {
+            "type": "object",
+            "required": [
+              "files",
+              "start_page",
+              "text_etag"
+            ],
+            "properties": {
+              "files": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ConvertedFile"
+                },
+                "description": "The files that the site has then, in the order of the text. Its page is not among them."
+              },
+              "start_page": {
+                "type": "boolean",
+                "description": "Whether one of them is `index.html`. Without it the address of the site alone shows nothing (`404`)."
+              },
+              "text_etag": {
+                "type": "string",
+                "description": "The `ETag` of the text that this was about. When a file changes its type, a request that is no dry run sends it as `If-Match`."
+              }
+            }
+          }
+        ],
+        "description": "The answer when a text becomes a site with files."
+      },
+      "TextWritten": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SiteWritten",
+            "description": "The site after it."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "replaced_files": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/UsageDocument",
+                    "description": "With `replace_files=true`: what the files of the site used that the text takes the place of. They are gone (or would be, in a dry run). Absent:\nthe site had none of its own."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "description": "The answer to a `PUT` of a text by the owner of its site."
+      },
+      "ToFilesRequest": {
+        "type": "object",
+        "description": "`POST /api/v1/sites/{domain}/{name}/text/to-files`.",
+        "properties": {
+          "accept_types": {
+            "type": "boolean",
+            "description": "Whether the files may be served with another type than the plain text that they are now: `true` is needed as soon as one of them\nwould be, and then `If-Match` has to say which text that is about. A dry run says which files these are. Absent: `false`."
           }
         },
         "additionalProperties": false

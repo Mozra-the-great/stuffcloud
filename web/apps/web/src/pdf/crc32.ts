@@ -1,3 +1,4 @@
+// Filled while the module loads. An error here fails no test but the import, so tests/modules-load.test.ts loads this module within a test.
 const TABLE = new DataView(new ArrayBuffer(256 * 4));
 
 for (let n = 0; n < 256; n += 1) {

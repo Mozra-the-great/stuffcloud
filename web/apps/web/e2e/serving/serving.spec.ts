@@ -280,6 +280,22 @@ test('nothing in a text runs, loads or sends', async ({ page, serving }) => {
   );
 });
 
+test('no script of a text runs before its site is one with files', async ({ page, serving }) => {
+  for (const [site, title] of [
+    ['unconverted', 'the file ran'],
+    ['converted', 'before'],
+    ['converted-pictures', 'before'],
+  ] as const) {
+    await page.goto(`${serving.lan(site)}/`);
+    await expect(page, site).toHaveTitle(title);
+    await page.getByRole('heading', { name: 'Welcome' }).click();
+    await expect(page, site).toHaveTitle(site === 'unconverted' ? 'the click ran' : 'before');
+    await page.goto(`${serving.lan(site)}/app.js`);
+    const type = await page.evaluate(() => document.contentType);
+    expect(type === 'text/plain', `${site}: ${type}`).toBe(site !== 'unconverted');
+  }
+});
+
 test('the raw files of a text are shown as text, whatever they are called', async ({
   page,
   serving,

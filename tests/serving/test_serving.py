@@ -292,6 +292,27 @@ class TextTest(ServingTest):
                 self.assertEqual(answer.body, files[unquote(link.removeprefix("raw/"))])
 
 
+class ConversionTest(ServingTest):
+    """A text that becomes a site with files has them for a moment behind the route of a text (ADR 0071). Nothing of them runs until the route
+    is that of a site with files. The browsers say the same in web/apps/web/e2e/serving."""
+
+    def test_no_script_runs_behind_the_route_of_a_text(self) -> None:
+        kinds = ("internal-text", "internal-text-pictures", "internal-account")
+        for kind in kinds:
+            self.stack.file(kind, "index.html", b"<script>document.title = 'ran'</script><script src='/app.js'></script>")
+            self.stack.file(kind, "app.js", b"document.title = 'ran'")
+        for kind in kinds:
+            text = kind != "internal-account"
+            page, script = self.lan(kind), self.lan(kind, "/app.js")
+            with self.subTest(kind=kind):
+                self.assertEqual((page.status, page.get("Content-Type")), (200, "text/html; charset=utf-8"))
+                rules = dict(rule.strip().partition(" ")[::2] for rule in (page.get("Content-Security-Policy") or "").split(";"))
+                self.assertEqual(rules.get("script-src", rules.get("default-src")) == "'none'", text)
+                self.assertEqual(script.status, 200)
+                self.assertEqual(script.get("Content-Type"), f"text/{'plain' if text else 'javascript'}; charset=utf-8")
+                self.assertEqual(script.get("X-Content-Type-Options"), "nosniff")
+
+
 class ListenerTest(ServingTest):
     def test_the_tunnel_answers_every_other_name_alike(self) -> None:
         names = [host(kind) for kind in INTERNAL]

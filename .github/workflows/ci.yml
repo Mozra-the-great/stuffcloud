@@ -973,7 +973,8 @@ jobs:
   # scoped .ts files of this change (web/apps/web/src/tools, src/pdf, src/images and src/account, web/packages/tools/src;
   # scope and exclusions with their reasons in web/stryker.shared.mjs and the stryker.config.mjs
   # of each package) and reruns only the Vitest tests that cover the mutated line;
-  # `thresholds.break: 100` fails the job on any survivor, so a file a PR touches must be clean.
+  # `thresholds.break: 100` fails the job on any survivor, so a file a PR touches must be clean. A mutant that
+  # broke the test runner is not in that score: scripts/ci/web_mutation_gate.py reads the report and fails on it (#553).
   # The changed files of apps/web are split over four legs by size (`STRYKER_SHARD`), so that a change of many
   # files fits into the limit of a leg; scripts/ci/test_web_mutants_legs.py fails when the legs are not
   # the whole split. No leg uses `--incremental`: Stryker takes over "killed" from an earlier report when the
@@ -1058,6 +1059,13 @@ jobs:
           STRYKER_CHANGED_FILES_FILE: ${{ runner.temp }}/changed.txt
           STRYKER_SHARD: ${{ matrix.shard }}
         run: pnpm exec stryker run
+      # After a failed run too, so that everything is listed at once. A changed file without any mutant (types) is fine here.
+      - name: Gate
+        if: ${{ !cancelled() && steps.scope.outputs.files != '0' }}
+        working-directory: .
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: python3 scripts/ci/web_mutation_gate.py --allow-empty "web/$PACKAGE/reports/mutation/mutation.json"
       - name: Upload the mutation report
         if: ${{ always() && steps.scope.outputs.files != '0' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

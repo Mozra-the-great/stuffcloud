@@ -158,6 +158,7 @@ impl Scene {
                 },
                 usage: USAGE,
                 lifetime: None,
+                replaces_files: false,
             },
             &self.owner(),
             &ctx(now),

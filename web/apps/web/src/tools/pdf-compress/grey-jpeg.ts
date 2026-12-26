@@ -27,6 +27,7 @@ interface HuffmanTable {
   readonly symbols: Uint8Array;
 }
 
+// The tables are read while the module loads: tests/modules-load.test.ts loads this module within a test.
 const hex = (text: string): Uint8Array =>
   Uint8Array.from({ length: text.length / 2 }, (_, at) =>
     Number.parseInt(text.slice(at * 2, at * 2 + 2), 16),

@@ -11,15 +11,29 @@ from __future__ import annotations
 
 import pathlib
 import re
+import sys
 import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from test_deep_tests import jobs  # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
+NIGHTLY = REPO / ".github" / "workflows" / "deep-tests.yml"
 SHARED = REPO / "web" / "stryker.shared.mjs"
 PACKAGES = sorted(path.parent.relative_to(REPO / "web").as_posix()
                   for path in (REPO / "web").glob("*/*/stryker.config.mjs"))
 
 LEG = re.compile(r"^          - \{ package: ([\w/-]+), shard: '(\d+)/(\d+)', report: ([\w-]+) \}$", re.MULTILINE)
+
+GATE = '''      - name: Gate
+        if: ${{{{ !cancelled(){condition} }}}}
+        working-directory: .
+        env:
+          PACKAGE: ${{{{ matrix.package }}}}
+        run: python3 scripts/ci/web_mutation_gate.py {option}"web/$PACKAGE/reports/mutation/mutation.json"
+'''
 
 
 def web_mutants_job(workflow: str) -> str:
@@ -83,11 +97,25 @@ class WebMutantsLegs(unittest.TestCase):
     def test_only_a_leg_without_a_file_does_not_start_stryker(self) -> None:
         conditions = re.findall(r"^ +(?:- )?if: (.*)$", self.job, flags=re.MULTILINE)
         self.assertEqual(conditions, ["${{ steps.scope.outputs.files != '0' }}",
+                                      "${{ !cancelled() && steps.scope.outputs.files != '0' }}",
                                       "${{ always() && steps.scope.outputs.files != '0' }}"])
         self.assertNotIn("continue-on-error", self.job)
         needs = re.search(r"^  build:\n(?:    .*\n)*?    needs: \[(.+)\]$", self.workflow, flags=re.MULTILINE)
         assert needs is not None
         self.assertIn("web-mutants", needs[1].split(", "))
+
+    def test_the_gate_reads_the_report_after_the_run(self) -> None:
+        self.assertEqual(self.job.count(GATE.format(condition=" && steps.scope.outputs.files != '0'", option="--allow-empty ")), 1)
+        self.assertEqual(self.job.count("web_mutation_gate.py"), 1)
+        self.assertLess(self.job.index("stryker run"), self.job.index("web_mutation_gate.py"))
+        # Without its option the report may not be empty: every leg of the nightly run has files with mutants.
+        nightly = jobs(NIGHTLY.read_text(encoding="utf-8"))["web-mutants-full"]
+        self.assertEqual(nightly.count(GATE.format(condition="", option="")), 1)
+        self.assertEqual(nightly.count("web_mutation_gate.py"), 1)
+        self.assertLess(nightly.index("stryker run"), nightly.index("web_mutation_gate.py"))
+        self.assertNotIn("continue-on-error", nightly)
+        # The file that Stryker writes.
+        self.assertIn("jsonReporter: { fileName: 'reports/mutation/mutation.json' }", SHARED.read_text(encoding="utf-8"))
 
     def test_no_earlier_report_decides_about_a_mutant(self) -> None:
         # Stryker takes over "killed" when the mutated line and the text of its test did not change, and does

@@ -24,7 +24,7 @@ use stuffcloud_core::scope::{Area, Level, Permission, Scopes};
 use stuffcloud_core::site_state::{Event, GraceClock, Life, Moment, Refusal, Version};
 
 use crate::account_deletion::count_traces;
-use crate::site_texts::{is_text, publish_text};
+use crate::site_conversions::replace_content;
 use crate::sites::{
     SITE_KIND, Site, SiteHost, SiteOwner, SiteTarget, SiteUsage, SiteVersion, Whose,
     answers_unless_refused, audit_site, decide, delete_in, find, lifetimes, mark_filling,
@@ -704,7 +704,7 @@ impl Database {
         if !has_draft(&site, draft) {
             return Ok(SiteStep::Refused(Refusal::NoVersion));
         }
-        if is_text(&site) {
+        if site.has_whole_version() {
             return Ok(SiteStep::Refused(Refusal::Text));
         }
         let end = match lifetime {
@@ -753,7 +753,6 @@ impl Database {
                 stored(usage.folders)
             ],
         )?;
-        publish_text(&tx, &site)?;
         let begun_by = WriteContext {
             actor: tx.query_row(
                 "SELECT publish_actor FROM site_drafts WHERE site_id = ?1",
@@ -762,6 +761,7 @@ impl Database {
             )?,
             ..ctx.clone()
         };
+        replace_content(&tx, &site, &begun_by)?;
         let step = step(&tx, site, Event::FinishPublish, &begun_by)?;
         close_served(tx, step, ctx)
     }

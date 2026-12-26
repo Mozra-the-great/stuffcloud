@@ -37,7 +37,7 @@
       </Button>
     </div>
   {:else}
-    <p>{t('list.loading')}</p>
+    <p tabindex="-1" bind:this={desk.heading}>{t('list.loading')}</p>
   {/if}
   <StatusMessage kind="status" tone="ok" message={desk.result?.() ?? ''} />
   <StatusMessage kind="alert" message={desk.notice?.() ?? ''} />

@@ -1391,6 +1391,23 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/sites/{domain}/{name}/text/to-files": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/sites/{domain}/{name}/text/to-files`. */
+        readonly post: operations["convertTextToFiles"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/sites/{domain}/{name}/versions": {
         readonly parameters: {
             readonly query?: never;
@@ -2130,6 +2147,23 @@ export interface components {
             readonly residentKey: string;
             /** @description Always `required`: a PIN, a fingerprint or a face. */
             readonly userVerification: string;
+        };
+        /** @description A file of a text as a file of the site. */
+        readonly ConvertedFile: {
+            /** @description Whether that is something else than now: in a text every file is shown as plain text. A page or a script runs then. */
+            readonly changes_type: boolean;
+            /**
+             * @description The `Content-Type` that it is served with then.
+             * @example text/plain; charset=utf-8
+             */
+            readonly content_type: string;
+            /** @description Whether browsers save it instead of showing it. */
+            readonly download: boolean;
+            /**
+             * @description Where it is, below the address of the site.
+             * @example notes.md
+             */
+            readonly path: string;
         };
         /**
          * @description `PublicKeyCredentialCreationOptionsJSON`: hand it to
@@ -4510,6 +4544,27 @@ export interface components {
              * @example Tomatoes in May
              */
             readonly title: string;
+        };
+        /** @description The answer when a text becomes a site with files. */
+        readonly TextToFiles: components["schemas"]["SiteWritten"] & {
+            /** @description The files that the site has then, in the order of the text. Its page is not among them. */
+            readonly files: readonly components["schemas"]["ConvertedFile"][];
+            /** @description Whether one of them is `index.html`. Without it the address of the site alone shows nothing (`404`). */
+            readonly start_page: boolean;
+            /** @description The `ETag` of the text that this was about. When a file changes its type, a request that is no dry run sends it as `If-Match`. */
+            readonly text_etag: string;
+        };
+        /** @description The answer to a `PUT` of a text by the owner of its site. */
+        readonly TextWritten: components["schemas"]["SiteWritten"] & {
+            readonly replaced_files?: components["schemas"]["UsageDocument"] | null;
+        };
+        /** @description `POST /api/v1/sites/{domain}/{name}/text/to-files`. */
+        readonly ToFilesRequest: {
+            /**
+             * @description Whether the files may be served with another type than the plain text that they are now: `true` is needed as soon as one of them
+             *     would be, and then `If-Match` has to say which text that is about. A dry run says which files these are. Absent: `false`.
+             */
+            readonly accept_types?: boolean;
         };
         /** @description A token as `GET` returns it: the writable shape plus `meta`. Never the secret. */
         readonly TokenDocument: components["schemas"]["TokenSpec"] & {
@@ -14478,9 +14533,11 @@ export interface operations {
                  * @example 30d
                  */
                 readonly lifetime?: string;
+                /** @description `true`: a site that has files of its own becomes a text, and its files are gone for good. Without it such a site refuses a text */
+                readonly replace_files?: boolean;
             };
             readonly header?: {
-                /** @description Write only if the current ETag of the text matches; that of the site is another one */
+                /** @description Write only if the current ETag of the text matches; that of the site is another one. Only with `replace_files=true`, and while the site has files of its own, it is the ETag of the site */
                 readonly "If-Match"?: string | null;
                 /** @description `*`: only if the site has no text yet */
                 readonly "If-None-Match"?: string | null;
@@ -14516,7 +14573,7 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": components["schemas"]["SiteWritten"];
+                    readonly "application/json": components["schemas"]["TextWritten"];
                 };
             };
             /** @description The site had no text and shows this one now */
@@ -14527,7 +14584,7 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": components["schemas"]["SiteWritten"];
+                    readonly "application/json": components["schemas"]["TextWritten"];
                 };
             };
             /** @description Malformed body, header or query */
@@ -14566,7 +14623,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The site has files of its own, has a new version or is being published (conflict), the site or the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured) */
+            /** @description The site has files of its own and `replace_files` is not true, has a new version or is being published (conflict), the site or the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -14821,6 +14878,162 @@ export interface operations {
             };
             /** @description If-Match / If-None-Match failed */
             readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly convertTextToFiles: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Say what would go and which files would get another type, change nothing. It needs no `accept_types` */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Only while the ETag of the text matches; that of the site is another one. Required with an entity tag as soon as a file gets another type */
+                readonly "If-Match"?: string | null;
+                /** @description Only while the ETag of the text does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /**
+                 * @description The domain of the zone in lower case.
+                 * @example example.org
+                 */
+                readonly domain: string;
+                /**
+                 * @description The name of the site in lower case.
+                 * @example garden
+                 */
+                readonly name: string;
+            };
+            readonly cookie?: never;
+        };
+        /** @description Whether files may get another type, or `{}` */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ToFilesRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The site has the raw files of its text as its files, and is no text any more (or a dry run). Its name, who may see it, its password and its end stay. Its page, its title and its edit link are gone. A site that was taken offline stays offline */
+            readonly 200: {
+                headers: {
+                    /** @description The entity tag of the site */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TextToFiles"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The token lacks the permission sites:write, the caller may not host such a site there any more, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller has no such site, or it is not a text */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No site can have one of the files, the site is over and needs a new end first, it has a new version or is being published (conflict), the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed: it is another text by now */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields, or files get another type and `accept_types` is not true; the detail names them */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Files get another type, and there is no If-Match with an entity tag */
+            readonly 428: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests for files at once, or too many changes to the sites of the account in a short time; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The storage of the sites failed or has no room to spare (storage-unavailable). When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done; otherwise the site is the text that it was */
+            readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

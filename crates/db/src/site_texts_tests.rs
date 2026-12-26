@@ -13,19 +13,19 @@ use super::*;
 use crate::sites::{NewSite, SiteCreation, SiteHost, SiteName};
 use crate::{UploadRequest, UploadRoom};
 
-const NOW: i64 = 1_800_000_000_000;
-const HOUR: i64 = 3_600_000;
+pub(crate) const NOW: i64 = 1_800_000_000_000;
+pub(crate) const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
 /// The default lifetime and grace, written out a second time.
-const LIFETIME: i64 = 30 * DAY;
+pub(crate) const LIFETIME: i64 = 30 * DAY;
 const GRACE: i64 = 7 * DAY;
-const USAGE: SiteUsage = SiteUsage {
+pub(crate) const USAGE: SiteUsage = SiteUsage {
     bytes: 3000,
     files: 3,
     folders: 1,
 };
 /// The page of the first renderer, and that of the next one.
-const PLAIN: PageForm = PageForm {
+pub(crate) const PLAIN: PageForm = PageForm {
     renderer: 1,
     pictures: false,
 };
@@ -33,12 +33,12 @@ const NEWER: PageForm = PageForm {
     renderer: 2,
     pictures: false,
 };
-const ANYTHING: Preconditions = Preconditions {
+pub(crate) const ANYTHING: Preconditions = Preconditions {
     if_match: None,
     if_none_match: None,
 };
 
-fn ctx(now: i64) -> WriteContext {
+pub(crate) fn ctx(now: i64) -> WriteContext {
     WriteContext {
         now,
         actor: Some("user:1/session".to_owned()),
@@ -46,18 +46,18 @@ fn ctx(now: i64) -> WriteContext {
     }
 }
 
-fn dry(now: i64) -> WriteContext {
+pub(crate) fn dry(now: i64) -> WriteContext {
     WriteContext {
         dry_run: true,
         ..ctx(now)
     }
 }
 
-fn draft(number: i64) -> String {
+pub(crate) fn draft(number: i64) -> String {
     format!("{number:032x}")
 }
 
-fn record(etag: &str) -> TextRecord {
+pub(crate) fn record(etag: &str) -> TextRecord {
     TextRecord {
         title: format!("The title of {etag}"),
         files: vec![TextFileRecord {
@@ -70,15 +70,15 @@ fn record(etag: &str) -> TextRecord {
     }
 }
 
-struct Scene {
+pub(crate) struct Scene {
     _dir: tempfile::TempDir,
-    db: Database,
-    alice: SiteOwner<'static>,
-    bob: SiteOwner<'static>,
+    pub(crate) db: Database,
+    pub(crate) alice: SiteOwner<'static>,
+    pub(crate) bob: SiteOwner<'static>,
 }
 
 impl Scene {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(&dir.path().join("texts.sqlite3")).unwrap();
         let _ = db.migrate().unwrap();
@@ -99,7 +99,7 @@ impl Scene {
         scene
     }
 
-    fn zone(&self, enabled: bool) {
+    pub(crate) fn zone(&self, enabled: bool) {
         let zone = Zone {
             enabled,
             ..Zone::default()
@@ -110,7 +110,7 @@ impl Scene {
             .unwrap();
     }
 
-    fn quotas(&self, storage_megabytes: u32) {
+    pub(crate) fn quotas(&self, storage_megabytes: u32) {
         let _rows = self
             .db
             .lock()
@@ -122,11 +122,11 @@ impl Scene {
             .unwrap();
     }
 
-    fn sql(&self, sql: &str) {
+    pub(crate) fn sql(&self, sql: &str) {
         self.db.lock().unwrap().execute_batch(sql).unwrap();
     }
 
-    fn new_site(&self, name: &str) -> i64 {
+    pub(crate) fn new_site(&self, name: &str) -> i64 {
         let created = self.db.create_site(
             &NewSite {
                 zone: &org(),
@@ -143,7 +143,7 @@ impl Scene {
         }
     }
 
-    fn start(
+    pub(crate) fn start(
         &self,
         site: i64,
         (number, etag): (i64, &str),
@@ -169,6 +169,7 @@ impl Scene {
             page: PLAIN,
             usage: USAGE,
             lifetime,
+            replaces_files: false,
         };
         self.db.start_text(&new, &self.alice, ctx).unwrap()
     }
@@ -179,7 +180,7 @@ impl Scene {
             .unwrap()
     }
 
-    fn finish(&self, site: i64, number: i64, now: i64) -> Site {
+    pub(crate) fn finish(&self, site: i64, number: i64, now: i64) -> Site {
         let nobody = WriteContext {
             actor: None,
             ..ctx(now)
@@ -191,19 +192,19 @@ impl Scene {
     }
 
     /// The whole of a text that nobody disturbs.
-    fn text(&self, site: i64, (number, etag): (i64, &str), now: i64) -> Site {
+    pub(crate) fn text(&self, site: i64, (number, etag): (i64, &str), now: i64) -> Site {
         let started = self.start(site, (number, etag), None, &ctx(now));
         assert!(matches!(started, TextStart::Started(..)), "{started:?}");
         let _begun = done(Ok(self.begin(site, number, None, now)));
         self.finish(site, number, now)
     }
 
-    fn site(&self, id: i64) -> Site {
+    pub(crate) fn site(&self, id: i64) -> Site {
         self.db.site_by_id(id, Whose::Everybody).unwrap().unwrap()
     }
 
     /// The actions of the audit log with their actors, the newest last.
-    fn audit(&self) -> Vec<(String, Option<String>)> {
+    pub(crate) fn audit(&self) -> Vec<(String, Option<String>)> {
         self.db
             .audit_log()
             .unwrap()
@@ -242,7 +243,7 @@ fn org() -> Domain {
 }
 
 #[track_caller]
-fn done(step: Result<SiteStep, DbError>) -> Site {
+pub(crate) fn done(step: Result<SiteStep, DbError>) -> Site {
     match step.unwrap() {
         SiteStep::Done(_change, site) => *site,
         other => panic!("{other:?}"),
@@ -253,7 +254,7 @@ fn etag_of(site: &Site) -> Option<&str> {
     site.text.as_ref().map(|text| text.record.etag.as_str())
 }
 
-const fn stopped(refusal: Refusal) -> TextStart {
+pub(crate) const fn stopped(refusal: Refusal) -> TextStart {
     TextStart::Stopped(SiteStep::Refused(refusal))
 }
 
@@ -483,6 +484,7 @@ fn a_text_needs_the_owner_the_zone_and_the_room() {
         page: PLAIN,
         usage: USAGE,
         lifetime: None,
+        replaces_files: false,
     };
     let one = record("one");
     let by_bob = scene.db.start_text(&new(&one), &scene.bob, &ctx(NOW));
@@ -545,6 +547,7 @@ fn the_room_of_the_account_is_enough_or_not() {
             page: PLAIN,
             usage,
             lifetime: None,
+            replaces_files: false,
         };
         scene.db.start_text(&new, &scene.alice, &dry(NOW)).unwrap()
     };
@@ -567,6 +570,7 @@ fn the_room_of_the_account_is_enough_or_not() {
             ..USAGE
         },
         lifetime: None,
+        replaces_files: false,
     };
     assert_eq!(
         scene.db.start_text(&new, &scene.alice, &ctx(NOW)).unwrap(),
@@ -657,6 +661,7 @@ fn a_page_with_the_wrong_pictures_is_found() {
         page: pictured,
         usage: USAGE,
         lifetime: None,
+        replaces_files: false,
     };
     let started = scene.db.start_text(&new, &scene.alice, &ctx(NOW)).unwrap();
     assert!(matches!(started, TextStart::Started(..)));

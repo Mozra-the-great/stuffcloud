@@ -143,7 +143,7 @@ fn provider_request(path: &str, method: &str) -> (Option<&'static str>, Option<V
     }
 }
 
-/// [`write_request`] for the routes of sites: `alice` has `garden`, which is online and has a new version.
+/// [`write_request`] for the routes of sites: `alice` has `garden`, which is online and has a new version, and `lawn`, which is a text.
 fn site_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value>) {
     match (path, method) {
         ("/api/v1/sites", "POST") => (
@@ -166,6 +166,10 @@ fn site_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value
             Some(
                 json!({"title": "", "files": [{"name": "a.md", "content": ""}], "pictures": false}),
             ),
+        ),
+        ("/api/v1/sites/{domain}/{name}/text/to-files", "POST") => (
+            Some("/api/v1/sites/example.net/lawn/text/to-files"),
+            Some(json!({})),
         ),
         ("/api/v1/sites/{domain}/{name}/text/edit-link", "POST" | "DELETE") => (
             Some("/api/v1/sites/example.net/garden/text/edit-link"),
@@ -466,6 +470,19 @@ async fn scene() -> Scene {
         .unwrap();
     make_site(&app, user.id).await;
     let admin = app.session_for(user.id);
+    let text = json!({"title": "", "files": [{"name": "a.md", "content": "a"}], "pictures": false});
+    for (path, body) in [
+        (
+            "/api/v1/sites/example.net/lawn",
+            json!({"visibility": "internal"}),
+        ),
+        ("/api/v1/sites/example.net/lawn/text", text),
+    ] {
+        let reply = app
+            .call(Method::PUT, path, &admin.write_headers(), Some(&body))
+            .await;
+        assert_eq!(reply.status, 201, "{path}: {}", reply.text());
+    }
     for group in declared_routes() {
         if group.method == Method::PUT && group.path.starts_with("/api/v1/settings/") {
             let (path, body) = write_request(&group);

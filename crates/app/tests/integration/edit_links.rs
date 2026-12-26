@@ -21,7 +21,7 @@ use crate::strict;
 /// What a link opens.
 pub(crate) const LINKED: &str = "/api/v1/edit-link/text";
 
-fn link_path(site: &str) -> String {
+pub(crate) fn link_path(site: &str) -> String {
     format!("{site}/text/edit-link")
 }
 
@@ -80,7 +80,7 @@ impl Hosted {
     }
 
     /// Asserts that the secret opens nothing, and returns the answer to compare it.
-    async fn refused(&self, secret: &str) -> Value {
+    pub(crate) async fn refused(&self, secret: &str) -> Value {
         let read = self.read_with(secret).await.problem(401, "unauthenticated");
         let change = self
             .change_if(secret, LINKED, Some("\"some\""), &linked("no"))

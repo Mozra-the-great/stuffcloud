@@ -33,6 +33,7 @@
 //! - [`sites`] holds the sites: who has which name with which visibility, and the names that stay with their last
 //!   owner after a deletion. [`site_life`] is their life (H-05): drafts, publishing, the end, the files that have to go.
 //! - [`site_passwords`] holds the passwords of sites (H-04), and which file `edge` got from this database (ADR 0060).
+//! - [`site_conversions`] turns a text into a site with files, and back (ADR 0071).
 //! - [`site_texts`] holds which sites are a text (H-07): their titles and files, and whose page has to be written again.
 //! - [`routes`] says which sites the web server has to serve and how, and notices writes that may change it
 //!   (ADR 0050).
@@ -62,6 +63,7 @@ pub mod routes;
 pub mod second_factor;
 pub mod secrets;
 pub mod sign_in_changes;
+pub mod site_conversions;
 pub mod site_files;
 pub mod site_life;
 pub mod site_passwords;
@@ -127,6 +129,7 @@ pub use secrets::{
     StoredSecret,
 };
 pub use sign_in_changes::{DueNotice, RecordedChange, Round};
+pub use site_conversions::{SITE_FILES_TO_TEXT, SITE_TEXT_TO_FILES, ToFiles};
 pub use site_files::{
     EmptySites, ExpectedFiles, HostingOptions, HostingZone, SitePage, UploadRequest, UploadRoom,
     UsageChange, WaitingRemovals,

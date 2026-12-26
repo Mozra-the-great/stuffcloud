@@ -1078,7 +1078,7 @@ fn a_page_that_stopped_the_process_is_not_tried_at_the_next_start() {
 }
 
 /// An archive with one page for the garden.
-fn archive(hosted: &Hosted, query: &str) -> Request<Body> {
+pub(crate) fn archive(hosted: &Hosted, query: &str) -> Request<Body> {
     let zip = site([Entry::stored("a.txt", b"a")]);
     crate::site_archive::request(&hosted.alice, &format!("{GARDEN}/archive{query}"), &zip)
 }

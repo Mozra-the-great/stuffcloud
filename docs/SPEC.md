@@ -606,6 +606,8 @@ Rules
    owner wants them for this text (off at first): it is loaded from its own server, which learns the network address of every reader ([ADR 0068](adr/0068-pictures-in-texts.md)).
    A text is a site with one request for its whole version, `GET`/`PUT .../{name}/text`, and an update of the renderer writes its page again
    ([ADR 0067](adr/0067-texts-as-sites.md)). Until #54 only an account can send one. Only its owner changes it, and whoever has the edit link that the owner made.
+   A text can become a site with files (`POST .../{name}/text/to-files`: its raw files are the files then) and a site with files a text (`PUT .../{name}/text?replace_files=true`). Name, visibility, password and end stay, the old content is
+   served until the new one is published, and the edit link ends with the text. A file that is more than plain text afterwards needs a yes to that very text ([ADR 0071](adr/0071-converting-texts-and-files.md)).
 2. **Code upload**: individual files or folders by drag and drop or a dialog (the browser
    bundles them, page `/account/upload`); CLI/API deploy (`stuffcloud deploy ./dist`). `index.html`
    required at the top of an archive; a version of single files needs none. A whole folder comes as one ZIP archive
@@ -763,6 +765,7 @@ configuration can be managed as code.
 - A site (`/api/v1/sites/{domain}/{name}`) has one writable field, the visibility. Its end (`lifetime`), its `password` (write-only), `take-down`, `put-up`, a new version, its
   files and `publish` are actions below it; `POST /api/v1/sites` draws the name. A file is the body of a `PUT` with its `Content-Length`.
   A text (`.../{name}/text`, ADR 0067) is a resource of its own with title and files and an `ETag` that is not that of the site.
+  `.../{name}/text/to-files` turns it into a site with files (ADR 0071).
   `/api/v1/hosting` says what the caller can do where. Admins act on the sites of everybody by id (`/api/v1/admin/sites`, `admin:zones`).
 - Every resource has a strong `ETag`; `PUT` and `DELETE` accept `If-Match` (`412` on a
   mismatch) and `If-None-Match: *` (create only). The web UI always sends `If-Match`.

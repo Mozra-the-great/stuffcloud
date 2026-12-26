@@ -47,6 +47,7 @@ mod secrets;
 mod session_cookies;
 mod sign_in_changes;
 mod site_archive;
+mod site_conversions;
 mod site_passwords;
 mod site_routes;
 mod site_store;

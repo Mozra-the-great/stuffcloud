@@ -23,7 +23,7 @@ const ACCOUNT: &str = "/api/v1/account";
 const ALICE: &str = "/api/v1/admin/users/alice";
 
 /// `who` deletes the own account, as the page does.
-async fn delete_own(app: &TestApp, who: &Browser) {
+pub(crate) async fn delete_own(app: &TestApp, who: &Browser) {
     let mut headers = who.write_headers();
     let asked = format!("{ACCOUNT}?dry_run=true");
     let dry = app.call(Method::DELETE, &asked, &headers, None).await;

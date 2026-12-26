@@ -555,8 +555,8 @@
           copy={t('once.copySecret')}
           name={t('once.secret')}
           ondone={() => {
-            void show('list');
-            void desk.load();
+            phase = 'list';
+            void desk.renew();
           }}
         >
           {@render cascade(phase.cascaded, t('token.gone'))}

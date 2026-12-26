@@ -22,7 +22,7 @@ use std::fmt;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::passkey::{MAX_PASSKEYS_PER_ACCOUNT, PasskeyId, PasskeyName, keeps_a_login};
-use stuffcloud_core::session::{Timeouts, latest_start};
+use stuffcloud_core::session::{SignedInWith, Timeouts, latest_start};
 use stuffcloud_core::sign_in_change::SignInChange;
 
 use crate::accounts::has_password;
@@ -634,7 +634,13 @@ impl Database {
                         return Ok(PasskeyUseOutcome::ChallengeOver);
                     }
                 }
-                PasskeyUseOutcome::Accepted(insert_session(&tx, new, timeouts, now)?)
+                PasskeyUseOutcome::Accepted(insert_session(
+                    &tx,
+                    new,
+                    SignedInWith::Passkey,
+                    timeouts,
+                    now,
+                )?)
             }
             PasskeyUseOutcome::CounterRegressed => {
                 if let Some(challenge) = challenge

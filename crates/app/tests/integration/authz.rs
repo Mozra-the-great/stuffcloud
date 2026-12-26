@@ -363,7 +363,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 149] = [
+const REQUIREMENTS: [(&str, &str, &str); 152] = [
     ("/api/v1/hosting", "GET", "sites:read"),
     ("/api/v1/sites", "GET", "sites:read"),
     // The matrix gives `sites:write` to everyone for the sites of #54; these belong to an account.
@@ -702,6 +702,18 @@ const REQUIREMENTS: [(&str, &str, &str); 149] = [
     ("/api/v1/auth/session", "DELETE", "session"),
     ("/api/v1/auth/session", "GET", "public"),
     ("/api/v1/auth/sessions", "DELETE", "session"),
+    // A list for the person, and nothing for a token: it says when somebody is there (ADR 0075).
+    ("/api/v1/account/sessions", "GET", "session"),
+    (
+        "/api/v1/account/sessions/{id}",
+        "DELETE",
+        "account:write (step-up)",
+    ),
+    (
+        "/api/v1/admin/users/{login}/sessions",
+        "DELETE",
+        "admin:users:write (step-up)",
+    ),
     ("/api/v1/auth/step-up", "POST", "session"),
     ("/api/v1/auth/step-up/passkey", "POST", "session"),
     ("/api/v1/auth/step-up/passkey/options", "POST", "session"),

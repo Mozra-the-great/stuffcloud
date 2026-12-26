@@ -133,6 +133,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/account/second-factor',
   '/account/passkeys',
   '/account/provider',
+  '/account/sessions',
   '/account/tokens',
   '/account/data',
   '/account/usage',
@@ -192,6 +193,13 @@ const WITH_FILES = '?files=true';
 const PEOPLE = `${API_PREFIX}admin/users`;
 const PERSON = /^\/api\/v1\/admin\/users\/[a-z0-9._-]+$/;
 const PEOPLE_PAGE = '/admin/users';
+/** The sessions of one of them, and what may end with them (#512). */
+const PERSON_SESSIONS = /^\/api\/v1\/admin\/users\/[a-z0-9._-]+\/sessions$/;
+const SIGN_OUT_ALONG: ReadonlySet<string> = new Set([
+  '?revoke_tokens=true',
+  '?end_edit_links=true',
+  '?revoke_tokens=true&end_edit_links=true',
+]);
 /** What the page of the accounts may filter their list by, each at most once; `search` is what the admin typed. */
 const PEOPLE_FILTERS: Readonly<Record<string, RegExp>> = {
   search: /^.{1,254}$/,
@@ -275,6 +283,16 @@ function isSignOutWithLinks(
     search === '?end_edit_links=true' &&
     page.pathname === '/account' &&
     pathname === `${API_PREFIX}auth/sessions`
+  );
+}
+
+/** Whether `url` ends the sessions of one person, with the choice what goes along, asked for by the page of the accounts (#512). */
+function isPersonSignOut(request: RecordedRequest, { pathname, search }: URL, page: URL): boolean {
+  return (
+    request.method === 'DELETE' &&
+    page.pathname === PEOPLE_PAGE &&
+    PERSON_SESSIONS.test(pathname) &&
+    SIGN_OUT_ALONG.has(search)
   );
 }
 
@@ -437,7 +455,8 @@ function isArchive(request: RecordedRequest, { pathname }: URL, page: URL): bool
  * tokens or of a zone, the page of the own tokens the same to a write of those, `isDryRun`, the pages of the accounts
  * and of the audit log may filter their list, `isListSearch`, the page of the zones confirms the release of a former
  * address of the server, `isFormerAppRelease`, the page of the own data asks for its copy with the files of the
- * sites, `isCopyWithFiles`, and the account page signs out everywhere with the edit links, `isSignOutWithLinks`). The archive of a site is sent with an `XMLHttpRequest` (`isArchive`). It may
+ * sites, `isCopyWithFiles`, the account page signs out everywhere with the edit links, `isSignOutWithLinks`, and the page
+ * of the accounts signs a person out with what goes along, `isPersonSignOut`). The archive of a site is sent with an `XMLHttpRequest` (`isArchive`). It may
  * be a write with a body. A tool page, a frame inside one, the service worker, another origin, another path and a query
  * string stay violations, and a watched file must not be in such a request either.
  */
@@ -457,6 +476,7 @@ function isAccountCall(request: RecordedRequest, url: URL, appOrigin: string): b
       isDryRun(request, url, page) ||
       isCopyWithFiles(request, url, page) ||
       isSignOutWithLinks(request, url, page) ||
+      isPersonSignOut(request, url, page) ||
       isFormerAppRelease(request, url, page))
   );
 }

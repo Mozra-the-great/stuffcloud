@@ -26,6 +26,7 @@
     PASSKEYS_PATH,
     PASSWORD_PATH,
     SECOND_FACTOR_PATH,
+    SESSIONS_PATH,
     TOKENS_PATH,
     TEXTS_PATH,
     UPLOAD_PATH,
@@ -239,6 +240,7 @@
       {#if provider}
         <p class="hint"><a href={LINKS_PATH}>{t('account.manageProvider')}</a></p>
       {/if}
+      <p class="hint"><a href={SESSIONS_PATH}>{t('account.sessions')}</a></p>
       <p class="hint"><a href={UPLOAD_PATH}>{t('account.upload')}</a></p>
       <p class="hint"><a href={TEXTS_PATH}>{t('account.texts')}</a></p>
       <p class="hint"><a href={USAGE_PATH}>{t('account.usage')}</a></p>

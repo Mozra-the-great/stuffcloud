@@ -180,7 +180,7 @@ use crate::stranded::{AffectedSites, check_app_address, report_site_settings};
 use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
 use crate::{
-    bootstrap, cli_audit, cli_identities, cli_invitations, cli_limits, cli_settings,
+    bootstrap, cli_audit, cli_identities, cli_invitations, cli_limits, cli_sessions, cli_settings,
     cli_sign_in_changes, cli_sites, cli_usage, cli_user, cli_zones, openapi, server, telemetry,
 };
 
@@ -194,7 +194,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | caddyfile | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | limits get <login> | limits put <login> [--dry-run] < <document> | usage list [--after <next>] [--limit <n>] | usage disk | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | zone held-names <domain> [--after <name>] [--limit <n>] | zone release-name <domain> <name> [--former-app] [--dry-run] | site list [--after <id>] [--limit <n>] | site get <id> | site take-down <id> [--dry-run] | site delete <id> [--dry-run] | site set-password <id> [--dry-run] < <document> | site remove-password <id> [--dry-run] | site set-edit-link <id> [--dry-run] | site remove-edit-link <id> [--dry-run] | site replace-keys [--dry-run] | site check-archive <file> | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]\n\nsettings put texts: texts above 2000 text_kilobytes need more memory of the server, up to 40 MB for each 1000 more";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | caddyfile | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | session list <login> | session end <login> <id> | session end-all <login> [--revoke-tokens] [--end-edit-links] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | limits get <login> | limits put <login> [--dry-run] < <document> | usage list [--after <next>] [--limit <n>] | usage disk | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | zone held-names <domain> [--after <name>] [--limit <n>] | zone release-name <domain> <name> [--former-app] [--dry-run] | site list [--after <id>] [--limit <n>] | site get <id> | site take-down <id> [--dry-run] | site delete <id> [--dry-run] | site set-password <id> [--dry-run] < <document> | site remove-password <id> [--dry-run] | site set-edit-link <id> [--dry-run] | site remove-edit-link <id> [--dry-run] | site replace-keys [--dry-run] | site check-archive <file> | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]\n\nsettings put texts: texts above 2000 text_kilobytes need more memory of the server, up to 40 MB for each 1000 more";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -244,6 +244,7 @@ pub fn run<E: Environment + ?Sized>(
         [command, rest @ ..] if command == "identity" => {
             opened_command(env, |open| cli_identities::work(open, rest), out, err)
         }
+        [command, rest @ ..] if command == "session" => session_command(env, rest, out, err),
         [command, rest @ ..] if command == "token" => {
             resource_command(env, rest, token_work, out, err)
         }
@@ -418,6 +419,26 @@ pub(crate) struct Opener<'a> {
     pub(crate) app: &'a dyn Fn() -> Result<Origin, String>,
     /// What becomes of the files of a deleted account, by the variables of this command.
     pub(crate) site_files: &'a dyn Fn() -> Result<SiteFiles, String>,
+}
+
+/// Runs a `session` command, with the timeouts of the deployment.
+fn session_command<E: Environment + ?Sized>(
+    env: &E,
+    args: &[String],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let timeouts = || {
+        config::from_env(env)
+            .map(|config| config.session)
+            .map_err(|errors| errors.to_string())
+    };
+    opened_command(
+        env,
+        |open| cli_sessions::work(open, &timeouts, args),
+        out,
+        err,
+    )
 }
 
 /// The work of a token or service-account command: the answer as text.

@@ -436,7 +436,9 @@ async fn only_what_ends_something_and_the_ways_in_have_a_place_beyond_those_of_t
     assert!(others > 100, "{others}");
 }
 
-const ADMITTED: [&str; 15] = [
+const ADMITTED: [&str; 17] = [
+    "DELETE /api/v1/account/sessions/{id}",
+    "DELETE /api/v1/admin/users/{login}/sessions",
     "DELETE /api/v1/auth/session",
     "DELETE /api/v1/auth/sessions",
     "DELETE /api/v1/sites/{domain}/{name}/text/edit-link",

@@ -147,6 +147,7 @@ Asking for `api` also switches on the one exemption of the privacy check (ADR 00
   `/account/tokens` may add it to the same writes of the own tokens, and `/account/data` to `DELETE /api/v1/account`;
   `/account/data` may add exactly `?files=true` to `POST /api/v1/account/export`;
   `/account` may add exactly `?end_edit_links=true` to `DELETE /api/v1/auth/sessions`;
+  `/admin/users` may add `?revoke_tokens=true`, `?end_edit_links=true` or both, in this order, to `DELETE /api/v1/admin/users/<login>/sessions`;
   `/admin/users` may filter the list of accounts (`search`, `role`, `state`, `after`) and `/admin/audit` the audit log (`actor`, `action`,
   `kind`, `key`, `category`, `from`, `until`, `after`), each once, with a value of the right form, and nothing else;
   `/account/usage`, `/account/upload` and `/account/texts` may turn the list of the own sites and `/admin/usage` the one of the accounts (`after`);

@@ -15,6 +15,7 @@
   import Edit from '../src/account/texts/Edit.svelte';
   import Texts from '../src/account/texts/Texts.svelte';
   import Usage from '../src/account/usage/Usage.svelte';
+  import Sessions from '../src/account/sessions/Sessions.svelte';
   import Tokens from '../src/account/tokens/Tokens.svelte';
   import Admin from '../src/admin/Admin.svelte';
   import type { SessionStore } from '../src/account/session.ts';
@@ -36,6 +37,7 @@
       | 'factor'
       | 'passkeys'
       | 'tokens'
+      | 'sessions'
       | 'data'
       | 'upload'
       | 'usage'
@@ -80,6 +82,8 @@
     <SecondFactor {session} />
   {:else if page === 'passkeys'}
     <Passkeys {session} />
+  {:else if page === 'sessions'}
+    <Sessions {session} />
   {:else if page === 'tokens'}
     <Tokens {session} />
   {:else if page === 'data'}

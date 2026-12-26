@@ -1,6 +1,6 @@
 # ADR 0070: `app` has a limited number of connections and requests, and whoever has kept it waiting the longest makes room
 
-- Status: Accepted
+- Status: Accepted; partly superseded by [ADR 0075](0075-seeing-and-ending-single-sessions.md) (two more routes have kept places)
 - Date: 2026-12-26
 - Decided in: issue [#541](https://github.com/Mozra-the-great/stuffcloud/issues/541). The owner has not confirmed the numbers yet
 - Addendum of 2026-12-26 ([#547](https://github.com/Mozra-the-great/stuffcloud/issues/547)): slowness counts for each answer, and the owner has room next to a stolen session

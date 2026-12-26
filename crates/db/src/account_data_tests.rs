@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use rusqlite::types::Value;
-use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_core::session::{Role, SignedInWith, UserKind};
 use stuffcloud_core::token::Token;
 
 use super::*;
@@ -120,8 +120,9 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
         &[&id, &hash(0), &(NOW + 11)],
     );
     run(
-        "INSERT INTO sessions (token_hash, csrf_hash, user_id, created_at, last_seen_at, stepped_up_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO sessions (token_hash, csrf_hash, user_id, created_at, last_seen_at, stepped_up_at,
+                               signed_in_with)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'password')",
         &[&hash(1), &hash(2), &id, &(NOW + 12), &(NOW + 13), &(NOW + 14)],
     );
     run(
@@ -393,6 +394,24 @@ fn has_text(site: &Site) {
     );
 }
 
+/// What the site and its version of [`fill`] use.
+fn has_usage(site: &Site) {
+    let usage = |bytes, files, folders| crate::SiteUsage {
+        bytes,
+        files,
+        folders,
+    };
+    assert_eq!(
+        (site.state.as_str(), site.expires_at, site.usage),
+        ("expired", Some(NOW + 33), usage(4712, 4713, 4714))
+    );
+    let version = site.version.as_ref().unwrap();
+    assert_eq!(
+        (version.usage, version.created_at, version.updated_at),
+        (usage(4715, 4716, 4717), NOW + 34, NOW + 35)
+    );
+}
+
 #[test]
 fn an_account_is_read_with_all_that_is_stored_about_it() {
     let (_dir, db) = db();
@@ -430,6 +449,7 @@ fn an_account_is_read_with_all_that_is_stored_about_it() {
             created_at: NOW + 12,
             last_seen_at: NOW + 13,
             stepped_up_at: Some(NOW + 14),
+            signed_in_with: Some(SignedInWith::Password),
         }]
     );
     assert_eq!(data.tokens, db.tokens_of(user.id, NOW).unwrap());
@@ -466,20 +486,7 @@ fn an_account_is_read_with_all_that_is_stored_about_it() {
         Some(stuffcloud_core::site_pass::PasswordVersion([0; 16]))
     );
     has_text(site);
-    let usage = |bytes, files, folders| crate::SiteUsage {
-        bytes,
-        files,
-        folders,
-    };
-    assert_eq!(
-        (site.state.as_str(), site.expires_at, site.usage),
-        ("expired", Some(NOW + 33), usage(4712, 4713, 4714))
-    );
-    let version = site.version.as_ref().unwrap();
-    assert_eq!(
-        (version.usage, version.created_at, version.updated_at),
-        (usage(4715, 4716, 4717), NOW + 34, NOW + 35)
-    );
+    has_usage(site);
     assert_eq!(
         data.held_names,
         [HeldName {

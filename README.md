@@ -255,6 +255,9 @@ their account over the API; for somebody who asks you, `stuffcloud-app user expo
 ([docs/ACCOUNT-DATA.md](docs/ACCOUNT-DATA.md): what is stored, for how long, and why a deletion does not reach your backups).
 A new password removes no passkey and no link with a sign-in provider: when an account was in other hands, look at `stuffcloud-app
 passkey list <login>` and `identity list <login>`, and remove what its owner does not know (`passkey delete`, `identity unlink`).
+`stuffcloud-app session list <login>` shows since when and how somebody is signed in, `session end <login> <id>` ends one, and `session end-all <login>` all of them
+without disabling the account (with `--revoke-tokens` and `--end-edit-links` those go too); an admin does the last at `/admin/users` (ADR 0075).
+Only that also forgets the wrong confirmations that were tried in these sessions: a command on the host does not reach the memory of the running server.
 An account that was an admin keeps getting reset links only from the host; `stuffcloud-app user
 allow-reset-links <login>` ends that (ADR 0037).
 An admin switches tools off at `/admin/tools`. On the host, settings groups are read and written with `stuffcloud-app settings get|put|delete <group>`; `put` reads the

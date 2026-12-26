@@ -308,3 +308,32 @@ test('the limits of a program', async ({ page, api, a11y }) => {
   await hit(page, 'Cancel');
   await expect(button(page, 'Limits of backup-bot')).toBeVisible();
 });
+
+test('signs a person out everywhere without disabling the account, with the keyboard alone', async ({
+  page,
+  api,
+  a11y,
+}, testInfo) => {
+  api.tokens = [{ owner: 'bob', name: 'nightly', scopes: ['sites:read'], expires: null }];
+  await page.goto('/admin/users');
+  await hit(page, 'Sign out bob everywhere');
+  await expect(step(page, 'Sign out bob everywhere?')).toBeFocused();
+  await expect(page.getByText(/^Every session of this account ends at once\./)).toBeVisible();
+  await a11y.check(page, 'people, signing out');
+  await attachScreenshot(page, testInfo, 'admin-people-sign-out');
+  await expectNoHorizontalScroll(page);
+  await page.getByRole('checkbox', { name: /^Also revoke all API tokens/ }).focus();
+  await page.keyboard.press('Space');
+  await page.getByRole('checkbox', { name: /^Also end the edit links/ }).focus();
+  await page.keyboard.press('Space');
+  await hit(page, 'Sign out');
+  await confirm(page);
+  await expect(status(page)).toHaveText(
+    'bob is signed out: 2 sessions have ended. 1 API token is revoked. 1 edit link has ended.',
+  );
+  await expect(step(page, 'Accounts')).toBeFocused();
+  await expect(row(page, 'bob')).toContainText('Active');
+  await a11y.check(page, 'people, signed out');
+  expect(api.tokens).toEqual([]);
+  expect(api.unknown).toEqual([]);
+});

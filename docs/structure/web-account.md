@@ -46,6 +46,9 @@ checks it), and a tool never imports anything from here. The `.ts` files are mut
 - `provider/trip-mark.ts`: the entry of the trip in the storage of the tab, which the shell ends
 - `provider/trip.ts`: the way there and back
 - `second-factor/`: set-up, recovery codes, turning off, with the QR code of `src/tools/qr`, #347
+- `sessions/`: the page `/account/sessions`, where the owner is signed in, #512, ADR 0075
+- `sessions/Everywhere.svelte`: signing out everywhere, next to every step of the page
+- `sessions/sessions.ts`: what it asks the API
 - `texts/`: the edit links of texts, #51, ADR 0069
 - `texts/Edit.svelte`: the page `/edit` of whoever has a link
 - `texts/linked.ts`: reading and saving a text with a link

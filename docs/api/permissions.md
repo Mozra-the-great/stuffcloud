@@ -69,6 +69,8 @@ limits of their own (`GET /api/v1/hosting`, ADR 0057, ADR 0065, ADR 0067). `none
 | POST | `/api/v1/account/password` | `account:write` with step-up | 16 KiB |
 | POST | `/api/v1/account/recovery-codes` | `account:write` with step-up | none |
 | GET | `/api/v1/account/second-factor` | `account:read` | none |
+| GET | `/api/v1/account/sessions` | session | none |
+| DELETE | `/api/v1/account/sessions/{id}` | `account:write` with step-up | none |
 | GET | `/api/v1/account/sign-in-changes` | `account:read` | none |
 | DELETE | `/api/v1/account/totp` | `account:write` with step-up | none |
 | POST | `/api/v1/account/totp` | `account:write` with step-up | none |
@@ -98,6 +100,7 @@ limits of their own (`GET /api/v1/hosting`, ADR 0057, ADR 0065, ADR 0067). `none
 | GET | `/api/v1/admin/users/{login}/limits` | `admin:users:read` | none |
 | PUT | `/api/v1/admin/users/{login}/limits` | `admin:users:write` | 16 KiB |
 | POST | `/api/v1/admin/users/{login}/password-reset` | `admin:users:write` with step-up | none |
+| DELETE | `/api/v1/admin/users/{login}/sessions` | `admin:users:write` with step-up | none |
 | DELETE | `/api/v1/admin/users/{login}/tokens` | `admin:tokens:write` | none |
 | GET | `/api/v1/admin/users/{login}/tokens` | `admin:tokens:read` | none |
 | DELETE | `/api/v1/admin/users/{login}/tokens/{name}` | `admin:tokens:write` | none |

@@ -505,10 +505,11 @@ fn the_operator_deletes_no_account_with_files_while_hosting_is_off() {
 }
 
 /// Every operation on the accounts of persons, and the host command that does it.
-const PARITY: [(&str, &str); 7] = [
+const PARITY: [(&str, &str); 8] = [
     ("deleteUser", "user delete <login>"),
     ("listUsers", "user list ["),
     ("getUser", "user get <login>"),
+    ("endUserSessions", "session end-all <login>"),
     ("putUser", "user put <login> <role> <state>"),
     ("createPasswordResetLink", "reset-link <login>"),
     ("getUserLimits", "limits get <login>"),

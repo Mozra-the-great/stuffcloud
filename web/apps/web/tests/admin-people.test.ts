@@ -12,6 +12,8 @@ import {
   NO_FILTER,
   readPeople,
   readPerson,
+  signedOutText,
+  signOutPerson,
   toCheckText,
   type Change,
   type Person,
@@ -30,13 +32,14 @@ import {
   type FakeServer,
 } from './account-helpers.ts';
 import { alertText, open, press, type Opened } from './account-page.ts';
-import { must } from './app-helpers.ts';
+import { must, settle } from './app-helpers.ts';
 
 // The page with the accounts of people (#39, ADR 0033, ADR 0037, #399).
 
 const LIST = 'GET /admin/users';
 const BOB = 'GET /admin/users/bob';
 const PUT = 'PUT /admin/users/bob';
+const SIGN_OUT = 'DELETE /admin/users/bob/sessions';
 const CREATED = '2026-12-20T12:00:00Z';
 const STEP_UP = problem(403, 'step-up-required');
 /** What goes with an account that has nothing but a password. */
@@ -54,6 +57,8 @@ const GOES = {
   sites: 0,
   held_names: 0,
 };
+const signedOutAnswer = (ended = 2, tokens = 0, links = 0): Response =>
+  json({ ended, revoked_tokens: tokens, ended_edit_links: links });
 const NOTHING = { sessions: 0, tokens: 0, invitations: 0, reset_links: 0 };
 
 const account = (
@@ -432,6 +437,135 @@ const asked = ({ server }: Opened): string[] =>
   server.seen
     .filter(({ operation }) => operation === LIST)
     .map(({ url }) => decodeURIComponent(new URL(url).search));
+
+describe('signing a person out everywhere', () => {
+  it.each([
+    [false, false, ''],
+    [true, false, '?revoke_tokens=true'],
+    [false, true, '?end_edit_links=true'],
+    [true, true, '?revoke_tokens=true&end_edit_links=true'],
+  ])('sends what goes along: tokens %s, links %s', async (tokens, links, query) => {
+    const [session, server] = store((fake) => {
+      fake.on(SIGN_OUT, signedOutAnswer(2, 3, 4));
+    });
+    expect(await signOutPerson(session, 'bob', { tokens, links })).toEqual({
+      kind: 'signed-out-person',
+      sessions: 2,
+      tokens: 3,
+      links: 4,
+    });
+    const sent = server.seen.at(-1);
+    expect(new URL(sent?.url ?? '').search).toBe(query);
+    expect(sent?.token).toBe(TOKENS.second);
+  });
+
+  it.each([
+    ['own-account', problem(409, 'own-account'), { kind: 'own-account' }],
+    ['another conflict', problem(409, 'conflict'), { kind: 'conflict' }],
+    ['a missing account', problem(404, 'not-found'), { kind: 'gone' }],
+    ['an old session', STEP_UP, { kind: 'step-up-needed' }],
+    ['no answer', 'lost' as const, { kind: 'unreachable' }],
+  ])('tells %s apart', async (_name, answer, result) => {
+    const [session] = store((server) => {
+      server.on(SIGN_OUT, answer);
+    });
+    expect(await signOutPerson(session, 'bob', { tokens: false, links: false })).toMatchObject(
+      result,
+    );
+  });
+
+  it('does not take an answer without a number for a success', async () => {
+    const [session] = store((server) => {
+      server.on(SIGN_OUT, json({ ended: 'two' }));
+    });
+    const result = await signOutPerson(session, 'bob', { tokens: false, links: false });
+    expect(result.kind).not.toBe('signed-out-person');
+  });
+
+  it.each([
+    [1, 0, 0, 'bob is signed out: 1 session has ended.'],
+    [0, 1, 0, 'bob is signed out: 0 sessions have ended. 1 API token is revoked.'],
+    [2, 0, 3, 'bob is signed out: 2 sessions have ended. 3 edit links have ended.'],
+    [
+      2,
+      2,
+      1,
+      'bob is signed out: 2 sessions have ended. 2 API tokens are revoked. 1 edit link has ended.',
+    ],
+  ])('says what has ended: %i, %i, %i', (sessions, tokens, links, text) => {
+    expect(signedOutText('bob', { kind: 'signed-out-person', sessions, tokens, links })).toBe(text);
+  });
+
+  const choose = (name: RegExp): HTMLInputElement =>
+    screen.getByRole<HTMLInputElement>('checkbox', { name });
+
+  it('asks first, keeps the choice over the confirmation, and starts anew the next time', async () => {
+    const opened = await page(
+      (server) => {
+        server.on(SIGN_OUT, STEP_UP, signedOutAnswer(2, 1));
+      },
+      people([account('bob')]),
+    );
+    const { user, server } = opened;
+    await press(user, 'Sign out bob everywhere');
+    expect(document.activeElement).toBe(await heading('Sign out bob everywhere?'));
+    expect(screen.getByText(/The account stays as it is/)).toBeTruthy();
+    expect(choose(/edit links/).checked).toBe(false);
+    await user.click(choose(/API tokens/));
+    expect(server.operations()).not.toContain(SIGN_OUT);
+    await press(user, 'Sign out');
+    await confirm(opened);
+    await waitFor(() => {
+      expect(status()).toBe('bob is signed out: 2 sessions have ended. 1 API token is revoked.');
+    });
+    expect(document.activeElement).toBe(await heading('Accounts'));
+    expect(
+      server.seen
+        .filter(({ operation }) => operation === SIGN_OUT)
+        .map(({ url }) => new URL(url).search),
+    ).toEqual(['?revoke_tokens=true', '?revoke_tokens=true']);
+    await press(user, 'Sign out bob everywhere');
+    await heading('Sign out bob everywhere?');
+    expect(choose(/API tokens/).checked).toBe(false);
+    await press(user, 'Cancel');
+    await heading('Accounts');
+  });
+
+  it.each([
+    [problem(409, 'own-account'), /own account/],
+    ['lost' as const, /not certain whether bob is signed out\. Do it again/],
+    [problem(404, 'not-found'), /./],
+  ])('says why it is not done (%#)', async (answer, text) => {
+    const { user } = await page(
+      (server) => {
+        server.on(SIGN_OUT, answer);
+      },
+      people([account('bob')]),
+    );
+    await press(user, 'Sign out bob everywhere');
+    await heading('Sign out bob everywhere?');
+    await press(user, 'Sign out');
+    await said(text);
+    await heading('Accounts');
+  });
+
+  it('stays quiet when the visitor has left', async () => {
+    const answer = later();
+    const { user, unmount } = await page(
+      (server) => {
+        server.on(SIGN_OUT, answer.answer);
+      },
+      people([account('bob')]),
+    );
+    await press(user, 'Sign out bob everywhere');
+    await heading('Sign out bob everywhere?');
+    await press(user, 'Sign out');
+    unmount();
+    answer.send(signedOutAnswer());
+    await settle();
+    expect(document.querySelector('main')).toBeNull();
+  });
+});
 
 describe('the page of the accounts', () => {
   it('shows each one, and offers nothing for the own account', async () => {

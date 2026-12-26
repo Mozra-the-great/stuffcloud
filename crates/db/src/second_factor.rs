@@ -54,7 +54,7 @@ use stuffcloud_core::second_factor::{
     MAX_CHALLENGES_PER_USER, PENDING_TOTP_TTL_MS, SecondFactor, Standing, Window,
     alert as alert_after, in_window, next_failures, pending_totp_expired, standing,
 };
-use stuffcloud_core::session::{Timeouts, latest_start, starts_ahead};
+use stuffcloud_core::session::{SignedInWith, Timeouts, latest_start, starts_ahead};
 use stuffcloud_core::sign_in_change::SignInChange;
 use stuffcloud_core::token::constant_time_eq;
 use stuffcloud_core::totp::{Code, Secret, verify};
@@ -1259,7 +1259,7 @@ impl Database {
         let tx = self.begin(&mut conn)?;
         let result = match settle_challenge(self, &tx, new.user_id, challenge, factor, now)? {
             Some(FactorOutcome::Accepted(used)) => SecondStep::LoggedIn {
-                session: insert_session(&tx, new, timeouts, now)?,
+                session: insert_session(&tx, new, SignedInWith::Password, timeouts, now)?,
                 used,
             },
             Some(FactorOutcome::Rejected(failure)) => SecondStep::Rejected(failure),

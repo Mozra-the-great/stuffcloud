@@ -198,24 +198,47 @@ pub struct SiteTextFacts {
     /// five seconds late, and as late as it is stopped while the server is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub read_at: Option<String>,
-    /// `true`: nobody knows whether somebody read it. It counts as read since `read_at`, because the server was put back to an older state, which does not
-    /// know what was read since. Absent otherwise.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub presumed_read: bool,
+    /// How it stands with the reading, for a text that can be read once. Absent for one that everybody can read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_state: Option<ReadState>,
 }
 
-/// When a text was read that can be read once, and whether that is only presumed.
-pub(crate) fn read_of(text: &SavedText) -> Result<(Option<String>, bool), Problem> {
-    match text.once {
-        Some(ReadOnce::Read { at, presumed }) => Ok((Some(rfc3339(at)?), presumed)),
-        Some(ReadOnce::Unread(_)) | None => Ok((None, false)),
-    }
+/// How a text that can be read once stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadState {
+    /// Nobody has read it.
+    Unread,
+    /// Somebody has, at `read_at`. Its content is gone.
+    Read,
+    /// Nobody knows whether somebody has, and the operator let it count as read. Its content is gone since `read_at`.
+    PresumedRead,
+    /// Nobody knows whether somebody has, because the server may have been put back to an older state. Visitors do not get it until the operator says
+    /// what it is; its owner still has the content.
+    Unknown,
+}
+
+/// When a text was read that can be read once (RFC 3339, UTC), and how it stands.
+pub(crate) fn read_of(text: &SavedText) -> Result<(Option<String>, Option<ReadState>), Problem> {
+    Ok(match text.once {
+        None => (None, None),
+        Some(ReadOnce::Unread(_)) => (None, Some(ReadState::Unread)),
+        Some(ReadOnce::Unknown(_)) => (None, Some(ReadState::Unknown)),
+        Some(ReadOnce::Read { at, presumed }) => {
+            let state = if presumed {
+                ReadState::PresumedRead
+            } else {
+                ReadState::Read
+            };
+            (Some(rfc3339(at)?), Some(state))
+        }
+    })
 }
 
 impl SiteTextFacts {
     fn new(text: &SavedText, edit_link_at: Option<i64>, view: View<'_>) -> Result<Self, Problem> {
         let own = view == View::Own;
-        let (read_at, presumed_read) = read_of(text)?;
+        let (read_at, read_state) = read_of(text)?;
         Ok(Self {
             title: own.then(|| text.record.title.clone()),
             files: text.record.files.len(),
@@ -225,7 +248,7 @@ impl SiteTextFacts {
             rewrite_failed_at: text.rewrite_failed_at.map(rfc3339).transpose()?,
             edit_link_since: edit_link_at.map(rfc3339).transpose()?,
             read_at,
-            presumed_read,
+            read_state,
         })
     }
 }

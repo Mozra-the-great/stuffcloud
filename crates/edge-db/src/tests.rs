@@ -157,6 +157,13 @@ fn the_mark_can_be_read_whatever_the_format() {
     assert!(!mark_of(dir.path()).unwrap_err().is_damaged());
     let gone = mark_of(&dir.path().join("missing")).unwrap_err();
     assert!(matches!(gone, EdgeDbError::Io(_)) && !gone.is_damaged());
+    // Nor does something else where the directory should be.
+    #[cfg(unix)]
+    {
+        let file = dir.path().join("file");
+        fs::write(&file, "x").unwrap();
+        assert!(matches!(mark_of(&file), Err(EdgeDbError::Io(_))));
+    }
 }
 
 #[test]

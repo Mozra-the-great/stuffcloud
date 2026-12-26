@@ -140,7 +140,10 @@ pub use site_passwords::{
     EDGE_MARK_BYTES, EdgeMarks, GuardedSite, GuardedText, PASS_KEYS_KIND, PASS_KEYS_REPLACED,
     SITE_PASSWORD_REMOVED, SITE_PASSWORD_SET, SitePassword,
 };
-pub use site_reads::{EdgeOrigin, SITE_TEXT_PRESUMED_READ, SITE_TEXT_READ, WIPE_AFTER_MS};
+pub use site_reads::{
+    EdgeOrigin, SITE_TEXT_CONFIRMED_UNREAD, SITE_TEXT_PRESUMED_READ, SITE_TEXT_READ,
+    SITE_TEXT_READ_UNKNOWN, WIPE_AFTER_MS,
+};
 pub use site_texts::{NewText, TextStart};
 pub use sites::{
     AffectedSite, HeldName, ListedSite, MAX_LISTED_SITES, NewSite, SITE_KIND, Site, SiteCreation,

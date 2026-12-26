@@ -411,9 +411,12 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ("/api/v1/tokens/{name}", "DELETE") => (Some("/api/v1/tokens/own"), None),
         ("/api/v1/tokens/{name}/rotate", "POST") => (Some("/api/v1/tokens/own/rotate"), None),
         (path, method) if path.contains("/sites") => site_request(path, method),
-        ("/api/v1/admin/pass-keys/replace" | "/api/v1/admin/texts/presume-read", "POST") => {
-            (None, None)
-        }
+        (
+            "/api/v1/admin/pass-keys/replace"
+            | "/api/v1/admin/texts/presume-read"
+            | "/api/v1/admin/texts/confirm-unread",
+            "POST",
+        ) => (None, None),
         (path, "PUT") if path.starts_with("/api/v1/settings/") => {
             (None, Some(settings_document(path)))
         }

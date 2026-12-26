@@ -1,11 +1,11 @@
-//! Texts that can be read once (#53, ADR 0074): what the app does with the marks of `edge`, and the way for an operator to end all unread
-//! ones (`POST /api/v1/admin/texts/presume-read`, `stuffcloud-app site presume-texts-read`).
+//! Texts that can be read once (#53, ADR 0074): what the app does with the marks of `edge`, and what the operator can say about texts when the
+//! app cannot know (`POST /api/v1/admin/texts/presume-read` and `.../confirm-unread`, `stuffcloud-app site settle-texts <read|unread>`).
 //!
 //! `edge` decides who is the first, with a mark in `STUFFCLOUD_EDGE_MARKS_DIR` ([`stuffcloud_edge_db::marks`]). Each pass of
 //! [`crate::site_routes`] that has the lock does three things with it, in this order:
 //!
 //! 1. **`EdgeFile::look`, before anything else is read.** Is the file of `edge` the one that this database left there? If not, the database may be
-//!    an older copy that was put back. It does not know which texts were read since, so all that it takes for unread count as read. Then the
+//!    an older copy that was put back. It does not know which texts were read since, so nobody gets those that it takes for unread, until the operator says what they are. Then the
 //!    marks of the unread texts are looked for, each by its name, so nothing that lies there can hide one.
 //! 2. The file of `edge` follows, and says that these texts were read.
 //! 3. **`EdgeFile::clear`, only when that file is safely on the disk:** marks go that no text needs any more. While a file could still say "unread", its mark
@@ -35,6 +35,9 @@ use crate::token_api::{write, write_context};
 
 /// Ends all unread texts; below `/api/v1`.
 pub const PRESUME_READ_PATH: &str = "/admin/texts/presume-read";
+
+/// Says that nobody has read the texts that nobody gets for now; below `/api/v1`.
+pub const CONFIRM_UNREAD_PATH: &str = "/admin/texts/confirm-unread";
 
 /// How many marks one pass looks at to take them away.
 const MARKS_PER_PASS: usize = 1_000;
@@ -101,11 +104,11 @@ impl EdgeFile {
         }
     }
 
-    /// Lets all unread texts count as read when the file is not the one that this database left there.
+    /// Closes all unread texts when the file is not the one that this database left there.
     fn recognise(&self, db: &Database) -> Result<(), String> {
         let said = |error: DbError| error.to_string();
         let origin = db.edge_origin().map_err(said)?;
-        let unread = !db.unread_texts().map_err(said)?.is_empty();
+        let unread = db.has_unread_texts().map_err(said)?;
         let found = match self.files.mark_of(&self.directory) {
             Ok(Some(mark)) => Found::File(mark),
             Ok(None) => Found::Nothing,
@@ -121,20 +124,20 @@ impl EdgeFile {
             deleted: found.mark().is_none(),
         };
         if ours {
-            // The last writer was cut off after the file was there.
-            if found.mark().is_some() && origin.writing.as_ref() == found.mark() {
+            // The last writer was cut off after the file was there, or could not delete it. What it left half done must not explain a later loss.
+            if origin != settled {
                 db.set_edge_origin(&settled).map_err(said)?;
             }
             return Ok(());
         }
         let ctx = by_itself(self.clock.now_millis());
-        let texts = db.presume_read(Some(&settled), &ctx).map_err(said)?;
+        let texts = db.doubt_unread(&settled, &ctx).map_err(said)?;
         if texts > 0 {
             tracing::error!(
                 target: "stuffcloud::routes",
                 texts,
                 reason = found.reason(),
-                "the file of edge is not the one that this database left there, so nobody knows which texts were read that can be read once: all of them count as read (docs/EDGE.md)"
+                "the file of edge is not the one that this database left there, so nobody knows which texts were read that can be read once: nobody gets them any more, and nothing is deleted. Say what they are with `stuffcloud-app site settle-texts read` or `unread` (docs/EDGE.md)"
             );
         }
         Ok(())
@@ -222,6 +225,15 @@ pub(crate) fn lacks_marks(routes: &SiteRoutes, db: &Database) -> bool {
     !routes.can_read_once() && db.unread_texts().is_ok_and(|unread| !unread.is_empty())
 }
 
+/// The answer to `POST /api/v1/admin/texts/confirm-unread`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct TextsConfirmedUnread {
+    /// Whether this was a dry run (then nothing was changed).
+    pub dry_run: bool,
+    /// How many texts there were that nobody got. Each can be read once now (or could be, in a dry run).
+    pub texts: usize,
+}
+
 /// The answer to `POST /api/v1/admin/texts/presume-read`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 pub struct TextsPresumedRead {
@@ -242,7 +254,22 @@ pub(crate) fn presume_read(
 ) -> Result<TextsPresumedRead, Problem> {
     Ok(TextsPresumedRead {
         dry_run: ctx.dry_run,
-        texts: db.presume_read(None, ctx).map_err(failed)?,
+        texts: db.presume_read(ctx).map_err(failed)?,
+    })
+}
+
+/// Says that nobody has read the texts that nobody gets for now.
+///
+/// # Errors
+///
+/// 500.
+pub(crate) fn confirm_unread(
+    db: &Database,
+    ctx: &WriteContext,
+) -> Result<TextsConfirmedUnread, Problem> {
+    Ok(TextsConfirmedUnread {
+        dry_run: ctx.dry_run,
+        texts: db.confirm_unread(ctx).map_err(failed)?,
     })
 }
 
@@ -257,7 +284,7 @@ pub(crate) fn presume_read(
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
     ),
     responses(
-        (status = 200, description = "All texts of this instance that can be read once and that nobody had read count as read, and their content goes for good (or a dry run). For after a restore of the whole server: the copy does not know which of them were read since", body = TextsPresumedRead),
+        (status = 200, description = "All texts of this instance that can be read once and that nobody had read count as read, and their content goes for good (or a dry run); also those that nobody gets for now (`read_state` is `unknown`). For after a restore: the copy does not know which of them were read since", body = TextsPresumedRead),
         (status = 400, description = "Malformed query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account or token lacks the permission admin:zones:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
@@ -271,6 +298,40 @@ pub async fn presume_texts_read(State(state): State<AppState>, request: Request<
         Err(problem) => return problem.into_response(),
     };
     write(&state, &parts, move |db| presume_read(db, &ctx))
+        .await
+        .map_or_else(IntoResponse::into_response, |done| {
+            Json(done).into_response()
+        })
+}
+
+/// `POST /api/v1/admin/texts/confirm-unread`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/texts/confirm-unread",
+    tag = "sites",
+    operation_id = "confirmTextsUnread",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Count only, change nothing"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    responses(
+        (status = 200, description = "All texts of this instance that nobody got, because nobody knew whether they were read (`read_state` is `unknown`), can be read once again (or a dry run). For after a move to another server or a lost file of edge, and never after an older database was put back: a text that was read since could be read a second time", body = TextsConfirmedUnread),
+        (status = 400, description = "Malformed query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission admin:zones:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The texts are open in the database, but something else that has to go is still served (still-served)", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn confirm_texts_unread(
+    State(state): State<AppState>,
+    request: Request<Body>,
+) -> Response {
+    let (parts, _body) = request.into_parts();
+    let ctx = match write_context(&state, &parts) {
+        Ok(ctx) => ctx,
+        Err(problem) => return problem.into_response(),
+    };
+    write(&state, &parts, move |db| confirm_unread(db, &ctx))
         .await
         .map_or_else(IntoResponse::into_response, |done| {
             Json(done).into_response()

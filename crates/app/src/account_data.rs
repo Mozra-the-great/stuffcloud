@@ -47,7 +47,7 @@ use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::rfc3339;
 use crate::second_factor::{SecondFactorState, describe_state};
 use crate::sign_in_changes::{SignInChangeEntry, document as describe_changes};
-use crate::sites::read_of;
+use crate::sites::{ReadState, read_of};
 use crate::state::AppState;
 use crate::token_api::{write, write_context_with};
 use crate::tokens::{TokenDocument, cascaded};
@@ -402,8 +402,8 @@ pub struct ExportedText {
     pub once: bool,
     /// When somebody read it, whoever that was; its title and files are gone since then. null: nobody has, or everybody could.
     pub read_at: Option<String>,
-    /// Whether nobody knows that, and it only counts as read.
-    pub presumed_read: bool,
+    /// How it stands with the reading of a text that can be read once; null: everybody can read it.
+    pub read_state: Option<ReadState>,
 }
 
 /// A file of a text.
@@ -418,7 +418,7 @@ pub struct ExportedTextFile {
 
 impl ExportedText {
     fn new(text: SavedText, edit_link_at: Option<i64>) -> Result<Self, Problem> {
-        let (read_at, presumed_read) = read_of(&text)?;
+        let (read_at, read_state) = read_of(&text)?;
         Ok(Self {
             title: text.record.title,
             files: text
@@ -434,7 +434,7 @@ impl ExportedText {
             edit_link_since: time(edit_link_at)?,
             once: text.once.is_some(),
             read_at,
-            presumed_read,
+            read_state,
         })
     }
 }

@@ -177,10 +177,10 @@ fn site(name: &str, public: bool, byte: u8) -> (String, bool, SitePassword) {
 
 /// A clock that stands still until it is moved.
 #[derive(Debug, Clone)]
-struct Hand(Arc<AtomicI64>);
+pub(crate) struct Hand(Arc<AtomicI64>);
 
 impl Hand {
-    fn at(now: i64) -> Self {
+    pub(crate) fn at(now: i64) -> Self {
         Self(Arc::new(AtomicI64::new(now)))
     }
 

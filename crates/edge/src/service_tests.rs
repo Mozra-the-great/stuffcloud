@@ -618,7 +618,7 @@ async fn visitors_that_cannot_be_told_apart_do_not_slow_each_other_down() {
 #[test]
 fn the_warning_comes_once_an_hour() {
     let fixture = fixture();
-    let warn = |now| fixture.internet.may_warn(now);
+    let warn = |now| is_due(&fixture.internet.warned, WARNING_MS, now);
     assert!(warn(NOW));
     assert!(!warn(NOW));
     assert!(!warn(NOW + 3_599_999));

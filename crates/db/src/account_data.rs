@@ -396,6 +396,7 @@ pub const TABLES: &[StoredTable] = &[
             ("read_id", Internal),
             ("read_at", Shown),
             ("read_presumed", Shown),
+            ("read_unknown", Shown),
             ("wipe_at", Internal),
         ],
         rows: Some("site_id IN (SELECT id FROM sites WHERE owner_id = ?1)"),

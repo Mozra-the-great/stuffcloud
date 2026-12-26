@@ -128,7 +128,7 @@ struct SiteRow {
     /// Whether it is a text, and then whether its page may load pictures.
     text: Option<bool>,
     password: Option<SitePassword>,
-    /// A text that can be read once: its id, and whether somebody has.
+    /// A text that can be read once: its id, and whether nobody gets it any more: somebody has read it, or may have.
     once: Option<(String, bool)>,
 }
 
@@ -181,7 +181,7 @@ struct Route {
 const SERVED: &str = "SELECT zones.site_base, zones.interstitial, zones.public_sites,
             sites.name, sites.visibility, sites.owner_id IS NOT NULL, sites.password_hash, sites.password_version,
             CASE WHEN site_texts.site_id IS NOT NULL THEN site_texts.pictures AND ?2 END,
-            site_texts.read_id, site_texts.read_at IS NOT NULL
+            site_texts.read_id, site_texts.read_at IS NOT NULL OR site_texts.read_unknown
      FROM zones LEFT JOIN sites ON sites.zone_id = zones.id AND sites.state = 'published'
           AND NOT EXISTS (
               SELECT 1 FROM users WHERE users.id = sites.owner_id AND users.disabled_at IS NOT NULL)

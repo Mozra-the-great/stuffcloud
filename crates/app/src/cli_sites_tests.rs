@@ -355,6 +355,18 @@ fn the_operator_sets_and_removes_the_password_of_a_site() {
     );
 }
 
+/// What the commands do is tested where the texts are (`text_reads_tests.rs`, `tests/serving`).
+#[test]
+fn the_operator_says_what_texts_are() {
+    let (_dir, env, _db) = instance();
+    for what in ["read", "unread"] {
+        for (dry_run, more) in [(false, &[][..]), (true, &["--dry-run"])] {
+            let args = [&["settle-texts", what], more].concat();
+            assert_eq!(ok(&args, &env), json!({"dry_run": dry_run, "texts": 0}));
+        }
+    }
+}
+
 #[test]
 fn a_password_that_cannot_be_is_refused_on_the_host() {
     let (dir, env, _db) = instance();
@@ -517,8 +529,10 @@ fn wrong_arguments_print_the_usage() {
         &["remove-password", "1", "2"],
         &["replace-keys", "1"],
         &["replace-keys", "--limit", "5"],
-        &["presume-texts-read", "1"],
-        &["presume-texts-read", "--limit", "5"],
+        &["settle-texts"],
+        &["settle-texts", "maybe"],
+        &["settle-texts", "read", "1"],
+        &["settle-texts", "unread", "--limit", "5"],
     ];
     for args in wrong {
         let (code, out, _err) = call(args, &env);
@@ -553,7 +567,8 @@ fn every_operation_on_sites_has_a_command_or_a_reason() {
         ("setEditLink", "site set-edit-link <id> [--dry-run]"),
         ("removeEditLink", "site remove-edit-link <id> [--dry-run]"),
         ("replacePassKeys", "site replace-keys [--dry-run]"),
-        ("presumeTextsRead", "site presume-texts-read [--dry-run]"),
+        ("presumeTextsRead", "site settle-texts read [--dry-run]"),
+        ("confirmTextsUnread", "site settle-texts unread [--dry-run]"),
     ];
     // Each is sent with an API token, from the host as from anywhere.
     let of_an_owner = [

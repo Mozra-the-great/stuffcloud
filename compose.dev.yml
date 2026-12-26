@@ -244,7 +244,8 @@ services:
         read_only: true
         volume:
           nocopy: true
-      # The only place that it can write to.
+      # The only place that it can write to. Taken over, it could fill the disk of the volume: a server gives the marks a small file system of
+      # their own (docs/EDGE.md).
       - type: volume
         source: edge-marks
         target: /marks

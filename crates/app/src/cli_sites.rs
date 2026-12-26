@@ -26,7 +26,7 @@ use crate::password::Passwords;
 use crate::problem::Problem;
 use crate::site_passwords::{HostStep, host_step, replace_keys};
 use crate::sites::{self, AdminStep, site_id};
-use crate::text_reads::presume_read;
+use crate::text_reads::{confirm_unread, presume_read};
 
 /// Runs a `site` command; the answer is the document of the API as JSON. `passwords` hashes the password of a site, and is an error
 /// when this instance cannot ask for one.
@@ -95,9 +95,13 @@ pub(crate) fn work(
             let ctx = operator_context(dry_run);
             return json(&replace_keys(&(open.write)()?, &ctx).map_err(failed)?);
         }
-        (["presume-texts-read"], true, dry_run) => {
+        (["settle-texts", "read"], true, dry_run) => {
             let ctx = operator_context(dry_run);
             return json(&presume_read(&(open.write)()?, &ctx).map_err(failed)?);
+        }
+        (["settle-texts", "unread"], true, dry_run) => {
+            let ctx = operator_context(dry_run);
+            return json(&confirm_unread(&(open.write)()?, &ctx).map_err(failed)?);
         }
         (["take-down", id], true, _) => (id, AdminStep::TakeDown),
         (["delete", id], true, _) => (id, AdminStep::Delete),

@@ -480,7 +480,7 @@ const SELECT_SITE: &str = "SELECT s.id, z.dns_name, z.site_base, s.name, s.chose
             d.sets_end, d.ends_at, s.password_version,
             EXISTS (SELECT 1 FROM instance_state i WHERE i.name = 'site_archive:' || d.draft),
             d.text, t.record, t.renderer, t.pictures, t.rewrite_failed_at, l.created_at,
-            t.read_at, t.read_presumed
+            t.read_at, t.read_presumed, t.read_unknown
      FROM sites s JOIN zones z ON z.id = s.zone_id LEFT JOIN site_drafts d ON d.site_id = s.id
           LEFT JOIN site_texts t ON t.site_id = s.id LEFT JOIN site_edit_links l ON l.site_id = s.id";
 
@@ -515,6 +515,7 @@ struct RawText {
     rewrite_failed_at: Option<i64>,
     read_at: Option<i64>,
     read_presumed: bool,
+    read_unknown: bool,
 }
 
 /// The three numbers of a usage from the column `first` on. The table holds none below zero.
@@ -590,6 +591,7 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawSite> {
                 rewrite_failed_at: row.get(33)?,
                 read_at: row.get(35)?,
                 read_presumed: row.get(36)?,
+                read_unknown: row.get(37)?,
             }),
             None => None,
         },
@@ -625,12 +627,13 @@ impl RawSite {
             .text
             .map(|text| {
                 let record = TextRecord::parse(&text.record).ok_or_else(broken)?;
-                let once = record.once.map(|id| {
-                    text.read_at
-                        .map_or(ReadOnce::Unread(id), |at| ReadOnce::Read {
-                            at,
-                            presumed: text.read_presumed,
-                        })
+                let once = record.once.map(|id| match text.read_at {
+                    Some(at) => ReadOnce::Read {
+                        at,
+                        presumed: text.read_presumed,
+                    },
+                    None if text.read_unknown => ReadOnce::Unknown(id),
+                    None => ReadOnce::Unread(id),
                 });
                 Ok::<_, DbError>(SavedText {
                     record,

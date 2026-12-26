@@ -145,6 +145,10 @@ pub struct Standing {
     pub missing: usize,
     /// The first thing that went wrong.
     pub error: Option<String>,
+    /// Whether the marks of `edge` cannot be read: nobody knows which texts were read that can be read once, and their content stays.
+    pub marks_unread: bool,
+    /// Texts that nobody gets until the operator says whether they were read. No pass can do anything about them.
+    pub unknown_texts: usize,
 }
 
 impl Standing {
@@ -532,6 +536,7 @@ impl SiteRoutes {
             (Some(edge), Ok(_locked)) => edge.look(db),
             _ => Looked::All,
         };
+        let marks_unread = matches!(looked, Looked::MarksUnread(_));
         // Read with the lock: whoever comes last has seen every write that came before.
         let mut standing = match db.serving() {
             Ok(serving) => self.pass(db, root, serving, (lock.is_ok(), looked)),
@@ -546,6 +551,8 @@ impl SiteRoutes {
             // What has to go is gone for now. Nobody can promise that it stays so, so nobody gets a success.
             let _first = standing.unchecked.get_or_insert_with(|| reason.clone());
         }
+        standing.marks_unread = marks_unread;
+        standing.unknown_texts = db.unknown_texts().unwrap_or_default();
         let _line = self.report(&standing);
         let before = std::mem::replace(&mut *unpoisoned(&self.standing), standing.clone());
         let worse = standing.worse_than(&before);

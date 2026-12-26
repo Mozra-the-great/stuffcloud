@@ -330,7 +330,7 @@ impl EdgeFile {
                 },
             };
         }
-        // So nobody takes it for lost. Should that fail, texts that can be read once count as read, and the file goes all the same.
+        // So nobody takes it for lost. Should that fail, nobody gets the texts that can be read once until the operator says what they are, and the file goes all the same.
         let _noted = db.edge_origin().and_then(|origin| {
             db.set_edge_origin(&EdgeOrigin {
                 deleted: true,

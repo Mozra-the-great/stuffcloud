@@ -77,6 +77,33 @@ fn latency_histogram() -> Histogram {
     Histogram::new(exponential_buckets(0.001, 2.0, 15))
 }
 
+/// How the texts stand that can be read once (ADR 0074).
+struct ReadOnceGauges {
+    marks_unread: Gauge,
+    unknown_texts: Gauge,
+}
+
+impl ReadOnceGauges {
+    fn registered(registry: &mut Registry) -> Self {
+        let marks_unread = Gauge::default();
+        registry.register(
+            "read_once_marks_unread",
+            "1 when the marks of edge cannot be read: texts that were read stay on the disk, and their owners do not see it",
+            marks_unread.clone(),
+        );
+        let unknown_texts = Gauge::default();
+        registry.register(
+            "read_once_texts_unknown",
+            "Texts that nobody gets until the operator says whether they were read (site settle-texts)",
+            unknown_texts.clone(),
+        );
+        Self {
+            marks_unread,
+            unknown_texts,
+        }
+    }
+}
+
 /// The registry and the metrics the middleware records.
 pub struct Metrics {
     registry: Registry,
@@ -87,6 +114,7 @@ pub struct Metrics {
     secrets_unavailable: Gauge,
     routes_left_open: Gauge,
     routes_missing: Gauge,
+    read_once: ReadOnceGauges,
     routes_unchecked: Gauge,
     storage_closed: Gauge,
     storage_unsettled: Gauge,
@@ -175,6 +203,7 @@ impl Metrics {
             "1 when the last comparison of the route files with the database could not read one of them",
             routes_unchecked.clone(),
         );
+        let read_once = ReadOnceGauges::registered(&mut registry);
         let storage_closed = Gauge::default();
         registry.register(
             "site_storage_closed",
@@ -217,6 +246,7 @@ impl Metrics {
             secrets_unavailable,
             routes_left_open,
             routes_missing,
+            read_once,
             routes_unchecked,
             storage_closed,
             storage_unsettled,
@@ -237,6 +267,14 @@ impl Metrics {
         let count = |number: usize| i64::try_from(number).unwrap_or(i64::MAX);
         let _before = self.routes_left_open.set(count(standing.left_open.len()));
         let _before = self.routes_missing.set(count(standing.missing));
+        let _before = self
+            .read_once
+            .marks_unread
+            .set(i64::from(standing.marks_unread));
+        let _before = self
+            .read_once
+            .unknown_texts
+            .set(count(standing.unknown_texts));
         let _before = self
             .routes_unchecked
             .set(i64::from(standing.unchecked.is_some()));
@@ -422,27 +460,31 @@ mod tests {
     #[test]
     fn renders_how_the_site_routes_stand() {
         let metrics = Metrics::default();
-        let lines = |open, missing, unchecked| {
+        let lines = |open, missing, unchecked, marks, unknown| {
             [
                 format!("\nstuffcloud_site_routes_left_open {open}\n"),
                 format!("\nstuffcloud_site_routes_missing {missing}\n"),
                 format!("\nstuffcloud_site_routes_unchecked {unchecked}\n"),
+                format!("\nstuffcloud_read_once_marks_unread {marks}\n"),
+                format!("\nstuffcloud_read_once_texts_unknown {unknown}\n"),
             ]
         };
-        let shown = |lines: [String; 3]| {
+        let shown = |lines: [String; 5]| {
             let text = metrics.render().unwrap();
             lines.iter().all(|line| text.contains(line))
         };
-        assert!(shown(lines(0, 0, 0)));
+        assert!(shown(lines(0, 0, 0, 0, 0)));
         metrics.set_site_routes(&Standing {
             unchecked: Some("unreadable".to_owned()),
             left_open: ["a".into(), "b".into()].into(),
             missing: 3,
             error: None,
+            marks_unread: true,
+            unknown_texts: 4,
         });
-        assert!(shown(lines(2, 3, 1)));
+        assert!(shown(lines(2, 3, 1, 1, 4)));
         metrics.set_site_routes(&Standing::default());
-        assert!(shown(lines(0, 0, 0)));
+        assert!(shown(lines(0, 0, 0, 0, 0)));
     }
 
     #[test]

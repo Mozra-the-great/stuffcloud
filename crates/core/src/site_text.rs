@@ -64,6 +64,22 @@ pub struct NextText {
     pub page: PageForm,
     /// The app writes the page of the same text again; nobody has changed it.
     pub rewrite: bool,
+    /// What somebody has settled about a text that can be read once since this version began.
+    #[serde(default)]
+    pub read: NextRead,
+}
+
+/// How a version stands that can be read once, before it is published.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NextRead {
+    /// Nobody can have read it.
+    #[default]
+    New,
+    /// The database may be an older copy, in which this version was not published yet: it becomes [`ReadOnce::Unknown`].
+    Unknown,
+    /// It counts as read, and nothing of it is in the record any more.
+    Read,
 }
 
 /// How a published text stands that can be read once.
@@ -71,11 +87,13 @@ pub struct NextText {
 pub enum ReadOnce {
     /// Nobody has read this version, as far as the database knows.
     Unread(ReadId),
+    /// Nobody knows whether somebody has read it, because the database is not the one that was here last. Nobody gets it until the operator says.
+    Unknown(ReadId),
     /// Its content is gone.
     Read {
         /// When somebody read it (Unix milliseconds).
         at: i64,
-        /// Nobody knows whether somebody has: it counts as read because the database is not the one that was here last.
+        /// Nobody knows whether somebody has: the operator let it count as read.
         presumed: bool,
     },
 }
@@ -181,14 +199,28 @@ mod tests {
                 pictures: true,
             },
             rewrite: true,
+            read: NextRead::New,
         };
         assert!(
-            next.to_json()
-                .ends_with(r#""etag":"abc"},"renderer":7,"pictures":true,"rewrite":true}"#),
+            next.to_json().ends_with(
+                r#""etag":"abc"},"renderer":7,"pictures":true,"rewrite":true,"read":"new"}"#
+            ),
             "{}",
             next.to_json()
         );
         assert_eq!(NextText::parse(&next.to_json()), Some(next.clone()));
+        for (read, word) in [(NextRead::Unknown, "unknown"), (NextRead::Read, "read")] {
+            let settled = NextText {
+                read,
+                ..next.clone()
+            };
+            let json = settled.to_json();
+            assert!(
+                json.ends_with(&format!(r#""rewrite":true,"read":"{word}"}}"#)),
+                "{json}"
+            );
+            assert_eq!(NextText::parse(&json), Some(settled));
+        }
         // As the first version with texts wrote it.
         let old = r#"{"record":{"title":"","files":[],"etag":"a"},"renderer":1,"rewrite":false}"#;
         let old = NextText::parse(old).unwrap();
@@ -218,7 +250,7 @@ mod tests {
         // Neither the title nor a name gets into a log.
         assert_eq!(
             format!("{next:?}"),
-            "NextText { record: TextRecord(abc, 2 files), page: PageForm { renderer: 7, pictures: true }, rewrite: true }"
+            "NextText { record: TextRecord(abc, 2 files), page: PageForm { renderer: 7, pictures: true }, rewrite: true, read: New }"
         );
     }
 }

@@ -239,6 +239,7 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         site_passwords::remove_site_password,
         site_passwords::replace_pass_keys,
         text_reads::presume_texts_read,
+        text_reads::confirm_texts_unread,
         site_texts::get_site_text,
         site_texts::put_site_text,
         site_conversions::text_to_files,

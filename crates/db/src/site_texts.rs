@@ -14,7 +14,7 @@ use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::lifetime::{End, Lifetime};
 use stuffcloud_core::read_once::ReadId;
 use stuffcloud_core::site_state::{Event, Moment, Refusal, SiteState};
-use stuffcloud_core::site_text::{NextText, PageForm, ReadOnce, TextRecord};
+use stuffcloud_core::site_text::{NextRead, NextText, PageForm, ReadOnce, TextRecord};
 use stuffcloud_core::text_settings::TextSettings;
 
 use crate::account_limits::quotas_of;
@@ -23,6 +23,7 @@ use crate::site_conversions::replace_content;
 use crate::site_life::{
     SiteBatch, SiteStep, close, grace_clock, grant, hosting_usage, site_of, step, stored,
 };
+use crate::site_reads::WIPE_AFTER_MS;
 use crate::sites::{Site, SiteOwner, SiteUsage, Whose, lifetimes, select_readable, text_settings};
 use crate::store::{Change, Preconditions, WriteContext, finish};
 use crate::{Database, DbError};
@@ -84,6 +85,15 @@ fn is_read(site: &Site) -> bool {
     matches!(once, Some(ReadOnce::Read { .. }))
 }
 
+/// The store does not have to have the files of the site any more.
+fn drop_usage(tx: &Transaction<'_>, site: i64) -> Result<(), DbError> {
+    let _rows = tx.execute(
+        "UPDATE sites SET bytes = 0, files = 0, folders = 0 WHERE id = ?1",
+        [site],
+    )?;
+    Ok(())
+}
+
 /// Makes the text of the version that of the site. Called in the transaction that finishes its publish. A text that can be read once ends the edit
 /// link of the site: whoever has the link could read it as often as they want.
 pub(crate) fn publish_text(
@@ -100,28 +110,40 @@ pub(crate) fn publish_text(
     };
     if text.rewrite && is_read(site) {
         // Somebody read it while the app wrote its page again. It stays read, and what the store has now goes too.
-        let _rows = tx.execute(
-            "UPDATE sites SET bytes = 0, files = 0, folders = 0 WHERE id = ?1",
-            [site.id],
-        )?;
-        return Ok(());
+        return drop_usage(tx, site.id);
     }
     if text.record.once.is_some() {
         end_link(tx, site.id, ctx)?;
     }
+    // The same text stays what it is. Of another one the version itself says what was settled while it was on its way.
+    let (unknown, read) = if text.rewrite {
+        let once = site.text.as_ref().and_then(|text| text.once);
+        (matches!(once, Some(ReadOnce::Unknown(_))), false)
+    } else {
+        (text.read == NextRead::Unknown, text.read == NextRead::Read)
+    };
     let _rows = tx.execute(
-        "INSERT INTO site_texts (site_id, record, renderer, pictures, read_id) VALUES (?1, ?2, ?3, ?4, ?5)
+        "INSERT INTO site_texts (site_id, record, renderer, pictures, read_id, read_unknown, read_at, read_presumed, wipe_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT (site_id) DO UPDATE
          SET record = excluded.record, renderer = excluded.renderer, pictures = excluded.pictures,
-             rewrite_failed_at = NULL, read_presumed = 0, wipe_at = NULL, read_at = NULL, read_id = excluded.read_id",
+             rewrite_failed_at = NULL, read_id = excluded.read_id, read_unknown = excluded.read_unknown,
+             read_at = excluded.read_at, read_presumed = excluded.read_presumed, wipe_at = excluded.wipe_at",
         params![
             site.id,
             text.record.to_json(),
             text.page.renderer,
             text.page.pictures,
-            text.record.once.map(ReadId::name)
+            text.record.once.map(ReadId::name),
+            unknown,
+            read.then_some(ctx.now),
+            read,
+            read.then_some(ctx.now.saturating_add(WIPE_AFTER_MS))
         ],
     )?;
+    if read {
+        drop_usage(tx, site.id)?;
+    }
     Ok(())
 }
 
@@ -265,6 +287,7 @@ impl Database {
             record: new.record.clone(),
             page: new.page,
             rewrite: false,
+            read: NextRead::New,
         };
         insert_version(&tx, (site.id, new.draft), Some(&next), &new.usage, ctx.now)?;
         let change = if old.is_none() {
@@ -402,6 +425,7 @@ impl Database {
             record: record.clone(),
             page,
             rewrite: true,
+            read: NextRead::New,
         };
         insert_version(&tx, (id, draft), Some(&next), usage, now)?;
         let site = site_of(&tx, id)?.ok_or(DbError::Corrupt("a site is gone after its change"))?;

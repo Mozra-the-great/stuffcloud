@@ -12,6 +12,7 @@ use crate::hosted::{Fault, GARDEN, HOUR, Hosted, MEADOW, When, killed, runtime};
 use crate::site_texts::{notes, path};
 
 const PRESUME: &str = "/api/v1/admin/texts/presume-read";
+const CONFIRM: &str = "/api/v1/admin/texts/confirm-unread";
 /// A word that is nowhere but in the text.
 const CONTENT: &str = "zucchini-7f3a under the shed";
 
@@ -116,7 +117,7 @@ async fn a_text_that_was_read_has_no_content_any_more() {
         assert_eq!(text["once"], true);
         assert_eq!(text["meta"]["raw"], json!([]));
         assert!(text["meta"].get("read_at").is_none());
-        assert!(text["meta"].get("presumed_read").is_none());
+        assert_eq!(text["meta"]["read_state"], "unread");
     }
     let etag = |reply: &Reply| reply.header("etag").unwrap().to_owned();
     let before = etag(&hosted.get(&path(GARDEN)).await);
@@ -132,7 +133,7 @@ async fn a_text_that_was_read_has_no_content_any_more() {
     assert_eq!(text["files"], json!([]));
     assert_eq!(text["once"], true);
     assert!(text["meta"]["read_at"].is_string());
-    assert!(text["meta"].get("presumed_read").is_none());
+    assert_eq!(text["meta"]["read_state"], "read");
     let site = hosted.meta(GARDEN).await;
     assert_eq!(site["text"]["read_at"], text["meta"]["read_at"]);
     assert_eq!(site["text"]["once"], true);
@@ -151,7 +152,7 @@ async fn a_text_that_was_read_has_no_content_any_more() {
     let copied = copy.json()["sites"][0]["text"].clone();
     assert_eq!(copied["once"], true);
     assert_eq!(copied["read_at"], site["text"]["read_at"]);
-    assert_eq!(copied["presumed_read"], false);
+    assert_eq!(copied["read_state"], "read");
     let files = hosted.get(&format!("{GARDEN}/files")).await;
     assert_eq!(files.json()["files"], json!([]), "{}", files.text());
 }
@@ -453,10 +454,10 @@ async fn an_admin_ends_all_unread_texts() {
     assert_eq!(done.json(), json!({"dry_run": false, "texts": 1}));
     assert_eq!(visit(&hosted, "garden"), None, "the web server knows");
     let text = hosted.meta(GARDEN).await["text"].clone();
-    assert_eq!(text["presumed_read"], true);
+    assert_eq!(text["read_state"], "presumed_read");
     assert!(text["read_at"].is_string());
     let document = hosted.get(&path(GARDEN)).await.json();
-    assert_eq!(document["meta"]["presumed_read"], true);
+    assert_eq!(document["meta"]["read_state"], "presumed_read");
     assert_eq!(
         hosted.actors("site.text_presumed_read"),
         [format!("user:{}/session", hosted.root.session.user.id)]
@@ -464,4 +465,68 @@ async fn an_admin_ends_all_unread_texts() {
     assert_eq!(hosted.first_file(MEADOW).await, "for everybody");
     let again = ask(&hosted.root, "").await;
     assert_eq!(again.json(), json!({"dry_run": false, "texts": 0}));
+}
+
+/// The file of `edge` was lost: nobody gets the text, its owner has it still, and an admin says what it is.
+#[tokio::test]
+async fn a_text_that_nobody_knows_about_waits_for_the_admin() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let _made = hosted.put_once(GARDEN).await;
+    assert_eq!(hosted.meta(GARDEN).await["text"]["read_state"], "unread");
+    std::fs::remove_file(hosted.app.edge_dir().join(stuffcloud_edge_db::FILE_NAME)).unwrap();
+    hosted.follow();
+    assert_eq!(visit(&hosted, "garden"), None);
+    let text = hosted.meta(GARDEN).await["text"].clone();
+    assert_eq!(text["read_state"], "unknown");
+    assert!(text.get("read_at").is_none());
+    let document = hosted.get(&path(GARDEN)).await.json();
+    assert_eq!(document["meta"]["read_state"], "unknown");
+    assert_eq!(document["files"][0]["content"], CONTENT);
+
+    let ask = |who, query: &'static str| {
+        let hosted = &hosted;
+        async move {
+            hosted
+                .ask(who, Method::POST, &format!("{CONFIRM}{query}"), None)
+                .await
+        }
+    };
+    ask(&hosted.alice, "")
+        .await
+        .assert_problem(403, "forbidden");
+    let dry = ask(&hosted.root, "?dry_run=true").await;
+    assert_eq!(dry.json(), json!({"dry_run": true, "texts": 1}));
+    assert_eq!(visit(&hosted, "garden"), None);
+    let done = ask(&hosted.root, "").await;
+    assert_eq!(done.json(), json!({"dry_run": false, "texts": 1}));
+    assert_eq!(
+        hosted.actors("site.text_confirmed_unread"),
+        [format!("user:{}/session", hosted.root.session.user.id)]
+    );
+    assert!(visit(&hosted, "garden").is_some(), "once, as before");
+    assert_eq!(visit(&hosted, "garden"), None);
+}
+
+/// Somebody read the text a moment before its owner sends the next one. Without a look at the marks nobody would ever know.
+#[tokio::test]
+async fn a_reading_just_before_a_new_text_is_not_lost() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let _made = hosted.put_once(GARDEN).await;
+    assert!(visit(&hosted, "garden").is_some());
+    assert_eq!(hosted.actors("site.text_read"), Vec::<String>::new());
+    let next = hosted.put_text(GARDEN, &once("the next one")).await;
+    let etag = next.header("etag").unwrap();
+    assert_eq!(hosted.actors("site.text_read").len(), 1);
+    assert!(
+        hosted.meta(GARDEN).await["text"].get("read_at").is_none(),
+        "the new one is unread"
+    );
+    // Whoever replaces what they saw last is told that it is not there any more.
+    assert!(visit(&hosted, "garden").is_some());
+    let stale = hosted
+        .put_text_if(GARDEN, ("if-match", etag), &once("a third one"))
+        .await;
+    assert_eq!(stale.status, 412, "{}", stale.text());
 }

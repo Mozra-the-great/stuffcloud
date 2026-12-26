@@ -123,6 +123,9 @@ export const en = {
   'audit.action.siteTextToFiles': 'Text became a site with files',
   'audit.action.siteTextRead': 'Text that could be read once was read',
   'audit.action.siteTextPresumedRead': 'Text that could be read once counts as read',
+  'audit.action.siteTextReadUnknown':
+    'Text that can be read once closed: unclear whether it was read',
+  'audit.action.siteTextConfirmedUnread': 'Text that can be read once opened again as unread',
   'audit.action.sitePasswordRemoved': 'Password of a site removed',
   'audit.action.sitePasswordSet': 'Password of a site set or changed',
   'audit.action.sitePublished': 'Site published',
@@ -287,6 +290,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'audit.action.siteTextToFiles': 'Text wurde eine Seite mit Dateien',
   'audit.action.siteTextRead': 'Einmal lesbarer Text wurde gelesen',
   'audit.action.siteTextPresumedRead': 'Einmal lesbarer Text gilt als gelesen',
+  'audit.action.siteTextReadUnknown': 'Einmal lesbarer Text gesperrt: unklar, ob er gelesen wurde',
+  'audit.action.siteTextConfirmedUnread': 'Einmal lesbarer Text wieder als ungelesen freigegeben',
   'audit.action.sitePasswordRemoved': 'Passwort einer Seite entfernt',
   'audit.action.sitePasswordSet': 'Passwort einer Seite gesetzt oder geändert',
   'audit.action.sitePublished': 'Seite veröffentlicht',

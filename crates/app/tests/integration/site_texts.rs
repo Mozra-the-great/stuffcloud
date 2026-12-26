@@ -52,7 +52,12 @@ impl Hosted {
     }
 
     /// [`Hosted::put_text`] with a condition.
-    async fn put_text_if(&self, site: &str, (name, value): (&str, &str), text: &Value) -> Reply {
+    pub(crate) async fn put_text_if(
+        &self,
+        site: &str,
+        (name, value): (&str, &str),
+        text: &Value,
+    ) -> Reply {
         let mut headers = self.alice.write_headers();
         headers.push((name.to_owned(), value.to_owned()));
         self.app

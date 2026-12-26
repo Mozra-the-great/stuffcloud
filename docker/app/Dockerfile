@@ -29,7 +29,8 @@ COPY crates/ crates/
 RUN cargo build --release --locked -p stuffcloud-app --bin stuffcloud-app \
  && mkdir -p /out/data /out/sites /out/routes \
  && mkdir -m 0750 /out/edge \
- && mkdir -m 0770 /out/marks \
+ && mkdir /out/of-edge \
+ && mkdir -m 0770 /out/of-edge/marks \
  && cp target/release/stuffcloud-app /out/stuffcloud-app
 
 # ── Stage 2: runtime ───────────────────────────────────────────────────────────────────────
@@ -43,7 +44,8 @@ COPY --from=build --chown=65532:65532 /out/routes /routes
 # For the group of `edge`. The container needs that group as an additional one (`group_add: ["65531"]`), to give it the file.
 COPY --from=build --chown=65532:65531 /out/edge /edge
 # This one belongs to `edge`, which writes there; the app takes the marks away through the same additional group (ADR 0074).
-COPY --from=build --chown=65531:65531 /out/marks /marks
+# It needs its mode for that, and `COPY` keeps the mode of what is in the directory that it copies, not of that itself.
+COPY --from=build --chown=65531:65531 /out/of-edge/ /
 
 # MALLOC_ARENA_MAX is for glibc: with a heap for each of up to 8 threads a core, large texts leave holes in all of them, and the
 # process keeps several times the memory that is in use (ADR 0067, decision 5).

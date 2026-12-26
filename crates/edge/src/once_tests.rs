@@ -303,6 +303,105 @@ async fn without_a_mark_nobody_reads_it() {
     assert_eq!(view(&fixture.lan, NOTE, &[], CONFIRMED).await, yes(id(7)));
 }
 
+/// Something that happens after the head of a form was answered for and before its body ends.
+struct Late<F> {
+    event: Option<F>,
+    body: Option<Bytes>,
+}
+
+impl<F: FnOnce() + Unpin> Body for Late<F> {
+    type Data = Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        if let Some(event) = self.event.take() {
+            event();
+        }
+        Poll::Ready(self.body.take().map(|body| Ok(Frame::data(body))))
+    }
+}
+
+/// Somebody else reads the text, and `app` notes it and takes the mark away, all while the form of this visitor is on its way. Its own mark is the
+/// first one then, and still it gets nothing.
+#[tokio::test]
+async fn whoever_is_first_only_because_the_mark_is_gone_already_reads_nothing() {
+    for (then, expected) in [
+        (Once::Read, is_read().status),
+        (Once::Unread(id(8)), 409),
+        (Once::Unread(id(7)), 200),
+    ] {
+        let fixture = texts(Once::Unread(id(7)));
+        let request = Request::builder()
+            .method(VIEW.0)
+            .uri(VIEW.1)
+            .header("host", NOTE)
+            .header("origin", "https://note.example.org")
+            .header(FORM.0, FORM.1)
+            .header(CLIENT.0, CLIENT.1)
+            .body(Late {
+                event: Some(|| {
+                    assert_eq!(marks_of(&fixture), [], "nobody has a mark now");
+                    tell(&fixture, &with(then, true, false));
+                }),
+                body: Some(Bytes::from(CONFIRMED)),
+            })
+            .unwrap();
+        let got = answer_to(&fixture.internet, NOW, request).await;
+        assert_eq!(got.status, expected);
+        assert_eq!(got == yes(id(7)), expected == 200);
+        assert_eq!(marks_of(&fixture), [id(7)], "it did make one");
+    }
+}
+
+/// The mark is there, but nobody can say that it is on the disk. Then the text is gone, and nobody has seen it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_mark_that_may_not_be_on_the_disk_uses_the_text_up() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let fixture = texts(Once::Unread(id(7)));
+    let marks = fixture.directory.path().join(MARKS);
+    let mode = |bits| {
+        std::fs::set_permissions(&marks, std::fs::Permissions::from_mode(bits)).unwrap();
+    };
+    // A file can be made there, but the directory cannot be opened to bring it to the disk.
+    mode(0o300);
+    let refused = view(&fixture.lan, NOTE, &[], CONFIRMED).await;
+    mode(0o700);
+    assert_eq!(refused, page(503, HeaderSet::Page, &ERROR));
+    assert_eq!(marks_of(&fixture), [id(7)]);
+    assert_eq!(front(&fixture.lan, NOTE, &[]).await, is_read());
+    assert_eq!(view(&fixture.lan, NOTE, &[], CONFIRMED).await, is_read());
+}
+
+/// Each request from the internet could write a line, as long as the marks cannot be used.
+#[tokio::test]
+async fn a_directory_that_cannot_be_used_is_in_the_log_once_a_minute() {
+    let fixture = texts(Once::Unread(id(7)));
+    std::fs::remove_dir(fixture.directory.path().join(MARKS)).unwrap();
+    let mut unset = service(Side::Lan, fixture.directory.path(), Scheme::Https);
+    unset.marks = None;
+    for service in [&fixture.lan, &unset] {
+        let last = || service.marks_warned.load(Ordering::Relaxed);
+        for later in [0, 1, 59_999] {
+            let got = service.front(&host_only(), NOW + later).await;
+            assert_eq!(got.status(), 503);
+            assert_eq!(last(), NOW, "one line");
+        }
+        let got = service.front(&host_only(), NOW + 60_000).await;
+        assert_eq!((got.status().as_u16(), last()), (503, NOW + 60_000));
+    }
+    assert_eq!(fixture.internet.marks_warned.load(Ordering::Relaxed), 0);
+}
+
+fn host_only() -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    let _none = headers.insert(HOST, NOTE.parse().unwrap());
+    headers
+}
+
 /// Between the look at the file and the mark `app` can have written another file, and taken away the mark of somebody who was first.
 #[tokio::test]
 async fn what_the_file_says_after_the_mark_counts() {

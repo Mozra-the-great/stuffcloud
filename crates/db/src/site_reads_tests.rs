@@ -192,6 +192,10 @@ fn no_word_of_the_text_stays_in_the_database() {
     assert_eq!(scene.read(7, NOW, NOW), 1);
     assert_eq!(scene.db.remove_traces(NOW).unwrap(), Traces::Gone);
     assert_eq!(found(), Vec::<&str>::new());
+    // Whoever finds nothing to end leaves nothing to clean, so the file is not rebuilt for it.
+    assert_eq!(scene.read(7, NOW, NOW), 0);
+    assert_eq!(scene.db.presume_read(&nobody(NOW)).unwrap(), 0);
+    assert_eq!(scene.db.remove_traces(NOW).unwrap(), Traces::Gone);
 }
 
 #[test]
@@ -410,7 +414,7 @@ fn a_text_that_is_offline_can_be_read_later_or_counts_as_read_too() {
     let next = scene.once((site, 2), &once(2, "two"), NOW);
     assert_eq!(next.state, SiteState::Unpublished);
     assert_eq!(scene.audit().last().unwrap().0, SITE_VERSION_STORED);
-    assert_eq!(scene.db.presume_read(None, &nobody(NOW)).unwrap(), 1);
+    assert_eq!(scene.db.presume_read(&nobody(NOW)).unwrap(), 1);
     assert_eq!(scene.db.unread_texts().unwrap(), []);
 }
 
@@ -431,20 +435,10 @@ fn all_that_nobody_has_read_can_count_as_read() {
     assert_eq!(scene.read(2, NOW, NOW), 1);
     let rows = scene.audit().len();
 
-    let origin = EdgeOrigin {
-        written: Some([5; EDGE_MARK_BYTES]),
-        writing: None,
-        deleted: false,
-    };
     // A dry run counts.
-    let counted = scene.db.presume_read(Some(&origin), &dry(NOW + 5));
-    assert_eq!(counted.unwrap(), 2);
+    assert_eq!(scene.db.presume_read(&dry(NOW + 5)).unwrap(), 2);
     assert_eq!(scene.db.unread_texts().unwrap(), [id(1), id(3)]);
-    assert_eq!(scene.db.edge_origin().unwrap(), EdgeOrigin::default());
-
-    let taken = scene.db.presume_read(Some(&origin), &nobody(NOW + 5));
-    assert_eq!(taken.unwrap(), 2);
-    assert_eq!(scene.db.edge_origin().unwrap(), origin);
+    assert_eq!(scene.db.presume_read(&nobody(NOW + 5)).unwrap(), 2);
     let how = sites.map(|site| text(&scene.site(site)).once.unwrap());
     let read = |at, presumed| ReadOnce::Read { at, presumed };
     assert_eq!(
@@ -467,7 +461,177 @@ fn all_that_nobody_has_read_can_count_as_read() {
     let _next = scene.once((sites[0], 4), &once(4, "four"), NOW + 6);
     assert_eq!(scene.read(4, NOW + 6, NOW + 6), 1);
     assert_eq!(text(&scene.site(sites[0])).once, Some(read(NOW + 6, false)));
-    assert_eq!(scene.db.presume_read(None, &nobody(NOW + 7)).unwrap(), 0);
+    assert_eq!(scene.db.presume_read(&nobody(NOW + 7)).unwrap(), 0);
+}
+
+const OTHER: EdgeOrigin = EdgeOrigin {
+    written: Some([5; EDGE_MARK_BYTES]),
+    writing: None,
+    deleted: false,
+};
+
+/// Nobody gets them, nothing is deleted, and the operator can say both.
+#[test]
+fn a_text_that_nobody_knows_about_is_closed_until_somebody_decides() {
+    let scene = Scene::new();
+    let sites = ["garden", "meadow"].map(|name| scene.new_site(name));
+    for (number, site) in (1_u8..).zip(sites) {
+        let _text = scene.once((site, number.into()), &once(number, "one"), NOW);
+    }
+    let open = scene.new_site("open");
+    let _open = scene.text(open, (9, "open"), NOW);
+    assert_eq!(scene.read(2, NOW, NOW), 1);
+    assert_eq!(scene.db.doubt_unread(&OTHER, &dry(NOW)).unwrap(), 1);
+    assert_eq!(scene.db.unknown_texts().unwrap(), 0);
+    assert_eq!(scene.db.edge_origin().unwrap(), EdgeOrigin::default());
+
+    let rows = scene.audit().len();
+    let before = scene.site(sites[0]);
+    assert_eq!(scene.db.doubt_unread(&OTHER, &nobody(NOW + 1)).unwrap(), 1);
+    assert_eq!(scene.db.edge_origin().unwrap(), OTHER);
+    assert_eq!(scene.db.unknown_texts().unwrap(), 1);
+    let closed = scene.site(sites[0]);
+    assert_eq!(text(&closed).once, Some(ReadOnce::Unknown(id(1))));
+    assert_eq!(text(&closed).record, text(&before).record);
+    assert_eq!(closed.usage, USAGE, "its files stay");
+    assert_eq!(scene.to_wipe(NOW + HOUR), [sites[1]]);
+    let shut: Vec<_> = scene.guarded().into_iter().map(|site| site.once).collect();
+    assert_eq!(shut, [Some(GuardedText::Read); 2]);
+    assert_eq!(text(&scene.site(open)).once, None);
+    // A mark that is there all the same decides it, and says when.
+    assert_eq!(scene.db.unread_texts().unwrap(), [id(1)]);
+    // Once is enough.
+    assert_eq!(scene.db.doubt_unread(&OTHER, &nobody(NOW + 2)).unwrap(), 0);
+
+    assert_eq!(scene.db.confirm_unread(&dry(NOW + 3)).unwrap(), 1);
+    assert_eq!(scene.db.unknown_texts().unwrap(), 1);
+    let served_before = served();
+    assert_eq!(scene.db.confirm_unread(&nobody(NOW + 3)).unwrap(), 1);
+    assert_ne!(served(), served_before, "`edge` has to be told");
+    assert_eq!(scene.db.confirm_unread(&nobody(NOW + 3)).unwrap(), 0);
+    let again = scene.site(sites[0]);
+    assert_eq!(text(&again).once, Some(ReadOnce::Unread(id(1))));
+    assert_eq!(scene.guarded()[0].once, Some(GuardedText::Unread(id(1))));
+
+    assert_eq!(scene.db.doubt_unread(&OTHER, &nobody(NOW + 4)).unwrap(), 1);
+    assert_eq!(scene.db.presume_read(&nobody(NOW + 5)).unwrap(), 1);
+    assert_eq!(scene.db.unknown_texts().unwrap(), 0);
+    let read = ReadOnce::Read {
+        at: NOW + 5,
+        presumed: true,
+    };
+    assert_eq!(text(&scene.site(sites[0])).once, Some(read));
+    assert_eq!(scene.db.confirm_unread(&nobody(NOW + 6)).unwrap(), 0);
+    let actions: Vec<_> = scene.audit()[rows..]
+        .iter()
+        .map(|row| row.0.clone())
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            SITE_TEXT_READ_UNKNOWN,
+            SITE_TEXT_CONFIRMED_UNREAD,
+            SITE_TEXT_READ_UNKNOWN,
+            SITE_TEXT_PRESUMED_READ
+        ]
+    );
+    // The mark of one in doubt.
+    let _next = scene.once((sites[0], 3), &once(3, "three"), NOW + 7);
+    assert_eq!(scene.db.doubt_unread(&OTHER, &nobody(NOW + 7)).unwrap(), 1);
+    assert_eq!(scene.read(3, NOW + 6, NOW + 8), 1);
+    assert_eq!(scene.db.unknown_texts().unwrap(), 0);
+}
+
+/// The copy was made while a version was being published. The start finishes that after the operator, or the app, has settled what is unread.
+#[test]
+fn a_version_that_is_being_published_is_settled_too() {
+    for begun in [false, true] {
+        let start = || {
+            let scene = Scene::new();
+            let site = scene.new_site("garden");
+            let started = scene.start_record((site, 1), &once(1, "one"), &ctx(NOW));
+            assert!(matches!(started, TextStart::Started(..)));
+            if begun {
+                let _begun = done(Ok(scene.begin(site, 1, None, NOW)));
+            }
+            assert_eq!(scene.db.unread_texts().unwrap(), []);
+            assert!(scene.db.has_unread_texts().unwrap());
+            (scene, site)
+        };
+        let finish = |scene: &Scene, site| {
+            if !begun {
+                let _begun = done(Ok(scene.begin(site, 1, None, NOW + 2)));
+            }
+            scene.finish(site, 1, NOW + 2)
+        };
+        let guarded = |scene: &Scene| scene.guarded()[0].once.unwrap();
+
+        let (scene, site) = start();
+        assert_eq!(scene.db.presume_read(&dry(NOW)).unwrap(), 1);
+        assert_eq!(scene.db.presume_read(&nobody(NOW + 1)).unwrap(), 1);
+        assert_eq!(scene.db.presume_read(&nobody(NOW + 1)).unwrap(), 0);
+        assert!(!scene.db.has_unread_texts().unwrap());
+        let version = scene.site(site).version.unwrap().text.unwrap();
+        assert!(version.record.title.is_empty() && version.record.files.is_empty());
+        let read = finish(&scene, site);
+        let at = NOW + 2;
+        assert_eq!(
+            (text(&read).once, read.usage),
+            (Some(ReadOnce::Read { at, presumed: true }), NOTHING)
+        );
+        assert_eq!(guarded(&scene), GuardedText::Read);
+        assert_eq!(scene.to_wipe(at + WIPE_AFTER_MS), [site]);
+
+        for confirmed in [false, true] {
+            let (scene, site) = start();
+            assert_eq!(scene.db.doubt_unread(&OTHER, &nobody(NOW + 1)).unwrap(), 1);
+            assert_eq!(scene.db.doubt_unread(&OTHER, &nobody(NOW + 1)).unwrap(), 0);
+            assert_eq!(scene.db.unknown_texts().unwrap(), 1);
+            if confirmed {
+                assert_eq!(scene.db.confirm_unread(&nobody(NOW + 1)).unwrap(), 1);
+                assert_eq!(scene.db.unknown_texts().unwrap(), 0);
+            }
+            let there = finish(&scene, site);
+            assert_eq!(text(&there).record, once(1, "one"));
+            assert_eq!(there.usage, USAGE);
+            let (state, shown) = if confirmed {
+                (ReadOnce::Unread(id(1)), GuardedText::Unread(id(1)))
+            } else {
+                (ReadOnce::Unknown(id(1)), GuardedText::Read)
+            };
+            assert_eq!(text(&there).once, Some(state));
+            assert_eq!(guarded(&scene), shown);
+            // What comes after it is a new text.
+            let next = scene.once((site, 2), &once(2, "two"), NOW + 3);
+            assert_eq!(text(&next).once, Some(ReadOnce::Unread(id(2))));
+        }
+    }
+    // One that everybody can read is none of them, and neither are files.
+    let scene = Scene::new();
+    let site = scene.new_site("garden");
+    let _started = scene.start_record((site, 1), &record("one"), &ctx(NOW));
+    assert!(!scene.db.has_unread_texts().unwrap());
+    assert_eq!(scene.db.presume_read(&nobody(NOW)).unwrap(), 0);
+    assert_eq!(scene.db.doubt_unread(&OTHER, &nobody(NOW)).unwrap(), 0);
+}
+
+/// The app writes the page of a text again while nobody gets it. It stays closed, and stays one text.
+#[test]
+fn a_page_that_is_written_again_opens_nothing() {
+    let scene = Scene::new();
+    let site = scene.new_site("garden");
+    let record = once(1, "one");
+    let _text = scene.once((site, 1), &record, NOW);
+    let page = (&record, NEWER);
+    let _started = done(scene.db.start_rewrite(site, &draft(2), page, &USAGE, NOW));
+    assert_eq!(scene.db.doubt_unread(&OTHER, &nobody(NOW)).unwrap(), 1);
+    assert_eq!(scene.db.unknown_texts().unwrap(), 1);
+    let _begun = done(scene.db.begin_rewrite(site, &draft(2), NOW));
+    let written = scene.finish(site, 2, NOW + 1);
+    assert_eq!(text(&written).once, Some(ReadOnce::Unknown(id(1))));
+    assert_eq!(text(&written).page, NEWER);
+    assert_eq!(scene.db.confirm_unread(&nobody(NOW)).unwrap(), 1);
+    assert_eq!(scene.guarded()[0].once, Some(GuardedText::Unread(id(1))));
 }
 
 /// [`EdgeOrigin`] follows the marks, but does not forget with them.
@@ -541,13 +705,16 @@ fn an_id_that_cannot_be_read_serves_nothing() {
     let serving = scene.db.serving().unwrap();
     assert!(serving.guarded.is_empty() && serving.routes.is_empty());
     assert_eq!(scene.db.unread_texts().unwrap(), []);
-    assert_eq!(scene.db.presume_read(None, &nobody(NOW)).unwrap(), 0);
+    assert_eq!(scene.db.presume_read(&nobody(NOW)).unwrap(), 0);
     for wrong in [
         "read_id = NULL, read_at = 1",
         "read_id = 'short'",
         "read_presumed = 1",
         "read_presumed = 2, read_at = 1",
         "wipe_at = 1",
+        "read_unknown = 2",
+        "read_unknown = 1, read_at = 1",
+        "read_unknown = 1, read_id = NULL",
     ] {
         let conn = scene.db.lock().unwrap();
         let sql = format!("UPDATE site_texts SET {wrong}");

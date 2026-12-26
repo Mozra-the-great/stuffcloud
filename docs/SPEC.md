@@ -651,7 +651,7 @@ Rules
 - Unlisted by default: unguessable name, `X-Robots-Tag: noindex`.
 - **Burn after reading** (view once), for text pastes only; enforced by `edge`. The site shows a page that asks. Only its form reads the text, so a program that makes a preview does not. The first one gets it, also while `app` is
   stopped, and it counts as read before its first byte is sent. No path leads to its files, it has no edit link, and with a password that comes first. The owner sees when it was read and nothing about who; the content is off the disk about
-  two minutes later. After a restore from a backup unread texts count as read ([ADR 0074](adr/0074-a-text-that-can-be-read-once.md)).
+  two minutes later. After a restore from a backup nobody gets the unread texts until the operator says what they are, and nothing is deleted before that ([ADR 0074](adr/0074-a-text-that-can-be-read-once.md)).
 
 ### 8.4 Quotas (admin-adjustable defaults)
 | | Anonymous | Account |
@@ -890,7 +890,7 @@ configuration can be managed as code.
   document; so do `user list|get|put` and `reset-link` for the accounts of persons and
   `settings get|put|delete <group>` for every settings group (A-09, ADR 0038; `put --managed <true|false>` for the mark of section
   10.2), `zone list|get|put|delete` for the zones (H-02; a command that changes what is served warns when it does not know `STUFFCLOUD_ROUTES_DIR`), and `invitation list|create|revoke` for the invitations.
-  `site list|get|take-down|delete` is for the sites of everybody (H-05), and so are `site set-password|remove-password` and `site set-edit-link|remove-edit-link` (ADR 0069); `site replace-keys` ends all access that was given for a password (ADR 0063), and `site presume-texts-read` lets all unread texts that can be read once count as read, after a restore (ADR 0074). It has no upload: the storage belongs to the running app, which also deletes
+  `site list|get|take-down|delete` is for the sites of everybody (H-05), and so are `site set-password|remove-password` and `site set-edit-link|remove-edit-link` (ADR 0069); `site replace-keys` ends all access that was given for a password (ADR 0063), and `site settle-texts read|unread` says what the unread texts are that can be read once, after a restore or a lost file of `edge` (ADR 0074). It has no upload: the storage belongs to the running app, which also deletes
   the files after a command, and the API takes them from the host as from anywhere.
 
 ### 10.6 Declarative configuration

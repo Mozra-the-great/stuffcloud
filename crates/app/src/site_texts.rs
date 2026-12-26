@@ -66,9 +66,11 @@ use crate::resource::{
     write_query,
 };
 use crate::site_files::to_the_end;
+use crate::site_routes::SiteRoutes;
 use crate::site_work::{BATCH, by_itself, carry_out, note_unreadable};
 use crate::sites::{
-    Host, SiteKeyPath, SiteWritten, UsageDocument, View, failed, find, read_of, stepped, written,
+    Host, ReadState, SiteKeyPath, SiteWritten, UsageDocument, View, failed, find, read_of, stepped,
+    written,
 };
 use crate::state::AppState;
 use crate::text_reads::not_configured;
@@ -400,10 +402,9 @@ pub struct TextMeta {
     /// When somebody read it (RFC 3339, UTC), if it could be read once; the title and the files are gone since then. Nobody is told who. Absent: nobody has.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub read_at: Option<String>,
-    /// `true`: nobody knows whether somebody read it. It counts as read since `read_at`, because the server was put back to an older state, which does not
-    /// know what was read since. Absent otherwise.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub presumed_read: bool,
+    /// How it stands with the reading, for a text that can be read once. Absent for one that everybody can read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_state: Option<ReadState>,
 }
 
 /// A text as `GET` returns it: the writable shape plus `meta`.
@@ -761,6 +762,19 @@ fn readable(state: &AppState, rendered: Rendered) -> Result<Rendered, Problem> {
     Ok(rendered)
 }
 
+/// The site before its text is replaced. Somebody may have read that a moment ago: once it is gone, nobody could tell its owner.
+fn replaced(
+    db: &Database,
+    routes: &SiteRoutes,
+    editor: &Editor,
+    site: i64,
+) -> Result<Site, Problem> {
+    routes.take_reads(db);
+    db.site_by_id(site, editor.whose())
+        .map_err(failed)?
+        .ok_or_else(|| editor.unknown())
+}
+
 /// The whole of a `PUT`, in the task that goes on when the request goes away. With the entity tag of the text after it.
 async fn replace(
     state: AppState,
@@ -793,12 +807,9 @@ async fn replace(
     let (before, start, limits) = {
         let (editor, ctx) = (editor.clone(), ctx.clone());
         let (rendered, version) = (Arc::clone(&rendered), draft.as_str().to_owned());
-        let preconditions = wanted.preconditions;
+        let (preconditions, routes) = (wanted.preconditions, Arc::clone(state.site_routes()));
         write(&state, &wanted.parts, move |db| {
-            let before = db
-                .site_by_id(site, editor.whose())
-                .map_err(failed)?
-                .ok_or_else(|| editor.unknown())?;
+            let before = replaced(db, &routes, &editor, site)?;
             let limits = site_limits(&db.quotas_for(Some(editor.user_id())).map_err(failed)?);
             if let Some(kind) = exceeded(&rendered.usage, &limits) {
                 return Err(storage_problem(&StorageError::Limit(kind), &limits));
@@ -1159,7 +1170,7 @@ async fn read(
         if needs(saved) > shares {
             return Ok(None);
         }
-        let (read_at, presumed_read) = read_of(saved)?;
+        let (read_at, read_state) = read_of(saved)?;
         let text = if read_at.is_some() {
             // There is nothing to read any more, and nobody replaces it.
             Some(TextSpec {
@@ -1185,7 +1196,7 @@ async fn read(
                     pictures_shown: saved.shows_pictures,
                     rewrite_failed_at: saved.rewrite_failed_at.map(rfc3339).transpose()?,
                     read_at,
-                    presumed_read,
+                    read_state,
                 },
                 text,
             }));

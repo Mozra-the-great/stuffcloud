@@ -8,9 +8,13 @@ ALTER TABLE site_texts ADD COLUMN read_id TEXT CHECK (length(read_id) = 32);
 -- When somebody read it (Unix milliseconds). From then on `record` has nothing of the text any more. NULL: nobody has.
 ALTER TABLE site_texts ADD COLUMN read_at INTEGER CHECK (read_at IS NULL OR read_id IS NOT NULL);
 
--- 1: nobody knows whether somebody read it, so it counts as read, because the database is not the one that `edge` knew last.
+-- 1: nobody knows whether somebody read it, because the database was not the one that `edge` knew last, and the operator let it count as read.
 ALTER TABLE site_texts ADD COLUMN read_presumed INTEGER NOT NULL DEFAULT 0
     CHECK (read_presumed = 0 OR (read_presumed = 1 AND read_at IS NOT NULL));
+
+-- 1: nobody knows whether somebody read it, for the same reason, and the operator has not said yet what it is. Nobody gets it until then.
+ALTER TABLE site_texts ADD COLUMN read_unknown INTEGER NOT NULL DEFAULT 0
+    CHECK (read_unknown = 0 OR (read_unknown = 1 AND read_id IS NOT NULL AND read_at IS NULL));
 
 -- From when on the files of a text that was read have to go. NULL: nothing has to go, or it is gone.
 ALTER TABLE site_texts ADD COLUMN wipe_at INTEGER CHECK (wipe_at IS NULL OR read_at IS NOT NULL);

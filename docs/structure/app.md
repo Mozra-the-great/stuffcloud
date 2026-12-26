@@ -91,7 +91,7 @@ Operator guide: `docs/OIDC.md`.
 - `site_files.rs`: the routes of versions and files, the publish that outlives its request
 - `site_passwords.rs`: the password of a site and new keys, shared by the routes and `cli_sites.rs`; ADR 0063
 - `site_routes.rs`: keeps the route files as the database says; ADR 0050
-- `text_reads.rs`: what `edge` has noted: which texts were read that could be read once, and when all count as read; ADR 0074
+- `text_reads.rs`: what `edge` has noted: which texts were read that could be read once, and when nobody can know; ADR 0074
 - `site_texts.rs`: texts as sites: read, store and publish one, write old pages again; ADR 0067
 - `site_work.rs`: what the app does by itself: ends, deletions, cut-off publishes; the only place that deletes sites in
   the store

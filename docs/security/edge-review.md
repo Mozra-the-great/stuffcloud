@@ -27,7 +27,7 @@ For every pull request that touches `crates/edge-db/src/marks.rs`, `crates/app/s
 - [ ] The file is read once more after the mark, and only the same id that is still unread is named.
 - [ ] A mark is made only for an id that is in the file, so nobody can fill the directory.
 - [ ] `app` takes the marks before it reads the database for the file, and removes one only when neither the file on the disk nor the database takes its text for unread.
-- [ ] Every new way to a file of `edge` that is not ours, and every new way that `app` replaces or deletes its own, has a test for whether the texts count as read.
+- [ ] Every new way to a file of `edge` that is not ours, and every new way that `app` replaces or deletes its own, has a test for whether the unread texts are closed. The app never opens one again by itself.
 - [ ] No path leads to a file of such a text, and Caddy believes `X-Stuffcloud-Text` from `edge` alone.
 
 ## Requests

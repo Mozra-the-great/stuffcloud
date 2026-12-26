@@ -452,6 +452,23 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/admin/texts/confirm-unread": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/admin/texts/confirm-unread`. */
+        readonly post: operations["confirmTextsUnread"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/admin/texts/presume-read": {
         readonly parameters: {
             readonly query?: never;
@@ -2850,10 +2867,9 @@ export interface components {
             readonly once: boolean;
             /** @description Whether its pictures were wanted on the page. */
             readonly pictures: boolean;
-            /** @description Whether nobody knows that, and it only counts as read. */
-            readonly presumed_read: boolean;
             /** @description When somebody read it, whoever that was; its title and files are gone since then. null: nobody has, or everybody could. */
             readonly read_at?: string | null;
+            readonly read_state?: components["schemas"]["ReadState"] | null;
             /** @description Its title. */
             readonly title: string;
         };
@@ -3786,6 +3802,11 @@ export interface components {
              */
             readonly storage_megabytes: number;
         };
+        /**
+         * @description How a text that can be read once stands.
+         * @enum {string}
+         */
+        readonly ReadState: "unread" | "read" | "presumed_read" | "unknown";
         /** @description `POST /api/v1/account/recovery-codes`: the one time the codes are shown. */
         readonly RecoveryCodes: {
             /**
@@ -4345,15 +4366,11 @@ export interface components {
             /** @description Whether its page shows pictures from other servers now, which learn the network address of every reader. */
             readonly pictures_shown: boolean;
             /**
-             * @description `true`: nobody knows whether somebody read it. It counts as read since `read_at`, because the server was put back to an older state, which does not
-             *     know what was read since. Absent otherwise.
-             */
-            readonly presumed_read?: boolean;
-            /**
              * @description When somebody read it (RFC 3339, UTC); its content is gone since then. Nobody is told who. Absent: nobody has, or everybody can. Up to
              *     five seconds late, and as late as it is stopped while the server is.
              */
             readonly read_at?: string | null;
+            readonly read_state?: components["schemas"]["ReadState"] | null;
             /**
              * @description When the server tried in vain to write the page again after an update (RFC 3339, UTC); for a moment also while it tries. The page is still
              *     the old one, and the server tries again a day later. Absent: nothing failed.
@@ -4514,11 +4531,6 @@ export interface components {
              */
             readonly pictures_shown: boolean;
             /**
-             * @description `true`: nobody knows whether somebody read it. It counts as read since `read_at`, because the server was put back to an older state, which does not
-             *     know what was read since. Absent otherwise.
-             */
-            readonly presumed_read?: boolean;
-            /**
              * @description Where each file is as it was sent, below the address and in the order of `files`. It is served as
              *     `text/plain; charset=utf-8`, whatever its name says. Empty for a text that can be read once.
              * @example [
@@ -4528,11 +4540,19 @@ export interface components {
             readonly raw: readonly string[];
             /** @description When somebody read it (RFC 3339, UTC), if it could be read once; the title and the files are gone since then. Nobody is told who. Absent: nobody has. */
             readonly read_at?: string | null;
+            readonly read_state?: components["schemas"]["ReadState"] | null;
             /**
              * @description When the server tried in vain to write the page again after an update (RFC 3339, UTC); for a moment also while it tries. Absent: nothing
              *     failed.
              */
             readonly rewrite_failed_at?: string | null;
+        };
+        /** @description The answer to `POST /api/v1/admin/texts/confirm-unread`. */
+        readonly TextsConfirmedUnread: {
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            /** @description How many texts there were that nobody got. Each can be read once now (or could be, in a dry run). */
+            readonly texts: number;
         };
         /**
          * @description Settings group `texts`: what a text can be (SPEC 8.1). A group that was never written means the defaults.
@@ -7682,6 +7702,68 @@ export interface operations {
             };
         };
     };
+    readonly confirmTextsUnread: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Count only, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description All texts of this instance that nobody got, because nobody knew whether they were read (`read_state` is `unknown`), can be read once again (or a dry run). For after a move to another server or a lost file of edge, and never after an older database was put back: a text that was read since could be read a second time */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TextsConfirmedUnread"];
+                };
+            };
+            /** @description Malformed query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:zones:write, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The texts are open in the database, but something else that has to go is still served (still-served) */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly presumeTextsRead: {
         readonly parameters: {
             readonly query?: {
@@ -7697,7 +7779,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description All texts of this instance that can be read once and that nobody had read count as read, and their content goes for good (or a dry run). For after a restore of the whole server: the copy does not know which of them were read since */
+            /** @description All texts of this instance that can be read once and that nobody had read count as read, and their content goes for good (or a dry run); also those that nobody gets for now (`read_state` is `unknown`). For after a restore: the copy does not know which of them were read since */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;

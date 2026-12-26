@@ -266,7 +266,7 @@ fn found_in_copy(app: &TestApp, id: i64, text: &str) -> BTreeSet<String> {
 }
 
 /// The columns whose values in the copy are compared one by one: numbers, which a search of the text would find anywhere.
-const CHECKED_BY_HAND: [&str; 20] = [
+const CHECKED_BY_HAND: [&str; 21] = [
     "account_limits.sites",
     "account_limits.storage_megabytes",
     "account_limits.site_megabytes",
@@ -280,6 +280,7 @@ const CHECKED_BY_HAND: [&str; 20] = [
     "site_drafts.folders",
     "site_texts.read_at",
     "site_texts.read_presumed",
+    "site_texts.read_unknown",
     "sites.zone_id",
     "sites.chosen",
     "sites.bytes",
@@ -369,12 +370,8 @@ async fn the_copy_holds_all_that_is_stored_and_no_secret() {
     // Of one that was read: `texts_once`.
     let shared = &document["sites"][0]["text"];
     assert_eq!(
-        (
-            &shared["once"],
-            &shared["read_at"],
-            &shared["presumed_read"]
-        ),
-        (&json!(false), &Value::Null, &json!(false))
+        (&shared["once"], &shared["read_at"], &shared["read_state"]),
+        (&json!(false), &Value::Null, &Value::Null)
     );
     assert_eq!(
         document["held_site_names"][0]["address"],

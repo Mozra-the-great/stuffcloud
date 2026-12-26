@@ -155,6 +155,13 @@ mod tests {
         assert!(marked_at(&gone, id(1)).is_err());
         assert!(list(&gone, 5).is_err());
         assert!(remove(&gone, id(1)).is_ok());
+        // Something else is there: that is no answer about a text either.
+        #[cfg(unix)]
+        {
+            let file = dir.path().join("file");
+            fs::write(&file, "x").unwrap();
+            assert!(marked_at(&file, id(1)).is_err());
+        }
     }
 
     #[test]

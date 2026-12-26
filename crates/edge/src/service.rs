@@ -61,6 +61,8 @@ const UNWANTED_BYTES: usize = 65_536;
 
 /// How often the log says that clients have no address.
 const WARNING_MS: u64 = 3_600_000;
+/// How often one line about the marks may be in the log. Each request could make one, and those come from the internet.
+const MARKS_WARNING_MS: u64 = 60_000;
 
 const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
@@ -79,6 +81,8 @@ pub struct Service {
     body_time: Duration,
     /// When the log last said that a client has no address (Unix milliseconds).
     warned: AtomicI64,
+    /// When the last line about the marks was.
+    marks_warned: AtomicI64,
     /// Whether the file could be read last time, so the log says it once.
     readable: AtomicBool,
 }
@@ -190,6 +194,13 @@ fn is_in(headers: &HeaderMap, address: &SiteAddress, protection: &Protection, no
     )
 }
 
+/// Whether it is time for the next line in the log, `every` so many milliseconds after the `last` one. A clock that was set back does not silence it.
+fn is_due(last: &AtomicI64, every: u64, now: i64) -> bool {
+    let due = |last: i64| (now.abs_diff(last) >= every).then_some(now);
+    last.try_update(Ordering::Relaxed, Ordering::Relaxed, due)
+        .is_ok()
+}
+
 impl Service {
     /// The service of one side.
     #[must_use]
@@ -204,6 +215,7 @@ impl Service {
             forms: Semaphore::new(FORMS),
             body_time: BODY_TIME,
             warned: AtomicI64::new(0),
+            marks_warned: AtomicI64::new(0),
             readable: AtomicBool::new(true),
         }
     }
@@ -344,7 +356,10 @@ impl Service {
             Some(Once::Read) => return answer::already_read(),
             Some(Once::Unread(id)) => id,
         };
-        match self.with_marks(move |marks| marked_at(marks, id)).await {
+        match self
+            .with_marks(now, move |marks| marked_at(marks, id))
+            .await
+        {
             Ok(None) => answer::ask_read_once(),
             Ok(Some(_at)) => answer::already_read(),
             Err(()) => answer::unavailable(),
@@ -354,18 +369,24 @@ impl Service {
     /// Does something with the directory of the marks, on a thread for blocking work. It goes on when the visitor goes away.
     async fn with_marks<T: Send + 'static>(
         &self,
+        now: i64,
         work: impl FnOnce(&Path) -> std::io::Result<T> + Send + 'static,
     ) -> Result<T, ()> {
         let side = self.side_name();
+        let may_say = || is_due(&self.marks_warned, MARKS_WARNING_MS, now);
         let Some(marks) = self.marks.clone() else {
-            tracing::error!(target: TARGET, side, "there is a text that can be read once, but STUFFCLOUD_EDGE_MARKS_DIR is not set: nobody can read it (docs/EDGE.md)");
+            if may_say() {
+                tracing::error!(target: TARGET, side, "there is a text that can be read once, but STUFFCLOUD_EDGE_MARKS_DIR is not set: nobody can read it (docs/EDGE.md)");
+            }
             return Err(());
         };
         tokio::task::spawn_blocking(move || work(&marks))
             .await
             .unwrap_or_else(|broken| Err(std::io::Error::other(broken)))
             .map_err(|error| {
-                tracing::error!(target: TARGET, side, %error, "the directory of the marks cannot be used: nobody can read a text that can be read once");
+                if may_say() {
+                    tracing::error!(target: TARGET, side, %error, "the directory of the marks cannot be used: nobody can read a text that can be read once");
+                }
             })
     }
 
@@ -404,7 +425,7 @@ impl Service {
             Ok(_other) => return answer::refused(StatusCode::BAD_REQUEST),
             Err(status) => return answer::refused(status),
         }
-        match self.with_marks(move |marks| mark(marks, id)).await {
+        match self.with_marks(now, move |marks| mark(marks, id)).await {
             Ok(Marking::First) => self.after_mark(address, id).await,
             Ok(Marking::Taken) => answer::already_read(),
             Err(()) => answer::unavailable(),
@@ -453,18 +474,10 @@ impl Service {
     fn client(&self, headers: &HeaderMap, now: i64) -> Option<IpAddr> {
         let named = named_client(&values(headers, &X_FORWARDED_FOR))
             .filter(|address| self.side == Side::Lan || !is_internal(*address));
-        if named.is_none() && self.may_warn(now) {
+        if named.is_none() && is_due(&self.warned, WARNING_MS, now) {
             tracing::warn!(target: TARGET, side = self.side_name(), "nobody can tell the visitors apart, so only the pace of a site slows guessing down: set trusted_proxies and client_ip_headers in Caddy (see the head of serving.caddy)");
         }
         named
-    }
-
-    /// Whether it is time for the next warning. A clock that was set back does not silence it.
-    fn may_warn(&self, now: i64) -> bool {
-        let due = |last: i64| (now.abs_diff(last) >= WARNING_MS).then_some(now);
-        self.warned
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, due)
-            .is_ok()
     }
 
     async fn unlock<B>(

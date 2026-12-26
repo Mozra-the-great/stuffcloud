@@ -265,14 +265,29 @@ class RestoreTest(unittest.TestCase):
         for name in ("one", "two"):
             self.assertEqual(view(app.stack.tunnel, name).status, 410, name)
             meta = person.expect(200, "GET", f"/sites/{BASE}/{name}")["meta"]["text"]
-            self.assertTrue(meta["presumed_read"], name)
+            self.assertEqual(meta["read_state"], "unknown", name)
         log = (app.stack.root / "app.log").read_text(encoding="utf-8")
-        self.assertIn("count as read", log)
+        self.assertIn("settle-texts", log)
+        self.assertEqual(app.host("site", "settle-texts", "read"), {"dry_run": False, "texts": 2})
+        for name in ("one", "two"):
+            self.assertEqual(view(app.stack.tunnel, name).status, 410, name)
+            meta = person.expect(200, "GET", f"/sites/{BASE}/{name}")["meta"]["text"]
+            self.assertEqual(meta["read_state"], "presumed_read", name)
+
+        # A lost file of `edge` looks the same, and the operator knows better.
+        person.expect(200, "PUT", f"/sites/{BASE}/two/text", text)
+        app.stop()
+        (edge.directory / "edge.sqlite3").unlink()
+        app.start()
+        self.assertEqual(view(app.stack.tunnel, "two").status, 410)
+        self.assertEqual(app.host("site", "settle-texts", "unread"), {"dry_run": False, "texts": 1})
+        self.assertIn(b"the old secret", view(app.stack.tunnel, "two").body)
+        self.assertEqual(view(app.stack.tunnel, "two").status, 410)
 
         # Everything of the server at once cannot be noticed: the operator says it.
         person.expect(200, "PUT", f"/sites/{BASE}/one/text", text)
-        self.assertEqual(app.host("site", "presume-texts-read", "--dry-run"), {"dry_run": True, "texts": 1})
-        self.assertEqual(app.host("site", "presume-texts-read"), {"dry_run": False, "texts": 1})
+        self.assertEqual(app.host("site", "settle-texts", "read", "--dry-run"), {"dry_run": True, "texts": 1})
+        self.assertEqual(app.host("site", "settle-texts", "read"), {"dry_run": False, "texts": 1})
         self.assertEqual(view(app.stack.tunnel, "one").status, 410)
 
 

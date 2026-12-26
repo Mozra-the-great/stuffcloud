@@ -48,7 +48,25 @@ need the variable as well; without it they warn. `GET /api/v1/hosting` says `tex
 
 - Nobody but `edge` and `app` should write there. Whoever deletes a mark that `app` has not seen yet lets that text be read again; whoever makes one uses a text up.
 - The page and its files are deleted about two minutes after somebody read them at the latest, while `app` runs. While it is stopped they stay on the disk, and nobody gets to them. The table in [ADR 0074](adr/0074-a-text-that-can-be-read-once.md) says what is left where and how long. **Your backups and snapshots keep a text as long as you keep them.**
-- If you lose the volume while `app` is stopped, texts that were read in that time can be read again. Run `site presume-texts-read` before you start Caddy.
+- If you lose the volume while `app` is stopped, texts that were read in that time can be read again. Run `site settle-texts read` before you start Caddy.
+- **Give the marks a small file system of their own** if you can (a few MB with enough inodes; a mark is an empty file). `edge` is what the internet reaches, and this is the only place where it can write: taken over, it could fill the disk that the directory is on.
+- Watch two numbers in `/metrics`, both 0 when all is well: `stuffcloud_read_once_marks_unread` is 1 while `app` cannot look at the marks, so texts that were read keep their content on the disk. `stuffcloud_read_once_texts_unknown` counts texts that nobody gets until you say what they are (below).
+
+## Texts that nobody knows about
+
+`app` recognises its file for `edge`. When that is missing, damaged or from another time, the database may be an older copy, which does not know which texts were read since. Then `app` shows no unread text to anybody and deletes nothing. The log says how many there are, and again at each start. Say what they are, on the host:
+
+| What happened | Command |
+|---|---|
+| an older database was put back | `stuffcloud-app site settle-texts read`: **all** unread texts count as read, also those stored since then, and their content is deleted. Their owners see that and store them again |
+| nothing was put back: the file was lost, the volume was forgotten in an update, or the server moved | `stuffcloud-app site settle-texts unread`: they can be read once, as before |
+
+With `--dry-run` both only say how many there are. **When you are not sure, take `read`**: after `unread` somebody could see a text a second time. Until you decide, visitors see that the text was opened already, and the owner still has the content.
+
+## Moving to another server
+
+Stop `app`, `edge` and Caddy, and take the directories of `STUFFCLOUD_EDGE_DIR` and `STUFFCLOUD_EDGE_MARKS_DIR` along with the data directory, the sites and the routes, with their owners and modes. Then nothing changes for anybody. The file holds keys and hashes of passwords, so copy it like the database.
+Without the directory of the file all visitors have to give their password again, and the unread texts are closed until you run `site settle-texts unread`. **Without the marks, texts that were read since `app` last ran count as unread**: start and stop the old `app` once more after `edge` is stopped, so it has seen them all.
 
 ## Updating: `edge` gets a group of its own
 
@@ -100,9 +118,9 @@ Five wrong passwords for a site are free. Each one after that costs a wait, 1 se
 | `app` is down | nothing changes for visitors |
 | the file is missing or broken | sites with a password answer 503 until `app` writes it again: at the next change, within a minute, or at its start. All visitors have to give their password again |
 | the log of `edge` says "no permission to read it" | it has not the group of the directory, or the file has another one. The line names both; see "Updating" |
-| the volume of the marks is full, missing or not writable for `edge` | texts that can be read once answer 503 and stay unread. The log of `edge` says why |
+| the volume of the marks is full, missing or not writable for `edge` | texts that can be read once answer 503. They stay unread, but one whose mark was made and could not be brought to the disk is gone, and nobody has seen it. The log of `edge` says why, once a minute at most |
 | the log of `app` says that marks stay | it cannot delete them: it is not in the group of the directory, or that has not the mode `0770`. No text can be read again because of that |
-| the log of `app` says that texts count as read | the file of `edge` was not the one that the database knew: an older database was put back, or somebody deleted the file. See below |
+| the log of `app` says that nobody knows whether texts were read | see "Texts that nobody knows about" |
 | the disk is full | sites with a password stay as they are, new ones are closed. If a password was changed or a site was taken offline, `app` deletes the old file, which closes all of them until there is space |
 | `/readyz` says 503, and the log names `edge.sqlite3` | the old file can be neither replaced nor deleted: an old password may still count. Delete it by hand; `app` makes a new one |
 
@@ -128,17 +146,17 @@ Admins can do the same through the API: `POST /api/v1/admin/pass-keys/replace`.
 
 **The file does not belong into a backup.** `app` makes it from the database at its start.
 
-- You restore the **database alone**: `app` notices that the file is from another time and makes new keys. There is nothing to do. **All unread texts that can be read once count as read then**, because the older database does not know which were read since. Their owners see that, and have to store them again.
-- You restore **everything**, database and file together: nothing can notice that. Before Caddy starts, run `stuffcloud-app site replace-keys` and `stuffcloud-app site presume-texts-read`. The second lets all unread texts count as read; with `--dry-run` it only says how many there are.
-  Deleting the file before `app` starts does both.
+- You restore the **database alone**: `app` notices that the file is from another time and makes new keys. There is nothing to do. **Nobody gets the unread texts that can be read once then**, because the older database does not know which were read since. Run `stuffcloud-app site settle-texts read`.
+- You restore **everything**, database and file together: nothing can notice that. Before Caddy starts, run `stuffcloud-app site replace-keys` and `stuffcloud-app site settle-texts read`. The second lets all unread texts count as read; with `--dry-run` it only says how many there are.
 
-**Deleting the file by hand always has this price**: the unread texts are lost.
+**Deleting the file by hand closes the unread texts** until you say what they are.
 
 **In both cases everything about the sites is as old as the database, and some of that opens them again:**
 
 - a site that got its **first password** after the backup has none,
 - a site that was taken offline, deleted or made internal since is online, or public, again,
-- a password that was changed since counts again.
+- a password that was changed since counts again,
+- a text that got `once` only after the backup is open for everybody again, as often as they want, with the words that it had then. `site settle-texts` does not touch it, because the database knows nothing about it.
 
 So look before anybody can get in. Keep Caddy stopped, put the database back, and run `stuffcloud-app site list` on the host. It shows for each site `has_password`, the visibility and the state. Compare that with what you know, or with
 the list of the database that you replace, if it can still be read. Give a site its password again with `site set-password <id>`, or take it offline with `site take-down <id>`. Then start `app` and Caddy, and tell the owners

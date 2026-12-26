@@ -361,8 +361,8 @@ fn marks_that_cannot_be_read_are_said_and_tried_again() {
     assert!(reason.starts_with("the file of edge"), "{reason}");
 }
 
-/// What a pass writes into the log.
-fn logged_by_a_pass(instance: &Instance) -> String {
+/// What `run` writes into the log.
+fn logged(run: impl FnOnce()) -> String {
     #[derive(Clone, Default)]
     struct Log(Arc<Mutex<Vec<u8>>>);
     impl io::Write for Log {
@@ -381,9 +381,15 @@ fn logged_by_a_pass(instance: &Instance) -> String {
         .with_ansi(false)
         .with_writer(move || writer.clone())
         .finish();
-    let _done = tracing::subscriber::with_default(capture, || pass(instance, Fault::None));
+    tracing::subscriber::with_default(capture, run);
     let bytes = log.0.lock().unwrap().clone();
     String::from_utf8(bytes).unwrap()
+}
+
+fn logged_by_a_pass(instance: &Instance) -> String {
+    logged(|| {
+        let _done = pass(instance, Fault::None);
+    })
 }
 
 /// The operator hears of what they have to do something about, and of nothing else.
@@ -694,11 +700,18 @@ fn a_lost_file_of_edge_costs_no_text() {
     std::fs::remove_file(instance.edge().join(FILE_NAME)).unwrap();
     assert_eq!(pass(&instance, Fault::None).0.unknown_texts, 1);
     assert_eq!(visit(&instance, "garden"), None);
-    assert!(crate::cli::warn_about_unknown_texts(&instance.db));
+    let warns = |expected| {
+        logged(|| assert_eq!(crate::cli::warn_about_unknown_texts(&instance.db), expected))
+    };
+    let log = warns(true);
+    assert!(
+        log.contains("site settle-texts read") && log.contains("texts=1"),
+        "{log}"
+    );
     let before = served();
     let done = confirm_unread(&instance.db, &CTX).unwrap();
     assert_eq!((done.texts, done.dry_run), (1, false));
-    assert!(!crate::cli::warn_about_unknown_texts(&instance.db));
+    assert_eq!(warns(false), "");
     let routes = routes(&instance, &Faulty::new(Fault::None));
     assert_eq!(routes.follow(&instance.db, before), Ok(()));
     assert_eq!(routes.standing(), Standing::default());

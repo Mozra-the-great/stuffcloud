@@ -196,6 +196,10 @@ fn no_word_of_the_text_stays_in_the_database() {
     assert_eq!(scene.read(7, NOW, NOW), 0);
     assert_eq!(scene.db.presume_read(&nobody(NOW)).unwrap(), 0);
     assert_eq!(scene.db.remove_traces(NOW).unwrap(), Traces::Gone);
+    // A text that only counts as read leaves words behind as well: the next clean-up has something to do.
+    let _other = scene.once((scene.new_site("meadow"), 3), &once(8, "other"), NOW);
+    assert_eq!(scene.db.presume_read(&nobody(NOW)).unwrap(), 1);
+    assert_eq!(scene.db.remove_traces(NOW).unwrap(), Traces::Waiting);
 }
 
 #[test]

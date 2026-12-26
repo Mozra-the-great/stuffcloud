@@ -186,6 +186,15 @@ impl Site {
         )
     }
 
+    /// Whether the version on its way in is made, filled and published by one request: it is a text (ADR 0067), or the site is one and becomes
+    /// a site with files (ADR 0071). Nobody else sends files into it or publishes it, and one that fails is dropped.
+    #[must_use]
+    pub fn has_whole_version(&self) -> bool {
+        self.version
+            .as_ref()
+            .is_some_and(|version| version.text.is_some() || self.text.is_some())
+    }
+
     /// Until when the name stays with the owner when the site is deleted at `now`; `None`: everybody can
     /// have it at once.
     ///

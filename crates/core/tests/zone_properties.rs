@@ -186,6 +186,7 @@ proptest! {
     fn the_query_of_a_text_reads_back(
         text in any::<String>(), dry_run in any::<bool>(), swapped in any::<bool>(), seconds in 0..86_400_i64,
         preset in prop::option::of(prop::sample::select(vec![("1h", Preset::Hour), ("permanent", Preset::Permanent)])),
+        replace_files in any::<bool>(),
     ) {
         if let Ok(query) = TextQuery::parse(Some(&text)) {
             prop_assert!(query.lifetime.is_none() || text.contains('%') || text.contains("lifetime="));
@@ -197,13 +198,17 @@ proptest! {
                 Lifetime::Until(seconds.saturating_mul(1000)),
             ),
         };
-        let mut parts = [format!("dry_run={dry_run}"), format!("lifetime={written}")];
+        let mut parts = [
+            format!("dry_run={dry_run}"),
+            format!("replace_files={replace_files}"),
+            format!("lifetime={written}"),
+        ];
         if swapped {
             parts.reverse();
         }
         prop_assert_eq!(
             TextQuery::parse(Some(&parts.join("&"))),
-            Ok(TextQuery { dry_run, lifetime: Some(lifetime) })
+            Ok(TextQuery { dry_run, lifetime: Some(lifetime), replace_files })
         );
     }
 

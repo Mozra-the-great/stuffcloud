@@ -214,7 +214,7 @@ fn find_version(
 /// Whether its new version waits for files: 409 while it is being published or an archive is unpacked into it, and for a text.
 fn free_to_change(site: &Site) -> Result<(), Problem> {
     let refusal = match &site.version {
-        Some(version) if version.text.is_some() => Refusal::Text,
+        Some(_version) if site.has_whole_version() => Refusal::Text,
         Some(version) => match version.stage {
             Version::Publishing { .. } => Refusal::Publishing,
             Version::Filling => Refusal::Filling,

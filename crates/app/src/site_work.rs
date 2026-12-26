@@ -223,15 +223,12 @@ pub(crate) async fn carry_out(
         ) => {
             state.hosting().note_failure("publishing a site", &error);
             let now = state.now_millis();
-            let is_text = site
-                .version
-                .as_ref()
-                .is_some_and(|version| version.text.is_some());
+            let whole = site.has_whole_version();
             let _failed = state
                 .db(move |db| {
                     let failed = db.fail_publish(id, &version, &by_itself(now))?;
-                    // Nobody can publish the version of a text once more: the next text is a new one.
-                    if is_text {
+                    // Nobody can publish the version of a text or of a conversion once more: the next request makes a new one.
+                    if whole {
                         db.drop_version(id, &version, Whose::Everybody, &by_itself(now))
                     } else {
                         Ok(failed)
@@ -581,6 +578,7 @@ async fn count_versions(state: &AppState, files: &dyn StorageBackend) -> Result<
         after = last;
         note_unreadable("counting versions", &batch.unreadable);
         for site in batch.sites {
+            let whole = site.has_whole_version();
             let Some(version) = site
                 .version
                 .filter(|version| version.stage == Version::Draft)
@@ -588,7 +586,7 @@ async fn count_versions(state: &AppState, files: &dyn StorageBackend) -> Result<
                 continue;
             };
             let now = state.now_millis();
-            if version.text.is_some() {
+            if whole {
                 // The request or the pass that was at it ended with the server.
                 let _said = state
                     .db(move |db| {

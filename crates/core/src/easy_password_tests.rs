@@ -10,7 +10,7 @@ fn easy(password: &str) -> bool {
 
 #[test]
 fn what_is_tried_first_is_easy() {
-    for password in [
+    for text in [
         // A word and what a form asks for.
         "password1234",
         "Password1234!",
@@ -51,13 +51,13 @@ fn what_is_tried_first_is_easy() {
         // Full width letters are the same letters.
         "\u{ff50}\u{ff41}\u{ff53}\u{ff53}word1234",
     ] {
-        assert!(easy(password), "{password}");
+        assert!(easy(text), "{text}");
     }
 }
 
 #[test]
 fn a_word_that_is_not_listed_or_a_second_one_is_enough() {
-    for password in [
+    for text in [
         "tomatoes in may",
         "correct horse battery",
         "password marmalade",
@@ -80,14 +80,14 @@ fn a_word_that_is_not_listed_or_a_second_one_is_enough() {
         "2612938824191801",
         "zwölf äp",
     ] {
-        assert!(!easy(password), "{password}");
+        assert!(!easy(text), "{text}");
     }
 }
 
 /// Four free digits or signs next to a word, two without one; a letter counts as two.
 #[test]
 fn how_much_may_be_added() {
-    for (password, refused) in [
+    for (text, refused) in [
         ("marmot", false),
         ("monkey7391", true),
         ("monkey73915", false),
@@ -106,14 +106,14 @@ fn how_much_may_be_added() {
         ("thebest739", false),
         ("monkeythebest7391", true),
     ] {
-        assert_eq!(easy(password), refused, "{password}");
+        assert_eq!(easy(text), refused, "{text}");
     }
 }
 
 #[test]
 fn the_pieces_have_a_shortest_length() {
     // Two neighbours are no row, and two equal letters no repetition; two equal digits are one.
-    for (password, refused) in [
+    for (text, refused) in [
         ("monkeyabc", true),
         ("monkeyabefjkno", false),
         ("monkeyxxx", true),
@@ -130,7 +130,7 @@ fn the_pieces_have_a_shortest_length() {
         ("vkqzwvkqzw", false),
         ("vkqzvkqx", false),
     ] {
-        assert_eq!(easy(password), refused, "{password}");
+        assert_eq!(easy(text), refused, "{text}");
     }
 }
 

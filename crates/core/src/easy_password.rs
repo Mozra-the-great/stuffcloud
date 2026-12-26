@@ -6,12 +6,12 @@
 //!   or digits, repetitions, years and dates, and a few more digits or signs ([`FREE_WITH_WORD`], [`FREE_WITHOUT_WORD`]).
 //!   It passes with a word of which three letters are in none of these pieces, with two different ordinary ones, and with
 //!   more than [`MAX_WORDS`] words of any kind. So a passphrase passes.
-//! - **How it is compared** ([`fold`]): NFKC, without case and accents; a digit or sign that is often written for a letter
-//!   counts as that letter too ([`stands_for`]). Spaces and `-_.,` between the pieces are ignored, unless the password is
-//!   largely made of them ([`without_separators`]). What is hashed does not change.
+//! - **How it is compared** (`fold`): NFKC, without case and accents; a digit or sign that is often written for a letter
+//!   counts as that letter too (`stands_for`). Spaces and `-_.,` between the pieces are ignored, unless the password is
+//!   largely made of them (`without_separators`). What is hashed does not change.
 //! - The words are our own choice (German and English), not a list of leaked passwords.
 //! - The time is bounded: at most [`MAX_PASSWORD_CHARS`] characters are looked at, and the ways to take them apart are counted
-//!   place by place ([`covered`]), not tried one after the other.
+//!   place by place (`covered`), not tried one after the other.
 //!
 //! Nothing here says which piece it was: an answer never repeats a part of the password.
 
@@ -21,7 +21,7 @@ use unicode_normalization::char::is_combining_mark;
 use crate::account::{MAX_PASSWORD_CHARS, MIN_PASSWORD_FLOOR, normalize_password};
 
 /// Digits and signs that may be left over next to a word: ten thousand endings are tried in no time. A letter counts as
-/// [`FREE_LETTER`] of them.
+/// `FREE_LETTER` of them.
 pub const FREE_WITH_WORD: usize = 4;
 /// The same for a password without any word, for example a row of keys.
 pub const FREE_WITHOUT_WORD: usize = 2;

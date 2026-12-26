@@ -101,6 +101,7 @@ Property tests (proptest), one file per topic, and the attack corpus:
 - `auth_properties.rs`
 - `crafted/`: archives whose records can lie, and a driver of the reader; shared with the tests of `app` and the fuzz
   target
+- `easy_password_properties.rs`
 - `hidden_char_properties.rs`
 - `mail_properties.rs`
 - `oidc_properties.rs`

@@ -112,7 +112,7 @@ does not have the thing.
 | 6.2.1 At least 8 characters | Met | 12 by default, never below 8 (`core/src/account.rs`) |
 | 6.2.2, 6.2.3 Change with the current password | Met | `change_password` |
 | 6.2.4 Not among the 3000 most common | Partly | Rules of our own instead of a list (`core/src/easy_password.rs`, ADR 0076): of the passwords with 12 characters or more on two public lists 389 of 1,212 and 199 of 488 are refused; of the first 3,000 with 8 or more 1,830 and 1,922. All of them with a list of the operator |
-| 6.2.5 No rules for kinds of characters | Met | Only length, the own name or address, and one repeated character |
+| 6.2.5 No rules for kinds of characters | Met | Only length, the own name or address, one repeated character, and what is easy to guess (ADR 0076) |
 | 6.2.6, 6.2.7 Masked, paste and password managers work | Met | `type="password"` and `autocomplete` in `web/apps/web/src/account`; nothing listens to a paste |
 | 6.2.8 Checked exactly as received | Deviation | Unicode is normalised (NFKC), as NIST SP 800-63B advises, so that a password works on every keyboard. Nothing is cut or changed in case |
 | 6.2.9 At least 64 characters allowed | Met | 256 |

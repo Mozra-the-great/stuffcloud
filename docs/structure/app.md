@@ -150,6 +150,7 @@ One test binary, `tests/integration/`:
 - `bodies.rs`: the largest document of every route, and one byte too many
 - `common.rs`: shared helpers
 - `conventions.rs`: the resource conventions of ADR 0010, through the router
+- `easy_passwords.rs`: passwords that are easy to guess, on every way to set one; ADR 0076
 - `edit_links.rs`: the edit link of a text: what it opens, what it cannot do, and every attack through one; ADR 0069
 - `ended.rs`: requests whose session or token ends while they run, #327
 - `fake_provider.rs`: a provider that can misbehave, for `oidc.rs`

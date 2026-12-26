@@ -78,6 +78,7 @@ pub mod config;
 pub mod edge_file;
 pub mod health;
 pub mod held_names;
+mod held_time;
 pub mod hosting;
 pub mod identities;
 mod incoming;

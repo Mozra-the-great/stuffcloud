@@ -24,9 +24,10 @@ pub struct TextRecord {
     /// Whether its owner wants its pictures shown. A text of the time before pictures says nothing about it.
     #[serde(default)]
     pub pictures: bool,
-    /// The bytes of all its files. `None`: it was stored when no text could have more than 2 000 000.
+    /// What it takes in memory: the bytes of all its files, or a third of their JSON when that is more. `None`: it was stored when no text could
+    /// have more than 2 000 000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bytes: Option<u64>,
+    pub size: Option<u64>,
     /// The entity tag of the whole text, content included. So it also says whether the raw files are those of this record.
     pub etag: String,
 }
@@ -120,7 +121,7 @@ mod tests {
                 },
             ],
             pictures: false,
-            bytes: Some(12),
+            size: Some(12),
             etag: "abc".to_owned(),
         }
     }
@@ -130,7 +131,7 @@ mod tests {
         let record = record();
         assert_eq!(
             record.to_json(),
-            r#"{"title":"Tomatoes","files":[{"name":"notes.md","language":null},{"name":"plan","language":"rust"}],"pictures":false,"bytes":12,"etag":"abc"}"#
+            r#"{"title":"Tomatoes","files":[{"name":"notes.md","language":null},{"name":"plan","language":"rust"}],"pictures":false,"size":12,"etag":"abc"}"#
         );
         assert_eq!(TextRecord::parse(&record.to_json()), Some(record.clone()));
         let next = NextText {
@@ -152,7 +153,7 @@ mod tests {
         let old = r#"{"record":{"title":"","files":[],"etag":"a"},"renderer":1,"rewrite":false}"#;
         let old = NextText::parse(old).unwrap();
         assert!(!old.record.pictures && !old.page.pictures);
-        assert_eq!(old.record.bytes, None);
+        assert_eq!(old.record.size, None);
         assert_eq!(
             old.record.to_json(),
             r#"{"title":"","files":[],"pictures":false,"etag":"a"}"#

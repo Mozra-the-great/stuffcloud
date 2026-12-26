@@ -23,11 +23,28 @@ const AROUND: u64 = 256 * 1024;
 /// All of the memory for renderings, in permits. Every [`Room::renderings`] divides it, so each share is a whole number of them.
 pub(crate) const RENDERING_PERMITS: u32 = 60;
 
-/// The most bytes of a body with a text of so many bytes. JSON writes a character in up to three times its bytes (`\u00e4`), except control
-/// characters, which no text of that size has.
+/// The most bytes of a body with a text of this size (`size_of`). JSON writes a character in up to three times its bytes (`\u00e4`). Only for a
+/// control character it needs six for one, and the size of a text with many of them says so. So whatever a `GET` answers can be sent back.
 #[must_use]
 pub const fn body_bytes(text_bytes: u64) -> u64 {
     text_bytes.saturating_mul(3).saturating_add(AROUND)
+}
+
+/// The size of a text with these files: their bytes, or a third of what they are as JSON when that is more, because of control characters. An
+/// answer is JSON, so this and not the number of bytes says how much memory it takes.
+pub(crate) fn size_of<'a>(contents: impl Iterator<Item = &'a str>) -> u64 {
+    let (mut raw, mut json) = (0_u64, 0_u64);
+    for content in contents {
+        raw = raw.saturating_add(u64::try_from(content.len()).unwrap_or(u64::MAX));
+        json = content.bytes().fold(json, |sum, byte| {
+            sum.saturating_add(match byte {
+                b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 8 | 12 => 2,
+                0..=31 => 6,
+                _ => 1,
+            })
+        });
+    }
+    raw.max(json.div_ceil(3))
 }
 
 /// How much one text takes, in shares: at least one, and at most those of the largest text there can be.
@@ -37,7 +54,7 @@ pub(crate) struct Shares(usize);
 impl Shares {
     pub(crate) const ONE: Self = Self(1);
 
-    /// Those of a text of so many bytes.
+    /// Those of a text of this size ([`size_of`]).
     pub(crate) fn of_text(bytes: u64) -> Self {
         let shares = usize::try_from(bytes.div_ceil(SHARE_BYTES)).unwrap_or(usize::MAX);
         Self(shares.clamp(1, MOST))
@@ -59,8 +76,8 @@ impl Shares {
 }
 
 /// What a stored text takes. A text of the time before its size was noted has at most what was the most then, and that is one share.
-pub(crate) fn stored_bytes(record: &TextRecord) -> u64 {
-    record.bytes.unwrap_or(SHARE_BYTES)
+pub(crate) fn stored_size(record: &TextRecord) -> u64 {
+    record.size.unwrap_or(SHARE_BYTES)
 }
 
 /// The settings of texts to see how much memory there is. While they cannot be read the defaults count here: no text is stored then, but those
@@ -82,7 +99,7 @@ impl Room {
     /// The one of the instance. A `text` that is stored already may be larger than the admin allows now, and has to fit too.
     pub(crate) fn of(settings: &TextSettings, text: Option<&TextRecord>) -> Self {
         Self {
-            bytes: settings.text_bytes().max(text.map_or(0, stored_bytes)),
+            bytes: settings.text_bytes().max(text.map_or(0, stored_size)),
         }
     }
 
@@ -204,13 +221,38 @@ mod tests {
         assert_eq!(room(10_000).permits(Shares(2)), 24);
     }
 
+    /// The finding: control characters are six bytes in JSON, so a text of them took twice the memory of its shares.
+    #[test]
+    fn the_size_is_what_the_json_needs() {
+        let size = |content: &str| size_of([content].into_iter());
+        assert_eq!(size_of(std::iter::empty()), 0);
+        assert_eq!(size_of(["ab", "\u{e4}"].into_iter()), 4);
+        for piece in ["\u{0}", "\u{1b}", "\u{1f}"] {
+            assert_eq!(size(&piece.repeat(3)), 6, "{piece:?}");
+        }
+        assert_eq!(size("\u{1}a"), 3, "seven bytes, rounded up");
+        for piece in [
+            "\"", "\\", "\n", "\r", "\t", "\u{8}", "\u{c}", " ", "a", "\u{7f}", "\u{e4}",
+        ] {
+            let text = piece.repeat(5);
+            assert_eq!(size(&text), u64::try_from(text.len()).unwrap(), "{piece:?}");
+        }
+        // It is the JSON of an answer, whatever is in the text. The quotes are around it.
+        for number in 0..=0xff {
+            let text = char::from_u32(number).unwrap().to_string().repeat(3);
+            let json = serde_json::to_string(&text).unwrap().len() - 2;
+            let larger = json.div_ceil(3).max(text.len());
+            assert_eq!(size(&text), u64::try_from(larger).unwrap(), "{number}");
+        }
+    }
+
     #[test]
     fn a_text_that_is_stored_fits_whatever_is_allowed_now() {
         let mut record = TextRecord {
             title: String::new(),
             files: Vec::new(),
             pictures: false,
-            bytes: None,
+            size: None,
             etag: String::new(),
         };
         let small = TextSettings {
@@ -219,9 +261,9 @@ mod tests {
         };
         // Its size was not noted, so it is taken for the largest one of that time.
         assert_eq!(Room::of(&small, Some(&record)).bytes(), 2_000_000);
-        record.bytes = Some(9_000_000);
+        record.size = Some(9_000_000);
         assert_eq!(Room::of(&small, Some(&record)).largest(), Shares(5));
-        record.bytes = Some(10);
+        record.size = Some(10);
         assert_eq!(Room::of(&small, Some(&record)).bytes(), 1000);
     }
 }

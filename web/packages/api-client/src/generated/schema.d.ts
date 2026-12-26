@@ -13973,7 +13973,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many requests with a text or for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After */
+            /** @description Too many requests with a text or for files at once, of the account or in all, or too many changes to the sites of the account in a short time, or it sent its texts too slowly; see Retry-After */
             readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;

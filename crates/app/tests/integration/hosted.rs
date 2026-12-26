@@ -16,7 +16,7 @@ use axum::http::{Method, Request};
 use hyper::body::Frame;
 use serde_json::{Value, json};
 use stuffcloud_app::config::{LogFormat, LogLevel};
-use stuffcloud_app::hosting::{CopyLimits, Hosting, Store, UploadLimits};
+use stuffcloud_app::hosting::{CopyLimits, Hosting, Store, TEXT_BODY_RESERVE, UploadLimits};
 use stuffcloud_app::site_work::{keep_store, take_into_use};
 use stuffcloud_app::telemetry;
 use stuffcloud_app::text_answers::AnswerLimits;
@@ -507,6 +507,8 @@ struct Bounds {
     copies: CopyLimits,
     answers: AnswerLimits,
     /// `None`: that of every instance.
+    text_body_reserve: Option<Duration>,
+    /// The same.
     request: Option<Duration>,
 }
 
@@ -517,7 +519,8 @@ async fn opened(app: TestApp, bounds: Bounds) -> (TestApp, Flaky) {
     let hosting = Hosting::new(Some(app.sites_dir()))
         .with_upload_limits(bounds.uploads)
         .with_copy_limits(bounds.copies)
-        .with_answer_limits(bounds.answers);
+        .with_answer_limits(bounds.answers)
+        .with_text_body_reserve(bounds.text_body_reserve.unwrap_or(TEXT_BODY_RESERVE));
     let app = app.hosting(hosting);
     let open = Store::new(Arc::new(store.clone()), move || {
         lines.lock().unwrap().clone()
@@ -550,6 +553,15 @@ impl Hosted {
     pub(crate) async fn with_answers(answers: AnswerLimits) -> Self {
         Self::with_limits(Bounds {
             answers,
+            ..Bounds::default()
+        })
+        .await
+    }
+
+    /// An account may be at sending texts for so long.
+    pub(crate) async fn with_text_body_reserve(reserve: Duration) -> Self {
+        Self::with_limits(Bounds {
+            text_body_reserve: Some(reserve),
             ..Bounds::default()
         })
         .await

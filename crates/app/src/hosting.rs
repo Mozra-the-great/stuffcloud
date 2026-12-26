@@ -30,6 +30,7 @@ use stuffcloud_storage::{
 };
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
+use crate::held_time::HeldTime;
 use crate::problem::{Problem, ProblemKind};
 use crate::sampler::LogSampler;
 use crate::text_answers::{AnswerLimits, TextAnswers};
@@ -141,6 +142,16 @@ pub const MAX_CALLS: usize = 16;
 
 /// How many of them for one account.
 pub const MAX_CALLS_PER_ACCOUNT: usize = 4;
+
+/// How long an account may be at sending texts after a quiet time, for each share of the largest text ([`crate::text_shares`]). Whoever sent for longer
+/// has to pause. That is four of the usual ones as slow as they may be, so nobody on a slow line notices it.
+pub const TEXT_BODY_RESERVE: Duration = Duration::from_mins(2);
+
+/// After how many seconds it has one of them back.
+const TEXT_BODY_REGAIN: u32 = 5;
+
+/// How long it waits at most.
+const TEXT_BODY_PAUSE: Duration = Duration::from_mins(5);
 
 /// How slow a client may be that something is sent to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -293,6 +304,9 @@ pub struct Hosting {
     publishing: Mutex<BTreeSet<i64>>,
     rendering: Arc<Semaphore>,
     text_bodies: Arc<Places>,
+    /// How long the accounts were at sending them.
+    text_sending: Arc<HeldTime>,
+    text_body_reserve: Duration,
     pub(crate) text_answers: TextAnswers,
     creations: TokenPaces,
     writes: TokenPaces,
@@ -339,6 +353,8 @@ impl Hosting {
                 usize::try_from(RENDERING_PERMITS).unwrap_or(usize::MAX),
             )),
             text_bodies: Arc::default(),
+            text_sending: Arc::new(HeldTime::new(TEXT_BODY_REGAIN, TEXT_BODY_PAUSE)),
+            text_body_reserve: TEXT_BODY_RESERVE,
             text_answers: TextAnswers::default(),
             creations: TokenPaces::new(CREATION_PACE),
             writes: TokenPaces::new(WRITE_PACE),
@@ -391,6 +407,13 @@ impl Hosting {
     #[must_use]
     pub fn with_answer_limits(mut self, limits: AnswerLimits) -> Self {
         self.text_answers = TextAnswers::new(limits);
+        self
+    }
+
+    /// The same with another reserve than [`TEXT_BODY_RESERVE`].
+    #[must_use]
+    pub const fn with_text_body_reserve(mut self, reserve: Duration) -> Self {
+        self.text_body_reserve = reserve;
         self
     }
 
@@ -526,6 +549,7 @@ impl Hosting {
         let _idle = self.writes.sweep(now);
         let _idle = self.file_writes.sweep(now);
         self.text_answers.sweep(Instant::now());
+        self.text_sending.sweep(Instant::now());
     }
 
     /// Whether the disk has room for `needs` and for what the uploads that run may still need, without the reserve. The room is
@@ -669,19 +693,40 @@ impl Hosting {
     }
 
     /// A place for the body of a request with a text, on its way in and until the text is read out of it. These are places of their own: a
-    /// client that sends slowly must not keep others from the store.
+    /// client that sends slowly must not keep others from the store. Nor from these places: how long its texts are on their way counts
+    /// ([`Hosting::begin_sending`]).
     ///
     /// # Errors
     ///
-    /// As [`Hosting::begin_upload`].
+    /// As [`Hosting::begin_upload`], and 429 when the account was at sending for too long.
     pub(crate) fn begin_text_body(
         &self,
         user_id: i64,
         room: TextRoom,
         shares: Shares,
     ) -> Result<Place, Problem> {
+        let pause = self.text_sending.pause(user_id, Instant::now());
+        if !pause.is_zero() {
+            return Err(Problem::text_body_rate(
+                i64::try_from(pause.as_millis()).unwrap_or(i64::MAX),
+            ));
+        }
         self.text_bodies
             .take_shares((user_id, shares), room.bodies(), "requests with a text")
+    }
+
+    /// Counts the time until it is dropped for the account that sends a text, once for each of its `shares`. What the server
+    /// needs for the text afterwards is no matter of the client.
+    pub(crate) fn begin_sending(&self, user_id: i64, room: TextRoom, shares: Shares) -> Sending {
+        Sending {
+            user_id,
+            shares,
+            reserve: self
+                .text_body_reserve
+                .saturating_mul(room.largest().times()),
+            since: Instant::now(),
+            time: Arc::clone(&self.text_sending),
+        }
     }
 
     /// Says that files wait to be deleted.
@@ -936,6 +981,32 @@ impl Drop for Place {
                 let _none = running.remove(&self.user_id);
             }
         }
+    }
+}
+
+/// See [`Hosting::begin_sending`].
+#[derive(Debug)]
+pub(crate) struct Sending {
+    user_id: i64,
+    shares: Shares,
+    reserve: Duration,
+    since: Instant,
+    time: Arc<HeldTime>,
+}
+
+impl Sending {
+    /// Counts the time until `now`.
+    fn count(&self, now: Instant) {
+        let own = now
+            .saturating_duration_since(self.since)
+            .saturating_mul(self.shares.times());
+        self.time.count(self.user_id, own, self.reserve, now);
+    }
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        self.count(Instant::now());
     }
 }
 

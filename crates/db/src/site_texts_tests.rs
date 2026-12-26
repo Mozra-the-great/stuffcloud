@@ -65,7 +65,7 @@ fn record(etag: &str) -> TextRecord {
             language: None,
         }],
         pictures: false,
-        bytes: None,
+        size: None,
         etag: etag.to_owned(),
     }
 }

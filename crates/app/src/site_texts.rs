@@ -57,7 +57,7 @@ use crate::site_files::to_the_end;
 use crate::site_work::{BATCH, by_itself, carry_out, note_unreadable};
 use crate::sites::{Host, SiteKeyPath, SiteWritten, View, failed, find, stepped, written};
 use crate::state::AppState;
-use crate::text_shares::{Room, Shares, body_bytes, stored_bytes, usual_settings};
+use crate::text_shares::{Room, Shares, body_bytes, size_of, stored_size, usual_settings};
 use crate::token_api::{run, write, write_context_with, written_response};
 
 /// The text of a site, below `/api/v1`.
@@ -284,7 +284,7 @@ fn render(
             })
             .collect(),
         pictures: spec.pictures,
-        bytes: Some(raw),
+        size: Some(size_of(spec.files.iter().map(|file| file.content.as_str()))),
         etag: tag(site, &spec.title, &spec.files, spec.pictures),
     };
     let files = spec
@@ -620,7 +620,10 @@ async fn put_inner(
     // A larger body has more time, so a line that is fast enough for the usual one is fast enough for this one too.
     let limit = state.limits().request_timeout;
     let work = async {
+        // It ends with the body, also when that does not arrive.
+        let sending = hosting.begin_sending(wanted.host.user_id(), room, shares);
         let body = receive(body, most, hosting).await?;
+        drop(sending);
         // Only now: whoever sends slowly keeps nobody from the store.
         let place = hosting.begin_call(wanted.host.user_id())?;
         let state = state.clone();
@@ -666,7 +669,7 @@ async fn put_inner(
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields, or a lifetime the site cannot have", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "Too many requests with a text or for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many requests with a text or for files at once, of the account or in all, or too many changes to the sites of the account in a short time, or it sent its texts too slowly; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites failed or has no room to spare (storage-unavailable), or the text came too slowly (timeout). When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
@@ -724,7 +727,7 @@ async fn read_text(
         pictures: record.pictures,
     };
     // Never more than there is room for, whatever somebody did to the files.
-    let mut left = stored_bytes(record);
+    let mut left = stored_size(record);
     for file in &record.files {
         let content = read_raw(files, &tree, &file.name, left)
             .await
@@ -797,7 +800,7 @@ fn saved(site: &Site) -> Result<&SavedText, Problem> {
 
 /// What an answer with this text takes.
 fn needs(saved: &SavedText) -> Shares {
-    Shares::of_text(stored_bytes(&saved.record))
+    Shares::of_text(stored_size(&saved.record))
 }
 
 async fn get_inner(state: &AppState, key: SiteKeyPath, parts: &Parts) -> Result<Response, Problem> {
@@ -888,7 +891,9 @@ enum Rewrite {
     Done,
     /// Somebody was faster: the text is another one, or the site is gone or over.
     Overtaken,
-    /// The disk has no room to spare, or others render. That is nothing about this text.
+    /// Others render. A smaller text may still have its turn.
+    Busy,
+    /// The disk has no room to spare. That is nothing about this text, and there is none for the others either.
     NoRoom,
 }
 
@@ -901,10 +906,10 @@ async fn rewrite(
     (record, form): (&TextRecord, PageForm),
 ) -> Result<Rewrite, Problem> {
     let hosting = state.hosting();
-    let shares = Shares::of_text(stored_bytes(record));
+    let shares = Shares::of_text(stored_size(record));
     // Never waited for: the store keeper has more to do than this.
     let Some(_rendering) = hosting.try_rendering(Room::of(settings, Some(record)), shares) else {
-        return Ok(Rewrite::NoRoom);
+        return Ok(Rewrite::Busy);
     };
     // Before the work: a text that ends the whole process must not do it again at the next start.
     let (id, tried, now) = (site.id, record.clone(), state.now_millis());
@@ -1041,6 +1046,10 @@ pub(crate) async fn rewrite_texts(
                 pictures: record.pictures && allowed,
             };
             let outcome = rewrite(state, files, &site, &settings, (&record, form)).await;
+            // It did not even begin, so there is nothing to note.
+            if matches!(outcome, Ok(Rewrite::Busy)) {
+                continue;
+            }
             // Without a failure it is as it was before the try, which had noted itself: an older failure is still one.
             let failed_at = if outcome.is_err() {
                 Some(state.now_millis())
@@ -1053,7 +1062,7 @@ pub(crate) async fn rewrite_texts(
             match outcome {
                 Ok(Rewrite::Done) => done = done.saturating_add(1),
                 // Nothing was written, so it is none of the ten.
-                Ok(Rewrite::Overtaken) => continue,
+                Ok(Rewrite::Overtaken | Rewrite::Busy) => continue,
                 Ok(Rewrite::NoRoom) => break 'pass,
                 // Not when the text is gone meanwhile: then there was nothing to write.
                 Err(problem) if noted => {

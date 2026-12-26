@@ -34,6 +34,7 @@ LAN API (axum) and command line, the binary `stuffcloud-app`.
 - `admin_accounts.rs`: the accounts of persons for an admin, shared by the routes and `cli_user.rs`
 - `audit_api.rs`: reading the audit log, shared with `cli_audit.rs`
 - `auth.rs`: session cookie + CSRF middleware, the only place that sets cookies
+- `held_time.rs`: for how much of the time one account may hold the places that texts share; ADR 0067
 - `invitations.rs`: admin invitations + reset links
 - `password.rs`: Argon2id, dummy hash, offline breached list
 - `sessions.rs`: session endpoints

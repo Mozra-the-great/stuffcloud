@@ -54,8 +54,8 @@
      | 20 MB | 605 ms | 309 MB | up to 102 MB | | |
 
      The server could do more than 10 MB. The browser is what ends it: a page of a log or a table opens in a few seconds at 10 MB, and everything above would mean waiting for a page that nobody reads. Without line breaks Chromium takes longer:
-     a single line of 2 MB took it 18 to more than 40 seconds, and it did not finish one of 10 MB in that time. It cuts a page off after 33 million pixels, which is about 1.5 million lines. The raw file is there for both.
-   - **The memory that the server keeps for texts follows the setting**, not the bound: 0.15 GB with the defaults and up to 0.35 GB at 10000 ([ADR 0067](0067-texts-as-sites.md), decision 5). The admin page, the help of the command line and the README say so.
+     a single line of 2 MB took it 18 to more than 40 seconds, and it did not finish one of 10 MB in that time. It cuts a page off after 33 million pixels, which is about 1.5 million lines, and **5 million lines with one character each crashed the page in Chromium**. The raw file is there for all of them.
+   - **The memory that the server keeps for texts follows the setting**, not the bound: measured, up to 0.2 GB with the defaults and 0.4 GB at 10000 ([ADR 0067](0067-texts-as-sites.md), decision 5). The admin page, the help of the command line and the README say so.
    - 200 files are what a page still lists. Each is a file on the disk, and counts for the limits of the account.
    - They count when a text is stored. **What is there stays**: it is read and its page is written again, whatever the settings say now. Its owner can change the title and the switch for pictures while the files stay as they are. When
      the files change, the text has to keep to the settings.
@@ -77,7 +77,7 @@
 - **Only the policy inside the page**: it cannot follow the admin at once, because every page has to be written again for that.
 - **`img-src` with the hosts of the pictures in the text**: a header of its own for every site, which the route files cannot say, and it protects nobody: the owner chooses the hosts.
 - **Refuse a text with pictures while the admin forbids them**: a document that was read from one instance could not be sent to another, and switching off would make stored texts invalid.
-- **Larger texts, with the same number of renderings, bodies and answers at once**: at 10 MB each of them is five times as large, so the instance would need five times the 0.15 GB instead of a little more than twice.
+- **Larger texts, with the same number of renderings, bodies and answers at once**: at 10 MB each of them is five times as large, so the instance would need five times the 0.2 GB instead of twice as much.
 - **Room for the largest possible text on every instance**: a small server would pay for a setting that nobody has changed.
 - **A setting without a bound**: a page that no browser opens, and a request that takes all the memory.
 

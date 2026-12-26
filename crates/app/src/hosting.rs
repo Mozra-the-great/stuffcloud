@@ -117,9 +117,12 @@ impl Default for UploadLimits {
 }
 
 /// The memory that all archives together may keep while they are unpacked, whatever the settings say: the names of their files, as
-/// `Trial::memory` in `archive_trial.rs` reckons them. Sixteen ordinary sites of 5000 files need 90 MB. Two archives of the largest sites that an admin can allow
-/// fit, and sixteen of those would take 3 GB.
+/// `Trial::memory` in `archive_trial.rs` reckons them. Sixteen ordinary sites of 5000 files need 140 MB.
 pub const ARCHIVE_MEMORY: usize = 520_000_000;
+
+/// How much of [`ARCHIVE_MEMORY`] the archives of one account may keep together: one archive of the largest site that an admin can allow
+/// fits, and there is always something left for the others.
+pub const ACCOUNT_ARCHIVE_MEMORY: usize = 400_000_000;
 
 /// How many requests use the store at once for something else than an upload: to list files, to remove one, to start a
 /// version, to publish one. Each can go through a whole site and has a thread of the pool that the database needs too, so
@@ -279,9 +282,10 @@ pub struct Hosting {
     uploading: Arc<Places>,
     /// The archives that are being unpacked.
     unpacking: Arc<Places>,
-    /// How much memory they may keep ([`ARCHIVE_MEMORY`]), and what they keep.
-    archive_memory_bytes: usize,
-    archive_memory: Arc<AtomicUsize>,
+    /// How much memory they may keep, all together and those of one account ([`ARCHIVE_MEMORY`], [`ACCOUNT_ARCHIVE_MEMORY`]).
+    archive_memory_bytes: (usize, usize),
+    /// What those of each account keep.
+    archive_memory: Arc<Mutex<BTreeMap<i64, usize>>>,
     /// The other calls of the store that run.
     calling: Arc<Places>,
     copies: CopyLimits,
@@ -330,7 +334,7 @@ impl Hosting {
             uploads: UploadLimits::default(),
             uploading: Arc::default(),
             unpacking: Arc::default(),
-            archive_memory_bytes: ARCHIVE_MEMORY,
+            archive_memory_bytes: (ARCHIVE_MEMORY, ACCOUNT_ARCHIVE_MEMORY),
             archive_memory: Arc::default(),
             calling: Arc::default(),
             copies: CopyLimits::default(),
@@ -380,10 +384,10 @@ impl Hosting {
         self.uploads
     }
 
-    /// The same with other memory for archives than [`ARCHIVE_MEMORY`].
+    /// The same with other memory for archives than [`ARCHIVE_MEMORY`] and [`ACCOUNT_ARCHIVE_MEMORY`].
     #[must_use]
-    pub const fn with_archive_memory(mut self, bytes: usize) -> Self {
-        self.archive_memory_bytes = bytes;
+    pub const fn with_archive_memory(mut self, total: usize, per_account: usize) -> Self {
+        self.archive_memory_bytes = (total, per_account);
         self
     }
 
@@ -633,33 +637,55 @@ impl Hosting {
 
     /// `bytes` of the memory that all copies share, until the answer is dropped. `None`: the others have taken too much of it.
     pub(crate) fn copy_memory(&self, bytes: usize) -> Option<Memory> {
-        let mut memory = Memory::none_of(&self.copy_memory);
-        memory
-            .hold(bytes, self.copies.memory_bytes)
-            .then_some(memory)
+        let most = self.copies.memory_bytes;
+        self.copy_memory
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                used.checked_add(bytes).filter(|used| *used <= most)
+            })
+            .ok()
+            .map(|_before| Memory {
+                shared: Arc::clone(&self.copy_memory),
+                bytes,
+            })
     }
 
-    /// The memory of an archive, none at first. It belongs to the archive until it is dropped.
-    pub(crate) fn begin_archive_memory(&self) -> Memory {
-        Memory::none_of(&self.archive_memory)
+    /// The memory of an archive of the account, none at first. It belongs to the archive until it is dropped.
+    pub(crate) fn begin_archive_memory(&self, user_id: i64) -> ArchiveMemory {
+        ArchiveMemory {
+            kept: Arc::clone(&self.archive_memory),
+            user_id,
+            bytes: 0,
+        }
     }
 
-    /// Sees to it that `memory` is at least `bytes`.
+    /// Sees to it that `memory` is at least `bytes`. It never becomes less before the end.
     ///
     /// # Errors
     ///
-    /// 429 when the other archives have taken too much of it.
+    /// 429 when the other archives, or the others of the account, have taken too much of it; nothing has changed then.
     pub(crate) fn hold_archive_memory(
         &self,
-        memory: &mut Memory,
+        memory: &mut ArchiveMemory,
         bytes: usize,
     ) -> Result<(), Problem> {
-        if memory.hold(bytes, self.archive_memory_bytes) {
-            return Ok(());
+        let (total, per_account) = self.archive_memory_bytes;
+        let more = bytes.saturating_sub(memory.bytes);
+        let mut kept = lock(&self.archive_memory);
+        let own = kept.get(&memory.user_id).copied().unwrap_or_default();
+        let own = own.saturating_add(more);
+        if own > per_account {
+            return Err(Problem::places(
+                "the archives of this account that are being unpacked have so many files that the server has no memory left for this one",
+            ));
         }
-        Err(Problem::places(
-            "the archives that are being unpacked have so many files that the server has no memory left for this one",
-        ))
+        if kept.values().sum::<usize>().saturating_add(more) > total {
+            return Err(Problem::places(
+                "the archives that are being unpacked have so many files that the server has no memory left for this one",
+            ));
+        }
+        let _before = kept.insert(memory.user_id, own);
+        memory.bytes = memory.bytes.saturating_add(more);
+        Ok(())
     }
 
     /// The right to publish the site, for one task at a time. `None`: another one is at it.
@@ -853,39 +879,36 @@ impl Drop for Room {
     }
 }
 
-/// A part of a memory that several share: that of the copies ([`Hosting::copy_memory`]) or of the archives ([`Hosting::hold_archive_memory`]).
+/// Memory that belongs to a copy ([`Hosting::copy_memory`]).
 #[derive(Debug)]
 pub(crate) struct Memory {
     shared: Arc<AtomicUsize>,
     bytes: usize,
 }
 
-impl Memory {
-    fn none_of(shared: &Arc<AtomicUsize>) -> Self {
-        Self {
-            shared: Arc::clone(shared),
-            bytes: 0,
-        }
-    }
-
-    /// Makes it `bytes`, unless it has as many already. `false`: all together would have more than `most`, and nothing has changed.
-    fn hold(&mut self, bytes: usize, most: usize) -> bool {
-        let more = bytes.saturating_sub(self.bytes);
-        let taken = self
-            .shared
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
-                used.checked_add(more).filter(|used| *used <= most)
-            });
-        if taken.is_ok() {
-            self.bytes = self.bytes.max(bytes);
-        }
-        taken.is_ok()
-    }
-}
-
 impl Drop for Memory {
     fn drop(&mut self) {
         let _before = self.shared.fetch_sub(self.bytes, Ordering::Relaxed);
+    }
+}
+
+/// Memory that belongs to an archive ([`Hosting::hold_archive_memory`]).
+#[derive(Debug)]
+pub(crate) struct ArchiveMemory {
+    /// What the archives of each account keep.
+    kept: Arc<Mutex<BTreeMap<i64, usize>>>,
+    user_id: i64,
+    bytes: usize,
+}
+
+impl Drop for ArchiveMemory {
+    fn drop(&mut self) {
+        let mut kept = lock(&self.kept);
+        let own = kept.get(&self.user_id).copied().unwrap_or_default();
+        match own.saturating_sub(self.bytes) {
+            0 => drop(kept.remove(&self.user_id)),
+            left => drop(kept.insert(self.user_id, left)),
+        }
     }
 }
 

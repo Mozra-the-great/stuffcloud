@@ -21,8 +21,8 @@ use drive::{Unpacked, WIDE, blame, read, read_in};
 use stuffcloud_core::hosting::SiteClass;
 use stuffcloud_core::path::{MAX_PATH_BYTES, PathError, SafeRelPath};
 use stuffcloud_core::unzip::{
-    ArchiveFault, BYTES_PER_BLOCK, Event, FREE_BLOCKS, FREE_BYTES, LeftOut, MAX_LEFT_OUT_NAMES,
-    MAX_NAME_BYTES, Reason, Refused, ZipLimits, ZipReader,
+    ArchiveFault, BYTES_PER_BLOCK, Event, FREE_BLOCKS, FREE_BYTES, Kept, LeftOut,
+    MAX_LEFT_OUT_NAMES, MAX_NAME_BYTES, Reason, Refused, ZipLimits, ZipReader,
 };
 
 /// The sizes of the pieces that an archive is read in after it was read at once. Miri needs seconds for each time, and there is no other code to see
@@ -1262,9 +1262,15 @@ fn the_reader_says_what_it_keeps() {
         Entry::folder("img/"),
         Entry::stored("img/.DS_Store", b"x"),
         Entry::packed("a.txt", b"some text"),
+        Entry::stored("b.txt", &b"PK\x01\x02".repeat(3)),
     ]);
     let mut reader = ZipReader::new(WIDE);
-    assert_eq!(reader.kept(), (0, 0));
+    let nothing = Kept {
+        entries: 0,
+        name_bytes: 0,
+        marks: 0,
+    };
+    assert_eq!(reader.kept(), nothing);
     let mut out = [0; 64];
     let mut rest = &*packed;
     while !rest.is_empty() {
@@ -1272,8 +1278,14 @@ fn the_reader_says_what_it_keeps() {
         rest = &rest[step.taken..];
     }
     reader.finish().unwrap();
-    let names = "index.html".len() + "img/".len() + "img/.DS_Store".len() + "a.txt".len();
-    assert_eq!(reader.kept(), (4, names));
+    let names = ["index.html", "img/", "img/.DS_Store", "a.txt", "b.txt"];
+    let kept = Kept {
+        entries: names.len(),
+        name_bytes: names.concat().len(),
+        // Three in the content, and one in the directory for each entry.
+        marks: 3 + names.len(),
+    };
+    assert_eq!(reader.kept(), kept);
 }
 
 #[test]

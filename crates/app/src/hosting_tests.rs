@@ -187,16 +187,10 @@ fn archives_have_places_of_their_own() {
         .collect();
     let said = |refused: Result<Place, Problem>| refused.unwrap_err().body().detail.unwrap();
     let full = said(hosting.begin_archive(9, &settings));
-    assert!(
-        full.starts_with("8 archives are running, and the server takes 8 at once"),
-        "{full}"
-    );
+    assert!(full.starts_with("8 archives are running, and the server takes 8 at once"));
     drop(all.pop());
     let own = said(hosting.begin_archive(1, &settings));
-    assert!(
-        own.starts_with("1 archives of this account are running, and it can have 1 at once"),
-        "{own}"
-    );
+    assert!(own.starts_with("1 archives of this account are running, and it can have 1 at once"));
     assert!(hosting.begin_archive(9, &settings).is_ok());
     // Uploads of single files go on.
     assert!(hosting.begin_upload(1).is_ok());
@@ -228,32 +222,52 @@ fn places_for_archives_follow_the_settings() {
     let _again = hosting.begin_archive(2, &of(2, 1)).unwrap();
 }
 
-/// All archives share a memory, and each gives back what it had.
+/// All archives share a memory, those of one account have a part of it at most, and each gives back what it had.
 #[test]
 fn archives_share_a_memory() {
-    assert_eq!(ARCHIVE_MEMORY, 520_000_000);
-    let hosting = Hosting::new(None).with_archive_memory(10);
-    let (mut one, mut other) = (
-        hosting.begin_archive_memory(),
-        hosting.begin_archive_memory(),
-    );
-    let hold = |memory: &mut Memory, bytes| hosting.hold_archive_memory(memory, bytes).is_ok();
-    let used = || hosting.archive_memory.load(Ordering::Relaxed);
-    assert!(hold(&mut one, 4) && hold(&mut one, 6));
-    assert_eq!(used(), 6);
+    let hosting = Hosting::new(None).with_archive_memory(10, 8);
+    let [mut one, mut second, mut other] =
+        [1, 1, 2].map(|user_id| hosting.begin_archive_memory(user_id));
+    let hold = |memory: &mut ArchiveMemory, bytes| {
+        hosting
+            .hold_archive_memory(memory, bytes)
+            .map_err(|problem| {
+                assert_eq!(problem.kind(), ProblemKind::TooManyRequests);
+                problem.body().detail.unwrap()
+            })
+    };
+    let kept = || {
+        lock(&hosting.archive_memory)
+            .iter()
+            .map(|(user_id, bytes)| (*user_id, *bytes))
+            .collect::<Vec<_>>()
+    };
+    let own = "the archives of this account that are being unpacked";
+    let all = "the archives that are being unpacked";
+
+    hold(&mut one, 4).unwrap();
+    hold(&mut one, 5).unwrap();
     // Less is no reason to give anything back before the end.
-    assert!(hold(&mut one, 5) && hold(&mut one, 6));
-    assert_eq!(used(), 6);
-    assert!(hold(&mut other, 4));
-    assert!(!hold(&mut other, 5) && !hold(&mut one, usize::MAX));
-    assert_eq!(used(), 10);
-    let problem = hosting.hold_archive_memory(&mut one, 7).unwrap_err();
-    assert_eq!(problem.kind(), ProblemKind::TooManyRequests);
+    hold(&mut one, 3).unwrap();
+    hold(&mut one, 5).unwrap();
+    assert_eq!(kept(), [(1, 5)]);
+    // Both archives of the account count together.
+    assert!(hold(&mut second, 4).unwrap_err().starts_with(own));
+    assert!(hold(&mut one, usize::MAX).unwrap_err().starts_with(own));
+    assert_eq!(kept(), [(1, 5)]);
+    hold(&mut second, 3).unwrap();
+    assert_eq!(kept(), [(1, 8)]);
+    // And those of all accounts.
+    assert!(hold(&mut other, 3).unwrap_err().starts_with(all));
+    hold(&mut other, 2).unwrap();
+    assert_eq!(kept(), [(1, 8), (2, 2)]);
     drop(one);
-    assert_eq!(used(), 4);
-    assert!(hold(&mut other, 10));
+    assert_eq!(kept(), [(1, 3), (2, 2)]);
+    hold(&mut other, 7).unwrap();
+    drop(second);
+    assert_eq!(kept(), [(2, 7)]);
     drop(other);
-    assert_eq!(used(), 0);
+    assert_eq!(kept(), []);
 }
 
 /// The bounds of the settings are chosen from the places of uploads: each archive is one of them.
@@ -278,15 +292,9 @@ fn other_calls_of_the_store_have_places_of_their_own() {
     }
     let said = |refused: Result<Place, Problem>| refused.unwrap_err().body().detail.unwrap();
     let own = said(hosting.begin_call(1));
-    assert!(
-        own.starts_with("4 requests for files of this account"),
-        "{own}"
-    );
+    assert!(own.starts_with("4 requests for files of this account"));
     let all = said(hosting.begin_call(5));
-    assert!(
-        all.starts_with("16 requests for files are running, and the server takes 16 at once"),
-        "{all}"
-    );
+    assert!(all.starts_with("16 requests for files are running, and the server takes 16 at once"));
     drop(uploads);
     assert!(hosting.begin_call(5).is_err());
     drop(calls.pop());
@@ -315,8 +323,7 @@ fn copies_have_places_and_a_least_speed() {
     let others: Vec<Place> = (2..=16).map(|id| hosting.begin_copy(id).unwrap()).collect();
     let refused = hosting.begin_copy(17).unwrap_err().body().detail.unwrap();
     assert!(
-        refused.starts_with("16 copies with files are running, and the server takes 16 at once"),
-        "{refused}"
+        refused.starts_with("16 copies with files are running, and the server takes 16 at once")
     );
     // Neither uploads nor other calls count.
     assert!(hosting.begin_upload(1).is_ok() && hosting.begin_call(1).is_ok());

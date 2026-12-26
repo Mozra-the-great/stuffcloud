@@ -43,7 +43,8 @@ pub struct ArchiveSettings {
         schema(example = 100, minimum = 20, maximum = 1000)
     )]
     pub ratio: u32,
-    /// How many archives are unpacked at once (1 to 16, default 8). Each keeps a processor busy and the names of its files in memory.
+    /// How many archives are unpacked at once (1 to 16, default 8). Not more than the server has processor cores: each can keep one busy for
+    /// most of a minute.
     #[cfg_attr(feature = "openapi", schema(example = 8, minimum = 1, maximum = 16))]
     pub at_once: u32,
     /// How many of them for one account (1 to 4, default 1), never more than `at_once`.

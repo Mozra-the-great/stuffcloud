@@ -46,7 +46,7 @@ pub const BYTES_PER_BLOCK: u64 = 64;
 
 /// The places in an archive that are remembered to know where another program would begin, eight bytes each. Its own directory has one for
 /// each entry, and so has every archive in it that is not packed again.
-const MARKED_PLACES: usize = 1_048_576;
+pub const MARKED_PLACES: usize = 1_048_576;
 
 /// The most that the names of all entries of an upload take together ([`ZipLimits::name_bytes`]). They are in memory until the directory was compared with them.
 pub const MAX_NAME_BYTES: usize = 16 * 1024 * 1024;
@@ -409,6 +409,17 @@ enum Top {
     /// Everything lies in this one; whether it has a page.
     One(String, bool),
     Several,
+}
+
+/// What a [`ZipReader`] keeps in memory until the end, and what grows with the archive. The rest has a size that does not change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Kept {
+    /// How many entries were read.
+    pub entries: usize,
+    /// How many bytes their names have.
+    pub name_bytes: usize,
+    /// How many places were noted at which another program could begin to read, eight bytes each. Files can be full of them.
+    pub marks: usize,
 }
 
 /// See the [module](self).
@@ -802,11 +813,14 @@ impl ZipReader {
         })
     }
 
-    /// How many entries were read, and how many bytes their names have. That is what the reader keeps until the end, whatever is in the
-    /// archive.
+    /// What the reader keeps until the end.
     #[must_use]
-    pub const fn kept(&self) -> (usize, usize) {
-        (self.seen.len(), self.names.len())
+    pub const fn kept(&self) -> Kept {
+        Kept {
+            entries: self.seen.len(),
+            name_bytes: self.names.len(),
+            marks: self.marks.remembered(),
+        }
     }
 
     /// The files that were left out so far.

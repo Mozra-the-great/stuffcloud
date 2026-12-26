@@ -152,7 +152,7 @@ export const en = {
     'From {min} to {max}. Counts after the first 16 MB. Ordinary pages stay below 20. A higher number lets somebody fill the storage of an account with less traffic.',
   'admin.archives.atOnce': 'Archives at once',
   'admin.archives.atOnceHint':
-    'From {min} to {max}, for all accounts together. Each keeps a processor busy while it is unpacked, and takes memory.',
+    'From {min} to {max}, for all accounts together, and not more than the server has processor cores: each can keep one busy for most of a minute.',
   'admin.archives.ownAtOnce': 'Archives at once per account',
   'admin.archives.ownAtOnceHint':
     'From {min} to {max}, and no more than for all accounts together. Whoever has more has to wait.',
@@ -766,7 +766,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Von {min} bis {max}. Zählt nach den ersten 16 MB. Gewöhnliche Seiten bleiben unter 20. Mit einer höheren Zahl kann jemand den Speicher eines Kontos mit weniger Datenverkehr füllen.',
   'admin.archives.atOnce': 'Archive gleichzeitig',
   'admin.archives.atOnceHint':
-    'Von {min} bis {max}, für alle Konten zusammen. Jedes beschäftigt einen Prozessor, solange es entpackt wird, und braucht Arbeitsspeicher.',
+    'Von {min} bis {max}, für alle Konten zusammen, und nicht mehr, als der Server Prozessorkerne hat: Jedes kann einen davon fast eine Minute lang auslasten.',
   'admin.archives.ownAtOnce': 'Archive gleichzeitig pro Konto',
   'admin.archives.ownAtOnceHint':
     'Von {min} bis {max}, und nicht mehr als für alle Konten zusammen. Wer mehr hat, muss warten.',

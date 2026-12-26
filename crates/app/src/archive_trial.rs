@@ -38,14 +38,16 @@ pub(crate) const fn while_unpacking(limits: Limits) -> Limits {
     }
 }
 
-/// What the memory of an archive is reckoned with, rather too much than too little: a release build took 37 MB for the worst one of a site with the
-/// default limits (58 MB by this), and 206 MB with 100 000 files, as many directories and all the names there may be (258 MB). A name is kept
-/// for the directory, and twice in the names of the site and in those of the store.
+/// What the memory of an archive is reckoned with, rather too much than too little (measured in a release build, ADR 0065). A name is
+/// kept for the directory, and twice in the names of the site and in those of the store.
 const NAME_COPIES: usize = 4;
 /// See [`NAME_COPIES`]: what the reader keeps of an entry besides.
 const ENTRY_MEMORY: usize = 128;
-/// See [`NAME_COPIES`]: what a file or a directory of the site takes besides, here and in the store.
-const NODE_MEMORY: usize = 700;
+/// See [`NAME_COPIES`]: a place that the reader notes, eight bytes in a list that doubles when it is full.
+const MARK_MEMORY: usize = 16;
+/// See [`NAME_COPIES`]: what a file or a directory of the site takes besides, here and in the store. Directories with one thing in each are
+/// the worst: 940 bytes, and 1250 for the moment at the end when the store counts what is there.
+const NODE_MEMORY: usize = 1_300;
 
 /// The files of an archive that are not in the version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -189,12 +191,13 @@ impl Trial {
 
     /// The memory that belongs to it, at most: the names of its files. The pieces of their contents are few and small.
     pub(crate) fn memory(&self) -> usize {
-        let (entries, names) = self.reader.kept();
+        let kept = self.reader.kept();
         let nodes = self.usage.files.saturating_add(self.usage.folders);
         let nodes = usize::try_from(nodes).unwrap_or(usize::MAX);
-        names
+        kept.name_bytes
             .saturating_mul(NAME_COPIES)
-            .saturating_add(entries.saturating_mul(ENTRY_MEMORY))
+            .saturating_add(kept.entries.saturating_mul(ENTRY_MEMORY))
+            .saturating_add(kept.marks.saturating_mul(MARK_MEMORY))
             .saturating_add(nodes.saturating_mul(NODE_MEMORY))
     }
 

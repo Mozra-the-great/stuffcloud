@@ -2003,7 +2003,8 @@ export interface components {
         readonly ArchiveSettings: {
             /**
              * Format: int32
-             * @description How many archives are unpacked at once (1 to 16, default 8). Each keeps a processor busy and the names of its files in memory.
+             * @description How many archives are unpacked at once (1 to 16, default 8). Not more than the server has processor cores: each can keep one busy for
+             *     most of a minute.
              * @example 8
              */
             readonly at_once: number;
@@ -2272,7 +2273,8 @@ export interface components {
         readonly Envelope_ArchiveSettings: {
             /**
              * Format: int32
-             * @description How many archives are unpacked at once (1 to 16, default 8). Each keeps a processor busy and the names of its files in memory.
+             * @description How many archives are unpacked at once (1 to 16, default 8). Not more than the server has processor cores: each can keep one busy for
+             *     most of a minute.
              * @example 8
              */
             readonly at_once: number;

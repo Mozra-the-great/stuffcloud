@@ -1109,7 +1109,7 @@ async fn settings_that_cannot_be_read_take_no_archive() {
 #[tokio::test]
 async fn an_archive_without_memory_leaves_nothing() {
     // Enough for one of these, and not for two.
-    let hosted = Hosted::with_archive_memory(30_000).await;
+    let hosted = Hosted::with_archive_memory(45_000).await;
     hosted.publish(GARDEN, b"one").await;
     let many =
         |number: usize| site((0..number).map(|index| Entry::stored(&format!("{index}.txt"), b"x")));
@@ -1152,4 +1152,28 @@ async fn an_archive_without_memory_leaves_nothing() {
         .send(request(&hosted.alice, &dry, &many(60)))
         .await;
     reply.assert_problem(429, "too-many-requests");
+}
+
+/// The memory for the names is given back when the archive is over, so the store has to forget them before: after a success and after a
+/// refusal.
+#[tokio::test]
+async fn the_store_forgets_the_names_before_the_archive_is_over() {
+    let hosted = with_a_site().await;
+    let path = format!("{GARDEN}/archive");
+    let broken = site([Entry::stored("a/../b", b"x")]);
+    for (archive, status) in [(broken, 422), (around(), 201)] {
+        let gate = hosted.store.hold("forget", When::Before);
+        let running = send(&hosted, request(&hosted.alice, &path, &archive));
+        gate.arrived().await;
+        assert!(!running.is_finished());
+        gate.open();
+        assert_eq!(running.await.unwrap().status(), status);
+    }
+    let id = meta(&hosted, GARDEN).await["version"]["id"].clone();
+    let version = format!("{GARDEN}/versions/{}", id.as_str().unwrap());
+    assert_eq!(publish(&hosted, &version).await.status, 200);
+    // When that fails the version is there all the same, and the store forgets them later.
+    hosted.store.fail("forget", Fault::Broken(When::Before));
+    let version = version_in(&unpack(&hosted, &around()).await);
+    assert_eq!(publish(&hosted, &version).await.status, 200);
 }

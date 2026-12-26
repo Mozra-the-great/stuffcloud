@@ -16,7 +16,9 @@ use axum::http::{Method, Request};
 use hyper::body::Frame;
 use serde_json::{Value, json};
 use stuffcloud_app::config::{LogFormat, LogLevel};
-use stuffcloud_app::hosting::{ARCHIVE_MEMORY, CopyLimits, Hosting, Store, UploadLimits};
+use stuffcloud_app::hosting::{
+    ACCOUNT_ARCHIVE_MEMORY, ARCHIVE_MEMORY, CopyLimits, Hosting, Store, UploadLimits,
+};
 use stuffcloud_app::site_work::{keep_store, take_into_use};
 use stuffcloud_app::telemetry;
 use stuffcloud_app::text_answers::AnswerLimits;
@@ -279,6 +281,10 @@ impl StorageBackend for Flaky {
         self.run("discard", self.store.discard(draft))
     }
 
+    fn forget<'a>(&'a self, draft: &'a DraftId) -> BoxFuture<'a, ()> {
+        self.run("forget", self.store.forget(draft))
+    }
+
     fn publish<'a>(
         &'a self,
         draft: &'a DraftId,
@@ -517,7 +523,10 @@ async fn opened(app: TestApp, bounds: Bounds) -> (TestApp, Flaky) {
         .with_upload_limits(bounds.uploads)
         .with_copy_limits(bounds.copies)
         .with_answer_limits(bounds.answers)
-        .with_archive_memory(bounds.archive_memory.unwrap_or(ARCHIVE_MEMORY));
+        .with_archive_memory(
+            bounds.archive_memory.unwrap_or(ARCHIVE_MEMORY),
+            ACCOUNT_ARCHIVE_MEMORY,
+        );
     let app = app.hosting(hosting);
     let open = Store::new(Arc::new(store.clone()), move || {
         lines.lock().unwrap().clone()

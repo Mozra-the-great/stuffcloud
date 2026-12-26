@@ -37,7 +37,7 @@ use crate::archive_trial::{
     ArchiveDocument, Batch, Fault, Outcome, PIECE_BYTES, Piece, Trial, most_bytes, while_unpacking,
 };
 use crate::auth::Authentication;
-use crate::hosting::{Hosting, Memory, Room, site_limits, storage_problem};
+use crate::hosting::{ArchiveMemory, Hosting, Room, site_limits, storage_problem};
 use crate::incoming::Incoming;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::preconditions;
@@ -433,7 +433,7 @@ async fn blocking<T: Send + 'static>(
 async fn unpack(
     incoming: &mut Incoming,
     (limits, settings): (Limits, &ArchiveSettings),
-    (hosting, memory): (&Hosting, &mut Memory),
+    (hosting, memory): (&Hosting, &mut ArchiveMemory),
     mut sink: Option<&mut Sink>,
 ) -> Result<(Outcome, Usage), Problem> {
     let mut reading = Reading::new(limits, settings);
@@ -533,7 +533,7 @@ async fn receive(state: AppState, archive: Archive) -> Result<SiteArchiveWritten
     let mut incoming = Incoming::new(body, length, hosting.upload_limits());
     let limits = (started.limits, &settings);
     // Until the end of this: the store keeps the names of a version that is being filled too.
-    let mut memory = hosting.begin_archive_memory();
+    let mut memory = hosting.begin_archive_memory(host.user_id());
     let memory = (&*hosting, &mut memory);
     if ctx.dry_run {
         // As the unpacking counts it, with the folder that everything lies in: it is lifted when all files are there.
@@ -570,13 +570,17 @@ async fn receive(state: AppState, archive: Archive) -> Result<SiteArchiveWritten
         },
         Err(error) => Err(sink.problem(None, error)),
     };
-    match unpacked {
+    let answered = match unpacked {
         Ok((site, outcome)) => answer(&started.before, &site, outcome, &ctx),
         Err(problem) => {
             sink.give_up().await;
             Err(problem)
         }
-    }
+    };
+    // The store would remember the names for some minutes more, and the memory for them goes back now. What it does not forget here
+    // it forgets in one of its next sweeps.
+    let _forgotten = files.forget(&sink.draft).await;
+    answered
 }
 
 fn answer(

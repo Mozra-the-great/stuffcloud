@@ -7,5 +7,6 @@
 ### Changed
 - An archive that is refused because too much comes out of it has the `reason` `ratio` instead of `too-much` (#52), and the page to
   upload says how much this server allows.
-- All archives that are being unpacked share 520 MB of memory for the names of their files (#52). One that finds none left is refused
+- All archives that are being unpacked share 520 MB of memory for the names of their files, and those of one
+  account have 400 MB of it at most (#52). One that finds none left is refused
   with 429 and can be sent again.

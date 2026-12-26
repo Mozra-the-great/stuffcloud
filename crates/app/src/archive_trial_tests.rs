@@ -1,7 +1,10 @@
 //! Tests of what a site can have out of an archive. The rules of the format are those of `crates/core/tests/zip_reader.rs`.
 
+use stuffcloud_core::unzip::MARKED_PLACES;
+
 use super::*;
 use crate::crafted::{Entry, archive, site};
+use crate::hosting::{ACCOUNT_ARCHIVE_MEMORY, ARCHIVE_MEMORY};
 
 const WIDE: Limits = Limits {
     bytes: 10_000_000,
@@ -334,12 +337,13 @@ fn the_ratio_is_a_setting() {
     assert_eq!(problem["reason"], "too-much");
 }
 
-/// Each entry counts with its name, also what is left out, and each file and directory of the site once more.
+/// Each entry counts with its name, also what is left out, each file and directory of the site once more, and each place that the reader
+/// notes.
 #[test]
 fn the_memory_of_an_archive_is_reckoned() {
     let packed = archive(&[
         Entry::stored("index.html", b"<p>hi</p>"),
-        Entry::stored("img/a.txt", b"x"),
+        Entry::stored("img/a.txt", &b"PK\x01\x02".repeat(5)),
         Entry::stored("img/.DS_Store", b"rubbish"),
     ]);
     let mut trial = Trial::new(WIDE, &ArchiveSettings::default());
@@ -347,10 +351,16 @@ fn the_memory_of_an_archive_is_reckoned() {
     let batch = trial.read(&mut &*packed).unwrap();
     assert!(!batch.more);
     let names = "index.html".len() + "img/a.txt".len() + "img/.DS_Store".len();
-    assert_eq!(trial.memory(), 4 * names + 3 * 128 + 3 * 700);
+    // Five marks in the file, and one for each entry in the directory.
+    assert_eq!(trial.memory(), 4 * names + 3 * 128 + 3 * 1_300 + 8 * 16);
 
-    // The largest site that an admin can allow, and as much left out: it fits into what all archives share, and so do two.
-    let (nodes, entries) = (200_000, 400_016);
-    let largest = 4 * MAX_NAME_BYTES + entries * 128 + nodes * 700;
-    assert!(largest * 2 < crate::hosting::ARCHIVE_MEMORY, "{largest}");
+    // The largest site that an admin can allow, as much left out and every mark there can be fit into what one account may keep. For the
+    // others there is room for the worst archive of the default limits then.
+    let most = |nodes: usize, name_bytes: usize, marks: usize| {
+        4 * name_bytes + (2 * nodes + 16) * 128 + nodes * 1_300 + marks * 16
+    };
+    let largest = most(200_000, MAX_NAME_BYTES, MARKED_PLACES);
+    assert!(largest <= ACCOUNT_ARCHIVE_MEMORY, "{largest}");
+    let usual = most(10_000, MAX_NAME_BYTES, MARKED_PLACES);
+    assert!(ACCOUNT_ARCHIVE_MEMORY + usual <= ARCHIVE_MEMORY, "{usual}");
 }

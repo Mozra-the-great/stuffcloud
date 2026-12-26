@@ -55,7 +55,7 @@
    - No loop depends on one condition to end: a step of the reader does one thing, and the archive is refused when more than eight steps in a row neither read nor unpack anything.
    - Entries: twice the files and directories that a site can have, and 16. Names: 16 MiB together. What is left out: as many bytes as a site.
    - The archive itself: twice the size of a site and 16 MiB, by `Content-Length`, before anything is read.
-   - 8 archives at once, 1 for an account, and each is one of the uploads as well. All archives together keep at most 520 MB of names.
+   - 8 archives at once, 1 for an account, and each is one of the uploads as well. All archives together keep at most 520 MB of names, those of one account 400 MB.
 9. **On the host** `stuffcloud-app site check-archive <file>` says what the route would say, with the limits that every account has. It does not upload: commands never open the store (ADR 0057, decision 2). From the host as from anywhere, `curl` with a token sends an archive.
 10. **No TAR and no TAR.GZ.** A TAR reader would be a second parser of hostile input with more dialects than ZIP: pax headers, the long names and the sparse files of GNU, base-256 numbers, links as normal entries. gzip adds a third. Whoever builds with `tar` can
     write a ZIP too (`zip -r`, `python -m zipfile`, `bsdtar --format zip`). The route takes the type from `Content-Type`, so TAR can come later without a change for anybody.
@@ -113,11 +113,18 @@ The settings group `archives` has the three numbers of decision 8. The owner dec
    | 1 with the worst names for the default limits of a site (5000 files, 5000 directories) | 23 MB, stored 37 MB | 21 | 1 ms |
    | 16 of these | 453 MB | 73 | 5 ms |
    | 1 with the worst names for the largest limits (100 000 files, 100 000 directories) | 140 MB, stored 206 MB | 22 | 1 ms |
+   | 1 with 99 200 directories that have one thing in each | 48 MB, stored 96 MB, at the end 128 MB | 21 | 1 ms |
+   | 1 with a million marks of another beginning in a file | 14 MB | 21 | 1 ms |
 
    This was measured before there was the shared memory of number 5, which now ends such a crowd earlier. The contents cost nothing. The names stay until the end, and a client may take an hour for its upload.
-5. **So all archives share 520 MB for their names** (`ARCHIVE_MEMORY`). Without it 16 archives of the largest sites would take 3 GB, and even the 8 of the default 1.6 GB, when the admin has raised the limits of a site. Each counts what it keeps as its names come, reckoned
-   rather too high (258 MB for the largest one there can be, so two fit; 58 MB for the worst one of the default limits). One that finds no memory left is refused with 429, leaves nothing and can come again. Sixteen ordinary sites of 5 000 files need about 90 MB of it. It is a constant: a small server
-   gets by with less by allowing fewer archives or smaller sites.
+5. **So all archives share 520 MB for their names** (`ARCHIVE_MEMORY`). Without it 16 archives of the largest sites would take 3 GB, and even the 8 of the default 1.6 GB, when the admin has raised the limits of a site. It is a constant: a small server gets by with less by
+   allowing fewer archives or smaller sites.
+   - **Each archive counts what it keeps as it comes**, reckoned rather too high: four times its names, 128 bytes for each entry, 1300 for each file and directory of the site, and 16 for each mark that the reader notes. That is 395 MB for the largest archive there can be, 65 MB for the
+     worst names of the default limits, and 9 MB for an ordinary site of 5 000 files. A directory with one thing in it costs 940 bytes in the rehearsal and the store, and 1 250 for the moment at the end when the store counts what is there.
+   - **One account may keep 400 MB of it** (`ACCOUNT_ARCHIVE_MEMORY`). One largest archive fits, and somebody with several archives at once and a slow connection cannot take it all: 120 MB are always left for the others.
+   - An archive that finds no memory left is refused with 429, leaves nothing and can come again.
+   - **The memory is given back when the store has forgotten the names too** (`StorageBackend::forget`). It would remember them until one of its next sweeps, one or two minutes later.
+   - **A processor is the other limit.** An archive of empty blocks keeps one busy for about 40 seconds, so `at_once` should not be more than the server has. The setting says so; the server does not count them, because they may be shared.
 6. **The group is read once, when a request starts.** An archive goes on as it began, whatever is written meanwhile. After lower numbers nobody loses a place, and nobody gets one before there are few enough.
 7. **When the group cannot be read, no archive is taken** (500), as with the other groups about sites: nobody guesses a limit. Single files go on, the log says so at the start, and writing the group again helps.
 8. **Everybody hears the number that holds**: the refusals of an upload, of a dry run and of `site check-archive` name it, `GET /api/v1/hosting` has it (`archives`), and the page takes it from there. A refusal because of the ratio has a `reason` of its own, `ratio`, because

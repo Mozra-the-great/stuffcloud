@@ -81,6 +81,15 @@ impl Server {
         Client(TcpStream::connect(self.address).await.unwrap())
     }
 
+    /// A client whose request to `/wait` the server is working on.
+    async fn works_for_a_client(&self) -> Client {
+        let mut client = self.client().await;
+        client.send("GET /wait HTTP/1.1\r\nHost: a\r\n\r\n").await;
+        let arrived = tokio::time::timeout(LIMIT, self.arrived.notified()).await;
+        assert!(arrived.is_ok(), "the request never arrived");
+        client
+    }
+
     /// Waits until so many connections are open. A client is connected before the server has taken it.
     async fn open(&self, count: i64) {
         let began = Clock::now();
@@ -327,9 +336,7 @@ async fn a_request_may_take_longer_than_a_head() {
         ..patient()
     })
     .await;
-    let mut client = server.client().await;
-    client.send("GET /wait HTTP/1.1\r\nHost: a\r\n\r\n").await;
-    server.arrived.notified().await;
+    let mut client = server.works_for_a_client().await;
     let mut sends = server.client().await;
     sends
         .send("POST /length HTTP/1.1\r\nHost: a\r\nContent-Length: 4\r\n\r\nab")
@@ -416,9 +423,7 @@ async fn whoever_says_nothing_keeps_nobody_out() {
         ..patient()
     })
     .await;
-    let mut works = server.client().await;
-    works.send("GET /wait HTTP/1.1\r\nHost: a\r\n\r\n").await;
-    server.arrived.notified().await;
+    let mut works = server.works_for_a_client().await;
     let mut silent = server.client().await;
     server.open(2).await;
     let mut half = server.client().await;
@@ -441,9 +446,7 @@ async fn without_a_connection_that_can_go_the_new_one_is_closed() {
         ..patient()
     })
     .await;
-    let mut works = server.client().await;
-    works.send("GET /wait HTTP/1.1\r\nHost: a\r\n\r\n").await;
-    server.arrived.notified().await;
+    let mut works = server.works_for_a_client().await;
     assert_eq!(server.client().await.rest().await, 0);
     assert_eq!(server.turned_away.count(Reason::NoConnection), 1);
     server.go_on.notify_one();
@@ -453,9 +456,7 @@ async fn without_a_connection_that_can_go_the_new_one_is_closed() {
 #[tokio::test]
 async fn a_stop_waits_for_requests_only() {
     let mut server = Server::start(patient()).await;
-    let mut works = server.client().await;
-    works.send("GET /wait HTTP/1.1\r\nHost: a\r\n\r\n").await;
-    server.arrived.notified().await;
+    let mut works = server.works_for_a_client().await;
     let mut silent = server.client().await;
     let mut half = server.client().await;
     half.send(HALF).await;
@@ -485,9 +486,7 @@ async fn a_stop_does_not_wait_forever() {
         ..patient()
     })
     .await;
-    let mut works = server.client().await;
-    works.send("GET /wait HTTP/1.1\r\nHost: a\r\n\r\n").await;
-    server.arrived.notified().await;
+    let mut works = server.works_for_a_client().await;
     server.stop();
     assert_eq!(works.rest().await, 0);
     assert_eq!(server.turned_away.connections().get(), 0);

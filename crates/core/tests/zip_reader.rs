@@ -17,7 +17,7 @@ use crafted::{
     DESCRIPTOR, End, Entry, FOLDER, LINK, PLAIN, Parts, Said, WideEnd, archive, crc32, descriptor,
     field, parts, site, wide_descriptor, wide_field,
 };
-use drive::{Unpacked, WIDE, blame, read, read_in};
+use drive::{Unpacked, WIDE, blame, feed, read, read_in};
 use stuffcloud_core::hosting::SiteClass;
 use stuffcloud_core::path::{MAX_PATH_BYTES, PathError, SafeRelPath};
 use stuffcloud_core::unzip::{
@@ -1068,25 +1068,14 @@ const TIGHT: ZipLimits = ZipLimits {
 fn poured(archive: &[u8], limits: ZipLimits) -> (u64, Result<(), Reason>) {
     let mut reader = ZipReader::new(limits);
     let mut out = vec![0; 1_024];
-    let (mut rest, mut poured) = (archive, 0);
-    // More steps than any of these archives needs.
-    let mut step = 0;
-    loop {
-        step += 1;
-        assert!(step < 1_000_000, "it goes on for ever");
-        match reader.step(rest, &mut out) {
-            Err(refusal) => return (poured, Err(refusal.reason)),
-            Ok(step) => {
-                rest = &rest[step.taken..];
-                match step.event {
-                    Event::Data(given) => poured += u64::try_from(given).unwrap(),
-                    Event::End => return (poured, Ok(())),
-                    Event::Hungry => return (poured, reader.finish().map_err(|r| r.reason)),
-                    _ => {}
-                }
-            }
+    let mut poured = 0;
+    let read = feed(&mut reader, archive, &mut out, |event, _out| {
+        if let Event::Data(given) = event {
+            poured += u64::try_from(given).unwrap();
         }
-    }
+    });
+    let end = read.and_then(|()| reader.finish());
+    (poured, end.map_err(|refusal| refusal.reason))
 }
 
 #[test]
@@ -1272,11 +1261,7 @@ fn the_reader_says_what_it_keeps() {
     };
     assert_eq!(reader.kept(), nothing);
     let mut out = [0; 64];
-    let mut rest = &*packed;
-    while !rest.is_empty() {
-        let step = reader.step(rest, &mut out).unwrap();
-        rest = &rest[step.taken..];
-    }
+    feed(&mut reader, &packed, &mut out, |_event, _out| {}).unwrap();
     reader.finish().unwrap();
     let names = ["index.html", "img/", "img/.DS_Store", "a.txt", "b.txt"];
     let kept = Kept {

@@ -31,14 +31,16 @@ export const en = {
   'texts.withdrawOne': 'Withdraw the link of {address}',
   'texts.askReplace': 'Make a new edit link for {address}?',
   'texts.replaceWhat':
-    'The link that there is now stops working at once. Everybody who should go on needs the new one.',
+    'The link that there is now stops working at once. Everybody who should go on needs the new one. A change that was sent before may still appear.',
   'texts.askWithdraw': 'Withdraw the edit link of {address}?',
   'texts.withdrawWhat':
     'The link stops working at once, and only you can change the text. What others have changed already stays.',
   'texts.ready': 'The edit link of {address} is ready',
   'texts.readyWhat':
-    'Whoever has the link can change the text, so give it only to people who should. It works while the text is online.',
+    'Whoever has the link can read and change the text, also when the site has a password or is for the internal network only, so give it only to people who should. If you allowed pictures in this text, they can add pictures from any server, which then learns the network address of every reader. The link works while the text is online.',
   'texts.withdrawn': 'The edit link of {address} is withdrawn.',
+  'texts.withdrawnPending':
+    'The edit link of {address} is withdrawn. A change that was sent before is just being published and still appears: look at the text in a moment.',
   'texts.lostLink':
     'The server did not answer in time, but it has made a new link, which nobody has seen. Make another one.',
   'edit.title': 'Edit a text',
@@ -107,14 +109,16 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'texts.withdrawOne': 'Link zurückziehen: {address}',
   'texts.askReplace': 'Einen neuen Bearbeitungslink für {address} machen?',
   'texts.replaceWhat':
-    'Der jetzige Link gilt sofort nicht mehr. Wer weitermachen soll, braucht den neuen.',
+    'Der jetzige Link gilt sofort nicht mehr. Wer weitermachen soll, braucht den neuen. Eine Änderung, die vorher kam, kann noch erscheinen.',
   'texts.askWithdraw': 'Den Bearbeitungslink von {address} zurückziehen?',
   'texts.withdrawWhat':
     'Der Link gilt sofort nicht mehr, und nur du kannst den Text ändern. Was andere schon geändert haben, bleibt.',
   'texts.ready': 'Der Bearbeitungslink von {address} ist fertig',
   'texts.readyWhat':
-    'Wer den Link hat, kann den Text ändern. Gib ihn also nur Leuten, die das sollen. Er funktioniert, solange der Text online ist.',
+    'Wer den Link hat, kann den Text lesen und ändern, auch wenn die Seite ein Passwort hat oder nur für das interne Netz ist. Gib ihn also nur Leuten, die das sollen. Hast du in diesem Text Bilder erlaubt, können sie Bilder von jedem Server einfügen, und der erfährt dann die Netzwerkadresse aller, die den Text lesen. Der Link funktioniert, solange der Text online ist.',
   'texts.withdrawn': 'Der Bearbeitungslink von {address} ist zurückgezogen.',
+  'texts.withdrawnPending':
+    'Der Bearbeitungslink von {address} ist zurückgezogen. Eine Änderung, die vorher kam, wird gerade veröffentlicht und erscheint noch: Sieh dir den Text gleich noch einmal an.',
   'texts.lostLink':
     'Der Server hat nicht rechtzeitig geantwortet, aber einen neuen Link gemacht, den niemand gesehen hat. Mach noch einen.',
   'edit.title': 'Text bearbeiten',

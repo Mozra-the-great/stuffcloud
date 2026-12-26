@@ -31,10 +31,11 @@ use serde::de::{Deserializer, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use stuffcloud_core::api_token::DAY_MS;
 use stuffcloud_core::body::{MAX_FIELD_ERRORS, Writable};
-use stuffcloud_core::etag::Condition;
+use stuffcloud_core::etag::{Condition, EntityTag};
 use stuffcloud_core::lean::parse_lean;
 use stuffcloud_core::lifetime::Lifetime;
 use stuffcloud_core::path::SafeRelPath;
+use stuffcloud_core::scope::{Area, Level, Permission, Scopes};
 use stuffcloud_core::settings::BYTES_PER_ENTRY;
 use stuffcloud_core::site_request::TextQuery;
 use stuffcloud_core::site_state::Refusal;
@@ -59,7 +60,8 @@ use crate::incoming::{Broken, Incoming};
 use crate::middleware::within;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{
-    WriteChange, not_a_document, preconditions, require_json, rfc3339, write_query,
+    WriteChange, not_a_document, precondition_failed, preconditions, require_json, rfc3339,
+    write_query,
 };
 use crate::site_files::to_the_end;
 use crate::site_work::{BATCH, by_itself, carry_out, note_unreadable};
@@ -245,16 +247,35 @@ pub struct LinkedTextWritten {
 enum Editor {
     /// The account that the site belongs to.
     Owner(Host, SiteKeyPath),
-    /// Whoever has the edit link.
-    Link(EditCaller),
+    /// Whoever has the edit link, with what a link can use of the rights of the owner.
+    Link(EditCaller, Scopes),
 }
 
 impl Editor {
+    fn link(link: EditCaller) -> Self {
+        let scopes = Scopes::of([Permission::new(Area::Sites, Level::Write)]);
+        Self::Link(link, scopes)
+    }
+
+    /// Whether what the caller has read is the text that is there, for whoever has a link: such a request is to cost next to nothing when it is
+    /// not. The transaction that writes looks again, and only that one counts.
+    fn up_to_date(
+        &self,
+        before: Option<&TextRecord>,
+        wanted: &Preconditions,
+    ) -> Result<(), Problem> {
+        let tag = before.and_then(|text| EntityTag::strong(&text.etag).ok());
+        match self {
+            Self::Link(..) if !wanted.allow(tag.as_ref()) => Err(precondition_failed()),
+            _ => Ok(()),
+        }
+    }
+
     /// The account whose limits count.
     const fn user_id(&self) -> i64 {
         match self {
             Self::Owner(host, _key) => host.user_id(),
-            Self::Link(link) => link.owner_id,
+            Self::Link(link, _scopes) => link.owner_id,
         }
     }
 
@@ -262,7 +283,7 @@ impl Editor {
     const fn holder(&self) -> Holder {
         match self {
             Self::Owner(host, _key) => Holder::Account(host.user_id()),
-            Self::Link(link) => Holder::Links(link.owner_id),
+            Self::Link(link, _scopes) => Holder::Links(link.owner_id),
         }
     }
 
@@ -270,8 +291,10 @@ impl Editor {
     const fn owner(&self) -> SiteOwner<'_> {
         match self {
             Self::Owner(host, _key) => host.owner(),
-            Self::Link(link) => SiteOwner::Session {
+            // Not a session: a service account has none, and its texts can have a link too.
+            Self::Link(link, scopes) => SiteOwner::Token {
                 user_id: link.owner_id,
+                scopes,
             },
         }
     }
@@ -284,7 +307,7 @@ impl Editor {
     fn unknown(&self) -> Problem {
         match self {
             Self::Owner(_host, key) => key.unknown(),
-            Self::Link(_) => edit_link_refused(),
+            Self::Link(..) => edit_link_refused(),
         }
     }
 
@@ -292,7 +315,7 @@ impl Editor {
     fn find(&self, db: &Database, now: i64) -> Result<Site, Problem> {
         match self {
             Self::Owner(host, key) => find(db, key, host.whose()),
-            Self::Link(link) => {
+            Self::Link(link, _scopes) => {
                 let open = db.find_edit_link(&link.token_hash, now).map_err(failed)?;
                 let id = open.ok_or_else(|| self.unknown())?.site;
                 db.site_by_id(id, self.whose())
@@ -306,7 +329,7 @@ impl Editor {
     fn parse(&self, body: &[u8], before: Option<&TextRecord>) -> Result<TextSpec, Problem> {
         match self {
             Self::Owner(..) => parse_text(body),
-            Self::Link(_) => {
+            Self::Link(..) => {
                 let text: LinkedTextSpec = parse_lean(body).map_err(not_a_document)?;
                 Ok(TextSpec {
                     title: text.title,
@@ -671,6 +694,10 @@ async fn replace(
     // The room and the check are about the same settings, so no text is larger than what is reserved for it. The setting may have changed since the
     // body began. How large the text is nobody knows before it is read, but no larger than its body.
     let allowed = allowed(&state, site, wanted.editor.whose()).await?;
+    // Somebody else may have been first while this one waited.
+    wanted
+        .editor
+        .up_to_date(allowed.before.as_ref(), &wanted.preconditions)?;
     let room = Room::of(&allowed.settings, allowed.before.as_ref());
     let shares = Shares::of_text(length(body.len())).min(room.largest());
     let _rendering = hosting.begin_rendering(room, shares).await?;
@@ -770,6 +797,8 @@ async fn put_inner(
     let _files = hosting.files()?;
     let holder = wanted.editor.holder();
     let (site, room) = found(state, &wanted.editor).await?;
+    let before = site.text.as_ref().map(|text| &text.record);
+    wanted.editor.up_to_date(before, &wanted.preconditions)?;
     let most = body_bytes(room.bytes());
     // Whoever does not say how much comes gets a place for the most.
     let shares = Shares::of_body(
@@ -854,7 +883,7 @@ async fn put_linked(state: &AppState, request: Request<Body>) -> Result<Response
     require_json(&parts.headers)?;
     let wanted = Wanted {
         parts,
-        editor: Editor::Link(link),
+        editor: Editor::link(link),
         preconditions,
         lifetime: None,
         ctx,
@@ -1096,7 +1125,7 @@ async fn answer(
         let bytes = blocking(move || {
             match editor {
                 Editor::Owner(..) => serde_json::to_vec(&text),
-                Editor::Link(_) => serde_json::to_vec(&LinkedTextDocument::from(text)),
+                Editor::Link(..) => serde_json::to_vec(&LinkedTextDocument::from(text)),
             }
             .map_err(|error| Problem::internal(&error))
         })
@@ -1171,7 +1200,7 @@ pub async fn get_site_text(
 pub async fn get_linked_text(State(state): State<AppState>, request: Request<Body>) -> Response {
     let (parts, _body) = request.into_parts();
     match link_of(&parts) {
-        Ok(link) => get_inner(&state, &Editor::Link(link)).await,
+        Ok(link) => get_inner(&state, &Editor::link(link)).await,
         Err(problem) => Err(problem),
     }
     .map_err(for_link)

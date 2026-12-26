@@ -32,6 +32,11 @@ export class MockTexts {
     this.#origin = origin;
   }
 
+  /** Somebody else changes the texts. */
+  changed(): void {
+    this.#version += 1;
+  }
+
   /** The version that a change is based on. */
   get etag(): string {
     return `"text-${String(this.#version)}"`;
@@ -77,7 +82,7 @@ export class MockTexts {
     if (text === undefined) {
       return problem(404, 'not-found');
     }
-    if (request.headers()['if-match'] !== this.etag) {
+    if (![undefined, this.etag].includes(request.headers()['if-match'])) {
       return problem(412, 'precondition-failed');
     }
     this.#version += 1;

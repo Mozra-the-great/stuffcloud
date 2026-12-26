@@ -14629,7 +14629,7 @@ export interface operations {
                 readonly dry_run?: boolean;
             };
             readonly header?: {
-                /** @description Write only if the current ETag of the site matches */
+                /** @description Write only if the current ETag of the site matches. Every change through the link makes another one, so leave this out to end a link */
                 readonly "If-Match"?: string | null;
                 /** @description Write only if the current ETag of the site does not match */
                 readonly "If-None-Match"?: string | null;
@@ -14742,7 +14742,7 @@ export interface operations {
                 readonly dry_run?: boolean;
             };
             readonly header?: {
-                /** @description Write only if the current ETag of the site matches */
+                /** @description Write only if the current ETag of the site matches. Every change through the link makes another one, so leave this out to end a link */
                 readonly "If-Match"?: string | null;
                 /** @description Write only if the current ETag of the site does not match */
                 readonly "If-None-Match"?: string | null;
@@ -14765,7 +14765,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description Only the owner of the site changes the text (or a dry run). A change that came through the link before stays */
+            /** @description The link takes no change any more (or a dry run). What came through it before stays, and a version that is being published at this moment still appears: `resource.meta.version.state` is `publishing` then */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;

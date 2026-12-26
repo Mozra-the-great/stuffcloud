@@ -55,7 +55,7 @@ export const en = {
   'account.signOut': 'Sign out',
   'account.signOutEverywhere': 'Sign out everywhere',
   'account.everywhereHint':
-    'Ends the sessions of all your browsers and devices. API tokens stay valid.',
+    'Ends the sessions of all your browsers and devices. API tokens stay valid, and so do the edit links of your texts.',
   'account.signingOut': 'Signing out',
   'account.signedOut': 'You are signed out.',
   'account.signedOutEverywhere': {
@@ -115,7 +115,7 @@ export const en = {
   'reset.effect':
     'With the new password, every session and every API token of the account ends. Passkeys, the second factor and linked accounts of a sign-in provider stay: the new password alone does not lock out someone who added a passkey or linked an account of their own.',
   'reset.done':
-    'The new password is set. Every session and every API token of the account has ended. Passkeys, the second factor and linked accounts of a sign-in provider stayed as they were: sign in, remove every passkey you do not know and unlink every account that is not yours on the page “Sign-in provider”, also while this server uses no provider: your account page links to it below the last changes. If you cannot sign in, ask the administrator of this server.',
+    'The new password is set. Every session and every API token of the account has ended. Passkeys, the second factor and linked accounts of a sign-in provider stayed as they were: sign in, remove every passkey you do not know and unlink every account that is not yours on the page “Sign-in provider”, also while this server uses no provider: your account page links to it below the last changes. Edit links of your texts still work too: withdraw those you do not know on the page “Who can change your texts”. If you cannot sign in, ask the administrator of this server.',
   'reset.linkBroken': 'This link is incomplete. Open it again from the message you got.',
   'reset.linkUsed':
     'This link does not work: it was used, has expired or was replaced by a newer one. The password was not changed.',
@@ -295,7 +295,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'account.signOut': 'Abmelden',
   'account.signOutEverywhere': 'Überall abmelden',
   'account.everywhereHint':
-    'Beendet die Sitzungen aller deiner Browser und Geräte. API-Tokens bleiben gültig.',
+    'Beendet die Sitzungen aller deiner Browser und Geräte. API-Tokens bleiben gültig, die Bearbeitungslinks deiner Texte auch.',
   'account.signingOut': 'Abmeldung läuft',
   'account.signedOut': 'Du bist abgemeldet.',
   'account.signedOutEverywhere': {
@@ -354,7 +354,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'reset.effect':
     'Mit dem neuen Passwort enden alle Sitzungen und alle API-Tokens des Kontos. Passkeys, der zweite Faktor und verknüpfte Konten eines Anmeldeanbieters bleiben: Wer einen eigenen Passkey hinzugefügt oder ein eigenes Konto verknüpft hat, ist mit dem neuen Passwort allein nicht ausgesperrt.',
   'reset.done':
-    'Das neue Passwort ist gesetzt. Alle Sitzungen und alle API-Tokens des Kontos sind beendet. Passkeys, der zweite Faktor und verknüpfte Konten eines Anmeldeanbieters sind geblieben: Melde dich an, entferne jeden Passkey, den du nicht kennst, und löse auf der Seite „Anmeldeanbieter“ jede Verknüpfung, die nicht deine ist, auch wenn dieser Server gerade keinen Anbieter benutzt: Der Link dorthin steht auf deiner Kontoseite unter den letzten Änderungen. Kannst du dich nicht anmelden, frage die Administration dieses Servers.',
+    'Das neue Passwort ist gesetzt. Alle Sitzungen und alle API-Tokens des Kontos sind beendet. Passkeys, der zweite Faktor und verknüpfte Konten eines Anmeldeanbieters sind geblieben: Melde dich an, entferne jeden Passkey, den du nicht kennst, und löse auf der Seite „Anmeldeanbieter“ jede Verknüpfung, die nicht deine ist, auch wenn dieser Server gerade keinen Anbieter benutzt: Der Link dorthin steht auf deiner Kontoseite unter den letzten Änderungen. Auch Bearbeitungslinks deiner Texte gelten weiter: Zieh auf der Seite „Wer deine Texte ändern kann“ die zurück, die du nicht kennst. Kannst du dich nicht anmelden, frage die Administration dieses Servers.',
   'reset.linkBroken':
     'Dieser Link ist unvollständig. Öffne ihn noch einmal aus der Nachricht, die du bekommen hast.',
   'reset.linkUsed':

@@ -4,7 +4,8 @@
 //! - **The secret is shown once**, in the answer that makes it, and lies in the fragment of the link, which a browser sends to no server
 //!   (ADR 0030). The database has its hash.
 //! - **A text has one link or none.** Making one ends the one before.
-//! - **Withdrawing has no pace**, because it must work at any time.
+//! - **Withdrawing has no pace**, because it must work at any time. For the same reason a client leaves `If-Match` out when it ends a link: whoever
+//!   has the link can change the tag of the site at any time.
 
 use std::fmt;
 
@@ -94,7 +95,7 @@ async fn set_inner(
     params(
         SiteKeyPath,
         ("dry_run" = Option<bool>, Query, description = "Check only, change nothing"),
-        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag of the site matches"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag of the site matches. Every change through the link makes another one, so leave this out to end a link"),
         ("If-None-Match" = Option<String>, Header, description = "Write only if the current ETag of the site does not match"),
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
     ),
@@ -129,12 +130,12 @@ pub async fn set_edit_link(
     params(
         SiteKeyPath,
         ("dry_run" = Option<bool>, Query, description = "Check only, change nothing"),
-        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag of the site matches"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag of the site matches. Every change through the link makes another one, so leave this out to end a link"),
         ("If-None-Match" = Option<String>, Header, description = "Write only if the current ETag of the site does not match"),
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
     ),
     responses(
-        (status = 200, description = "Only the owner of the site changes the text (or a dry run). A change that came through the link before stays", body = SiteWritten),
+        (status = 200, description = "The link takes no change any more (or a dry run). What came through it before stays, and a version that is being published at this moment still appears: `resource.meta.version.state` is `publishing` then", body = SiteWritten),
         (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the permission sites:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),

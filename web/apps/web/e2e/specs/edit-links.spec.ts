@@ -76,6 +76,8 @@ test('an owner makes, replaces and withdraws a link with the keyboard alone', as
   await expect(page.getByText(EDIT_SECRET)).toHaveCount(0);
   await a11y.check(page, 'own texts, with a link');
 
+  // Whoever has the link goes on changing the text, and does not hold its owner up with that.
+  api.texts.changed();
   await hit(page, 'New link for garden.example.org');
   await expect(step(page, 'Make a new edit link for garden.example.org?')).toBeFocused();
   await a11y.check(page, 'own texts, new link, question');
@@ -86,6 +88,7 @@ test('an owner makes, replaces and withdraws a link with the keyboard alone', as
   await hit(page, 'Withdraw the link of garden.example.org');
   await expect(step(page, 'Withdraw the edit link of garden.example.org?')).toBeFocused();
   await a11y.check(page, 'own texts, withdrawal, question');
+  api.texts.changed();
   await hit(page, 'Withdraw the link');
   await expect(status(page)).toHaveText('The edit link of garden.example.org is withdrawn.');
   await expect(row(page, 'garden.example.org')).toContainText('None: only you');

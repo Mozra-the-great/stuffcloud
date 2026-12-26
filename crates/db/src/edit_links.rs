@@ -4,8 +4,8 @@
 //! - **The database has the hash of the secret**, as of every other token, and when the link was made.
 //! - **A link opens a text only while the web server serves it** ([`Database::find_edit_link`]): not one that is over or offline, whose zone is
 //!   switched off, or whose account is disabled. Nothing is written for that, so the link works again when the text is back.
-//! - **It is looked at again inside every write** of the request that came with it ([`crate::caller`]), so nothing is changed any more once the
-//!   answer to the withdrawal is out.
+//! - **It is looked at again inside every write** of the request that came with it ([`crate::caller`]), so none begins once the answer to
+//!   the withdrawal is out. A text whose publish had begun by then still appears: the app finishes every publish by itself (ADR 0049).
 
 use rusqlite::{Connection, OptionalExtension, params};
 use stuffcloud_core::site_state::Refusal;
@@ -118,7 +118,8 @@ impl Database {
         close(tx, SiteStep::Done(Change::Updated, Box::new(site)), ctx)
     }
 
-    /// Withdraws the edit link of a site of `whose`: from the answer on nobody changes the text with it.
+    /// Withdraws the edit link of a site of `whose`: from the answer on it takes no change any more. A version that is being published at
+    /// that moment goes on, and the site that is returned has it.
     ///
     /// # Errors
     ///

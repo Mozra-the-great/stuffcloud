@@ -101,7 +101,8 @@
     }
     const { address } = text;
     if (answer.kind === 'done') {
-      desk.result = () => t('texts.withdrawn', { address });
+      const { pending } = answer;
+      desk.result = () => t(pending ? 'texts.withdrawnPending' : 'texts.withdrawn', { address });
       await desk.load();
     } else {
       await desk.stop(
@@ -215,7 +216,7 @@
             copy={t('once.copyLink')}
             name={t('once.link')}
             ondone={() => {
-              // The new link has changed the version of the site, so the rows are locked until the list is read again.
+              // The list does not know the new link yet, so the rows are locked until it is read again: a first link would be replaced unasked.
               void desk.run(async () => {
                 await show({ kind: 'list' });
                 await desk.load();

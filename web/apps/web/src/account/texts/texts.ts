@@ -14,8 +14,6 @@ export interface OwnText {
   /** Empty when it has none. */
   readonly title: string;
   readonly state: SiteState;
-  /** For `If-Match`: what is written is based on this state. */
-  readonly etag: string;
   /** Since when it has an edit link; `undefined`: it has none. */
   readonly since: Date | undefined;
 }
@@ -27,7 +25,7 @@ function textOf({ meta }: Readonly<Record<string, unknown>>): OwnText | 'other' 
   if (!isRecord(meta)) {
     return undefined;
   }
-  const { zone: domain, name, address, etag, text } = meta;
+  const { zone: domain, name, address, text } = meta;
   // Missing or null when it is none.
   if (!isRecord(text)) {
     return 'other';
@@ -40,11 +38,10 @@ function textOf({ meta }: Readonly<Record<string, unknown>>): OwnText | 'other' 
   return isText(domain) &&
     isText(name) &&
     isText(address) &&
-    isText(etag) &&
     isText(title) &&
     state !== undefined &&
     (linked === undefined) === (since === undefined)
-    ? { domain, name, address, title, state, etag, since }
+    ? { domain, name, address, title, state, since }
     : undefined;
 }
 
@@ -60,8 +57,11 @@ export interface LinkMade {
   readonly link: string;
 }
 
-const paramsOf = ({ domain, name, etag }: OwnText) =>
-  ({ params: { path: { domain, name }, header: { 'If-Match': etag } } }) as const;
+/**
+ * Without `If-Match`: every change through the link makes another version of the text, so whoever has the link could go on changing it and
+ * keep its owner from ending the link.
+ */
+const paramsOf = ({ domain, name }: OwnText) => ({ params: { path: { domain, name } } }) as const;
 
 /** Makes the edit link of a text. The one it had opens nothing any more. */
 export async function makeLink(session: SessionStore, text: OwnText): Promise<LinkMade | Stop> {
@@ -74,13 +74,25 @@ export async function makeLink(session: SessionStore, text: OwnText): Promise<Li
     : stopOf(reply);
 }
 
-/** Withdraws the edit link: from the answer on nobody changes the text with it. */
-export async function withdrawLink(
-  session: SessionStore,
-  text: OwnText,
-): Promise<{ readonly kind: 'done' } | Stop> {
+export interface LinkGone {
+  readonly kind: 'done';
+  /** Whether a version was just being published. It was sent before, maybe with the link, and still appears. */
+  readonly pending: boolean;
+}
+
+/** Whether the site of an answer has a version that is being published. */
+function publishing(data: Readonly<Record<string, unknown>>): boolean {
+  const resource = data['resource'];
+  const meta = isRecord(resource) ? resource['meta'] : undefined;
+  const version = isRecord(meta) ? meta['version'] : undefined;
+  return isRecord(version) && version['state'] === 'publishing';
+}
+
+/** Withdraws the edit link: from the answer on it takes no change any more. */
+export async function withdrawLink(session: SessionStore, text: OwnText): Promise<LinkGone | Stop> {
   const reply = await session.write((client) =>
     client.DELETE('/api/v1/sites/{domain}/{name}/text/edit-link', paramsOf(text)),
   );
-  return isRecord(reply?.data) ? { kind: 'done' } : stopOf(reply);
+  const data: unknown = reply?.data;
+  return isRecord(data) ? { kind: 'done', pending: publishing(data) } : stopOf(reply);
 }

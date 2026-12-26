@@ -11,7 +11,7 @@ use stuffcloud_core::zone::Zone;
 use stuffcloud_text::page::POLICY;
 
 use crate::attacks::{NAMES, payloads};
-use crate::common::{APP_ORIGIN, Browser, EPOCH, Reply, csrf_headers};
+use crate::common::{APP_ORIGIN, Browser, EPOCH, Reply, bearer, csrf_headers};
 use crate::hosted::{
     DAY, Fault, GARDEN, Gate, HOUR, Hosted, MEADOW, Piece, Script, When, open_zone, put_zone,
 };
@@ -591,7 +591,8 @@ async fn the_links_of_an_account_have_a_pace_and_places_of_their_own() {
     assert_eq!(second.status, 412, "{}", second.text());
 }
 
-/// Once the answer to the withdrawal is out, nothing that is on its way changes the text.
+/// Once the answer to the withdrawal is out, no change through the link begins, also when its body and its files are there. One that is being
+/// published by then is another case, see below.
 #[tokio::test]
 async fn a_change_on_its_way_ends_with_its_link() {
     let hosted = Hosted::new().await;
@@ -625,6 +626,154 @@ async fn a_change_on_its_way_ends_with_its_link() {
         assert_eq!(hosted.first_file_on_disk(), "one", "{ends}");
     }
     assert_eq!(hosted.actors("site.published").len(), 1);
+}
+
+/// The app finishes every publish by itself (ADR 0049). So a change that is being published when its link ends still appears. The answer to the
+/// owner has that version, and it does not wait for it.
+#[tokio::test]
+async fn a_change_that_is_being_published_outlives_its_link() {
+    let hosted = Hosted::new().await;
+    hosted.text(GARDEN, "one").await;
+    for method in [Method::DELETE, Method::POST] {
+        let secret = hosted.link(GARDEN).await;
+        let etag = hosted.read_with(&secret).await;
+        let etag = etag.header("etag").unwrap().to_owned();
+        let gate = hosted.store.hold("publish", When::Before);
+        let text = linked(&format!("just before {method}"));
+        let change = hosted.change_if(&secret, LINKED, Some(&etag), &text);
+        let end = async {
+            gate.arrived().await;
+            let reply = hosted
+                .ask(&hosted.alice, method.clone(), &link_path(GARDEN), None)
+                .await;
+            assert!(reply.status.is_success(), "{method}: {}", reply.text());
+            let version = reply.json()["resource"]["meta"]["version"].clone();
+            assert_eq!(version["state"], "publishing", "{method}");
+            let _refused = hosted.refused(&secret).await;
+            gate.open();
+        };
+        let (reply, ()) = tokio::join!(change, end);
+        assert_eq!(reply.status, 200, "{method}: {}", reply.text());
+        let now = format!("just before {method}");
+        assert_eq!(hosted.first_file(GARDEN).await, now);
+        assert_eq!(hosted.first_file_on_disk(), now);
+        let _refused = hosted.refused(&secret).await;
+    }
+    // Nothing is on its way any more, and the answer says that too.
+    let reply = hosted
+        .ask(&hosted.alice, Method::DELETE, &link_path(GARDEN), None)
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_ne!(
+        reply.json()["resource"]["meta"]["version"]["state"],
+        "publishing"
+    );
+}
+
+/// The finding: every change through the link makes another version of the site. An owner who has to name the one that they have seen never gets
+/// to end the link of somebody who goes on changing the text.
+#[tokio::test]
+async fn whoever_goes_on_changing_the_text_does_not_hold_up_the_end_of_the_link() {
+    let hosted = Hosted::new().await;
+    hosted.text(GARDEN, "one").await;
+    for method in [Method::POST, Method::DELETE] {
+        let secret = hosted.link(GARDEN).await;
+        let seen = hosted.meta(GARDEN).await["etag"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // The tag of a site is about when it was changed.
+        hosted.app.clock.advance(1);
+        let text = linked(&format!("before {method}"));
+        assert_eq!(hosted.change_with(&secret, &text).await.status, 200);
+        let mut headers = hosted.alice.write_headers();
+        headers.push(("if-match".to_owned(), seen));
+        hosted
+            .app
+            .call(method.clone(), &link_path(GARDEN), &headers, None)
+            .await
+            .assert_problem(412, "precondition-failed");
+        assert_eq!(hosted.read_with(&secret).await.status, 200);
+        let reply = hosted
+            .ask(&hosted.alice, method.clone(), &link_path(GARDEN), None)
+            .await;
+        assert!(reply.status.is_success(), "{method}: {}", reply.text());
+        let _refused = hosted.refused(&secret).await;
+    }
+}
+
+/// A change of a version that is gone costs nothing: neither is its body read, nor does it wait for the site.
+#[tokio::test]
+async fn a_change_of_an_old_version_is_refused_at_once() {
+    let hosted = Hosted::new().await;
+    hosted.text(GARDEN, "one").await;
+    let secret = hosted.link(GARDEN).await;
+    let old = hosted.read_with(&secret).await;
+    let old = old.header("etag").unwrap().to_owned();
+    assert_eq!(hosted.put_text(GARDEN, &notes("two")).await.status, 200);
+    // The owner is at it again, and has the site for themselves until the gate opens.
+    let gate = hosted.store.hold("create", When::Before);
+    let three = notes("three");
+    let owner = hosted.put_text(GARDEN, &three);
+    let meanwhile = async {
+        gate.arrived().await;
+        let body = Gate::new();
+        let mut request = Request::put(LINKED)
+            .header("content-type", "application/json")
+            .header("if-match", old.as_str());
+        for (name, value) in with_secret(&secret) {
+            request = request.header(name, value);
+        }
+        // The rest of the body never comes.
+        let pieces = [Piece::Data(br#"{"title": "#), Piece::Held(body)];
+        let request = request.body(Script::body(pieces)).unwrap();
+        let reply = hosted.app.send(request).await;
+        reply.assert_problem(412, "precondition-failed");
+        gate.open();
+    };
+    let (reply, ()) = tokio::join!(owner, meanwhile);
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(hosted.first_file(GARDEN).await, "three");
+}
+
+/// A service account has no sessions. The link of its text is as good as that of a person, and the rules of the zone hold for it.
+#[tokio::test]
+async fn the_text_of_a_service_account_can_have_a_link() {
+    let hosted = Hosted::new().await;
+    let token = hosted
+        .app
+        .service_token("robot", Role::User, &["sites:read", "sites:write"]);
+    let headers = [bearer(&token)];
+    let site = json!({"visibility": "public"});
+    let text = notes("one");
+    for (path, body) in [(GARDEN.to_owned(), &site), (path(GARDEN), &text)] {
+        let made = hosted
+            .app
+            .call(Method::PUT, &path, &headers, Some(body))
+            .await;
+        assert!(made.status.is_success(), "{path}: {}", made.text());
+    }
+    let made = hosted
+        .app
+        .call(Method::POST, &link_path(GARDEN), &headers, None)
+        .await;
+    let secret = secret_of(&made);
+    let changed = hosted.change_with(&secret, &linked("two")).await;
+    assert_eq!(changed.status, 200, "{}", changed.text());
+    assert_eq!(hosted.first_file_on_disk(), "two");
+    put_zone(
+        &hosted.app,
+        "example.org",
+        &Zone {
+            hosting_roles: vec![Role::Admin],
+            ..open_zone()
+        },
+    );
+    hosted
+        .change_with(&secret, &linked("three"))
+        .await
+        .assert_problem(403, "forbidden");
+    assert_eq!(hosted.first_file_on_disk(), "two");
 }
 
 /// SPEC 14: every attack that a text can carry, stored through a link: the page is the one that the same text of the owner gets, and has nothing
@@ -732,7 +881,7 @@ async fn a_token_makes_and_withdraws_a_link() {
     let id = user.session.user.id;
     let token = |name: &str, scope: &'static str| {
         let secret = hosted.app.token_for(id, name, &[scope], None);
-        vec![crate::common::bearer(&secret)]
+        vec![bearer(&secret)]
     };
     let at = link_path(GARDEN);
     let reader = token("reader", "sites:read");

@@ -68,7 +68,6 @@ const GARDEN: OwnText = {
   address: 'garden.example.org',
   title: 'Notes',
   state: 'published',
-  etag: '"one"',
   since: undefined,
 };
 
@@ -187,7 +186,6 @@ describe('reading the own texts', () => {
     ['no domain', site(1, { zone: 1 })],
     ['no name', site(1, { name: undefined })],
     ['no address', site(1, { address: null })],
-    ['no version', site(1, { etag: undefined })],
     ['an unknown state', site(1, { state: 'lost' })],
     ['a title that is none', site(1, {}, { title: 1 })],
     ['a time that is none', site(1, {}, { title: '', edit_link_since: 'yesterday' })],
@@ -204,19 +202,36 @@ describe('reading the own texts', () => {
 });
 
 describe('the link of a text', () => {
-  it('is made and withdrawn from the version that the visitor has seen', async () => {
+  // Whoever has the link changes the version at any time, and would keep the owner from ending it.
+  it('is made and withdrawn whatever the version of the text is', async () => {
     const [session, server] = store((fake) => {
       fake.on(MAKE, json({ result: 'updated', link: URL_ }, 201));
       fake.on(WITHDRAW, json({ result: 'updated' }));
     });
     await expect(makeLink(session, GARDEN)).resolves.toEqual({ kind: 'done', link: URL_ });
-    await expect(withdrawLink(session, GARDEN)).resolves.toEqual({ kind: 'done' });
+    await expect(withdrawLink(session, GARDEN)).resolves.toEqual({
+      kind: 'done',
+      pending: false,
+    });
     expect(
       server.seen.slice(1).map(({ operation, based, token }) => [operation, based, token]),
     ).toEqual([
-      [MAKE, '"one"', TOKENS.second],
-      [WITHDRAW, '"one"', TOKENS.second],
+      [MAKE, undefined, TOKENS.second],
+      [WITHDRAW, undefined, TOKENS.second],
     ]);
+  });
+
+  it.each([
+    [{ resource: { meta: { version: { state: 'publishing' } } } }, true],
+    [{ resource: { meta: { version: { state: 'filling' } } } }, false],
+    [{ resource: { meta: { version: null } } }, false],
+    [{ resource: { meta: null } }, false],
+    [{ resource: null }, false],
+  ])('says whether a change still appears after the withdrawal: %j', async (answer, pending) => {
+    const [session] = store((server) => {
+      server.on(WITHDRAW, json({ result: 'updated', ...answer }));
+    });
+    await expect(withdrawLink(session, GARDEN)).resolves.toEqual({ kind: 'done', pending });
   });
 
   it.each([
@@ -496,13 +511,13 @@ describe('the page of the owner', () => {
     await press(user, 'New link');
     await screen.findByText(URL_);
     await press(user, 'Done');
-    // The secret goes at once; the row still has the version before the new link.
+    // The secret goes at once; the row does not know the new link yet.
     expect(document.body.innerHTML).not.toContain(SECRET);
     const withdraw = (): HTMLButtonElement =>
       screen.getByRole('button', { name: 'Withdraw the link of garden.example.org' });
     expect(withdraw().disabled).toBe(true);
     const now = { title: 'Notes', edit_link_since: SINCE };
-    answer(sites([site(1, { etag: '"two"' }, now)]));
+    answer(sites([site(1, {}, now)]));
     await vi.waitFor(() => {
       expect(withdraw().disabled).toBe(false);
     });
@@ -510,7 +525,7 @@ describe('the page of the owner', () => {
     await press(user, 'Withdraw the link of garden.example.org');
     await press(user, 'Withdraw the link');
     await screen.findByText('The edit link of garden.example.org is withdrawn.');
-    expect(server.seen.find(({ operation }) => operation === WITHDRAW)?.based).toBe('"two"');
+    expect(server.operations()).toContain(WITHDRAW);
   });
 
   it('asks before it replaces one, and does nothing when the visitor does not want it', async () => {
@@ -539,6 +554,18 @@ describe('the page of the owner', () => {
     await press(user, 'Withdraw the link');
     await screen.findByText('The edit link of garden.example.org is withdrawn.');
     expect(cells()[2]).toBe('None: only you');
+  });
+
+  it('says that a change still appears after the withdrawal', async () => {
+    const { user } = start((fake) => {
+      fake.on(SITES, sites([linkedSite()]), sites([site(1)]));
+      const resource = { meta: { version: { state: 'publishing' } } };
+      fake.on(WITHDRAW, json({ result: 'updated', resource }));
+    });
+    await screen.findByText('garden.example.org');
+    await press(user, 'Withdraw the link of garden.example.org');
+    await press(user, 'Withdraw the link');
+    await screen.findByText(/is withdrawn\. A change that was sent before is just being published/);
   });
 
   it.each([
@@ -573,7 +600,7 @@ describe('the page of the owner', () => {
     expect(screen.getByRole('heading', { name: 'Your texts' })).toBeTruthy();
   });
 
-  it('goes back to the list when the text has changed meanwhile', async () => {
+  it('goes back to the list when the server says that the text has changed', async () => {
     const { user } = start((fake) => {
       fake.on(SITES, sites([linkedSite()]));
       fake.on(MAKE, problem(412, 'precondition-failed'));

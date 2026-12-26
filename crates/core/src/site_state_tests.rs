@@ -66,16 +66,13 @@ fn the_names() {
         (Refusal::EndPassed, "the new end is not in the future"),
         (
             Refusal::Text,
-            "the site is a text: it takes no files, and is replaced as a whole at its address with /text",
+            "the site is a text: it takes no files, and is replaced as a whole at its address with /text; /text/to-files makes it a site with files",
         ),
         (
             Refusal::Files,
-            "the site has files of its own, so it cannot become a text",
+            "the site has files of its own: a text takes their place only with replace_files=true, and they are gone then",
         ),
-        (
-            Refusal::NoText,
-            "the site is not a text, so it can have no edit link",
-        ),
+        (Refusal::NoText, "the site is not a text"),
     ] {
         assert_eq!(refusal.to_string(), text);
     }

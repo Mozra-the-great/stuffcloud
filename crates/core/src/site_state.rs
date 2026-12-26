@@ -172,9 +172,9 @@ pub enum Refusal {
     EndPassed,
     /// The site is a text, so it has no versions that somebody fills with files.
     Text,
-    /// The site has files of its own, so it cannot become a text.
+    /// The site has files of its own, and nobody said that a text may take their place.
     Files,
-    /// The site is no text, so there is nothing that an edit link could open.
+    /// The site is no text, so there is nothing that an edit link could open or that could become files.
     NoText,
 }
 
@@ -192,10 +192,12 @@ impl fmt::Display for Refusal {
             Self::NeedsEnd => f.write_str("the site needs a new end"),
             Self::EndPassed => f.write_str("the new end is not in the future"),
             Self::Text => f.write_str(
-                "the site is a text: it takes no files, and is replaced as a whole at its address with /text",
+                "the site is a text: it takes no files, and is replaced as a whole at its address with /text; /text/to-files makes it a site with files",
             ),
-            Self::Files => f.write_str("the site has files of its own, so it cannot become a text"),
-            Self::NoText => f.write_str("the site is not a text, so it can have no edit link"),
+            Self::Files => f.write_str(
+                "the site has files of its own: a text takes their place only with replace_files=true, and they are gone then",
+            ),
+            Self::NoText => f.write_str("the site is not a text"),
         }
     }
 }

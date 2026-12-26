@@ -83,6 +83,21 @@ export class Desk<Item> {
   }
 
   /**
+   * Reads the list again after a change that it does not show yet. The one of before is not shown meanwhile:
+   * an action on one of its rows would be about a version that is no longer there.
+   */
+  async renew(): Promise<void> {
+    this.items = undefined;
+    await this.arrive();
+    await this.load();
+    await tick();
+    // Unless the visitor has gone on to something else.
+    if (document.activeElement === document.body) {
+      this.heading?.focus();
+    }
+  }
+
+  /**
    * Says why a write changed nothing. When the list is out of date it is read again; `lost` says what became
    * of a write without an answer, from the list before and the list now.
    */

@@ -187,6 +187,22 @@ impl Action for SitePasswordRequest {
     }
 }
 
+/// `POST /api/v1/sites/{domain}/{name}/text/to-files`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ToFilesRequest {
+    /// Whether the files may be served with another type than the plain text that they are now: `true` is needed as soon as one of them
+    /// would be, and then `If-Match` has to say which text that is about. A dry run says which files these are. Absent: `false`.
+    #[serde(default)]
+    pub accept_types: bool,
+}
+
+impl Action for ToFilesRequest {
+    const REQUIRED: &'static [&'static str] = &[];
+    const OPTIONAL: &'static [&'static str] = &["accept_types"];
+}
+
 /// `POST .../versions/{version}/publish`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -216,7 +232,7 @@ impl Action for PublishRequest {
     }
 }
 
-/// The query string of `PUT /api/v1/sites/{domain}/{name}/text`. Neither says anything about the text itself, so they are not in its
+/// The query string of `PUT /api/v1/sites/{domain}/{name}/text`. None says anything about the text itself, so they are not in its
 /// document.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TextQuery {
@@ -224,15 +240,18 @@ pub struct TextQuery {
     pub dry_run: bool,
     /// As in a [`PublishRequest`]: the end of the site from now on.
     pub lifetime: Option<Lifetime>,
+    /// `replace_files=true`: the text may take the place of the files of the site, which are gone then (ADR 0071).
+    pub replace_files: bool,
 }
 
 /// The parameters of a [`TextQuery`].
-const TEXT_PARAMETERS: [Parameter; 2] = [
+const TEXT_PARAMETERS: [Parameter; 3] = [
     Parameter::new("dry_run", "true or false"),
     Parameter::new(
         "lifetime",
         "1h, 1d, 7d, 30d, permanent, or a time such as 2030-01-31T12:00:00Z",
     ),
+    Parameter::new("replace_files", "true or false"),
 ];
 
 impl TextQuery {
@@ -245,15 +264,16 @@ impl TextQuery {
         let mut parsed = Self::default();
         read(query, &TEXT_PARAMETERS, |name, value| {
             let known = find(&TEXT_PARAMETERS, name)?;
-            let invalid = ListQueryError::Invalid(known);
-            if known.name == "dry_run" {
-                parsed.dry_run = match value {
-                    "true" => true,
-                    "false" => false,
-                    _ => return Err(invalid),
-                };
-            } else {
-                parsed.lifetime = Some(parse_lifetime(value).ok_or(invalid)?);
+            let invalid = || ListQueryError::Invalid(known);
+            let flag = || match value {
+                "true" => Ok(true),
+                "false" => Ok(false),
+                _ => Err(invalid()),
+            };
+            match known.name {
+                "dry_run" => parsed.dry_run = flag()?,
+                "replace_files" => parsed.replace_files = flag()?,
+                _ => parsed.lifetime = Some(parse_lifetime(value).ok_or_else(invalid)?),
             }
             Ok(())
         })?;
@@ -404,7 +424,13 @@ mod tests {
     #[test]
     fn the_query_of_a_text() {
         let parse = |query| TextQuery::parse(query).map_err(|error| error.to_string());
-        let query = |dry_run, lifetime| Ok(TextQuery { dry_run, lifetime });
+        let query = |dry_run, lifetime| {
+            Ok(TextQuery {
+                dry_run,
+                lifetime,
+                replace_files: false,
+            })
+        };
         let week = Some(Lifetime::Preset(Preset::Week));
         assert_eq!(parse(None), query(false, None));
         assert_eq!(parse(Some("dry_run=true")), query(true, None));
@@ -413,8 +439,21 @@ mod tests {
             parse(Some("lifetime=1970-01-02T00%3A00%3A00Z")),
             query(false, Some(Lifetime::Until(86_400_000)))
         );
+        assert_eq!(parse(Some("replace_files=false")), query(false, None));
+        assert_eq!(
+            parse(Some("replace_files=true&dry_run=true")),
+            Ok(TextQuery {
+                dry_run: true,
+                lifetime: None,
+                replace_files: true,
+            })
+        );
         for (text, error) in [
             ("dry_run=1", "parameter \"dry_run\" must be true or false"),
+            (
+                "replace_files=yes",
+                "parameter \"replace_files\" must be true or false",
+            ),
             (
                 "lifetime=2d",
                 "parameter \"lifetime\" must be 1h, 1d, 7d, 30d, permanent, or a time such as 2030-01-31T12:00:00Z",

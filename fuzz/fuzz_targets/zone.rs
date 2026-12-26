@@ -61,6 +61,7 @@ fuzz_target!(|data: &[u8]| {
             // Nothing is made up: what it says was written, or written with escapes.
             let has = |word: &str| text.contains('%') || text.contains(word);
             assert!(!query.dry_run || has("dry_run=true"));
+            assert!(!query.replace_files || has("replace_files=true"));
             assert!(query.lifetime.is_none() || has("lifetime="));
         }
         // An address from outside, such as the one of the app.

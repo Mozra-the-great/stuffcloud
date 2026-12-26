@@ -57,6 +57,53 @@ describe('the list', () => {
     expect(document.activeElement).toBe(heading);
   });
 
+  it('does not show the one of before while it is read again', async () => {
+    const { desk, reads, heading } = make(read('a'));
+    await desk.load();
+    let send: (answer: Answer) => void = () => undefined;
+    reads.mockReturnValueOnce(
+      new Promise<Answer>((resolve) => {
+        send = resolve;
+      }),
+    );
+    const renewed = desk.renew();
+    expect(desk.items).toBeUndefined();
+    await vi.waitFor(() => {
+      expect(reads).toHaveBeenCalledTimes(2);
+    });
+    expect(document.activeElement).toBe(heading);
+    // The heading of the list takes the place of what was focused meanwhile.
+    heading.remove();
+    const next = document.createElement('h2');
+    next.tabIndex = -1;
+    document.body.append(next);
+    desk.heading = next;
+    send(read('b'));
+    await renewed;
+    expect(desk.items).toEqual(['b']);
+    expect(document.activeElement).toBe(next);
+  });
+
+  it('leaves the focus where the visitor has taken it meanwhile', async () => {
+    const { desk, reads } = make(read('a'));
+    await desk.load();
+    const elsewhere = document.createElement('button');
+    document.body.append(elsewhere);
+    reads.mockImplementationOnce(() => {
+      elsewhere.focus();
+      return Promise.resolve(read('b'));
+    });
+    await desk.renew();
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it('is renewed on a page that has no heading any more', async () => {
+    const { desk } = make(read('a'));
+    desk.heading = undefined;
+    await expect(desk.renew()).resolves.toBeUndefined();
+    expect(desk.items).toEqual(['a']);
+  });
+
   it('changes nothing on a page that is left', async () => {
     const { desk, left } = make({ kind: 'signed-out' }, read('a'));
     desk.close();

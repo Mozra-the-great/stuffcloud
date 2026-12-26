@@ -29,6 +29,8 @@ SITES = {
 TEXT = "text"
 # The same with the pictures it names, and once more on a site whose headers forbid nothing: what the page itself keeps.
 PICTURES = {"pictures": "internal-text-pictures", "forbidden": "internal-text", "unguarded": "internal-account"}
+# A text in the moment in which it becomes a site with files: they are there, and the route is still that of a text (ADR 0071).
+CONVERTED = {"converted": "internal-text", "converted-pictures": "internal-text-pictures"}
 ATTACKS = REPO / "tests/serving/attack_site"
 
 PAGE = b"""<!DOCTYPE html>
@@ -65,6 +67,15 @@ document.title = document.cookie;
 </script>
 </html>
 """
+# A page with every plain way to run a script.
+SCRIPTED = b"""<!DOCTYPE html>
+<html lang="en">
+<title>before</title>
+<h1 onclick="document.title = 'the click ran'">Welcome</h1>
+<script>document.title = 'the script ran';</script>
+<script src="/app.js"></script>
+</html>
+"""
 PICTURE = b'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>'
 WORKER = b"self.addEventListener('fetch', () => undefined);\n"
 
@@ -84,6 +95,10 @@ def main() -> None:
             ):
                 stack.file(name, path, content)
         stack.site(TEXT, "internal-text")
+        for name, kind in (*CONVERTED.items(), ("unconverted", "internal-account")):
+            stack.site(name, kind)
+            stack.file(name, "index.html", SCRIPTED)
+            stack.file(name, "app.js", b"document.title = 'the file ran';\n")
         for name, kind in PICTURES.items():
             stack.site(name, kind)
             stack.file(name, "index.html", (ATTACKS / "pictures.html").read_bytes())

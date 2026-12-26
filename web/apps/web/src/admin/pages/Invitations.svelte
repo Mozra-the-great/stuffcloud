@@ -218,8 +218,8 @@
         copy={t('once.copyLink')}
         name={t('once.link')}
         ondone={() => {
-          void show('list');
-          void desk.load();
+          phase = 'list';
+          void desk.renew();
         }}
       />
     {/if}

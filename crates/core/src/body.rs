@@ -60,7 +60,7 @@ pub trait Writable: Serialize + DeserializeOwned + 'static {
     }
 }
 
-/// A rule of a [`Writable`] resource: every violation it finds in the value.
+/// A rule of a [`Writable`] resource or an [`Action`]: every violation it finds in the value.
 pub type Rule<T> = fn(&T) -> Vec<FieldError>;
 
 /// Why a request body is not a valid resource document.
@@ -117,15 +117,21 @@ pub fn parse_writable_value<T: Writable>(value: Value) -> Result<T, Vec<FieldErr
 /// The request document of an action (`POST`, SPEC 10.2: log in, register, reset a password,
 /// invite): a JSON object with required and optional members. Unlike a [`Writable`] resource
 /// it has no `meta` member, so `meta` is an unknown field like any other.
-pub trait Action: DeserializeOwned {
+pub trait Action: DeserializeOwned + 'static {
     /// Members that must be present.
     const REQUIRED: &'static [&'static str];
     /// Members that may be left out (their Rust fields are `#[serde(default)]`).
     const OPTIONAL: &'static [&'static str];
 
+    /// The rules beyond its shape, as [`Writable::RULES`]. An action writes them here or has a [`Action::validate`] of its own; one
+    /// without an invalid value has neither.
+    const RULES: &'static [Rule<Self>] = &[];
+
     /// Checks the rules of the action and returns every violation, with pointers relative to
     /// the document root. Empty when the value is valid.
-    fn validate(&self) -> Vec<FieldError>;
+    fn validate(&self) -> Vec<FieldError> {
+        Self::RULES.iter().flat_map(|rule| rule(self)).collect()
+    }
 }
 
 /// Parses a request body into the action document `T`, with the rules of [`parse_writable`]
@@ -531,8 +537,8 @@ mod tests {
         const REQUIRED: &'static [&'static str] = &["name"];
         const OPTIONAL: &'static [&'static str] = &["note"];
 
-        fn validate(&self) -> Vec<FieldError> {
-            if self.name.is_empty() {
+        const RULES: &'static [Rule<Self>] = &[|act| {
+            if act.name.is_empty() {
                 vec![FieldError::new(
                     JsonPointer::root().key("name"),
                     FieldErrorCode::InvalidValue,
@@ -541,7 +547,7 @@ mod tests {
             } else {
                 Vec::new()
             }
-        }
+        }];
     }
 
     fn action_errors(body: &Value) -> Vec<(String, FieldErrorCode, String)> {

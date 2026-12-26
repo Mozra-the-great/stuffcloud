@@ -30,7 +30,7 @@ use stuffcloud_core::scope::Permission;
 use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest};
 use stuffcloud_core::settings::{Appearance, Quotas, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::site_request::{
-    LifetimeRequest, NewSiteRequest, PublishRequest, SitePasswordRequest, SiteSpec,
+    LifetimeRequest, NewSiteRequest, PublishRequest, SitePasswordRequest, SiteSpec, ToFilesRequest,
 };
 use stuffcloud_core::smtp::Smtp;
 use stuffcloud_core::text_settings::TextSettings;
@@ -224,6 +224,9 @@ fn largest(method: &Method, path: &str) -> Largest {
         ),
         ("POST", "/sites/{domain}/{name}/versions/{version}/publish") => {
             action::<PublishRequest>(json!({"lifetime": "2030-01-31T12:00:00Z"}))
+        }
+        ("POST", "/sites/{domain}/{name}/text/to-files") => {
+            action::<ToFilesRequest>(json!({"accept_types": false}))
         }
         ("PUT", settings) => match settings.strip_prefix("/settings/") {
             Some("appearance") => resource::<Appearance>(json!({"season": "christmas"})),

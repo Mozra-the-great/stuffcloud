@@ -758,6 +758,51 @@ async fn a_text_that_does_not_arrive_keeps_nobody_from_the_store() {
     reply.assert_problem(400, "bad-request");
 }
 
+/// Four accounts could keep everybody else from sending a text, a byte a second. The time on the way counts, whatever becomes of the body.
+#[tokio::test]
+async fn whoever_sends_slowly_has_to_pause() {
+    let hosted = Hosted::with_text_body_reserve(Duration::from_millis(300)).await;
+    hosted.create(GARDEN).await;
+    // Quick ones have no limit here, also when there are many.
+    for _ in 0..10 {
+        let stored = hosted.put_text(GARDEN, &notes("one")).await;
+        assert!(stored.status.is_success(), "{}", stored.text());
+    }
+    let slow = |piece| {
+        let body = Script::body([
+            Piece::Data(b"{"),
+            Piece::Pause(Duration::from_millis(700)),
+            piece,
+        ]);
+        hosted.app.send(sent(&hosted.alice, &path(GARDEN), body))
+    };
+    slow(Piece::Data(b"no JSON"))
+        .await
+        .assert_problem(400, "malformed-body");
+    let refused = hosted.put_text(GARDEN, &notes("two")).await;
+    refused.assert_problem(429, "too-many-requests");
+    assert!(
+        refused.text().contains("sent its texts too slowly"),
+        "{}",
+        refused.text()
+    );
+    assert!(refused.header("retry-after").is_some());
+    // It can read its text, and somebody else can send one.
+    assert_eq!(hosted.first_file(GARDEN).await, "one");
+    let made = hosted
+        .ask(
+            &hosted.bob,
+            Method::PUT,
+            MEADOW,
+            Some(json!({"visibility": "internal"})),
+        )
+        .await;
+    assert_eq!(made.status, 201);
+    let body = notes("one").to_string();
+    let other = hosted.app.send(sent(&hosted.bob, &path(MEADOW), body));
+    assert_eq!(other.await.status, 201);
+}
+
 /// The body of a connection that ends in the middle.
 fn cut_body() -> Body {
     struct Cut;
@@ -923,7 +968,7 @@ async fn an_answer_does_not_repeat_the_body() {
         "invalid type: integer `1`, expected a sequence"
     );
     // Too many files are counted and not read.
-    let mut files = vec![json!({"name": "a", "content": ""}); 51];
+    let mut files = vec![json!({"name": "a", "content": ""}); 201];
     files.push(json!("not even a file"));
     let reply = hosted
         .put_text(
@@ -1137,6 +1182,39 @@ async fn old_pages_wait_for_new_texts() {
     for reply in running {
         assert_eq!(reply.await.unwrap().status(), 201);
     }
+    hosted.keep_store().await;
+    assert_ne!(hosted.on_disk("garden/index.html"), "an old page");
+}
+
+/// The finding: a large text that has no room did not let the small ones behind it have theirs.
+#[tokio::test]
+async fn a_large_old_page_keeps_no_small_one_waiting() {
+    let hosted = Hosted::new().await;
+    hosted
+        .admin_sets(Some(settings(50, (10_000, 10_000), true)))
+        .await;
+    hosted.create(GARDEN).await;
+    let large = hosted.put_text(GARDEN, &of_size(9_000_000)).await;
+    assert_eq!(large.status, 201);
+    hosted.text(MEADOW, "one").await;
+    let meadow = hosted.on_disk("meadow/index.html");
+    hosted.make_old();
+    hosted.put_on_disk("meadow/index.html", "an old page");
+
+    let other = "/api/v1/sites/example.org/other";
+    hosted.create(other).await;
+    let gate = hosted.store.hold("create", When::Before);
+    let request = sent(&hosted.alice, &path(other), notes("one").to_string());
+    let running = send(&hosted, request);
+    gate.arrived().await;
+    let keeping = tokio::time::timeout(Duration::from_secs(20), hosted.keep_store());
+    keeping.await.expect("the store keeper hangs");
+    assert_eq!(hosted.on_disk("garden/index.html"), "an old page");
+    assert_eq!(hosted.on_disk("meadow/index.html"), meadow);
+    let text = &hosted.meta(GARDEN).await["text"];
+    assert_eq!(text["rewrite_failed_at"], Value::Null);
+    gate.open();
+    assert_eq!(running.await.unwrap().status(), 201);
     hosted.keep_store().await;
     assert_ne!(hosted.on_disk("garden/index.html"), "an old page");
 }
@@ -1618,6 +1696,216 @@ async fn the_admin_sets_how_large_a_text_can_be() {
     assert_eq!(hosted.put_text(GARDEN, &large).await.status, 422);
 }
 
+/// A text with one file of so many bytes.
+fn of_size(bytes: usize) -> Value {
+    json!({"title": "", "files": [{"name": "a", "content": "x".repeat(bytes)}], "pictures": false})
+}
+
+/// #539: the admin can allow more than the defaults, and what is stored stays when the admin allows less again.
+#[tokio::test]
+async fn a_text_can_be_larger_when_the_admin_allows_it() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let garden = path(GARDEN);
+    // Longer than any text needs, by a byte.
+    let body = |megabytes: usize, more: usize| {
+        let text = notes("one").to_string();
+        let length = 3_000_000 * megabytes + 256 * 1024 + more;
+        sent(
+            &hosted.alice,
+            &garden,
+            format!("{text}{}", " ".repeat(length - text.len())),
+        )
+    };
+    let large = of_size(10_000_000);
+    assert_eq!(
+        hosted.put_text(GARDEN, &of_size(2_000_001)).await.status,
+        422
+    );
+    hosted
+        .put_text(GARDEN, &large)
+        .await
+        .assert_problem(413, "payload-too-large");
+
+    hosted
+        .admin_sets(Some(settings(200, (10_000, 10_000), true)))
+        .await;
+    assert_eq!(hosted.app.send(body(10, 0)).await.status, 201);
+    let refused = hosted.app.send(body(10, 1)).await;
+    refused.assert_problem(413, "payload-too-large");
+    assert!(
+        refused.text().contains("larger than 30262144 bytes"),
+        "{}",
+        refused.text()
+    );
+    let stored = hosted.put_text(GARDEN, &large).await;
+    assert_eq!(stored.status, 200, "{}", stored.text());
+    assert_eq!(
+        hosted.put_text(GARDEN, &of_size(10_000_001)).await.status,
+        422
+    );
+    hosted.create(MEADOW).await;
+    let many = |count: usize| {
+        let files: Vec<Value> = (0..count)
+            .map(|number| json!({"name": format!("{number}"), "content": "x"}))
+            .collect();
+        json!({"title": "", "files": files, "pictures": false})
+    };
+    assert_eq!(hosted.put_text(MEADOW, &many(201)).await.status, 422);
+    assert_eq!(hosted.put_text(MEADOW, &many(200)).await.status, 201);
+
+    // The admin allows less than that one has. It can be read, sent with another title, and written again.
+    hosted.admin_sets(Some(settings(1, (1, 1), true))).await;
+    assert_eq!(hosted.first_file(GARDEN).await, "x".repeat(10_000_000));
+    let mut titled = large.clone();
+    titled["title"] = json!("Large");
+    let reply = hosted.put_text(GARDEN, &titled).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    hosted.make_old();
+    hosted.keep_store().await;
+    assert!(hosted.on_disk("garden/index.html").len() > 10_000_000);
+    // With a small one the body has to be as small.
+    assert_eq!(hosted.put_text(GARDEN, &notes("one")).await.status, 200);
+    hosted
+        .put_text(GARDEN, &large)
+        .await
+        .assert_problem(413, "payload-too-large");
+}
+
+/// The finding: a control character is six bytes in JSON, so the owner of a text with many of them could not send back what was read.
+#[tokio::test]
+async fn a_text_of_control_characters_can_be_sent_back() {
+    let hosted = Hosted::new().await;
+    hosted
+        .admin_sets(Some(settings(1, (10_000, 10_000), true)))
+        .await;
+    hosted.create(GARDEN).await;
+    let mut text = of_size(0);
+    text["files"][0]["content"] = json!("\u{1}".repeat(4_900_000));
+    let stored = hosted.put_text(GARDEN, &text).await;
+    assert_eq!(stored.status, 201, "{}", stored.text());
+    hosted.admin_sets(Some(settings(1, (1, 1), true))).await;
+    let mut read = hosted.get(&path(GARDEN)).await.json();
+    read["title"] = json!("Another");
+    let renamed = hosted.put_text(GARDEN, &read).await;
+    assert_eq!(renamed.status, 200, "{}", renamed.text());
+}
+
+/// The files say how much is read, and the database how much that may be.
+#[tokio::test]
+async fn raw_files_that_grew_are_not_read() {
+    let hosted = Hosted::new().await;
+    hosted.text(GARDEN, "one").await;
+    hosted.put_on_disk("garden/raw/notes.md.txt", "two");
+    let changed = hosted.get(&path(GARDEN)).await;
+    changed.assert_problem(503, "storage-unavailable");
+    hosted.put_on_disk("garden/raw/notes.md.txt", "one and more");
+    let grown = hosted.get(&path(GARDEN)).await;
+    grown.assert_problem(503, "storage-unavailable");
+    // One of the time before the size was noted is read as before.
+    hosted.put_on_disk("garden/raw/notes.md.txt", "one");
+    hosted.tamper("UPDATE site_texts SET record = json_remove(record, '$.size')");
+    assert_eq!(hosted.first_file(GARDEN).await, "one");
+}
+
+/// The account has used up its time for answers. The last one counts a moment after its client has it.
+async fn eventually_paused(hosted: &Hosted) {
+    for _ in 0..40 {
+        let reply = hosted.get(&path(GARDEN)).await;
+        if reply.text().contains("took its answers with a text") {
+            return reply.assert_problem(429, "too-many-requests");
+        }
+        assert_ne!(reply.status, 200, "there was time left");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the account never had to pause");
+}
+
+/// Somebody waits for a small text, and it is a large one when it is their turn. Its answer needs more memory than was asked for.
+#[tokio::test]
+async fn a_text_that_grows_while_somebody_waits_for_it_gets_the_places_it_needs() {
+    let second = Duration::from_secs(1);
+    let hosted = Hosted::with_answers(AnswerLimits {
+        least: 2 * second,
+        reserve: 2 * second,
+        ..AnswerLimits::default()
+    })
+    .await;
+    hosted
+        .admin_sets(Some(settings(1, (10_000, 10_000), true)))
+        .await;
+    hosted.create(GARDEN).await;
+    let one = hosted.put_text(GARDEN, &of_size(2_000_000)).await;
+    assert_eq!(one.status, 201);
+    let unread = reading(&hosted, &hosted.alice).await.unwrap();
+    let next = reading(&hosted, &hosted.alice);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        hosted.put_text(GARDEN, &of_size(9_000_000)).await.status,
+        200
+    );
+    drop(unread);
+    let next = next.await.unwrap();
+    assert_eq!(next.status(), 200);
+    let body = axum::body::to_bytes(next.into_body(), usize::MAX).await;
+    assert!(body.unwrap().len() > 9_000_000);
+    // It counted for five places, so now it is more than the reserve of ten seconds. A small one would have left room for more.
+    eventually_paused(&hosted).await;
+}
+
+/// A larger body has more time on the same line.
+#[tokio::test]
+async fn a_larger_text_may_take_longer() {
+    let hosted = Hosted::with_request_timeout(Duration::from_millis(1500)).await;
+    hosted.create(GARDEN).await;
+    // It does not say how long it is, so it may be the longest.
+    let slow = || {
+        let body = Script::body([
+            Piece::Data(br#"{"title": "", "pictures": false, "#),
+            Piece::Pause(Duration::from_millis(2500)),
+            Piece::Data(br#""files": [{"name": "a", "content": ""}]}"#),
+        ]);
+        hosted.app.send(sent(&hosted.alice, &path(GARDEN), body))
+    };
+    let late = slow().await;
+    late.assert_problem(503, "timeout");
+    assert!(
+        late.text().contains("longer than 1500 ms"),
+        "{}",
+        late.text()
+    );
+    hosted
+        .admin_sets(Some(settings(50, (1000, 10_000), true)))
+        .await;
+    let arrived = slow().await;
+    assert_eq!(arrived.status, 201, "{}", arrived.text());
+}
+
+/// What counts is what the admin allows when the text is there, not when it began to arrive.
+#[tokio::test]
+async fn a_text_is_checked_by_the_settings_of_the_moment_when_it_is_there() {
+    let hosted = Hosted::new().await;
+    hosted.create(GARDEN).await;
+    let slow = || {
+        let body = Script::body([
+            Piece::Data(
+                br#"{"title": "", "pictures": false, "files": [{"name": "a", "content": ""}"#,
+            ),
+            Piece::Pause(Duration::from_millis(600)),
+            Piece::Data(br#", {"name": "b", "content": ""}]}"#),
+        ]);
+        send(&hosted, sent(&hosted.alice, &path(GARDEN), body))
+    };
+    for (files, status) in [(1, 422), (2, 201)] {
+        let arriving = slow();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        hosted
+            .admin_sets(Some(settings(files, (1000, 10_000), true)))
+            .await;
+        assert_eq!(arriving.await.unwrap().status(), status);
+    }
+}
+
 /// Settings that cannot be read are no reason to allow what the admin may have forbidden.
 #[tokio::test]
 async fn settings_of_texts_that_cannot_be_read_allow_nothing() {
@@ -1631,6 +1919,8 @@ async fn settings_of_texts_that_cannot_be_read_allow_nothing() {
     let reply = hosted.put_text(GARDEN, &notes("two")).await;
     assert!(reply.status.is_server_error(), "{}", reply.text());
     assert_eq!(hosted.meta(GARDEN).await["text"]["pictures_shown"], false);
+    // What is there can be read.
+    assert_eq!(hosted.get(&path(GARDEN)).await.status, 200);
     hosted.keep_store().await;
     assert!(!hosted.on_disk("garden/index.html").contains("<img "));
     // Whatever they say, a new write of them helps.

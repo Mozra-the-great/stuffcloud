@@ -1,5 +1,5 @@
 use super::*;
-use crate::limits::{MAX_ADDRESS_BYTES, MAX_ELEMENTS};
+use crate::limits::{MAX_ADDRESS_BYTES, MAX_ELEMENTS, MAX_PICTURES};
 use crate::text::{NewFile, Text};
 
 fn rendered(source: &str) -> String {
@@ -222,6 +222,48 @@ fn a_picture_is_shown_when_its_owner_wants_that() {
     let before = budget;
     let _html = render("![a *b*](https://c)", &[], Pictures::Shown, &mut budget).unwrap();
     assert_eq!(before.since(budget), 2);
+}
+
+/// The limit is one of the page, not of a file or a paragraph.
+#[test]
+fn a_page_shows_a_limited_number_of_pictures() {
+    let file = |name: &str, content: String| NewFile {
+        name: name.to_owned(),
+        language: None,
+        content,
+    };
+    let count = |[a, b]: [String; 2]| {
+        let text = Text::new("", vec![file("a.md", a), file("b.md", b)]).unwrap();
+        let html = text.page(Pictures::Shown);
+        (html.matches("<img ").count(), html.matches("🖼 a").count())
+    };
+    let pictures = |count: usize| "![a](https://b) ".repeat(count);
+    let half = MAX_PICTURES / 2;
+    assert_eq!(MAX_PICTURES, 500);
+    assert_eq!(count([pictures(half), pictures(half)]), (MAX_PICTURES, 0));
+    assert_eq!(
+        count([pictures(half), pictures(half + 1)]),
+        (MAX_PICTURES, 1)
+    );
+    // Neither a link nor a picture that is no address for one takes a place.
+    let others = "![a](http://b) [c](https://b) ![](b)\n\n".repeat(MAX_PICTURES);
+    assert_eq!(
+        count([others, pictures(MAX_PICTURES)]),
+        (MAX_PICTURES, MAX_PICTURES)
+    );
+    // A file that is shown as it was written has none, so the next one has them all.
+    let refused = pictures(MAX_PICTURES) + &"*a* ".repeat(MAX_ELEMENTS);
+    assert_eq!(count([refused, pictures(MAX_PICTURES)]), (MAX_PICTURES, 0));
+
+    // The words are those of a link then.
+    let mut budget = Budget::new();
+    let source = pictures(MAX_PICTURES) + "\n\n[![a *b*](https://c)](https://d) ![](https://e)";
+    let html = render(&source, &[], Pictures::Shown, &mut budget).unwrap();
+    let (_shown, last) = html.split_once("</p>\n").unwrap();
+    assert_eq!(
+        last,
+        "<p><a href=\"https://d\" rel=\"nofollow noreferrer\">🖼 a <em>b</em></a> <a href=\"https://e\" rel=\"nofollow noreferrer\">🖼 https://e</a></p>\n"
+    );
 }
 
 #[test]

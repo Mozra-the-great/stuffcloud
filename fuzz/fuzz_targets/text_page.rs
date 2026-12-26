@@ -1,10 +1,12 @@
 //! Shows the input as a text of a site: in the language that the first byte chooses, as Markdown, as its title and as the
 //! name of a file. Fails on a panic, when the page has anything that the strict reader of the tests does not know, when code is not
-//! shown whole, and when the page is larger than the limits allow.
+//! shown whole, and when the page is larger or shows more pictures than
+//! the limits allow.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use stuffcloud_text::language::LANGUAGES;
+use stuffcloud_text::limits::MAX_PICTURES;
 use stuffcloud_text::{NewFile, Pictures, Text};
 
 #[path = "../../crates/text/tests/strict/mod.rs"]
@@ -33,6 +35,12 @@ fn read(text: &Text) -> strict::Page {
             .all(|section| section.pictures.is_empty())
     );
     assert_eq!(page.sections.len(), pictured.sections.len());
+    let shown: usize = pictured
+        .sections
+        .iter()
+        .map(|section| section.pictures.len())
+        .sum();
+    assert!(shown <= MAX_PICTURES);
     page
 }
 

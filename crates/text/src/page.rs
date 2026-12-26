@@ -13,7 +13,7 @@ pub enum Pictures {
     /// There is a link to each. The page loads nothing.
     #[default]
     AsLinks,
-    /// It shows those with an `https:` address. **Their servers learn the network address of everybody who reads the page.** The page
+    /// It shows those with an `https:` address, the first [`MAX_PICTURES`](crate::limits::MAX_PICTURES) of them. **Their servers learn the network address of everybody who reads the page.** The page
     /// tells them nothing else: neither its own address nor anything in it.
     Shown,
 }
@@ -28,7 +28,7 @@ pub const POLICY_WITH_PICTURES: &str = "default-src 'none'; style-src 'sha256-8l
 /// Which renderer this is. `app` keeps it with each page and writes the pages of another one again from their raw files, so a mistake that
 /// was repaired does not live on in old pages (ADR 0067). **Raise it with every change of what a page looks like**; the
 /// test `the_number_of_the_renderer_changes_with_its_pages` notices one that was forgotten.
-pub const RENDERER: u32 = 2;
+pub const RENDERER: u32 = 3;
 
 /// The styles. Each colour has a contrast of at least 4.5 to 1 on its ground (a test counts). Long lines wrap, so nothing on
 /// the page has to be scrolled sideways.

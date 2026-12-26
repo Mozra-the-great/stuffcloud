@@ -34,7 +34,7 @@
    get the same one.
 6. **Limits**, constants until part 2: 50 files, 1 000 000 bytes a file, 2 000 000 bytes a text, 100 000 coloured pieces and Markdown elements a page. After those a file has no colours, and a Markdown file that would need
    more is shown as it was written. The same happens when its HTML would become larger than 8 times the source, 4 096 bytes and 24 bytes for each element: a short reference can repeat a long address many times. The
-   limits of the account and its sites (ADR 0061) count on top.
+   limits of the account and its sites (ADR 0061) count on top. (Since ADR 0068 the sizes are settings, and a page shows 500 pictures at most.)
 7. **The language is chosen by the sender.** Without a choice the name of the file decides, or its first line when that starts with `#!`. The content is never guessed at.
 8. **The page brings a policy of its own** in a `<meta>` element: nothing but its own styles, by their hash. A browser obeys it together with the headers of the site. It is a second line; the tests make sure that it has
    nothing to refuse.

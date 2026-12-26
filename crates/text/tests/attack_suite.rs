@@ -206,7 +206,7 @@ fn the_number_of_the_renderer_changes_with_its_pages() {
     assert_eq!(
         (RENDERER, hash.concat().as_str()),
         (
-            2,
+            3,
             "b8163c260369ceba043b3ec74b3fd99b0ea2c4d6a3f2842ca431c9bc4d7455ea"
         )
     );

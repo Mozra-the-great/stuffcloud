@@ -104,6 +104,7 @@ The page that shows a hosted text: colours, Markdown, raw files (ADR 0064). No I
 - `tests/attack_suite.rs`: every attack in every place; writes `tests/serving/attack_site`
 - `tests/attacks/`: the attacks
 - `tests/cost.rs`: time and memory of texts that make a parser look back
+- `tests/largest.rs`: time and memory of the largest text that an admin can allow, a test binary of its own
 - `tests/properties.rs`: whatever is sent, the page is what the strict reader allows
 - `tests/strict/`: a reader that knows the few elements a page may have; shared with the fuzz target `text_page`
 - `tests/text.rs`: limits, names, the page, contrast of the colours

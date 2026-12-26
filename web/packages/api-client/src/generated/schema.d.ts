@@ -2495,13 +2495,13 @@ export interface components {
         readonly Envelope_TextSettings: {
             /**
              * Format: int32
-             * @description The size of one file in kilobytes of 1000 bytes (1 to 1000, default 1000).
+             * @description The size of one file in kilobytes of 1000 bytes (1 to 10000, default 1000).
              * @example 1000
              */
             readonly file_kilobytes: number;
             /**
              * Format: int32
-             * @description How many files a text can have (1 to 50, default 50).
+             * @description How many files a text can have (1 to 200, default 50).
              * @example 50
              */
             readonly max_files: number;
@@ -2514,8 +2514,9 @@ export interface components {
             readonly pictures: boolean;
             /**
              * Format: int32
-             * @description The size of all files of a text together, in the same kilobytes (1 to 2000, default 2000). When it is smaller than
-             *     `file_kilobytes`, it counts for one file too.
+             * @description The size of all files of a text together, in the same kilobytes (1 to 10000, default 2000). When it is smaller than
+             *     `file_kilobytes`, it counts for one file too. **More than the default needs more memory of the server**: up to 40 MB for
+             *     each 1000 more (ADR 0067).
              * @example 2000
              */
             readonly text_kilobytes: number;
@@ -4366,13 +4367,13 @@ export interface components {
         readonly TextSettings: {
             /**
              * Format: int32
-             * @description The size of one file in kilobytes of 1000 bytes (1 to 1000, default 1000).
+             * @description The size of one file in kilobytes of 1000 bytes (1 to 10000, default 1000).
              * @example 1000
              */
             readonly file_kilobytes: number;
             /**
              * Format: int32
-             * @description How many files a text can have (1 to 50, default 50).
+             * @description How many files a text can have (1 to 200, default 50).
              * @example 50
              */
             readonly max_files: number;
@@ -4385,8 +4386,9 @@ export interface components {
             readonly pictures: boolean;
             /**
              * Format: int32
-             * @description The size of all files of a text together, in the same kilobytes (1 to 2000, default 2000). When it is smaller than
-             *     `file_kilobytes`, it counts for one file too.
+             * @description The size of all files of a text together, in the same kilobytes (1 to 10000, default 2000). When it is smaller than
+             *     `file_kilobytes`, it counts for one file too. **More than the default needs more memory of the server**: up to 40 MB for
+             *     each 1000 more (ADR 0067).
              * @example 2000
              */
             readonly text_kilobytes: number;
@@ -4394,12 +4396,13 @@ export interface components {
         /** @description `PUT /api/v1/sites/{domain}/{name}/text`: the whole text. */
         readonly TextSpec: {
             /**
-             * @description The files, in the order of the page: 1 to 50, each 1 000 000 bytes at most and 2 000 000 together. The admin can allow less
-             *     (`texts` in `GET /api/v1/hosting`), which does not count for files that are stored already.
+             * @description The files, in the order of the page. How many and how large they can be says the admin (`texts` in `GET /api/v1/hosting`): by default
+             *     50, each 1 000 000 bytes at most and 2 000 000 together. That does not count for files that are stored already.
              */
             readonly files: readonly components["schemas"]["TextFileSpec"][];
             /**
-             * @description Whether the page shows the pictures that Markdown names with an `https:` address. `false`: there is a link to each. **A picture is
+             * @description Whether the page shows the pictures that Markdown names with an `https:` address, 500 at most and a link to each one
+             *     after them. `false`: there is a link to each. **A picture is
              *     loaded from the server that it is on, and that server learns the network address of everybody who reads the page**, but neither
              *     the address of the page nor anything in it. When the admin allows no pictures, the choice is kept and the page has links
              *     (`meta.pictures_shown`).
@@ -14312,7 +14315,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many requests with a text or for files at once, of the account or in all, or too many changes to the sites of the account in a short time; see Retry-After */
+            /** @description Too many requests with a text or for files at once, of the account or in all, or too many changes to the sites of the account in a short time, or it sent its texts too slowly; see Retry-After */
             readonly 429: {
                 headers: {
                     readonly [name: string]: unknown;

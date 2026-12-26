@@ -341,12 +341,15 @@ fn a_text_loads_pictures_while_the_admin_allows_them() {
         r#"{"pictures":"yes"}"#,
         r#"{"pictures":null}"#,
         r#"{"pictures":2}"#,
+        r#"{"pictures":true}"#,
+        r#"{"max_files":50,"file_kilobytes":1000,"text_kilobytes":2000,"pictures":true,"later":1}"#,
     ] {
         run(&format!(
             "UPDATE resources SET body = '{broken}' WHERE key = 'texts'"
         ));
         assert_eq!(listed(&db), closed, "{broken}");
         assert!(!db.pictures_allowed().unwrap());
+        assert!(matches!(db.text_settings(), Err(DbError::Corrupt(_))));
     }
     // Without the group the default counts.
     let delete = |dry_run| {

@@ -349,9 +349,9 @@ describe('the settings of texts', () => {
   };
 
   it.each([
-    ['max_files', 50, '50'],
-    ['file_kilobytes', 1000, '1,000'],
-    ['text_kilobytes', 2000, '2,000'],
+    ['max_files', 200, '200'],
+    ['file_kilobytes', 10_000, '10,000'],
+    ['text_kilobytes', 10_000, '10,000'],
   ] as const)('%s', (name, max, most) => {
     const said = (text: string): (readonly [string, string | undefined])[] =>
       Object.entries(texts.check({ ...TYPED, [name]: text })).map(([field, say]) => [

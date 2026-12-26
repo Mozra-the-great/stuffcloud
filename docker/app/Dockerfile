@@ -41,8 +41,11 @@ COPY --from=build --chown=65532:65532 /out/sites /sites
 COPY --from=build --chown=65532:65532 /out/routes /routes
 COPY --from=build --chown=65532:65532 /out/edge /edge
 
+# MALLOC_ARENA_MAX is for glibc: with a heap for each of up to 8 threads a core, large texts leave holes in all of them, and the
+# process keeps several times the memory that is in use (ADR 0067, decision 5).
 ENV STUFFCLOUD_LISTEN=0.0.0.0:8000 \
-    STUFFCLOUD_DATA_DIR=/data
+    STUFFCLOUD_DATA_DIR=/data \
+    MALLOC_ARENA_MAX=2
 
 EXPOSE 8000
 USER 65532:65532

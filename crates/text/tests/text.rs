@@ -128,37 +128,40 @@ fn the_number_of_files() {
         is(
             "/files",
             FieldErrorCode::TooMany,
-            "a text has at most 50 files"
+            "a text has at most 200 files"
         )
     );
 }
 
 #[test]
 fn the_size_of_a_file_and_of_all() {
-    let full = "a".repeat(MAX_FILE_BYTES);
-    assert!(Text::new("", vec![file("a", None, &full), file("b", None, &full)]).is_ok());
-    assert_eq!(MAX_FILE_BYTES * 2, MAX_TEXT_BYTES);
+    // One file can be all of the text.
+    assert_eq!(MAX_FILE_BYTES, MAX_TEXT_BYTES);
+    let all = "a".repeat(MAX_TEXT_BYTES);
+    assert!(Text::new("", vec![file("a", None, &all), file("b", None, "")]).is_ok());
+    let found = errors("", vec![file("a", None, &format!("{all}a"))]);
+    let details: Vec<_> = found.iter().map(|(_, _, detail)| detail.as_str()).collect();
     assert_eq!(
-        error("", vec![file("a", None, &format!("{full}a"))]),
-        is(
-            "/files/0/content",
-            FieldErrorCode::InvalidValue,
-            "the file has 1000001 bytes, one has at most 1000000"
-        )
+        details,
+        [
+            "the files have 10000001 bytes together, a text has at most 10000000",
+            "the file has 10000001 bytes, one has at most 10000000",
+        ]
     );
+    let half = "a".repeat(MAX_TEXT_BYTES / 2);
     assert_eq!(
         error(
             "",
             vec![
-                file("a", None, &full),
-                file("b", None, &full),
+                file("a", None, &half),
+                file("b", None, &half),
                 file("c", None, "a")
             ]
         ),
         is(
             "/files",
             FieldErrorCode::InvalidValue,
-            "the files have 2000001 bytes together, a text has at most 2000000"
+            "the files have 10000001 bytes together, a text has at most 10000000"
         )
     );
 }
@@ -216,8 +219,8 @@ fn the_limits_can_be_lower_and_not_higher() {
         vec![""; MAX_FILES + 1],
         vec![&*"a".repeat(MAX_FILE_BYTES + 1)],
         vec![
-            &*"a".repeat(MAX_FILE_BYTES),
-            &*"b".repeat(MAX_FILE_BYTES),
+            &*"a".repeat(MAX_TEXT_BYTES / 2),
+            &*"b".repeat(MAX_TEXT_BYTES / 2),
             "c",
         ],
     ] {
@@ -303,6 +306,7 @@ fn every_error_is_there_at_once() {
         places,
         [
             "/title",
+            "/files",
             "/files/0/content",
             "/files/0/language",
             "/files/0/name",
@@ -310,7 +314,7 @@ fn every_error_is_there_at_once() {
         ]
     );
     assert_eq!(
-        found[4],
+        found[5],
         is(
             "/files/1/language",
             FieldErrorCode::InvalidValue,

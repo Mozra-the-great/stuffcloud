@@ -3,23 +3,34 @@
 use crate::escape::push_text;
 use crate::language::Language;
 use crate::lexer::pieces;
-use crate::limits::MAX_ELEMENTS;
+use crate::limits::{MAX_ELEMENTS, MAX_PICTURES};
 
-/// How many elements the page can still have.
+/// How many elements the page can still have, and how many of them can be pictures.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Budget {
     left: usize,
+    pictures: usize,
 }
 
 impl Budget {
     pub(crate) const fn new() -> Self {
-        Self { left: MAX_ELEMENTS }
+        Self {
+            left: MAX_ELEMENTS,
+            pictures: MAX_PICTURES,
+        }
     }
 
     /// Takes one, if there is one.
     pub(crate) fn spend(&mut self) -> bool {
         let left = self.left.checked_sub(1);
         self.left = left.unwrap_or(0);
+        left.is_some()
+    }
+
+    /// Takes a picture, if there is one. Its element is another matter.
+    pub(crate) fn picture(&mut self) -> bool {
+        let left = self.pictures.checked_sub(1);
+        self.pictures = left.unwrap_or(0);
         left.is_some()
     }
 
@@ -64,7 +75,10 @@ mod tests {
 
     #[test]
     fn without_a_budget_the_text_is_there_without_colours() {
-        let mut budget = Budget { left: 2 };
+        let mut budget = Budget {
+            left: 2,
+            pictures: 0,
+        };
         assert_eq!(
             coloured("json", "[1, 2, 3, 4]", &mut budget),
             "[<span class=\"n\">1</span>, <span class=\"n\">2</span>, 3, 4]"

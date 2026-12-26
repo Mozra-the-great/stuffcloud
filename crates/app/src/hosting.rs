@@ -31,9 +31,11 @@ use stuffcloud_storage::{
 };
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 
+use crate::held_time::HeldTime;
 use crate::problem::{Problem, ProblemKind};
 use crate::sampler::LogSampler;
 use crate::text_answers::{AnswerLimits, TextAnswers};
+use crate::text_shares::{RENDERING_PERMITS, Room as TextRoom, Shares};
 use crate::tokens::TokenPaces;
 
 /// How fast one account makes sites: 20 at once, then one a minute.
@@ -132,15 +134,15 @@ pub const MAX_CALLS: usize = 16;
 /// How many of them for one account.
 pub const MAX_CALLS_PER_ACCOUNT: usize = 4;
 
-/// How many texts are rendered at once. One of the largest takes about 150 ms of one core and 70 MB
-/// (ADR 0064); the others wait.
-pub const MAX_RENDERINGS: usize = 2;
+/// How long an account may be at sending texts after a quiet time, for each share of the largest text ([`crate::text_shares`]). Whoever sent for longer
+/// has to pause. That is four of the usual ones as slow as they may be, so nobody on a slow line notices it.
+pub const TEXT_BODY_RESERVE: Duration = Duration::from_mins(2);
 
-/// How many bodies with a text are in memory at once, on their way in or waiting for their turn, and how many of one account. They have
-/// places of their own: a client that sends slowly must not keep others from the store.
-pub const MAX_TEXT_BODIES: usize = 8;
-/// See [`MAX_TEXT_BODIES`].
-pub const MAX_TEXT_BODIES_PER_ACCOUNT: usize = 2;
+/// After how many seconds it has one of them back.
+const TEXT_BODY_REGAIN: u32 = 5;
+
+/// How long it waits at most.
+const TEXT_BODY_PAUSE: Duration = Duration::from_mins(5);
 
 /// How slow a client may be that something is sent to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -297,6 +299,9 @@ pub struct Hosting {
     publishing: Mutex<BTreeSet<i64>>,
     rendering: Arc<Semaphore>,
     text_bodies: Arc<Places>,
+    /// How long the accounts were at sending them.
+    text_sending: Arc<HeldTime>,
+    text_body_reserve: Duration,
     pub(crate) text_answers: TextAnswers,
     creations: TokenPaces,
     writes: TokenPaces,
@@ -341,8 +346,12 @@ impl Hosting {
             copying: Arc::default(),
             copy_memory: Arc::default(),
             publishing: Mutex::default(),
-            rendering: Arc::new(Semaphore::new(MAX_RENDERINGS)),
+            rendering: Arc::new(Semaphore::new(
+                usize::try_from(RENDERING_PERMITS).unwrap_or(usize::MAX),
+            )),
             text_bodies: Arc::default(),
+            text_sending: Arc::new(HeldTime::new(TEXT_BODY_REGAIN, TEXT_BODY_PAUSE)),
+            text_body_reserve: TEXT_BODY_RESERVE,
             text_answers: TextAnswers::default(),
             creations: TokenPaces::new(CREATION_PACE),
             writes: TokenPaces::new(WRITE_PACE),
@@ -402,6 +411,13 @@ impl Hosting {
     #[must_use]
     pub fn with_answer_limits(mut self, limits: AnswerLimits) -> Self {
         self.text_answers = TextAnswers::new(limits);
+        self
+    }
+
+    /// The same with another reserve than [`TEXT_BODY_RESERVE`].
+    #[must_use]
+    pub const fn with_text_body_reserve(mut self, reserve: Duration) -> Self {
+        self.text_body_reserve = reserve;
         self
     }
 
@@ -537,6 +553,7 @@ impl Hosting {
         let _idle = self.writes.sweep(now);
         let _idle = self.file_writes.sweep(now);
         self.text_answers.sweep(Instant::now());
+        self.text_sending.sweep(Instant::now());
     }
 
     /// Whether the disk has room for `needs` and for what the uploads that run may still need, without the reserve. The room is
@@ -696,35 +713,70 @@ impl Hosting {
         })
     }
 
-    /// The right to render a text and to keep its page in memory, as soon as one of the [`MAX_RENDERINGS`] is free. Whoever waits
-    /// for it has a place already ([`Hosting::begin_call`]), so not many do.
+    /// The right to render a text and to keep its page in memory, as soon as enough is free ([`TextRoom::renderings`]). They come in the order
+    /// in which they ask, so many small texts do not keep a large one waiting. Whoever waits has a place already
+    /// ([`Hosting::begin_call`]), so not many do.
     ///
     /// # Errors
     ///
     /// None: nobody closes it.
-    pub(crate) async fn begin_rendering(&self) -> Result<OwnedSemaphorePermit, Problem> {
+    pub(crate) async fn begin_rendering(
+        &self,
+        room: TextRoom,
+        shares: Shares,
+    ) -> Result<OwnedSemaphorePermit, Problem> {
         Arc::clone(&self.rendering)
-            .acquire_owned()
+            .acquire_many_owned(room.permits(shares))
             .await
             .map_err(|error| Problem::internal(&error))
     }
 
     /// As [`Hosting::begin_rendering`], for work that nobody waits for: `None` when others render.
-    pub(crate) fn try_rendering(&self) -> Option<OwnedSemaphorePermit> {
-        Arc::clone(&self.rendering).try_acquire_owned().ok()
+    pub(crate) fn try_rendering(
+        &self,
+        room: TextRoom,
+        shares: Shares,
+    ) -> Option<OwnedSemaphorePermit> {
+        Arc::clone(&self.rendering)
+            .try_acquire_many_owned(room.permits(shares))
+            .ok()
     }
 
-    /// A place for the body of a request with a text, until the text is read out of it.
+    /// A place for the body of a request with a text, on its way in and until the text is read out of it. These are places of their own: a
+    /// client that sends slowly must not keep others from the store. Nor from these places: how long its texts are on their way counts
+    /// ([`Hosting::begin_sending`]).
     ///
     /// # Errors
     ///
-    /// As [`Hosting::begin_upload`].
-    pub(crate) fn begin_text_body(&self, user_id: i64) -> Result<Place, Problem> {
-        self.text_bodies.take(
+    /// As [`Hosting::begin_upload`], and 429 when the account was at sending for too long.
+    pub(crate) fn begin_text_body(
+        &self,
+        user_id: i64,
+        room: TextRoom,
+        shares: Shares,
+    ) -> Result<Place, Problem> {
+        let pause = self.text_sending.pause(user_id, Instant::now());
+        if !pause.is_zero() {
+            return Err(Problem::text_body_rate(
+                i64::try_from(pause.as_millis()).unwrap_or(i64::MAX),
+            ));
+        }
+        self.text_bodies
+            .take_shares((user_id, shares), room.bodies(), "requests with a text")
+    }
+
+    /// Counts the time until it is dropped for the account that sends a text, once for each of its `shares`. What the server
+    /// needs for the text afterwards is no matter of the client.
+    pub(crate) fn begin_sending(&self, user_id: i64, room: TextRoom, shares: Shares) -> Sending {
+        Sending {
             user_id,
-            (MAX_TEXT_BODIES, MAX_TEXT_BODIES_PER_ACCOUNT),
-            "requests with a text",
-        )
+            shares,
+            reserve: self
+                .text_body_reserve
+                .saturating_mul(room.largest().times()),
+            since: Instant::now(),
+            time: Arc::clone(&self.text_sending),
+        }
     }
 
     /// Says that files wait to be deleted.
@@ -920,37 +972,93 @@ fn cause(error: &StorageError) -> Option<String> {
     }
 }
 
+/// What an account has of one kind.
+#[derive(Debug, Clone, Copy, Default)]
+struct Taken {
+    count: usize,
+    shares: usize,
+}
+
 /// What runs of one kind, by account.
 #[derive(Debug, Default)]
 pub(crate) struct Places {
-    running: Mutex<BTreeMap<i64, usize>>,
+    running: Mutex<BTreeMap<i64, Taken>>,
+}
+
+/// Why there is no place.
+enum Full {
+    /// The account has so many already.
+    Own(usize),
+    /// All accounts together have so many shares.
+    All(usize),
 }
 
 impl Places {
+    /// One place, of so many in all and for one account. Each is one of them, so a refusal can say how many there are.
     pub(crate) fn take(
         self: &Arc<Self>,
         user_id: i64,
         (total, per_account): (usize, usize),
         what: &str,
     ) -> Result<Place, Problem> {
+        self.place((user_id, Shares::ONE), (total, per_account))
+            .map_err(|full| {
+                Problem::places(&match full {
+                    Full::Own(own) => format!(
+                        "{own} {what} of this account are running, and it can have {per_account} at once"
+                    ),
+                    Full::All(all) => format!(
+                        "{all} {what} are running, and the server takes {total} at once"
+                    ),
+                })
+            })
+    }
+
+    /// The same for something that takes more than one of them. Those that run keep what they have, also when there are fewer now.
+    pub(crate) fn take_shares(
+        self: &Arc<Self>,
+        taker: (i64, Shares),
+        most: (usize, usize),
+        what: &str,
+    ) -> Result<Place, Problem> {
+        self.place(taker, most).map_err(|full| {
+            Problem::places(&match full {
+                Full::Own(own) => {
+                    format!("{own} {what} of this account are running, and no more can at once")
+                }
+                Full::All(_) => {
+                    format!("as many {what} are running as the server takes at once")
+                }
+            })
+        })
+    }
+
+    fn place(
+        self: &Arc<Self>,
+        (user_id, shares): (i64, Shares),
+        (total, per_account): (usize, usize),
+    ) -> Result<Place, Full> {
         let mut running = lock(&self.running);
         let own = running.get(&user_id).copied().unwrap_or_default();
-        let all: usize = running.values().sum();
-        if own >= per_account {
-            return Err(Problem::places(&format!(
-                "{own} {what} of this account are running, and it can have {per_account} at once"
-            )));
+        let all = running
+            .values()
+            .fold(0_usize, |sum, taken| sum.saturating_add(taken.shares));
+        if own.shares.saturating_add(shares.count()) > per_account {
+            return Err(Full::Own(own.count));
         }
-        if all >= total {
-            return Err(Problem::places(&format!(
-                "{all} {what} are running, and the server takes {total} at once"
-            )));
+        if all.saturating_add(shares.count()) > total {
+            return Err(Full::All(all));
         }
-        let _before = running.insert(user_id, own.saturating_add(1));
+        let taken = Taken {
+            count: own.count.saturating_add(1),
+            shares: own.shares.saturating_add(shares.count()),
+        };
+        let _before = running.insert(user_id, taken);
         drop(running);
         Ok(Place {
             places: Arc::clone(self),
             user_id,
+            shares,
         })
     }
 }
@@ -960,17 +1068,45 @@ impl Places {
 pub(crate) struct Place {
     places: Arc<Places>,
     user_id: i64,
+    shares: Shares,
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
         let mut running = lock(&self.places.running);
         if let Some(own) = running.get_mut(&self.user_id) {
-            *own = own.saturating_sub(1);
-            if *own == 0 {
+            own.count = own.count.saturating_sub(1);
+            own.shares = own.shares.saturating_sub(self.shares.count());
+            if own.count == 0 {
                 let _none = running.remove(&self.user_id);
             }
         }
+    }
+}
+
+/// See [`Hosting::begin_sending`].
+#[derive(Debug)]
+pub(crate) struct Sending {
+    user_id: i64,
+    shares: Shares,
+    reserve: Duration,
+    since: Instant,
+    time: Arc<HeldTime>,
+}
+
+impl Sending {
+    /// Counts the time until `now`.
+    fn count(&self, now: Instant) {
+        let own = now
+            .saturating_duration_since(self.since)
+            .saturating_mul(self.shares.times());
+        self.time.count(self.user_id, own, self.reserve, now);
+    }
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        self.count(Instant::now());
     }
 }
 

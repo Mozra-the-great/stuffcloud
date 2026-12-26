@@ -7,7 +7,7 @@
 # It writes nothing. A deployment mounts the directory that `app` writes for it read-only at /edge, with a read-only root file
 # system, `cap_drop: ALL`, `no-new-privileges` and a network that reaches only Caddy. No other volume belongs here, least of all
 # the data directory of `app`. Neither the user nor the group is one of `app`: it cannot change its file even where the
-# mount would let it, and it reads it because `app` gives the file to this group (0640, ADR 0063, docs/EDGE.md).
+# mount would let it, and it reads it because `app` gives the file to this group (0640, ADR 0072, docs/EDGE.md).
 
 # ── Stage 1: build ─────────────────────────────────────────────────────────────────────────
 FROM rust:1.97.0-slim-trixie@sha256:686a437ead83701e8f871e66e838c3ec55f46b5fc235b025756396ac823bdc51 AS build

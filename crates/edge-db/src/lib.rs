@@ -134,7 +134,7 @@ fn create_private(path: &Path) -> io::Result<fs::File> {
     options.open(path)
 }
 
-/// Lets the group of the directory read the file, whatever the umask: that is the group of `edge` (ADR 0063, addendum). It needs no
+/// Lets the group of the directory read the file, whatever the umask: that is the group of `edge` (ADR 0072). It needs no
 /// setgid bit, which a named volume loses: whoever owns a file may give it to each group that it is in itself.
 fn share(file: &fs::File, directory: &Path) -> Result<(), EdgeDbError> {
     #[cfg(unix)]

@@ -99,7 +99,7 @@ def uid_problem(user: object) -> str | None:
 
 # ── Groups ────────────────────────────────────────────────────────────────────────────────
 
-# Additional groups, by service: `app` gives the file with the site passwords to the group of `edge` (ADR 0063, addendum).
+# Additional groups, by service: `app` gives the file with the site passwords to the group of `edge` (ADR 0072).
 # Before a new entry: what else can that group read?
 ADDED_GROUPS = {"app": frozenset({"65531"})}
 

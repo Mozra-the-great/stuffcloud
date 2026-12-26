@@ -216,7 +216,7 @@ services:
 
   edge:
     <<: *hardened
-    # A user and a group of its own (ADR 0063, addendum): the file is 0640 and for this group, so it is read here and never changed.
+    # A user and a group of its own (ADR 0072): the file is 0640 and for this group, so it is read here and never changed.
     user: "65531:65531"
     build:
       context: .

@@ -1,6 +1,7 @@
 # ADR 0060: The `edge` process and the file that `app` writes for it
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0072](0072-a-group-of-its-own-for-edge.md) (the group in decision 16) and
+  [ADR 0073](0073-ten-minutes-after-wrong-passwords-of-a-site.md) (the longest wait of a client in decision 8)
 - Date: 2026-12-25
 - Decided in: issue [#104](https://github.com/Mozra-the-great/stuffcloud/issues/104) (H-19), part 1. The owner has not confirmed the numbers of
   decisions 6 and 8 yet
@@ -118,17 +119,6 @@ everybody for a site":
   - Somebody who knows the password counts as no wrong one, so four networks of such a person can use up both halves.
   - An attacker who floods many sites at once can fill the places for the checks with some ten networks.
   - In all these cases whoever is in stays in, the owner gets no password shown or changed, and the LAN has limits of its own.
-
-## Addendum 2026-12-26: ten minutes, and a group of its own
-
-Both decided by the owner on 2026-12-25 (#104).
-
-**The longest wait of a client is 10 minutes** instead of 60 seconds (decision 8). Everything else stays: 5 wrong passwords are free, 1 second first, doubling, forgotten after 15 minutes. A wait is always over at least 5 minutes before the failures are forgotten, so nobody starts anew by waiting.
-
-- **The line (a /56 of IPv6) stays at 60 seconds.** A /56 is usually one home, but some mobile providers and hosters give each customer a /64 only. Strangers there would keep each other out for 10 minutes. The price: whoever has a whole /56 can go on guessing once a minute from fresh /64s, as before.
-- **The price for a shared IPv4 address**, such as that of an office or of a mobile provider: one visitor can keep all others behind it out of a site, with 16 wrong passwords in 17 minutes and then one every 10 minutes. This was so before, with one a minute. Access that was given goes on for its 12 hours, and nobody else is affected.
-
-**`edge` has a group of its own** instead of that of `app` (decision 16): the addendum of [ADR 0063](0063-the-password-of-a-site.md).
 
 ## The parts of H-19
 

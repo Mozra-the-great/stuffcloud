@@ -1,7 +1,8 @@
 # Sites with a password: `edge` for operators
 
 A site with a password is served by Caddy, but only after `edge` said yes. `edge` is a small process of its own, because it is the only one that the internet can reach. Why it is built like this:
-[ADR 0060](adr/0060-the-edge-process-and-its-file.md) and [ADR 0063](adr/0063-the-password-of-a-site.md).
+[ADR 0060](adr/0060-the-edge-process-and-its-file.md), [ADR 0063](adr/0063-the-password-of-a-site.md),
+[ADR 0072](adr/0072-a-group-of-its-own-for-edge.md) and [ADR 0073](adr/0073-ten-minutes-after-wrong-passwords-of-a-site.md).
 
 Without `edge` everything else works. Then leave `STUFFCLOUD_EDGE_DIR` away: nobody can set a password, and the API says so.
 

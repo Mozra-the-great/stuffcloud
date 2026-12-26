@@ -72,7 +72,7 @@ The same measurement afterwards, 300 clients again. `/healthz` and a request of 
 | Half a body of a login | 192 are held, the first 108 get their `429` at once and the others `503` after 18 s | 192 are held |
 | Does not take the document of the API | 73 to 117 MB for the whole process instead of 862 MB | 116 MB instead of 843 MB |
 
-The document of the API now fits into the buffers of the system (about 450 KB), so `app` is done with it whether somebody reads it or not.
+The document of the API now fits into the buffers of the system (it has about 400 KB), so `app` is done with it whether somebody reads it or not.
 
 ## Consequences
 

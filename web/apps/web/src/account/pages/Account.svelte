@@ -60,6 +60,8 @@
   let endEditLinks = $state(false);
   let failure = $state<'unreachable' | 'refused' | undefined>();
   let open = true;
+  /** A sign-out everywhere whose answer was lost: the server may have done it, and with `links` ended the edit links too. */
+  let lost: { readonly links: boolean } | undefined;
 
   const message = $derived(
     failure === undefined
@@ -142,9 +144,12 @@
       return;
     }
     if (result.kind === 'no-session') {
-      const said = links
-        ? [t('account.noSession'), t('account.linksNotEnded')]
-        : [t('account.noSession')];
+      const said = [t(lost === undefined ? 'account.noSession' : 'account.noSessionOpen')];
+      if (lost?.links === true) {
+        said.push(t('account.linksOpen'));
+      } else if (links) {
+        said.push(t('account.linksNotEnded'));
+      }
       toast.warn(said.join(' '), { duration: 0 });
     } else if (result.ended === undefined) {
       toast.ok(t('account.signedOut'));
@@ -170,6 +175,9 @@
           navigate(LOGIN_PATH, { replace: true });
         }
         return;
+      }
+      if (scope === 'everywhere' && result.kind === 'unreachable') {
+        lost = { links: links || lost?.links === true };
       }
       failure = result.kind;
       working = undefined;

@@ -69,9 +69,13 @@ export const en = {
     one: '{count} edit link was ended.',
     other: '{count} edit links were ended.',
   },
-  'account.linksNotEnded': 'The edit links of your texts were not ended either.',
+  'account.linksNotEnded': 'The edit links of your texts were not ended.',
+  'account.linksOpen':
+    'Nor is it certain whether the edit links of your texts were ended. The page “Who can change your texts” shows it.',
   'account.noSession':
     'This browser was signed out already, so your other sessions were not ended. Sign in to end them.',
+  'account.noSessionOpen':
+    'This browser is signed out. The server did not answer before, so it is not certain whether your other sessions were ended. To be sure, sign in and sign out everywhere again.',
   'account.replaced':
     'Somebody signed in as {login} in another tab. This browser is signed in as {login} now, no longer as {before}.',
   'account.replacedNothing':
@@ -321,9 +325,13 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     one: '{count} Bearbeitungslink wurde beendet.',
     other: '{count} Bearbeitungslinks wurden beendet.',
   },
-  'account.linksNotEnded': 'Auch die Bearbeitungslinks deiner Texte wurden nicht beendet.',
+  'account.linksNotEnded': 'Die Bearbeitungslinks deiner Texte wurden nicht beendet.',
+  'account.linksOpen':
+    'Ob die Bearbeitungslinks deiner Texte beendet wurden, ist auch nicht sicher. Die Seite „Wer deine Texte ändern kann“ zeigt es.',
   'account.noSession':
     'Dieser Browser war schon abgemeldet, deine anderen Sitzungen wurden deshalb nicht beendet. Melde dich an, um sie zu beenden.',
+  'account.noSessionOpen':
+    'Dieser Browser ist abgemeldet. Der Server hat vorhin nicht geantwortet, deshalb ist nicht sicher, ob deine anderen Sitzungen beendet wurden. Um sicherzugehen, melde dich an und noch einmal überall ab.',
   'account.replaced':
     'In einem anderen Tab hat sich jemand als {login} angemeldet. Dieser Browser ist jetzt als {login} angemeldet, nicht mehr als {before}.',
   'account.replacedNothing':

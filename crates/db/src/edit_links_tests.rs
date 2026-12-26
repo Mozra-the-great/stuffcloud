@@ -551,12 +551,13 @@ fn a_reset_ends_the_links_when_asked_or_nothing_happens() {
         );
         assert!(matches!(issued.unwrap(), ResetIssue::Issued(_)));
     };
-    let redeem = |byte, links| {
+    let redeem_at = |byte, links, now| {
         let redeemed = scene
             .db
-            .redeem_password_reset(&hash(byte), "new", links, NOW + 1);
+            .redeem_password_reset(&hash(byte), "new", links, now);
         redeemed.map(|user| user.is_some())
     };
+    let redeem = |byte, links| redeem_at(byte, links, NOW + 1);
     issue(10);
     assert!(redeem(10, false).unwrap());
     assert!(scene.opens(1, NOW + 1));
@@ -576,4 +577,17 @@ fn a_reset_ends_the_links_when_asked_or_nothing_happens() {
         (last.0.as_str(), last.2.as_deref()),
         (EDIT_LINK_REMOVED, Some("user:1"))
     );
+
+    // A link of a reset that was used, or that is over, ends nothing.
+    let _site = scene.link(2, NOW + 2);
+    let written = scene.actions().len();
+    assert!(!redeem_at(11, true, NOW + 3).unwrap());
+    assert!(scene.opens(2, NOW + 3));
+    issue(12);
+    assert!(!redeem_at(12, true, NOW + 1000).unwrap());
+    assert!(scene.opens(2, NOW + 1000));
+    assert_eq!(scene.actions().len(), written);
+    // One second earlier it was good.
+    assert!(redeem_at(12, true, NOW + 999).unwrap());
+    assert!(!scene.opens(2, NOW + 999));
 }

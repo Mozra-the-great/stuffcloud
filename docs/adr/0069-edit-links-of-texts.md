@@ -101,5 +101,6 @@ The owner decided that whoever resets the password or signs out everywhere is as
    published at that moment still appears (decision 7).
 4. **The links of the person's own texts, and no others.** Service accounts are accounts of their own, which nobody signs in to and which have no password. An admin withdraws nothing there with a sign-out; whoever has a token of the service account does it for each text.
 5. **How many ended is said only after a sign-out** (`ended_edit_links`). The answer to a reset stays an empty `204`, and the page does not say how many there are: whoever has only the link of a reset has not shown yet that the account is theirs.
+   Whoever has only the mailbox can end all edit links with a reset, also when the account has a second factor; a reset already ends all sessions and API tokens in the same way.
 6. **API tokens stay after a sign-out unless `revoke_tokens=true` is given too**, and one with `sites:write` can make a new link. The page says that they stay.
 7. **No command**: the operator has none that resets a password or signs somebody out. `reset-link` only makes the link, and the choice belongs to whoever uses it. `site remove-edit-link <id>` ends a single one.

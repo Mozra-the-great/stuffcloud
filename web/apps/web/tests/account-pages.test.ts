@@ -729,6 +729,64 @@ describe('the account page', () => {
     ).toBeTruthy();
   });
 
+  const SESSIONS_OPEN = 'it is not certain whether your other sessions were ended.';
+  const LINKS_OPEN = 'Nor is it certain whether the edit links of your texts were ended.';
+  const LINKS_STAYED = 'The edit links of your texts were not ended.';
+  it.each([
+    ['with the links both times', [true, true], [SESSIONS_OPEN, LINKS_OPEN]],
+    ['with the links only at first', [true, false], [SESSIONS_OPEN, LINKS_OPEN]],
+    ['with the links only at last', [false, true], [SESSIONS_OPEN, LINKS_STAYED]],
+    ['with the links in between', [false, true, false], [SESSIONS_OPEN, LINKS_OPEN]],
+    ['without the links', [false, false], [SESSIONS_OPEN]],
+  ])(
+    'says that it is not certain what ended when an answer was lost before: %s',
+    async (_, choices, said) => {
+      const { user } = await openAccount((s) => {
+        const lost = choices.slice(1).map(() => 'lost' as const);
+        s.on(LEAVE_ALL, ...lost, problem(401, 'unauthenticated'));
+        s.on(READ, signedIn(), signedOut());
+      });
+      for (const [n, links] of choices.entries()) {
+        if (linksBox().checked !== links) {
+          await user.click(linksBox());
+        }
+        await press(user, 'Sign out everywhere');
+        if (n < choices.length - 1) {
+          await waitFor(() => {
+            expect(alertText()).toBe('The server does not answer. You may still be signed in.');
+          });
+        }
+      }
+      const text = (await screen.findByText(/^This browser is signed out\./)).textContent;
+      for (const sentence of [SESSIONS_OPEN, LINKS_OPEN, LINKS_STAYED]) {
+        expect(text.includes(sentence), sentence).toBe(said.includes(sentence));
+      }
+      expect(text).not.toContain('signed out already');
+    },
+  );
+
+  it.each([
+    ['only this browser was to be signed out', 'Sign out', LEAVE, 'lost' as const],
+    ['the server refused it', 'Sign out everywhere', LEAVE_ALL, problem(400, 'bad-request')],
+  ])('is certain that nothing else ended when %s before', async (_, button, operation, step) => {
+    const { server, user } = await openAccount((s) => {
+      s.on(operation, step);
+      s.on(READ, signedIn(), signedOut());
+    });
+    await user.click(linksBox());
+    await press(user, button);
+    await waitFor(() => {
+      expect(alertText()).not.toBe('');
+    });
+    server.on(LEAVE_ALL, problem(401, 'unauthenticated'));
+    await press(user, 'Sign out everywhere');
+    expect(
+      await screen.findByText(
+        /so your other sessions were not ended.*links of your texts were not/,
+      ),
+    ).toBeTruthy();
+  });
+
   it('does not claim that the other sessions ended when this one was gone already', async () => {
     const { user, navigations } = await openAccount((s) => {
       s.on(LEAVE_ALL, problem(401, 'unauthenticated'));

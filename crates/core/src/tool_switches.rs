@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::body::{Rule, Writable};
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
+use crate::query::quoted;
 
 /// The id of every tool, sorted: the directories below `web/apps/web/src/tools`. A web test compares
 /// this list, through the `OpenAPI` document, with the manifests there, so a new or renamed tool
@@ -81,13 +82,13 @@ impl ToolSwitches {
                 errors.push(FieldError::new(
                     field.index(index),
                     FieldErrorCode::InvalidValue,
-                    format!("{id:?} is not the id of a tool"),
+                    format!("{} is not the id of a tool", quoted(id)),
                 ));
             } else if let Some(first) = first_seen.get(id.as_str()) {
                 errors.push(FieldError::new(
                     field.index(index),
                     FieldErrorCode::Duplicate,
-                    format!("{id:?} is already listed at /disabled/{first}"),
+                    format!("{} is already listed at /disabled/{first}", quoted(id)),
                 ));
             } else {
                 let _ = first_seen.insert(id, index);

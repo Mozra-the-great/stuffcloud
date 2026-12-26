@@ -19,12 +19,14 @@
 //! method; see `settings.rs`.
 
 use std::collections::BTreeMap;
+use std::error::Error;
 
 use axum::body::{Body, to_bytes};
 use axum::http::header::{CONTENT_TYPE, ETAG, IF_MATCH, IF_NONE_MATCH};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
+use http_body_util::LengthLimitError;
 use serde::Serialize;
 use serde_json::Value;
 use stuffcloud_core::body::{BodyError, Writable, canonical, parse_writable};
@@ -419,18 +421,31 @@ pub fn require_json(headers: &HeaderMap) -> Result<(), Problem> {
 ///
 /// # Errors
 ///
-/// A 413 problem when the body is larger.
+/// A 413 problem when the body is larger, a 400 problem when it does not arrive whole, as from a client that hangs up.
 pub async fn read_body(parts: &Parts, body: Body) -> Result<Vec<u8>, Problem> {
     let limit = limit_of(parts);
-    to_bytes(body, limit)
-        .await
-        .map(Vec::from)
-        .map_err(|_too_large| {
+    to_bytes(body, limit).await.map(Vec::from).map_err(|error| {
+        if is_too_large(&error) {
             Problem::with_detail(
                 ProblemKind::PayloadTooLarge,
                 format!("the body is larger than {limit} bytes"),
             )
-        })
+        } else {
+            Problem::with_detail(ProblemKind::BadRequest, "the body did not arrive whole")
+        }
+    })
+}
+
+/// Whether the reading of a body ended at a limit. Every layer around the body wraps the error once more.
+fn is_too_large(error: &axum::Error) -> bool {
+    let mut next: Option<&(dyn Error + 'static)> = Some(error);
+    while let Some(error) = next {
+        if error.is::<LengthLimitError>() {
+            return true;
+        }
+        next = error.source();
+    }
+    false
 }
 
 /// Parses a writable document.
@@ -699,6 +714,8 @@ pub async fn delete<T: Writable + ToSchema + Send + 'static>(
 
 #[cfg(test)]
 mod tests {
+    use axum::body::Bytes;
+    use http_body_util::{BodyExt as _, Full};
     use serde_json::json;
 
     use super::*;
@@ -1012,6 +1029,25 @@ mod tests {
             problem.body().detail.as_deref(),
             Some("the body is larger than 5 bytes")
         );
+    }
+
+    /// A client that hangs up has sent no large body, whatever its error is made of.
+    #[tokio::test]
+    async fn a_body_that_breaks_off_is_not_too_large() {
+        for text in ["", "123", "12345"] {
+            let body = Full::new(Bytes::from(text))
+                .map_err(|never| match never {})
+                .with_trailers(async { Some(Err(std::io::Error::other("connection reset"))) });
+            let body = Body::new(body);
+            let request = Takes::Json(5).limit(Request::new(body), 100);
+            let (parts, body) = request.into_parts();
+            let problem = read_body(&parts, body).await.unwrap_err();
+            assert_eq!(problem.kind(), ProblemKind::BadRequest, "{text}");
+            assert_eq!(
+                problem.body().detail.as_deref(),
+                Some("the body did not arrive whole")
+            );
+        }
     }
 
     #[test]

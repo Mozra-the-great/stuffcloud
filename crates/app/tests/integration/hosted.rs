@@ -363,6 +363,8 @@ pub(crate) enum Piece {
     Data(&'static [u8]),
     /// Nothing comes for this long.
     Pause(Duration),
+    /// The client is gone.
+    Broken,
 }
 
 /// A body that arrives piece by piece.
@@ -397,6 +399,9 @@ impl hyper::body::Body for Script {
                 None => return Poll::Ready(None),
                 Some(Piece::Data(data)) => {
                     return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(data)))));
+                }
+                Some(Piece::Broken) => {
+                    return Poll::Ready(Some(Err(std::io::Error::other("connection reset"))));
                 }
                 Some(Piece::Pause(time)) => self.pause = Some(Box::pin(tokio::time::sleep(time))),
             }

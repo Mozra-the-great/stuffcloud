@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::body::{Rule, Writable};
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
+use crate::query::quoted;
 use crate::subdomain::{Subdomain, SubdomainError};
 
 /// Most names the instance-wide reserved list may hold.
@@ -57,13 +58,16 @@ impl ReservedNames {
                 errors.push(FieldError::new(
                     field.index(index),
                     FieldErrorCode::InvalidValue,
-                    format!("{name:?} is not a site name that can be reserved: {error}"),
+                    format!(
+                        "{} is not a site name that can be reserved: {error}",
+                        quoted(name)
+                    ),
                 ));
             } else if let Some(first) = first_seen.get(name.as_str()) {
                 errors.push(FieldError::new(
                     field.index(index),
                     FieldErrorCode::Duplicate,
-                    format!("{name:?} is already listed at /names/{first}"),
+                    format!("{} is already listed at /names/{first}", quoted(name)),
                 ));
             } else {
                 let _ = first_seen.insert(name, index);

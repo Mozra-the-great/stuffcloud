@@ -37,7 +37,7 @@ use stuffcloud_core::tool_switches::{TOOL_IDS, ToolSwitches};
 use stuffcloud_core::zone::Zone;
 
 use crate::common::{Policy, TestApp, csrf_headers};
-use crate::hosted::{GARDEN, Hosted};
+use crate::hosted::{GARDEN, Hosted, Piece, Script};
 
 /// The largest document of a route, and what is wrong with one.
 struct Largest {
@@ -348,6 +348,56 @@ fn the_largest_document_of_every_route_fits() {
     }
 }
 
+/// `document` with a very long text in place of one of its texts, for each of them; in a list the first one stands for all, once alone and
+/// once there twice.
+fn with_a_long_text(document: &Value, long: &Value) -> Vec<Value> {
+    match document {
+        Value::String(_) => vec![long.clone()],
+        Value::Array(list) => {
+            let first = list.first().into_iter();
+            let mut lists: Vec<_> = first
+                .flat_map(|first| with_a_long_text(first, long))
+                .map(|entry| json!([entry]))
+                .collect();
+            let twice = lists.iter().map(|list| json!([list[0], list[0]]));
+            lists.extend(twice.collect::<Vec<_>>());
+            lists
+        }
+        Value::Object(members) => members
+            .iter()
+            .flat_map(|(name, member)| {
+                with_a_long_text(member, long)
+                    .into_iter()
+                    .map(move |member| {
+                        let mut document = document.clone();
+                        document[name] = member;
+                        document
+                    })
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// No error repeats a long text, neither of the parser nor of the rules (#538): six bytes of an answer for each byte of a body.
+#[test]
+fn an_error_does_not_repeat_a_long_text() {
+    let long = Value::from("\u{7f}".repeat(10_000));
+    let mut refused = 0;
+    for (route, _limit) in with_document() {
+        let name = format!("{} {}", route.method, route.path);
+        let Largest { document, problem } = largest(&route.method, &route.path);
+        for document in with_a_long_text(&document, &long) {
+            let Some(problem) = problem(document.to_string().as_bytes()) else {
+                continue;
+            };
+            assert!(problem.len() < 2000, "{name}: {}", problem.len());
+            refused += 1;
+        }
+    }
+    assert!(refused > 50, "only {refused}");
+}
+
 /// `document` with as many spaces in front as it takes to have `length` bytes.
 fn padded(document: &Value, length: usize) -> String {
     let document = document.to_string();
@@ -397,6 +447,21 @@ async fn every_route_refuses_a_body_that_is_longer_than_its_limit() {
             }
         }
     }
+}
+
+/// Whoever hangs up in the middle of a body has sent no large one.
+#[tokio::test]
+async fn a_body_that_breaks_off_is_a_bad_request() {
+    let app = TestApp::new(Policy::Production);
+    let mut request =
+        Request::post("/api/v1/auth/login").header("content-type", "application/json");
+    for (name, value) in csrf_headers() {
+        request = request.header(name, value);
+    }
+    let body = Script::body([Piece::Data(b"{\"login\":"), Piece::Broken]);
+    let reply = app.send(request.body(body).unwrap()).await;
+    assert_eq!(reply.status, 400, "{}", reply.text());
+    assert_eq!(reply.json()["detail"], "the body did not arrive whole");
 }
 
 /// `Pieces` is a promise of the handler, so it is no way to go without a limit: these three keep it, and their own tests say so.

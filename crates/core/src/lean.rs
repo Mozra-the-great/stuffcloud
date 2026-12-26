@@ -263,9 +263,11 @@ fn too_many_values(names: &Names, most: usize) -> Option<FieldError> {
 }
 
 /// Reads a document out of a body: the errors are those of [`parse_members`](crate::body::parse_members) for the tree of the body, and the
-/// memory is about the length of the body and what `most` values take. These things differ from it: a member that is there twice is an
+/// memory is about the length of the body and what `most` values take, but for the message about a long text of a wrong type, which `serde`
+/// escapes before it is cut (24 times its length at worst). These things differ from it: a member that is there twice is an
 /// error, as nobody can say which one counts (but the last one counts within a [`SecretField`](crate::secret::SecretField)); more than `most` values are one; messages and names are cut when they are long, and may be
-/// shorter; and what is skipped, such as `meta`, may be nested as deep as it likes.
+/// shorter; and what is skipped, such as `meta`, may be nested as deep as it likes, and only its grammar is checked: half
+/// a character such as `"\ud800"` and a number that is too large, such as `1e999`, are accepted there.
 ///
 /// # Errors
 ///

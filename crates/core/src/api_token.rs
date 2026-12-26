@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use crate::body::{Rule, Writable};
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
 use crate::policy::role_permissions;
+use crate::query::quoted;
 use crate::scope::{Permission, Scopes, beyond};
 use crate::session::Role;
 use crate::token::{TOKEN_BYTES, TOKEN_HEX_LEN, Token, TokenError};
@@ -540,12 +541,12 @@ impl TokenSpec {
                 Err(error) => errors.push(FieldError::new(
                     field.index(index),
                     FieldErrorCode::InvalidValue,
-                    format!("{text:?} is not a scope: {error}"),
+                    format!("{} is not a scope: {error}", quoted(text)),
                 )),
                 Ok(permission) if !seen.insert(permission) => errors.push(FieldError::new(
                     field.index(index),
                     FieldErrorCode::Duplicate,
-                    format!("{text:?} is listed twice"),
+                    format!("{} is listed twice", quoted(text)),
                 )),
                 Ok(_new) => {}
             }
@@ -561,7 +562,7 @@ impl TokenSpec {
                 Err(error) => vec![FieldError::new(
                     JsonPointer::root().key("expires_at"),
                     FieldErrorCode::InvalidValue,
-                    format!("{text:?} is not a time: {error}"),
+                    format!("{} is not a time: {error}", quoted(text)),
                 )],
             },
             None => Vec::new(),

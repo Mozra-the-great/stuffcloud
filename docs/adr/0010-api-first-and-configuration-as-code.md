@@ -623,8 +623,19 @@ Every JSON body was read whole, up to 1 MiB, and made into a tree of all of it b
   things are new. A member that is there twice is an error, where the last one counted without a word (within the field of a secret it
   still does). Very long names and messages are cut in an answer.
 
-The reader itself needs less than 1 KB for the body of 1 MiB that took 116 MB as a tree. The most that a document within the limits
-takes is 1.7 MB (2500 objects of one member in the field of a secret), and only while a thread reads it.
+The reader itself needs less than 1 KB for the body of 1 MiB that took 116 MB as a tree. Measured besides the body, at the peak and only
+while a thread reads it:
+
+| What is in the body | Memory |
+|---|---|
+| 2500 objects of one member in the field of a secret | 1.7 MB |
+| A zone of 1 MiB with 990 names that no site can have | 1.9 MB |
+| One text as long as the body where a text belongs, also one that a rule refuses | once its length |
+| The same text where a list or a number belongs | 4 times its length, 24 times for one of control characters such as 0x7F: 25 MB for a zone |
+
+The last one is the message of `serde`, which repeats and escapes the text before it is cut. It is bounded by the limit of the route: at most
+2 MB for one without a login (80 KiB). The rules of the documents show at most 128 bytes of a value (`quoted`); as long as they repeated all
+of it, one name was an answer of 3.6 MB.
 
 Measured with a release build and bodies of the worst shape, at the peak above the idle process:
 

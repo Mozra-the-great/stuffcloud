@@ -89,6 +89,29 @@ fn the_reader_needs_a_few_megabytes() {
     }
 }
 
+/// One text that fills the body, of the character that gets longest in a message: where a rule, a list or the type refuses it.
+fn a_long_text_is_not_repeated() {
+    for (start, end) in [
+        (r#"{"names":[""#, r#""]}"#),
+        (r#"{"names":[],"meta":""#, r#""}"#),
+        (r#"{"names":[],"x":""#, r#""}"#),
+        (r#"{"names":""#, r#""}"#),
+    ] {
+        let text = "\u{7f}".repeat(MIB - start.len() - end.len());
+        let body = format!("{start}{text}{end}");
+        forget_peak();
+        let before = peak();
+        let read = parse_writable::<ReservedNames>(body.as_bytes());
+        let more = peak().saturating_sub(before);
+        assert_eq!(read.is_ok(), start.contains("meta"), "{start}");
+        let answer = read.map_or_else(|error| error.to_string(), |_read| String::new());
+        assert!(answer.len() < 1000, "{start}: {}", answer.len());
+        // `serde` makes its message of a text where a list has to be out of all of it, before it is cut.
+        let most = if start == r#"{"names":""# { 32 } else { 8 };
+        assert!(more < most * MIB, "{start}: {more} bytes more at the peak");
+    }
+}
+
 /// `count` requests at once, each with `body`; the most memory they took, and the status of each.
 async fn at_once(app: &TestApp, path: &str, body: &str, count: usize) -> (usize, Vec<u16>) {
     forget_peak();
@@ -120,6 +143,7 @@ async fn at_once(app: &TestApp, path: &str, body: &str, count: usize) -> (usize,
 #[test]
 fn a_json_body_takes_about_its_length() {
     the_reader_needs_a_few_megabytes();
+    a_long_text_is_not_repeated();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(8)
         .enable_all()

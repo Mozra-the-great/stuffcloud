@@ -281,6 +281,28 @@ fn meta_may_be_deep() {
     assert!(lean(&body).is_ok());
 }
 
+/// Nobody reads these values, so nobody sees that they cannot be read. Where somebody does, they are bad JSON.
+#[test]
+fn what_is_skipped_is_checked_for_its_grammar_alone() {
+    for value in [r#""\ud800""#, "1e999", r#"[{"a":"\udc00x"},-1e999]"#] {
+        let body = format!(r#"{{"name":"a","parts":[],"meta":{value}}}"#);
+        assert!(lean(&body).is_ok(), "{value}");
+        assert!(matches!(other(&body), Err(BodyError::Malformed(_))));
+        let body = format!(r#"{{"name":{value},"parts":[]}}"#);
+        assert!(matches!(
+            parse_writable::<Sample>(body.as_bytes()),
+            Err(BodyError::Malformed(_))
+        ));
+    }
+    for broken in [r#""\x""#, "01", r#""\ud8""#] {
+        let body = format!(r#"{{"name":"a","parts":[],"meta":{broken}}}"#);
+        assert!(
+            matches!(lean(&body), Err(BodyError::Malformed(_))),
+            "{broken}"
+        );
+    }
+}
+
 /// An answer does not repeat a body.
 #[test]
 fn errors_are_short_however_long_the_body_is() {

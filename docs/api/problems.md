@@ -27,7 +27,7 @@ not come from a known kind use `type: about:blank` with the status's reason phra
 A header or query parameter is invalid: a malformed `If-Match` / `If-None-Match`, a header that
 is not visible ASCII, an unknown or repeated query parameter, or a `dry_run` value other than
 `true` / `false`. Unknown query parameters are refused so that a misspelt `?dryrun=true` never
-turns into a real write.
+turns into a real write. So is a body that breaks off before its end.
 
 <a id="malformed-body"></a>
 ## malformed-body (400)

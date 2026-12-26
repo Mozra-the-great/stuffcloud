@@ -6,3 +6,5 @@
 ### Fixed
 - A JSON body no longer takes up to a hundred times its length in memory, which anybody could cause without a login. What is ignored
   or refused is never built, and a document has at most 5000 values. (#532)
+- An error for a name, a scope or a tool that is not allowed shows at most 128 bytes of it, instead of all of it. (#532)
+- A JSON body that breaks off, as when a client hangs up, is a bad request (`400`) and no longer `413`. (#532)

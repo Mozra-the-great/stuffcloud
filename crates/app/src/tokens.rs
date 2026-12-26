@@ -71,6 +71,7 @@ use crate::stranded::stranded;
 pub const TOKEN_PACE: Pace = Pace {
     interval_ms: 100,
     burst: 300,
+    overdraft: 0,
 };
 
 /// Most tokens whose pace is remembered at once (the table never grows past this, and at most
@@ -150,19 +151,47 @@ impl TokenPaces {
     ///
     /// The wait in milliseconds when the token is beyond its pace (nothing is counted then).
     pub fn admit(&self, token_id: i64, now: i64) -> Result<(), i64> {
+        self.update(token_id, now, |tat| self.count(tat, now))
+    }
+
+    /// Whether [`TokenPaces::admit`] would admit a request now. Nothing is counted: this is for work that is
+    /// counted while it goes on ([`TokenPaces::charge`]).
+    ///
+    /// # Errors
+    ///
+    /// The wait in milliseconds when it would not.
+    pub fn check(&self, token_id: i64, now: i64) -> Result<(), i64> {
+        self.update(token_id, now, |tat| {
+            *tat = self.pace.current(*tat, now);
+            self.pace.admit(*tat, now).map(drop)
+        })
+    }
+
+    /// Counts `count` requests at once, also beyond the pace ([`Pace::charge`]).
+    pub fn charge(&self, token_id: i64, now: i64, count: i64) {
+        self.update(token_id, now, |tat| {
+            *tat = self.pace.charge(*tat, now, count);
+        });
+    }
+
+    /// Changes the state that counts for the token: its own, or the shared one when the table is full.
+    fn update<T>(&self, token_id: i64, now: i64, change: impl FnOnce(&mut i64) -> T) -> T {
         let mut table = self.table();
         if let Some(tat) = table.tokens.get_mut(&token_id) {
-            return self.count(tat, now);
+            return change(tat);
         }
         if table.tokens.len() >= self.capacity && !is_recent(table.swept_at, now, PACE_SWEEP_MS) {
             let _idle = table.sweep(self.pace, now);
         }
         if table.tokens.len() >= self.capacity {
-            return self.count(&mut table.others, now);
+            return change(&mut table.others);
         }
-        let next = self.pace.admit(0, now)?;
-        let _none = table.tokens.insert(token_id, next);
-        Ok(())
+        let mut tat = 0;
+        let result = change(&mut tat);
+        if !self.pace.is_idle(tat, now) {
+            let _none = table.tokens.insert(token_id, tat);
+        }
+        result
     }
 
     /// Counts a request at `now` against the state `tat`. The state is brought down to what

@@ -328,6 +328,7 @@ async fn store(state: AppState, upload: Upload) -> Result<FileWritten, Problem> 
     let files = hosting.files()?;
     let (site, length, now) = (upload.site, upload.length, state.now_millis());
     let (host, version) = (upload.host, upload.version.clone());
+    let user_id = host.user_id();
     let needs = needs(&upload.path, length);
     let room = state
         .db_as(&upload.caller, move |db| {
@@ -386,6 +387,16 @@ async fn store(state: AppState, upload: Upload) -> Result<FileWritten, Problem> 
         Err(StorageError::Io { .. }) => None,
         Err(_nothing_changed) => Some(UsageChange::default()),
     };
+    // The file was counted when it was announced; now the directories that were made for it.
+    let folders = match &stored {
+        Ok(stored) => {
+            let change = stored.change;
+            change.after.folders.saturating_sub(change.before.folders)
+        }
+        Err(StorageError::Io { .. }) => needs.folders,
+        Err(_nothing_changed) => 0,
+    };
+    hosting.count_entries(user_id, state.now_millis(), folders);
     if let Some(change) = change {
         settle(&state, &upload.version, needs, change).await?;
     }

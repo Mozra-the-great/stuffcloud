@@ -50,6 +50,7 @@ pub const LINE_RULE: Rule = Rule {
 pub const LINE_PACE: Pace = Pace {
     interval_ms: 1_000,
     burst: 30,
+    overdraft: 0,
 };
 
 /// Wrong passwords of one network for one site. Beyond the free ones it does not wait, but it gets nothing of the reserve of the site
@@ -66,18 +67,21 @@ pub const NETWORK_RULE: Rule = Rule {
 pub const NETWORK_PACE: Pace = Pace {
     interval_ms: 2_000,
     burst: 15,
+    overdraft: 0,
 };
 
 /// Attempts of one network for all sites. Otherwise one with many lines and many sites could fill the places for the checks.
 pub const NETWORK_TOTAL_PACE: Pace = Pace {
     interval_ms: 200,
     burst: 60,
+    overdraft: 0,
 };
 
 /// Attempts for one site: this much from everybody, and as much again from the reserve.
 pub const SITE_PACE: Pace = Pace {
     interval_ms: 1_000,
     burst: 15,
+    overdraft: 0,
 };
 
 /// The most entries of each kind that are remembered. Beyond that the one that was quiet longest is forgotten.

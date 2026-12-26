@@ -999,6 +999,7 @@ async fn an_account_changes_its_files_at_a_pace() {
     let two = Pace {
         interval_ms: 100,
         burst: 2,
+        overdraft: 0,
     };
     // There is no store, so what is let through ends with 503.
     let hosting = Hosting::new(Some(app.sites_dir())).with_file_pace(two);

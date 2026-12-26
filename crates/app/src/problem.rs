@@ -519,7 +519,16 @@ impl Problem {
     pub fn file_write_rate(wait_ms: i64) -> Self {
         Self::retry_later(
             wait_ms,
-            "this account sent or removed too many files in a short time",
+            "this account sent or removed too many files in a short time. Every directory and what came out of archives count too. Dropping a version always works",
+        )
+    }
+
+    /// The same for an archive, before anything of it was read (#544).
+    #[must_use]
+    pub fn archive_rate(wait_ms: i64) -> Self {
+        Self::retry_later(
+            wait_ms,
+            "this account sent or removed too many files in a short time, and what came out of its archives counts too. Nothing of this archive was unpacked. Once an archive begins this does not end it, so send the same one again later. Versions that are there can be published meanwhile",
         )
     }
 

@@ -42,6 +42,7 @@ use crate::tokens::TokenPaces;
 pub const CREATION_PACE: Pace = Pace {
     interval_ms: 60_000,
     burst: 20,
+    overdraft: 0,
 };
 
 /// How fast one account changes its sites and their versions, whatever the change: 300 at once, then two a minute (#503). Taking
@@ -50,13 +51,20 @@ pub const CREATION_PACE: Pace = Pace {
 pub const WRITE_PACE: Pace = Pace {
     interval_ms: 30_000,
     burst: 300,
+    overdraft: 0,
 };
 
 /// How fast one account sends and removes files: 90 000 at once, then ten a second, so uploads one after the other do not wait.
 /// It is a pace of its own. Out of a shared one, files that come all the time would leave nothing for a change.
+///
+/// Every directory that is made counts like a file, because it costs the disk as much. An archive begins when one file could be sent, and
+/// is not stopped by the pace: what it takes beyond the burst is the overdraft, and nothing else is taken before that is made up for (#544).
+/// So it needs no number from the quotas, and the ten a second hold over the days, whatever is sent again, fails or is cancelled. The
+/// overdraft is what as many archives as one account can have at once take at most, each with the largest site that an admin can allow.
 pub const FILE_PACE: Pace = Pace {
     interval_ms: 100,
     burst: 90_000,
+    overdraft: 800_000,
 };
 
 /// The free space that uploads leave alone when the operator says nothing: a thousand megabytes.
@@ -545,6 +553,23 @@ impl Hosting {
         self.file_writes
             .admit(user_id, now)
             .map_err(Problem::file_write_rate)
+    }
+
+    /// Whether an archive of the account may begin. What comes out of it is counted by [`Hosting::count_entries`].
+    ///
+    /// # Errors
+    ///
+    /// 429 while the account has to wait for its next file.
+    pub(crate) fn check_archive(&self, user_id: i64, now: i64) -> Result<(), Problem> {
+        self.file_writes
+            .check(user_id, now)
+            .map_err(Problem::archive_rate)
+    }
+
+    /// Counts files and directories that the store makes for the account, by work that has begun and goes on ([`FILE_PACE`]).
+    pub(crate) fn count_entries(&self, user_id: i64, now: i64, entries: u64) {
+        let entries = i64::try_from(entries).unwrap_or(i64::MAX);
+        self.file_writes.charge(user_id, now, entries);
     }
 
     /// Forgets the accounts that made or changed no site for a while.

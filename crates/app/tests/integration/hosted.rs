@@ -17,7 +17,7 @@ use hyper::body::Frame;
 use serde_json::{Value, json};
 use stuffcloud_app::config::{LogFormat, LogLevel};
 use stuffcloud_app::hosting::{
-    ACCOUNT_ARCHIVE_MEMORY, ARCHIVE_MEMORY, CopyLimits, Hosting, Store, TEXT_BODY_RESERVE,
+    ACCOUNT_ARCHIVE_MEMORY, ARCHIVE_MEMORY, CopyLimits, FILE_PACE, Hosting, Store, TEXT_BODY_RESERVE,
     UploadLimits,
 };
 use stuffcloud_app::site_work::{keep_store, take_into_use};
@@ -25,6 +25,7 @@ use stuffcloud_app::telemetry;
 use stuffcloud_app::text_answers::AnswerLimits;
 use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::session::Role;
+use stuffcloud_core::throttle::Pace;
 use stuffcloud_core::zone::{Domain, Zone};
 use stuffcloud_db::{Preconditions, WriteContext};
 use stuffcloud_storage::{
@@ -514,6 +515,7 @@ struct Bounds {
     copies: CopyLimits,
     answers: AnswerLimits,
     archive_memory: Option<usize>,
+    file_pace: Option<Pace>,
     /// `None`: that of every instance.
     text_body_reserve: Option<Duration>,
     /// The same.
@@ -532,7 +534,8 @@ async fn opened(app: TestApp, bounds: Bounds) -> (TestApp, Flaky) {
             bounds.archive_memory.unwrap_or(ARCHIVE_MEMORY),
             ACCOUNT_ARCHIVE_MEMORY,
         )
-        .with_text_body_reserve(bounds.text_body_reserve.unwrap_or(TEXT_BODY_RESERVE));
+        .with_text_body_reserve(bounds.text_body_reserve.unwrap_or(TEXT_BODY_RESERVE))
+        .with_file_pace(bounds.file_pace.unwrap_or(FILE_PACE));
     let app = app.hosting(hosting);
     let open = Store::new(Arc::new(store.clone()), move || {
         lines.lock().unwrap().clone()
@@ -573,6 +576,15 @@ impl Hosted {
     pub(crate) async fn with_archive_memory(bytes: usize) -> Self {
         Self::with_limits(Bounds {
             archive_memory: Some(bytes),
+            ..Bounds::default()
+        })
+        .await
+    }
+
+    /// Files and archives have this pace.
+    pub(crate) async fn with_file_pace(pace: Pace) -> Self {
+        Self::with_limits(Bounds {
+            file_pace: Some(pace),
             ..Bounds::default()
         })
         .await

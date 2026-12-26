@@ -1,6 +1,7 @@
 use std::io;
 
 use stuffcloud_core::archive_settings::{MOST_AT_ONCE, MOST_AT_ONCE_PER_ACCOUNT};
+use stuffcloud_core::settings::{DEFAULT_SITE_FILES, MAX_SITE_ENTRIES};
 use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_storage::DraftId;
 
@@ -578,6 +579,67 @@ fn files_take_nothing_from_the_changes_of_an_account() {
     // Somebody else has a budget of their own.
     hosting.admit_write(2, now).unwrap();
     hosting.admit_file(2, now).unwrap();
+}
+
+/// #544: with the numbers of every instance: which archives begin, and how long the next one waits.
+#[test]
+fn an_archive_begins_when_a_file_could_be_sent() {
+    let now = 1000;
+    let wait = |hosting: &Hosting, now| {
+        let refused = hosting.check_archive(1, now).unwrap_err();
+        assert_eq!(refused.kind(), ProblemKind::TooManyRequests);
+        let said = refused.body().detail.unwrap();
+        assert!(
+            said.contains("Nothing of this archive was unpacked"),
+            "{said}"
+        );
+        refused.retry_after().unwrap()
+    };
+    // Eighteen of the largest default sites one after the other, without a wait. The next needs its first file to be made up for.
+    let hosting = Hosting::default();
+    for _ in 0..18 {
+        hosting.check_archive(1, now).unwrap();
+        hosting.count_entries(1, now, u64::from(DEFAULT_SITE_FILES));
+    }
+    assert_eq!(wait(&hosting, now), 1);
+    hosting.check_archive(1, now + 100).unwrap();
+    hosting.count_entries(1, now + 100, u64::from(DEFAULT_SITE_FILES));
+    assert_eq!(wait(&hosting, now + 100), 500);
+    // Somebody else has a pace of their own.
+    hosting.check_archive(2, now).unwrap();
+
+    // The largest site there can be goes through when the account has one file left.
+    let hosting = Hosting::default();
+    for _ in 0..89_999 {
+        hosting.admit_file(1, now).unwrap();
+    }
+    hosting.check_archive(1, now).unwrap();
+    let largest = u64::from(MAX_SITE_ENTRIES);
+    hosting.count_entries(1, now, largest);
+    hosting.count_entries(1, now, largest);
+    // 199 999 are beyond the burst, and one more is the next file.
+    assert_eq!(wait(&hosting, now), 20_000);
+    let refused = hosting.admit_file(1, now).unwrap_err();
+    assert_eq!(refused.retry_after(), Some(20_000));
+    assert_eq!(wait(&hosting, now + 19_999_999), 1);
+    hosting.check_archive(1, now + 20_000_000).unwrap();
+}
+
+/// The overdraft is what the archives of one account can take at once, so none of it is forgotten.
+#[test]
+fn the_overdraft_holds_all_archives_of_an_account() {
+    let entries = i64::from(MOST_AT_ONCE_PER_ACCOUNT) * 2 * i64::from(MAX_SITE_ENTRIES);
+    assert_eq!(FILE_PACE.overdraft, entries);
+    let hosting = Hosting::default();
+    for _ in 0..90_000 {
+        hosting.admit_file(1, 0).unwrap();
+    }
+    hosting.count_entries(1, 0, u64::try_from(entries).unwrap());
+    let refused = hosting.admit_file(1, 0).unwrap_err();
+    assert_eq!(refused.retry_after(), Some(80_001));
+    hosting.count_entries(1, 0, u64::MAX);
+    let refused = hosting.admit_file(1, 0).unwrap_err();
+    assert_eq!(refused.retry_after(), Some(80_001));
 }
 
 const NOTHING: Needed = Needed {

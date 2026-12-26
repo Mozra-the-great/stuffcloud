@@ -166,6 +166,8 @@ struct Sink {
     unpacking: Limits,
     /// What the account counts for this version.
     reserved: SiteUsage,
+    /// How many files and directories the pace of the account has counted.
+    counted: u64,
     /// The disk has room for the last reservation, and for the one before, whose files may still be on their way.
     rooms: [Option<Room>; 2],
     open: Option<Storing>,
@@ -238,13 +240,24 @@ impl Sink {
         Err(full.unwrap_or_else(dropped))
     }
 
+    /// Counts the files and directories that came since the last time for the pace of the account. They count for good, also when the
+    /// archive ends before its last one.
+    fn count(&mut self, usage: Usage) {
+        let entries = usage.files.saturating_add(usage.folders);
+        let more = entries.saturating_sub(self.counted);
+        self.counted = entries;
+        let now = self.state.now_millis();
+        self.state
+            .hosting()
+            .count_entries(self.host.user_id(), now, more);
+    }
+
     /// Stores what came out of a piece of the archive.
     async fn take(&mut self, pieces: Vec<Piece>) -> Result<(), Problem> {
         for piece in pieces {
             match piece {
                 Piece::File(path) => {
                     let hosting = Arc::clone(self.state.hosting());
-                    hosting.admit_file(self.host.user_id(), self.state.now_millis())?;
                     let (sender, receiver) = mpsc::channel(1);
                     let (draft, limits) = (self.draft.clone(), self.unpacking);
                     let name = path.as_str().to_owned();
@@ -458,6 +471,7 @@ async fn unpack(
             hosting.hold_archive_memory(memory, reading.trial.memory())?;
             if let Some(sink) = &mut sink {
                 sink.reserve(reading.trial.usage()).await?;
+                sink.count(reading.trial.usage());
                 sink.take(batch.pieces).await?;
             }
         }
@@ -556,6 +570,7 @@ async fn receive(state: AppState, archive: Archive) -> Result<SiteArchiveWritten
         limits: started.limits,
         unpacking: while_unpacking(started.limits),
         reserved: SiteUsage::default(),
+        counted: 0,
         rooms: [None, None],
         open: None,
         state: state.clone(),
@@ -617,6 +632,8 @@ async fn start_inner(
         hosting.begin_archive(host.user_id(), &settings)?,
         hosting.begin_upload(host.user_id())?,
     );
+    // Only with a place: whoever comes behind archives that run sees what they have taken so far.
+    hosting.check_archive(host.user_id(), state.now_millis())?;
     let archive = Archive {
         parts,
         host,
@@ -677,7 +694,7 @@ async fn start_inner(
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "The body is no ZIP archive by its Content-Type", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "It is no ZIP archive that this server reads, or no site can have what is in it (archive-refused); `entry` says which entry is at fault. Nothing of it is kept", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 429, description = "As many archives of the account, or in all, are being unpacked as the settings group archives allows, or too many changes or files in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "As many archives of the account, or in all, are being unpacked as the settings group archives allows, or too many changes or files in a short time; see Retry-After. Because of the files it is only refused before anything of it is read, also in a dry run", body = ProblemBody, content_type = "application/problem+json"),
         (status = 503, description = "The storage of the sites cannot be used or has no room to spare (storage-unavailable), or the archive came too slowly (timeout)", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]

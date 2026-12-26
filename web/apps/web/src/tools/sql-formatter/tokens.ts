@@ -125,14 +125,14 @@ const RULES: Readonly<Record<Dialect, DialectRules>> = {
   },
 };
 
-const OPERATORS = [
+/** The operators of more than one character. Any other character that nothing else reads is an operator of its own. */
+const OPERATORS = new Set([
   '<<=',
   '>>=',
   '->>',
   '#>>',
   '<=>',
   '!~*',
-  '...',
   '<=',
   '>=',
   '<>',
@@ -154,24 +154,9 @@ const OPERATORS = [
   '?&',
   '**',
   '==',
-  '+',
-  '-',
-  '*',
-  '/',
-  '%',
-  '=',
-  '<',
-  '>',
-  '!',
-  '~',
-  '&',
-  '|',
-  '^',
-  '#',
-  '@',
-  '?',
-  ':',
-];
+]);
+/** The lengths of these operators, the longest first: `<<=` is one operator and not `<<` and `=`. */
+const OPERATOR_LENGTHS = [3, 2];
 
 const WORD_START = /[\p{L}_]/u;
 const WORD_PART = /[\p{L}\p{N}_$·]/u;
@@ -290,7 +275,10 @@ export function tokenize(sql: string, dialect: Dialect): Token[] {
       } else if ('(),;.[]'.includes(char)) {
         push('punct', char);
       } else {
-        push('operator', OPERATORS.find((operator) => rest.startsWith(operator)) ?? char);
+        const operator = OPERATOR_LENGTHS.map((length) => rest.slice(0, length)).find((text) =>
+          OPERATORS.has(text),
+        );
+        push('operator', operator ?? char);
       }
     }
   }

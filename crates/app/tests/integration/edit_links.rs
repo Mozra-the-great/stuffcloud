@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use axum::http::Method;
+use axum::http::{Method, Request};
 use serde_json::{Value, json};
 use stuffcloud_app::hosting::WRITE_PACE;
 use stuffcloud_app::text_answers::AnswerLimits;
@@ -12,7 +12,9 @@ use stuffcloud_text::page::POLICY;
 
 use crate::attacks::{NAMES, payloads};
 use crate::common::{APP_ORIGIN, Browser, EPOCH, Reply, csrf_headers};
-use crate::hosted::{DAY, Fault, GARDEN, HOUR, Hosted, MEADOW, When, open_zone, put_zone};
+use crate::hosted::{
+    DAY, Fault, GARDEN, Gate, HOUR, Hosted, MEADOW, Piece, Script, When, open_zone, put_zone,
+};
 use crate::site_texts::{notes, path};
 use crate::strict;
 
@@ -554,9 +556,22 @@ async fn the_links_of_an_account_have_a_pace_and_places_of_their_own() {
     let slow = hosted.change_if(&secret, LINKED, Some(&etag), &text);
     let meanwhile = async {
         gate.arrived().await;
-        let second = hosted.change_if(&secret, LINKED, Some(&etag), &text);
+        // The server reads a body only when it has a place for it.
+        let body = Gate::new();
+        let mut request = Request::put(LINKED)
+            .header("content-type", "application/json")
+            .header("if-match", etag.as_str());
+        for (name, value) in with_secret(&secret) {
+            request = request.header(name, value);
+        }
+        let pieces = [
+            Piece::Data(br#"{"title": "", "files": "#),
+            Piece::Held(body.clone()),
+            Piece::Data(br#"[{"name": "a", "content": ""}]}"#),
+        ];
+        let second = hosted.app.send(request.body(Script::body(pieces)).unwrap());
         let third = async {
-            tokio::time::sleep(Duration::from_millis(300)).await;
+            body.arrived().await;
             let third = hosted.change_if(&secret, LINKED, Some(&etag), &text).await;
             third.assert_problem(429, "too-many-requests");
             assert!(
@@ -567,6 +582,7 @@ async fn the_links_of_an_account_have_a_pace_and_places_of_their_own() {
             // The account itself is not refused: `create` checks the answer.
             hosted.create(MEADOW).await;
             gate.open();
+            body.open();
         };
         tokio::join!(second, third).0
     };

@@ -14,8 +14,8 @@ use stuffcloud_storage::StorageError;
 use crate::common::{Browser, EPOCH, Policy, Reply, TestApp, bearer};
 use crate::crafted::{Entry, site};
 use crate::hosted::{
-    DAY, Fault, GARDEN, HOUR, Hosted, MEADOW, Piece, Script, When, eventually, killed, open_zone,
-    put_zone, runtime, send,
+    DAY, Fault, GARDEN, Gate, HOUR, Hosted, MEADOW, Piece, Script, When, eventually, killed,
+    open_zone, put_zone, runtime, send,
 };
 
 pub(crate) fn path(site: &str) -> String {
@@ -1826,10 +1826,18 @@ async fn eventually_paused(hosted: &Hosted) {
 /// Somebody waits for a small text, and it is a large one when it is their turn. Its answer needs more memory than was asked for.
 #[tokio::test]
 async fn a_text_that_grows_while_somebody_waits_for_it_gets_the_places_it_needs() {
-    let second = Duration::from_secs(1);
-    let hosted = Hosted::with_answers(AnswerLimits {
-        least: 2 * second,
-        reserve: 2 * second,
+    // How long the server needs for the large text says nothing here: nobody is cut off or sent away meanwhile, and what counts is `least`, not the
+    // time. The free time is that of five places, ten minutes.
+    let minute = Duration::from_mins(1);
+    let hosted = Hosted::with_answers_in_no_hurry(AnswerLimits {
+        patience: Patience {
+            stalled: 10 * minute,
+            grace: 10 * minute,
+            ..AnswerLimits::default().patience
+        },
+        wait: 10 * minute,
+        least: 3 * minute,
+        reserve: 2 * minute,
         ..AnswerLimits::default()
     })
     .await;
@@ -1851,7 +1859,7 @@ async fn a_text_that_grows_while_somebody_waits_for_it_gets_the_places_it_needs(
     assert_eq!(next.status(), 200);
     let body = axum::body::to_bytes(next.into_body(), usize::MAX).await;
     assert!(body.unwrap().len() > 9_000_000);
-    // It counted for five places, so now it is more than the reserve of ten seconds. A small one would have left room for more.
+    // It counted for five places: a quarter of an hour on top of the three minutes of the first one. A small one would have made it six minutes, which leaves room for more.
     eventually_paused(&hosted).await;
 }
 
@@ -1888,22 +1896,24 @@ async fn a_larger_text_may_take_longer() {
 async fn a_text_is_checked_by_the_settings_of_the_moment_when_it_is_there() {
     let hosted = Hosted::new().await;
     hosted.create(GARDEN).await;
-    let slow = || {
+    let begun = |gate: &Gate| {
         let body = Script::body([
             Piece::Data(
                 br#"{"title": "", "pictures": false, "files": [{"name": "a", "content": ""}"#,
             ),
-            Piece::Pause(Duration::from_millis(600)),
+            Piece::Held(gate.clone()),
             Piece::Data(br#", {"name": "b", "content": ""}]}"#),
         ]);
         send(&hosted, sent(&hosted.alice, &path(GARDEN), body))
     };
     for (files, status) in [(1, 422), (2, 201)] {
-        let arriving = slow();
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let gate = Gate::new();
+        let arriving = begun(&gate);
+        gate.arrived().await;
         hosted
             .admin_sets(Some(settings(files, (1000, 10_000), true)))
             .await;
+        gate.open();
         assert_eq!(arriving.await.unwrap().status(), status);
     }
 }

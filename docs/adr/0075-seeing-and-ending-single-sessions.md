@@ -38,8 +38,15 @@
 - Positive: somebody who forgot to sign out elsewhere ends that one session and stays signed in here.
 - Positive: an admin can throw out whoever is in the account of a person without locking the person out.
 - Negative: two logins of the same kind in the same minute look the same. "This session" marks the own one, and signing out everywhere needs no choice.
-- Negative: **wrong passwords in a stolen session can hold up the confirmation of the owner.** They count for the account and not for each session ([ADR 0027](0027-throttle-count-of-a-session.md)), for up to 15 minutes. The owner has two ways out that no thief can block:
-  signing out everywhere, which also forgets the count, or a new login, which counts as a step-up for five minutes. A test holds this (`a_thief_who_blocks_the_confirmation_does_not_stay`).
+- Negative: **wrong passwords in a stolen session can hold up the confirmation of the owner.** They count for the account and not for each session ([ADR 0027](0027-throttle-count-of-a-session.md)), for up to 15 minutes. What works all the same:
+  - signing out everywhere from any session that is still open: it needs no confirmation, ends the thief's session and forgets the count of the sessions;
+  - a login with a passkey, or through the provider: neither asks for the counts of the account. The first is a step-up for five minutes. The second only when the provider says that the person has just logged in there;
+  - a password reset, or an admin who ends the sessions: the thief is out.
+- Negative: **a new login with the password is no sure way out.** Wrong confirmations count for the logins of the account as well (ADR 0027), so from an address without a successful login in the last 30 days, or after a restart of the server, the right password is
+  refused like a wrong one for up to 15 minutes. That stays so for this time after signing out everywhere or a reset, but the thief is out by then. Tests: `a_thief_who_blocks_the_confirmation_does_not_stay`, `a_thief_can_hold_up_the_login_from_a_new_address`.
+- Negative: **a copied cookie is no entry of its own.** The thief then uses the very session of the owner, and both see one entry, "This session". The list looks clean. The page says so, and signing out everywhere ends that session too.
+- Negative: somebody with an old stolen session now sees when the owner is active and how they log in.
+- Negative: `session end-all` on the host is a process of its own and cannot clear the counts in the memory of the running server. The admin area and the API do.
 - Negative: a stolen session that itself logged in or was confirmed within the last five minutes can end other sessions. It could already do more than that in this time.
 
 ## Alternatives considered

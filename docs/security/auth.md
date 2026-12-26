@@ -57,7 +57,7 @@ S spoofing, T tampering, R repudiation, I information disclosure, D denial of se
 | Part | Threats | Measure | What remains |
 |---|---|---|---|
 | Password login | S guessing, lists of stolen passwords; I who has an account; D work of the hashing, locking somebody out; R | Waits per client and per account, places taken before the check (`app/src/throttle.rs`, `CLIENT_RULE`, `ACCOUNT_RULE`, `Reservation`); Argon2id with a dummy hash and a bounded queue (`app/src/password.rs`, `Passwords::verify`); one answer for unknown, disabled and service accounts (`refuse_login`); the hash is compared again in the transaction (`complete_password_login`), and a right password that waits for a second factor leaves `login.second_step_started` | Common passwords (#513) |
-| Sessions, cookies | S theft, fixation; E rights of yesterday | 256-bit tokens, stored as hashes; `__Host-`, `HttpOnly`, `Secure` (`app/src/auth.rs`, `SESSION_COOKIE`); new tokens at login and step-up; idle and absolute timeout, a session from the future is over (`Timeouts::evaluate`, `purge_expired`); checked again in every write (`db/src/caller.rs`, `begin`) | Nobody can see their sessions (#512) |
+| Sessions, cookies | S theft, fixation; E rights of yesterday | 256-bit tokens, stored as hashes; `__Host-`, `HttpOnly`, `Secure` (`app/src/auth.rs`, `SESSION_COOKIE`); new tokens at login and step-up; idle and absolute timeout, a session from the future is over (`Timeouts::evaluate`, `purge_expired`); checked again in every write (`db/src/caller.rs`, `begin`); the owner sees the sessions and ends one with a step-up (`app/src/session_list.rs`) | Whoever copied the cookie is no entry of their own in the list, and "sign out everywhere" ends that session too (ADR 0075) |
 | CSRF | S request of another site, planted cookie | `Origin`, `Sec-Fetch-Site` and a token bound to the session (`core/src/csrf.rs`, `check`); a cookie sent twice counts as none (`core/src/cookie.rs`, `lookup`) | A planted cookie can log somebody out (ADR 0005) |
 | Registration, invitations | E a role; I taken names; D many accounts | Always the role `user`; invitations are hashed, single use, limited in number and time (`register`, `create_invitation`); waits per address (`REGISTER_RULE`) | Taken names are visible with open sign-up; the address is not verified |
 | Password reset | S stolen link; I who has an account; E an admin's account | Hashed, once, 60 minutes, ends sessions and tokens (`redeem_password_reset`); always `202` (`request_password_reset`); admins and former admins only from the host; the second factor stays; the secret is in the fragment and leaves the address first (`web/apps/web/src/account/fragment.ts`) | Passkeys and links to a provider stay; the page says so |
@@ -69,7 +69,7 @@ S spoofing, T tampering, R repudiation, I information disclosure, D denial of se
 | Edit links of texts | S a link that leaks; E more than the text; I a guess at what exists; D the places of others | Hashed, one for each text, replaced and withdrawn at once, except for a change that is being published at that moment; two requests that name no site (`app/src/access.rs`, `EditLink`), checked again in the transaction (`db/src/edit_links.rs`); it ends when the text becomes files, and a page or script that came through it needs a yes of the owner then (`app/src/site_conversions.rs`, `agreed`); one answer for every link that opens nothing; the CSRF check stays; pace and places apart from those of accounts (`app/src/hosting.rs`, `admit_link_write`); the secret is in the fragment and in `Authorization` | Who has the link can empty the text, and nobody can be told apart (ADR 0069) |
 | Authorisation | E a forgotten check | Every route has a requirement, compared with the OpenAPI document at the start (`app/src/access.rs`, `verify`); one matrix (`core/src/policy.rs`, `decide`); a test asks every route as every caller | |
 | Secrets at rest | I backup; T a swapped value | XChaCha20-Poly1305, bound to place, fields and key (`core/src/keyring.rs`, `associated_data`); files for the owner only (`db/src/files.rs`) | Who has database and key has all; who can write the database can write a password hash |
-| Account administration | E promoting oneself; D no admin left; R | Step-up; never the own account, never the last usable admin (`db/src/admin_accounts.rs`, `put_person`); disabling ends every way in at once (`close`); audited | Ending only the sessions of somebody (#512) |
+| Account administration | E promoting oneself; D no admin left; R | Step-up; never the own account, never the last usable admin (`db/src/admin_accounts.rs`, `put_person`); disabling ends every way in at once (`close`), and all sessions of a person can end without it (`db/src/sessions.rs`, `sign_out_person`); audited | An admin does not see the single sessions of somebody else, on purpose (ADR 0075) |
 | Bootstrap, host commands | S default password; I secrets in output | Only into an empty database, no default password, no secret values in the file (`app/src/bootstrap.rs`); the rules of the API | The shell is full control; reset links appear in the terminal |
 | Audit log | R missing rows | Written in the transaction of what they describe; no route changes or deletes one; a gap is named in the log | See section 5 |
 
@@ -81,7 +81,6 @@ tokens end at the time somebody chose, so they are not affected. Keep the host i
 
 | What | Where |
 |---|---|
-| See and end single sessions, for the owner and for admins | [#512](https://github.com/Mozra-the-great/stuffcloud/issues/512) |
 | Refuse common passwords, and the name of the service, without a file of the operator | [#513](https://github.com/Mozra-the-great/stuffcloud/issues/513) |
 | A setting that requires a second factor | [#514](https://github.com/Mozra-the-great/stuffcloud/issues/514) |
 
@@ -153,9 +152,9 @@ does not have the thing.
 | 7.4.2 Disabling and deleting end all sessions | Met | `close` in `db/src/admin_accounts.rs` |
 | 7.4.3 Other sessions end after a change of a factor | Met | Always, without asking (`end_other_sessions`, `change_password`, `redeem_password_reset`) |
 | 7.4.4 Log out visible on every page | Not met as worded | The button is on the account page, which every page links to |
-| 7.4.5 Admins end the sessions of one or all | Partly | By disabling, a change of role or deletion: #512 |
+| 7.4.5 Admins end the sessions of one or all | Partly | All of one person: `DELETE /api/v1/admin/users/{login}/sessions`, or `session end-all` on the host (ADR 0075). Nothing ends those of all accounts at once |
 | 7.5.1 New proof before sensitive changes | Met | Step-up routes, see [permissions.md](../api/permissions.md). The address cannot be changed |
-| 7.5.2 See and end one's own sessions | **Not met** | Only "this one" and "all": #512 |
+| 7.5.2 See and end one's own sessions | Met | `/account/sessions`; ending a single one needs a step-up (ADR 0075) |
 | 7.6.1 Lifetimes between app and provider as documented | Met | Each has its own; a log out there does not reach the app (ADR 0043) |
 | 7.6.2 No session without an action | Met | An answer this tab did not ask for is sent only after a click (ADR 0054) |
 

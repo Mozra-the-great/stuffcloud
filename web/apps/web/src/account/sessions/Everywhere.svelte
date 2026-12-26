@@ -4,7 +4,7 @@
   import { getNavigate } from '../../app/context.ts';
   import { t } from '../../i18n/pages/sessions.ts';
   import { keepingFocus } from '../focus.ts';
-  import { LOGIN_PATH } from '../paths.ts';
+  import { LOGIN_PATH, TOKENS_PATH } from '../paths.ts';
   import type { SessionStore } from '../session.ts';
 
   /** Signing out everywhere, next to the list and to every question of its page: the way out that needs no confirmation. */
@@ -49,7 +49,9 @@
 
 <section aria-labelledby="{uid}-title">
   <h2 id="{uid}-title">{t('sessions.everywhere')}</h2>
+  <p>{t('sessions.copied')}</p>
   <p id="{uid}-what">{t('sessions.everywhereWhat')}</p>
+  <p><a href={TOKENS_PATH}>{t('account.manageTokens')}</a></p>
   <div>
     <Button
       variant="danger"
@@ -85,5 +87,10 @@
 
   h2 {
     font-size: var(--k-text-lg);
+  }
+
+  a {
+    text-decoration: underline;
+    text-underline-offset: var(--k-space-1);
   }
 </style>

@@ -138,13 +138,10 @@ describe('reading the sessions', () => {
     ['password', 'With the password', 'Mit dem Passwort'],
     ['passkey', 'With a passkey', 'Mit einem Passkey'],
     ['provider', 'Through the sign-in provider', 'Über den Anmeldedienst'],
-    [undefined, undefined, undefined],
   ] as const)('puts the way %s into words', (way, english, german) => {
-    const now = new Date();
-    const entry = { id: OWN, began: now, used: now, way, current: true };
-    expect(wayText(entry)).toBe(english);
+    expect(wayText(way)).toBe(english);
     i18n.setLocale('de');
-    expect(wayText(entry)).toBe(german);
+    expect(wayText(way)).toBe(german);
   });
 });
 
@@ -227,9 +224,17 @@ describe('the page of the sessions', () => {
     expect(other).toContain(`Last used ${moment('2026-12-21T19:42:00Z')}, to the minute`);
     expect(other).toContain('With a passkey');
     expect(other).not.toContain('This session');
-    expect(unknown).not.toMatch(/With|Through/);
+    expect(unknown).not.toMatch(/With|Through|undefined/);
+    expect(must(items[2]).querySelectorAll('span:not(button span)')).toHaveLength(1);
     expect(within(must(items[0])).queryByRole('button')).toBeNull();
     expect(screen.getByRole('button', { name: endButton })).toBeTruthy();
+    // A thief with the very cookie of this browser is not in the list.
+    expect(
+      screen.getByText(/^Whoever copied the cookie .* has no entry of their own/),
+    ).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Manage API tokens' }).getAttribute('href')).toBe(
+      '/account/tokens',
+    );
   });
 
   it('ends one after a question and the password', async () => {

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use stuffcloud_core::second_factor::STEP_UP_MS;
 use stuffcloud_core::session::Role;
 
-use crate::accounts::account;
+use crate::accounts::{account, login_from};
 use crate::common::{Browser, Policy, Reply, TestApp, bearer};
 use crate::second_factor::{PASSPHRASE, STEP_UP, rotated};
 
@@ -184,7 +184,7 @@ async fn a_thief_who_blocks_the_confirmation_does_not_stay() {
     step_up(&older, &right)
         .await
         .assert_problem(429, "too-many-requests");
-    // Whoever has just logged in needs no confirmation.
+    // Whoever has just logged in needs no confirmation. Whether a login gets through is another matter: see the next test.
     let fresh = app.session_for(user.id);
     let id = id_of(&app, &stolen).await;
     assert_eq!(end(&app, &fresh, &id).await.status.as_u16(), 204);
@@ -194,6 +194,49 @@ async fn a_thief_who_blocks_the_confirmation_does_not_stay() {
     assert_eq!(everywhere.json()["ended"], 2);
     let again = app.session_for(user.id);
     let _confirmed = rotated(&again, &step_up(&again, &right).await);
+}
+
+/// Wrong confirmations slow the login with the password down too (ADR 0027): from an address that has not logged in before, the right one is
+/// refused like a wrong one, also after signing out everywhere. A known address gets through, and so does everybody after the wait.
+#[tokio::test]
+async fn a_thief_can_hold_up_the_login_from_a_new_address() {
+    const KNOWN: [u8; 4] = [192, 0, 2, 1];
+    const NEW: [u8; 4] = [198, 51, 100, 1];
+    const LONGEST_WAIT_MS: i64 = 15 * 60_000;
+    for from_known in [true, false] {
+        let app = TestApp::frozen(Policy::Production);
+        let user = account(&app, "alice", "alice@example.com", Role::User, PASSPHRASE).await;
+        let login = async |from| {
+            login_from(&app, from, "alice", PASSPHRASE)
+                .await
+                .status
+                .as_u16()
+        };
+        assert_eq!(login(KNOWN).await, 200);
+        let stolen = app.session_for(user.id);
+        let owner = app.session_for(user.id);
+        let wrong = json!({"password": "a wrong passphrase"});
+        for _ in 0..11 {
+            let reply = app
+                .call(Method::POST, STEP_UP, &stolen.write_headers(), Some(&wrong))
+                .await;
+            assert_eq!(reply.status.as_u16(), 422, "{}", reply.text());
+        }
+        assert_eq!(login(NEW).await, 401);
+        assert_eq!(
+            delete(&app, &owner, EVERYWHERE).await.json()["ended"],
+            3,
+            "the thief is out all the same"
+        );
+        assert_eq!(login(NEW).await, 401);
+        if from_known {
+            // This proves the owner and clears the count for everybody.
+            assert_eq!(login(KNOWN).await, 200);
+        } else {
+            app.clock.advance(LONGEST_WAIT_MS);
+        }
+        assert_eq!(login(NEW).await, 200);
+    }
 }
 
 #[tokio::test]
@@ -284,6 +327,20 @@ async fn an_admin_is_refused_what_makes_no_sense() {
     let own = delete(&app, &admin, &of("root")).await;
     let detail = own.problem(409, "own-account")["detail"].clone();
     assert!(detail.as_str().unwrap().contains(EVERYWHERE), "{detail}");
+    // As for the other rules of an account (ADR 0033): one row and one count.
+    let row = app.db.audit_log().unwrap().pop().unwrap();
+    assert_eq!(
+        (row.actor, row.action, row.kind, row.key),
+        (
+            Some(format!("user:{}", admin.session.user.id)),
+            "access.denied".to_owned(),
+            "admin:users".to_owned(),
+            "write:own_account".to_owned(),
+        )
+    );
+    let metrics = app.get("/metrics").await.text();
+    let line = "stuffcloud_auth_rejections_total{reason=\"own_account\"} 1";
+    assert!(metrics.lines().any(|found| found == line));
     let service = delete(&app, &admin, &of("robot")).await;
     let detail = service.problem(404, "not-found")["detail"].clone();
     assert!(detail.as_str().unwrap().contains("service account"));

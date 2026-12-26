@@ -118,11 +118,10 @@
             <Step {desk} title={t('sessions.list')}>
               <ul>
                 {#each items as entry (entry.id)}
-                  {@const way = wayText(entry)}
                   <li>
                     <strong>{t('sessions.began', { date: moment(entry.began) })}</strong>
-                    {#if way !== undefined}
-                      <span>{way}</span>
+                    {#if entry.way !== undefined}
+                      <span>{wayText(entry.way)}</span>
                     {/if}
                     <span class="used">{t('sessions.used', { date: moment(entry.used) })}</span>
                     {#if entry.current}

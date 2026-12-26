@@ -20,6 +20,7 @@ use stuffcloud_core::session::{SignedInWith, Timeouts};
 use stuffcloud_db::{Along, Database, ListedSession, PersonSignOut, SignedOut, WriteContext};
 use utoipa::ToSchema;
 
+use crate::access::OWN_ACCOUNT;
 use crate::auth::Authentication;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::rfc3339;
@@ -174,7 +175,8 @@ pub(crate) fn end_all(
         PersonSignOut::OwnAccount => Err(Problem::with_detail(
             ProblemKind::OwnAccount,
             "this is your own account; sign out everywhere with DELETE /api/v1/auth/sessions, which needs no confirmation",
-        )),
+        )
+        .refused_by(OWN_ACCOUNT)),
     }
 }
 

@@ -24,6 +24,8 @@ export const en = {
   'sessions.gone': 'That session had ended already.',
   'sessions.notEnded': 'The server did not answer, and the session is still there. Try again.',
   'sessions.everywhere': 'Somebody else is signed in?',
+  'sessions.copied':
+    'Whoever copied the cookie of this browser has no entry of their own: they use “This session” together with you. Signing out everywhere ends that too.',
   'sessions.everywhereWhat':
     'This ends every session of your account at once, this one too, without asking for your password. API tokens and edit links stay.',
   'sessions.back': 'Back to your account',
@@ -51,6 +53,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'sessions.notEnded':
     'Der Server hat nicht geantwortet, und die Sitzung ist noch da. Versuch es noch einmal.',
   'sessions.everywhere': 'Ist jemand anderes angemeldet?',
+  'sessions.copied':
+    'Wer das Cookie dieses Browsers kopiert hat, hat keinen eigenen Eintrag: Er benutzt „Diese Sitzung“ gemeinsam mit dir. Auch das beendet das Abmelden überall.',
   'sessions.everywhereWhat':
     'Das beendet sofort alle Sitzungen deines Kontos, auch diese, ohne nach deinem Passwort zu fragen. API-Tokens und Bearbeitungslinks bleiben.',
   'sessions.back': 'Zurück zu deinem Konto',

@@ -35,10 +35,8 @@ function entryOf(entry: Readonly<Record<string, unknown>>): SessionEntry | undef
     : undefined;
 }
 
-/** The way of the sign-in in words; `undefined` when it is not known. */
-export function wayText({ way }: SessionEntry): string | undefined {
-  return way === undefined ? undefined : t(WAYS[way]);
-}
+/** The way of the sign-in in words. */
+export const wayText = (way: Way): string => t(WAYS[way]);
 
 export function readSessions(session: SessionStore): Promise<ListResult<SessionEntry>> {
   return readList(session, (client) => client.GET('/api/v1/account/sessions'), 'sessions', entryOf);

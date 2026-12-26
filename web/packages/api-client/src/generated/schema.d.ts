@@ -1171,6 +1171,25 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/settings/second-factor": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/settings/second-factor`. */
+        readonly get: operations["getRequiredFactor"];
+        /** `PUT /api/v1/settings/second-factor`. */
+        readonly put: operations["putRequiredFactor"];
+        readonly post?: never;
+        /** `DELETE /api/v1/settings/second-factor` (reset to the defaults). */
+        readonly delete: operations["deleteRequiredFactor"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/settings/signup": {
         readonly parameters: {
             readonly query?: never;
@@ -2569,6 +2588,14 @@ export interface components {
             readonly meta: components["schemas"]["ResourceMeta"];
         };
         /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
+        readonly Envelope_RequiredFactor: {
+            /** @description Whose accounts need one. Such an account that has none can only set one up, log out and delete itself. */
+            readonly required_for: components["schemas"]["RequiredFor"];
+        } & {
+            /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
+            readonly meta: components["schemas"]["ResourceMeta"];
+        };
+        /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
         readonly Envelope_ReservedNames: {
             /**
              * @description The reserved site names.
@@ -2922,6 +2949,23 @@ export interface components {
              * @description The number of directories.
              */
             readonly folders: number;
+        };
+        /** @description How many accounts the settings group `second-factor` is about (ADR 0077). */
+        readonly FactorDemandDocument: {
+            /**
+             * Format: int32
+             * @description How many have to set up a second factor before they can do anything else: the setting asks one of them, their
+             *     password alone logs in, and they have none. Disabled accounts are counted too.
+             * @example 12
+             */
+            readonly to_set_up: number;
+            /**
+             * Format: int32
+             * @description How many the setting asks one of, and which are left alone because they have no password here: they log in
+             *     through the sign-in provider, or not at all yet.
+             * @example 3
+             */
+            readonly without_password: number;
         };
         /** @description What this instance can do that depends on how it is set up. */
         readonly Features: {
@@ -3879,6 +3923,21 @@ export interface components {
             readonly userVerification: string;
         };
         /**
+         * @description Settings group `second-factor`: who needs a second factor. A group that was never written means `nobody`.
+         *
+         *     It is about persons whose password alone would log in. Service accounts have no password, and somebody who can log in
+         *     only through the sign-in provider is left to the provider.
+         */
+        readonly RequiredFactor: {
+            /** @description Whose accounts need one. Such an account that has none can only set one up, log out and delete itself. */
+            readonly required_for: components["schemas"]["RequiredFor"];
+        };
+        /**
+         * @description Whose accounts need a second factor.
+         * @enum {string}
+         */
+        readonly RequiredFor: "nobody" | "administrators" | "everybody";
+        /**
          * @description Settings group `reserved-names`: site names nobody may claim in any zone, on top of the
          *     names stuffcloud reserves itself ([`crate::subdomain::RESERVED`]) and those a zone
          *     reserves (ADR 0009).
@@ -4076,6 +4135,12 @@ export interface components {
              * @description How many recovery codes are unused.
              */
             readonly recovery_codes_remaining: number;
+            /**
+             * @description Whether the account needs a second factor, whether it has one or not (settings group `second-factor`,
+             *     ADR 0077): without its last one it can only set up another.
+             *     Always sent; optional in the schema because it came later (a client reads a missing one as `false`).
+             */
+            readonly required?: boolean;
             /** @description The state of the authenticator. */
             readonly totp: components["schemas"]["TotpStatus"];
         };
@@ -4223,6 +4288,12 @@ export interface components {
              * @description How many recovery codes are left; only in the answer to a login that a recovery code completed (`GET /api/v1/account/second-factor` always says it).
              */
             readonly recovery_codes_remaining?: number | null;
+            /**
+             * @description Whether the account needs a second factor and has none (settings group `second-factor`, ADR 0077): until it has
+             *     set one up, almost every route answers 403 `second-factor-setup-required`.
+             *     Always sent; optional in the schema because it came later (a client reads a missing one as `false`).
+             */
+            readonly second_factor_setup_required?: boolean;
             readonly session?: components["schemas"]["SessionTimes"] | null;
             readonly user?: components["schemas"]["SessionUser"] | null;
         };
@@ -4982,6 +5053,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly factor_demand?: components["schemas"]["FactorDemandDocument"] | null;
             readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Appearance"] | null;
             /** @description What happened. */
@@ -5002,6 +5074,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly factor_demand?: components["schemas"]["FactorDemandDocument"] | null;
             readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_ArchiveSettings"] | null;
             /** @description What happened. */
@@ -5022,6 +5095,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly factor_demand?: components["schemas"]["FactorDemandDocument"] | null;
             readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Legal"] | null;
             /** @description What happened. */
@@ -5042,6 +5116,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly factor_demand?: components["schemas"]["FactorDemandDocument"] | null;
             readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Lifetimes"] | null;
             /** @description What happened. */
@@ -5062,6 +5137,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly factor_demand?: components["schemas"]["FactorDemandDocument"] | null;
             readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Oidc"] | null;
             /** @description What happened. */
@@ -5082,8 +5158,30 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly factor_demand?: components["schemas"]["FactorDemandDocument"] | null;
             readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Quotas"] | null;
+            /** @description What happened. */
+            readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description What happened (or would happen) to each stored secret; absent when none was touched. A new
+             *     value is always `set` or `replaced`, never compared with the stored one.
+             */
+            readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
+        };
+        /** @description The answer to a write. */
+        readonly WriteResult_RequiredFactor: {
+            /**
+             * @description Every field that changed (or would change). When the stored document was changed outside the app, also what
+             *     is lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.
+             *     A value that may be a secret shows as `[redacted]`.
+             */
+            readonly diff: readonly components["schemas"]["FieldChange"][];
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            readonly factor_demand?: components["schemas"]["FactorDemandDocument"] | null;
+            readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
+            readonly resource?: components["schemas"]["Envelope_RequiredFactor"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
             /**
@@ -5102,6 +5200,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly factor_demand?: components["schemas"]["FactorDemandDocument"] | null;
             readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_ReservedNames"] | null;
             /** @description What happened. */
@@ -5122,6 +5221,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly factor_demand?: components["schemas"]["FactorDemandDocument"] | null;
             readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Signup"] | null;
             /** @description What happened. */
@@ -5142,6 +5242,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly factor_demand?: components["schemas"]["FactorDemandDocument"] | null;
             readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Smtp"] | null;
             /** @description What happened. */
@@ -5162,6 +5263,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly factor_demand?: components["schemas"]["FactorDemandDocument"] | null;
             readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_TextSettings"] | null;
             /** @description What happened. */
@@ -5182,6 +5284,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly factor_demand?: components["schemas"]["FactorDemandDocument"] | null;
             readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_TokenLimits"] | null;
             /** @description What happened. */
@@ -5202,6 +5305,7 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly factor_demand?: components["schemas"]["FactorDemandDocument"] | null;
             readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_ToolSwitches"] | null;
             /** @description What happened. */
@@ -12250,6 +12354,242 @@ export interface operations {
                 };
             };
             /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getRequiredFactor: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Whose accounts need a second factor */
+            readonly 200: {
+                headers: {
+                    /** @description Strong entity tag, for If-Match */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["Envelope_RequiredFactor"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:read (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written: nobody has to have one */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putRequiredFactor: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report the diff and how many accounts have to set one up, change nothing */
+                readonly dry_run?: boolean;
+                /** @description Set (true) or clear (false) the mark "managed as code" (meta.managed); without it the mark stays as it is */
+                readonly managed?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description `*`: create only */
+                readonly "If-None-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The full writable shape; a `meta` member is ignored */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RequiredFactor"];
+            };
+        };
+        readonly responses: {
+            /** @description Updated or unchanged (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_RequiredFactor"];
+                };
+            };
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_RequiredFactor"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0077), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It would ask a second factor of the own account, which has none (own-second-factor-missing); also for a dry run */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields, all of them listed */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly deleteRequiredFactor: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would be deleted, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Delete only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Deleted (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_RequiredFactor"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0077), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md) */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;

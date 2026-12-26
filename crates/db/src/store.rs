@@ -18,8 +18,8 @@ use sha2::{Digest, Sha256};
 use stuffcloud_core::etag::{Condition, EntityTag};
 
 use crate::identities::{LostLogins, lost_logins};
-use crate::required_factors::{FactorDemand, factor_demand};
 use crate::migrate::hex;
+use crate::required_factors::{FactorDemand, factor_demand};
 use crate::routes::moves_routes;
 use crate::secrets::{self, SecretEffect, SecretRefusal, SecretWrite, StoredSecret};
 use crate::sites::{self, StrandedSites};
@@ -1006,7 +1006,6 @@ mod tests {
             DeleteOutcome::Deleted {
                 previous: created.current,
                 lost_logins: None,
-                factor_demand: None,
             }
         );
         assert_eq!(db.get(KIND, KEY).unwrap(), None);

@@ -42,6 +42,7 @@ Domain types and validation, API building blocks. No I/O.
 ## Settings (`src/`)
 
 - `legal.rs`: the settings group `legal`, what the operator says about themselves; ADR 0044
+- `required_factor.rs`: whom the instance asks for a second factor, the settings group `second-factor`; ADR 0077
 - `settings.rs`: the shapes of the settings groups
 - `tool_switches.rs`: the settings group `tools` + `TOOL_IDS`, one line per tool; ADR 0038
 

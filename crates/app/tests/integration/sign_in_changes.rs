@@ -347,8 +347,9 @@ async fn a_change_whose_address_cannot_be_read_is_tried_again() {
     let root = admin(&app).await;
     configure(&app, &root).await;
     let alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
-    app.sql("ALTER TABLE credentials RENAME TO hidden;");
+    // A new token needs the table as well. The worker does not run before this test waits for something.
     let _secret = app.token_for(alice.id, "ci", &["sites:read"], None);
+    app.sql("ALTER TABLE credentials RENAME TO hidden;");
     let count = |result: &str, count: u32| {
         format!("stuffcloud_mail_deliveries_total{{result=\"{result}\"}} {count}")
     };

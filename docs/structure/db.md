@@ -25,6 +25,8 @@ SQLite (rusqlite, WAL).
 - `auth.rs`: users, hashed sessions, timeouts, rotation, session cap, security audit events
 - `identities.rs`: accounts of a provider: login, role from the groups, link, unlink, step-up; ADR 0043
 - `passkeys.rs`: passkeys: counter, names, last way in; each write reads the passkey again
+- `required_factors.rs`: which accounts lack the second factor the instance asks for, asked with every session, token
+  and write; ADR 0077
 - `second_factor.rs`: TOTP credential with replay guard, per-code salted recovery codes, sign-in challenges, step-up
   mark, pending enrolment bound to a session and expiring, wrong-code count
 - `sessions.rs`: the list of the sessions of a person, ending one or all; ADR 0075

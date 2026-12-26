@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use proptest::prelude::*;
 use stuffcloud_core::hosting::{HostingDenial, Visibility, ZonePolicy, may_host};
 use stuffcloud_core::policy::{
-    Account, Decision, Denial, Requirement, Subject, anonymous_permissions, decide, effective,
-    grant, role_permissions,
+    Access, Account, Decision, Denial, Requirement, Subject, admit, anonymous_permissions, decide,
+    effective, grant, role_permissions,
 };
 use stuffcloud_core::scope::{Level, Permission, Scopes};
 use stuffcloud_core::session::{Role, UserKind};
@@ -116,6 +116,38 @@ proptest! {
         if grant(needed).role == Role::Admin && owner_role != Role::Admin {
             prop_assert!(!effective(&token).contains(&needed));
             prop_assert!(!decide(&token, Requirement::Permit(needed)).is_allowed());
+        }
+    }
+
+    /// ADR 0077: a missing second factor only takes away, and what it leaves is declared to be left.
+    #[test]
+    fn a_missing_second_factor_never_allows_more(
+        owner_kind in kind(), owner_role in role(), scopes in scopes(), needed in permission(),
+        sort in 0..5_usize, by_token in any::<bool>(), fresh in any::<bool>(), open in any::<bool>()
+    ) {
+        let owner = Account { login: "owner", kind: owner_kind, role: owner_role };
+        let subject = match (by_token, fresh) {
+            (true, _) => Subject::Token { owner, scopes: &scopes },
+            (false, true) => Subject::FreshSession(owner),
+            (false, false) => Subject::Session(owner),
+        };
+        let requirement = [
+            Requirement::Session,
+            Requirement::Permit(needed),
+            Requirement::Account(needed),
+            Requirement::StepUp(needed),
+            Requirement::Issue(needed),
+        ][sort];
+        let access = Access { requirement, while_setting_up: open };
+        let usual = decide(&subject, requirement);
+        prop_assert_eq!(admit(&subject, access, false), usual);
+        let held = admit(&subject, access, true);
+        if held.is_allowed() {
+            prop_assert!(usual.is_allowed() && open && !by_token);
+        }
+        // A refusal is never hidden behind the set-up, but for the step-up that would not be enough.
+        if let Decision::Deny(denial) = usual && denial != Denial::StepUpRequired {
+            prop_assert_eq!(held, usual);
         }
     }
 

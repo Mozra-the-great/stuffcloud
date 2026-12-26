@@ -11,6 +11,7 @@ use stuffcloud_core::archive_settings::ArchiveSettings;
 use stuffcloud_core::legal::Legal;
 use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::oidc::Oidc;
+use stuffcloud_core::required_factor::RequiredFactor;
 use stuffcloud_core::settings::{Appearance, Quotas, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
 use stuffcloud_core::text_settings::TextSettings;
@@ -28,6 +29,9 @@ pub const RESERVED_NAMES_PATH: &str = "/settings/reserved-names";
 
 /// Route of the `signup` group below `/api/v1`.
 pub const SIGNUP_PATH: &str = "/settings/signup";
+
+/// Route of the `second-factor` group below `/api/v1`.
+pub const REQUIRED_FACTOR_PATH: &str = "/settings/second-factor";
 
 /// Route of the `smtp` group below `/api/v1`.
 pub const SMTP_PATH: &str = "/settings/smtp";
@@ -984,6 +988,90 @@ pub async fn put_quotas(State(state): State<AppState>, request: Request<Body>) -
 pub async fn delete_quotas(State(state): State<AppState>, request: Request<Body>) -> Response {
     let (parts, _body) = request.into_parts();
     resource::delete::<Quotas>(&state, &parts, KIND, Quotas::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `GET /api/v1/settings/second-factor`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/settings/second-factor",
+    tag = "settings",
+    operation_id = "getRequiredFactor",
+    responses(
+        (status = 200, description = "Whose accounts need a second factor", body = Envelope<RequiredFactor>,
+            headers(("ETag" = String, description = "Strong entity tag, for If-Match"))),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:read (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "Never written: nobody has to have one", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_required_factor(State(state): State<AppState>) -> Response {
+    resource::get::<RequiredFactor>(&state, KIND, RequiredFactor::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `PUT /api/v1/settings/second-factor`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/settings/second-factor",
+    tag = "settings",
+    operation_id = "putRequiredFactor",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Validate and report the diff and how many accounts have to set one up, change nothing"),
+        ("managed" = Option<bool>, Query, description = "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
+        ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
+    ),
+    request_body(content = RequiredFactor, description = "The full writable shape; a `meta` member is ignored"),
+    responses(
+        (status = 200, description = "Updated or unchanged (or a dry run)", body = WriteResult<RequiredFactor>),
+        (status = 201, description = "Created", body = WriteResult<RequiredFactor>),
+        (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0077), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "It would ask a second factor of the own account, which has none (own-second-factor-missing); also for a dry run", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields, all of them listed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn put_required_factor(
+    State(state): State<AppState>,
+    request: Request<Body>,
+) -> Response {
+    resource::put::<RequiredFactor>(&state, request, KIND, RequiredFactor::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `DELETE /api/v1/settings/second-factor` (reset to the defaults).
+#[utoipa::path(
+    delete,
+    path = "/api/v1/settings/second-factor",
+    tag = "settings",
+    operation_id = "deleteRequiredFactor",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Report what would be deleted, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Delete only if the current ETag matches"),
+    ),
+    responses(
+        (status = 200, description = "Deleted (or a dry run)", body = WriteResult<RequiredFactor>),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0077), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "Never written", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn delete_required_factor(
+    State(state): State<AppState>,
+    request: Request<Body>,
+) -> Response {
+    let (parts, _body) = request.into_parts();
+    resource::delete::<RequiredFactor>(&state, &parts, KIND, RequiredFactor::GROUP)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }

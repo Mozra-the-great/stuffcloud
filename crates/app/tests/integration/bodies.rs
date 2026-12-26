@@ -26,6 +26,7 @@ use stuffcloud_core::oidc_login::{ProviderAccountRequest, ProviderAnswer};
 use stuffcloud_core::passkey::{
     PasskeyAssertionRequest, PasskeyLoginOptionsRequest, PasskeyRegistrationRequest, PasskeySpec,
 };
+use stuffcloud_core::required_factor::RequiredFactor;
 use stuffcloud_core::scope::Permission;
 use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest};
 use stuffcloud_core::settings::{Appearance, Quotas, ReservedNames, Signup, TokenLimits};
@@ -254,6 +255,9 @@ fn largest(method: &Method, path: &str) -> Largest {
                 "storage_megabytes": 100_000_000,
             })),
             Some("reserved-names") => resource::<ReservedNames>(json!({"names": names(1000, 63)})),
+            Some("second-factor") => {
+                resource::<RequiredFactor>(json!({"required_for": "administrators"}))
+            }
             Some("signup") => resource::<Signup>(json!({"mode": "invite-only"})),
             Some("smtp") => resource::<Smtp>(json!({
                 "host": domain(253), "port": 65_535, "security": "starttls", "username": "u".repeat(256), "password": {"value": password},

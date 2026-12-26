@@ -50,157 +50,164 @@ passes, for that text, and no account does, whatever its role (ADR 0069).
 `STUFFCLOUD_MAX_BODY_BYTES` can only lower it. `its own`: files, archives and texts of sites, which have
 limits of their own (`GET /api/v1/hosting`, ADR 0057, ADR 0065, ADR 0067). `none`: a body is not read.
 
-| Method | Path | Requirement | Body |
-|---|---|---|---|
-| DELETE | `/api/v1/account` | `account:write` with step-up | none |
-| GET | `/api/v1/account` | `account:read` | none |
-| POST | `/api/v1/account/export` | `account:write` with step-up | none |
-| GET | `/api/v1/account/identities` | `account:read` | none |
-| POST | `/api/v1/account/identities` | session | 32 KiB |
-| POST | `/api/v1/account/identities/options` | `account:write` with step-up | none |
-| DELETE | `/api/v1/account/identities/{id}` | `account:write` with step-up | none |
-| GET | `/api/v1/account/limits` | `account:read` | none |
-| GET | `/api/v1/account/passkeys` | `account:read` | none |
-| POST | `/api/v1/account/passkeys` | session | 320 KiB |
-| POST | `/api/v1/account/passkeys/options` | `account:write` with step-up | none |
-| DELETE | `/api/v1/account/passkeys/{id}` | `account:write` with step-up | none |
-| GET | `/api/v1/account/passkeys/{id}` | `account:read` | none |
-| PUT | `/api/v1/account/passkeys/{id}` | `account:write` with step-up | 16 KiB |
-| POST | `/api/v1/account/password` | `account:write` with step-up | 16 KiB |
-| POST | `/api/v1/account/recovery-codes` | `account:write` with step-up | none |
-| GET | `/api/v1/account/second-factor` | `account:read` | none |
-| GET | `/api/v1/account/sessions` | session | none |
-| DELETE | `/api/v1/account/sessions/{id}` | `account:write` with step-up | none |
-| GET | `/api/v1/account/sign-in-changes` | `account:read` | none |
-| DELETE | `/api/v1/account/totp` | `account:write` with step-up | none |
-| POST | `/api/v1/account/totp` | `account:write` with step-up | none |
-| POST | `/api/v1/account/totp/confirm` | session | 16 KiB |
-| GET | `/api/v1/admin/audit` | `admin:audit:read` | none |
-| GET | `/api/v1/admin/invitations` | `admin:users:read` | none |
-| POST | `/api/v1/admin/invitations` | `admin:users:write` | 16 KiB |
-| DELETE | `/api/v1/admin/invitations/{id}` | `admin:users:write` | none |
-| POST | `/api/v1/admin/pass-keys/replace` | `admin:zones:write` | none |
-| GET | `/api/v1/admin/secrets` | `admin:settings:read` | none |
-| POST | `/api/v1/admin/secrets/rewrap` | `admin:settings:write` | none |
-| GET | `/api/v1/admin/service-accounts` | `admin:users:read` | none |
-| DELETE | `/api/v1/admin/service-accounts/{login}` | `admin:users:write` | none |
-| GET | `/api/v1/admin/service-accounts/{login}` | `admin:users:read` | none |
-| PUT | `/api/v1/admin/service-accounts/{login}` | `admin:users:write`, with step-up for a session | 16 KiB |
-| GET | `/api/v1/admin/sites` | `admin:zones:read` | none |
-| DELETE | `/api/v1/admin/sites/{id}` | `admin:zones:write` | none |
-| GET | `/api/v1/admin/sites/{id}` | `admin:zones:read` | none |
-| POST | `/api/v1/admin/sites/{id}/take-down` | `admin:zones:write` | none |
-| GET | `/api/v1/admin/tokens` | `admin:tokens:read` | none |
-| GET | `/api/v1/admin/usage` | `admin:users:read` | none |
-| GET | `/api/v1/admin/usage/disk` | `admin:users:read` | none |
-| GET | `/api/v1/admin/users` | `admin:users:read` | none |
-| DELETE | `/api/v1/admin/users/{login}` | `admin:users:write` with step-up | none |
-| GET | `/api/v1/admin/users/{login}` | `admin:users:read` | none |
-| PUT | `/api/v1/admin/users/{login}` | `admin:users:write` with step-up | 16 KiB |
-| GET | `/api/v1/admin/users/{login}/limits` | `admin:users:read` | none |
-| PUT | `/api/v1/admin/users/{login}/limits` | `admin:users:write` | 16 KiB |
-| POST | `/api/v1/admin/users/{login}/password-reset` | `admin:users:write` with step-up | none |
-| DELETE | `/api/v1/admin/users/{login}/sessions` | `admin:users:write` with step-up | none |
-| DELETE | `/api/v1/admin/users/{login}/tokens` | `admin:tokens:write` | none |
-| GET | `/api/v1/admin/users/{login}/tokens` | `admin:tokens:read` | none |
-| DELETE | `/api/v1/admin/users/{login}/tokens/{name}` | `admin:tokens:write` | none |
-| GET | `/api/v1/admin/users/{login}/tokens/{name}` | `admin:tokens:read` | none |
-| PUT | `/api/v1/admin/users/{login}/tokens/{name}` | `admin:tokens:write`, with step-up for a session | 16 KiB |
-| POST | `/api/v1/admin/users/{login}/tokens/{name}/rotate` | `admin:tokens:write`, with step-up for a session | none |
-| POST | `/api/v1/auth/login` | public | 16 KiB |
-| POST | `/api/v1/auth/login/second-factor` | public | 16 KiB |
-| POST | `/api/v1/auth/oidc` | public | 32 KiB |
-| POST | `/api/v1/auth/oidc/account` | public | 16 KiB |
-| POST | `/api/v1/auth/oidc/options` | public | none |
-| POST | `/api/v1/auth/passkey` | public | 80 KiB |
-| POST | `/api/v1/auth/passkey/options` | public | 16 KiB |
-| POST | `/api/v1/auth/password-reset` | public | 16 KiB |
-| POST | `/api/v1/auth/password-reset/request` | public | 16 KiB |
-| POST | `/api/v1/auth/register` | public | 16 KiB |
-| DELETE | `/api/v1/auth/session` | session | none |
-| GET | `/api/v1/auth/session` | public | none |
-| DELETE | `/api/v1/auth/sessions` | session | none |
-| POST | `/api/v1/auth/step-up` | session | 16 KiB |
-| POST | `/api/v1/auth/step-up/oidc` | session | 32 KiB |
-| POST | `/api/v1/auth/step-up/oidc/options` | session | none |
-| POST | `/api/v1/auth/step-up/passkey` | session | 80 KiB |
-| POST | `/api/v1/auth/step-up/passkey/options` | session | none |
-| GET | `/api/v1/edit-link/text` | edit link | none |
-| PUT | `/api/v1/edit-link/text` | edit link | its own |
-| GET | `/api/v1/features` | public | none |
-| GET | `/api/v1/hosting` | `sites:read` | none |
-| GET | `/api/v1/openapi.json` | public | none |
-| DELETE | `/api/v1/settings/appearance` | `admin:settings:write` | none |
-| GET | `/api/v1/settings/appearance` | public | none |
-| PUT | `/api/v1/settings/appearance` | `admin:settings:write` | 16 KiB |
-| DELETE | `/api/v1/settings/archives` | `admin:settings:write` | none |
-| GET | `/api/v1/settings/archives` | `admin:settings:read` | none |
-| PUT | `/api/v1/settings/archives` | `admin:settings:write` | 16 KiB |
-| DELETE | `/api/v1/settings/legal` | `admin:settings:write` | none |
-| GET | `/api/v1/settings/legal` | public | none |
-| PUT | `/api/v1/settings/legal` | `admin:settings:write` | 320 KiB |
-| DELETE | `/api/v1/settings/lifetimes` | `admin:settings:write` | none |
-| GET | `/api/v1/settings/lifetimes` | `admin:settings:read` | none |
-| PUT | `/api/v1/settings/lifetimes` | `admin:settings:write` | 16 KiB |
-| DELETE | `/api/v1/settings/oidc` | `admin:settings:write` with step-up | none |
-| GET | `/api/v1/settings/oidc` | `admin:settings:read` | none |
-| PUT | `/api/v1/settings/oidc` | `admin:settings:write` with step-up | 256 KiB |
-| DELETE | `/api/v1/settings/quotas` | `admin:settings:write` | none |
-| GET | `/api/v1/settings/quotas` | `admin:settings:read` | none |
-| PUT | `/api/v1/settings/quotas` | `admin:settings:write` | 16 KiB |
-| DELETE | `/api/v1/settings/reserved-names` | `admin:settings:write` | none |
-| GET | `/api/v1/settings/reserved-names` | public | none |
-| PUT | `/api/v1/settings/reserved-names` | `admin:settings:write` | 512 KiB |
-| DELETE | `/api/v1/settings/signup` | `admin:settings:write` with step-up | none |
-| GET | `/api/v1/settings/signup` | public | none |
-| PUT | `/api/v1/settings/signup` | `admin:settings:write` with step-up | 16 KiB |
-| DELETE | `/api/v1/settings/smtp` | `admin:settings:write` with step-up | none |
-| GET | `/api/v1/settings/smtp` | `admin:settings:read` | none |
-| PUT | `/api/v1/settings/smtp` | `admin:settings:write` with step-up | 16 KiB |
-| DELETE | `/api/v1/settings/texts` | `admin:settings:write` | none |
-| GET | `/api/v1/settings/texts` | `admin:settings:read` | none |
-| PUT | `/api/v1/settings/texts` | `admin:settings:write` | 16 KiB |
-| DELETE | `/api/v1/settings/tokens` | `admin:settings:write` | none |
-| GET | `/api/v1/settings/tokens` | public | none |
-| PUT | `/api/v1/settings/tokens` | `admin:settings:write` | 16 KiB |
-| DELETE | `/api/v1/settings/tools` | `admin:settings:write` | none |
-| GET | `/api/v1/settings/tools` | public | none |
-| PUT | `/api/v1/settings/tools` | `admin:settings:write` | 16 KiB |
-| GET | `/api/v1/sites` | `sites:read` | none |
-| POST | `/api/v1/sites` | `sites:write` with an account | 16 KiB |
-| DELETE | `/api/v1/sites/{domain}/{name}` | `sites:write` with an account | none |
-| GET | `/api/v1/sites/{domain}/{name}` | `sites:read` | none |
-| PUT | `/api/v1/sites/{domain}/{name}` | `sites:write` with an account | 16 KiB |
-| POST | `/api/v1/sites/{domain}/{name}/archive` | `sites:write` with an account | its own |
-| GET | `/api/v1/sites/{domain}/{name}/files` | `sites:read` | none |
-| PUT | `/api/v1/sites/{domain}/{name}/lifetime` | `sites:write` with an account | 16 KiB |
-| DELETE | `/api/v1/sites/{domain}/{name}/password` | `sites:write` with an account | none |
-| PUT | `/api/v1/sites/{domain}/{name}/password` | `sites:write` with an account | 16 KiB |
-| POST | `/api/v1/sites/{domain}/{name}/put-up` | `sites:write` with an account | none |
-| POST | `/api/v1/sites/{domain}/{name}/take-down` | `sites:write` with an account | none |
-| GET | `/api/v1/sites/{domain}/{name}/text` | `sites:read` | none |
-| PUT | `/api/v1/sites/{domain}/{name}/text` | `sites:write` with an account | its own |
-| DELETE | `/api/v1/sites/{domain}/{name}/text/edit-link` | `sites:write` with an account | none |
-| POST | `/api/v1/sites/{domain}/{name}/text/edit-link` | `sites:write` with an account | none |
-| POST | `/api/v1/sites/{domain}/{name}/text/to-files` | `sites:write` with an account | 16 KiB |
-| POST | `/api/v1/sites/{domain}/{name}/versions` | `sites:write` with an account | none |
-| DELETE | `/api/v1/sites/{domain}/{name}/versions/{version}` | `sites:write` with an account | none |
-| GET | `/api/v1/sites/{domain}/{name}/versions/{version}/files` | `sites:read` | none |
-| DELETE | `/api/v1/sites/{domain}/{name}/versions/{version}/files/{path}` | `sites:write` with an account | none |
-| PUT | `/api/v1/sites/{domain}/{name}/versions/{version}/files/{path}` | `sites:write` with an account | its own |
-| POST | `/api/v1/sites/{domain}/{name}/versions/{version}/publish` | `sites:write` with an account | 16 KiB |
-| DELETE | `/api/v1/tokens` | `tokens:write` | none |
-| GET | `/api/v1/tokens` | `tokens:read` | none |
-| DELETE | `/api/v1/tokens/{name}` | `tokens:write` | none |
-| GET | `/api/v1/tokens/{name}` | `tokens:read` | none |
-| PUT | `/api/v1/tokens/{name}` | `tokens:write`, with step-up for a session | 16 KiB |
-| POST | `/api/v1/tokens/{name}/rotate` | `tokens:write`, with step-up for a session | none |
-| GET | `/api/v1/zones` | `admin:zones:read` | none |
-| DELETE | `/api/v1/zones/{domain}` | `admin:zones:write` | none |
-| GET | `/api/v1/zones/{domain}` | `admin:zones:read` | none |
-| PUT | `/api/v1/zones/{domain}` | `admin:zones:write` | 1024 KiB |
-| GET | `/api/v1/zones/{domain}/held-names` | `admin:zones:read` | none |
-| DELETE | `/api/v1/zones/{domain}/held-names/{name}` | `admin:zones:write` | none |
-| GET | `/healthz` | public | none |
-| GET | `/metrics` | public | none |
-| GET | `/readyz` | public | none |
+`Without the factor`: whether the route stays open to a browser session whose account needs a second factor and
+has none (settings group `second-factor`, ADR 0077). Every other route answers 403 `second-factor-setup-required`
+then, and an API token of such an account passes public routes only.
+
+| Method | Path | Requirement | Body | Without the factor |
+|---|---|---|---|---|
+| DELETE | `/api/v1/account` | `account:write` with step-up | none | yes |
+| GET | `/api/v1/account` | `account:read` | none | yes |
+| POST | `/api/v1/account/export` | `account:write` with step-up | none | no |
+| GET | `/api/v1/account/identities` | `account:read` | none | yes |
+| POST | `/api/v1/account/identities` | session | 32 KiB | no |
+| POST | `/api/v1/account/identities/options` | `account:write` with step-up | none | no |
+| DELETE | `/api/v1/account/identities/{id}` | `account:write` with step-up | none | no |
+| GET | `/api/v1/account/limits` | `account:read` | none | no |
+| GET | `/api/v1/account/passkeys` | `account:read` | none | yes |
+| POST | `/api/v1/account/passkeys` | session | 320 KiB | yes |
+| POST | `/api/v1/account/passkeys/options` | `account:write` with step-up | none | yes |
+| DELETE | `/api/v1/account/passkeys/{id}` | `account:write` with step-up | none | no |
+| GET | `/api/v1/account/passkeys/{id}` | `account:read` | none | no |
+| PUT | `/api/v1/account/passkeys/{id}` | `account:write` with step-up | 16 KiB | no |
+| POST | `/api/v1/account/password` | `account:write` with step-up | 16 KiB | no |
+| POST | `/api/v1/account/recovery-codes` | `account:write` with step-up | none | no |
+| GET | `/api/v1/account/second-factor` | `account:read` | none | yes |
+| GET | `/api/v1/account/sessions` | session | none | no |
+| DELETE | `/api/v1/account/sessions/{id}` | `account:write` with step-up | none | no |
+| GET | `/api/v1/account/sign-in-changes` | `account:read` | none | no |
+| DELETE | `/api/v1/account/totp` | `account:write` with step-up | none | no |
+| POST | `/api/v1/account/totp` | `account:write` with step-up | none | yes |
+| POST | `/api/v1/account/totp/confirm` | session | 16 KiB | yes |
+| GET | `/api/v1/admin/audit` | `admin:audit:read` | none | no |
+| GET | `/api/v1/admin/invitations` | `admin:users:read` | none | no |
+| POST | `/api/v1/admin/invitations` | `admin:users:write` | 16 KiB | no |
+| DELETE | `/api/v1/admin/invitations/{id}` | `admin:users:write` | none | no |
+| POST | `/api/v1/admin/pass-keys/replace` | `admin:zones:write` | none | no |
+| GET | `/api/v1/admin/secrets` | `admin:settings:read` | none | no |
+| POST | `/api/v1/admin/secrets/rewrap` | `admin:settings:write` | none | no |
+| GET | `/api/v1/admin/service-accounts` | `admin:users:read` | none | no |
+| DELETE | `/api/v1/admin/service-accounts/{login}` | `admin:users:write` | none | no |
+| GET | `/api/v1/admin/service-accounts/{login}` | `admin:users:read` | none | no |
+| PUT | `/api/v1/admin/service-accounts/{login}` | `admin:users:write`, with step-up for a session | 16 KiB | no |
+| GET | `/api/v1/admin/sites` | `admin:zones:read` | none | no |
+| DELETE | `/api/v1/admin/sites/{id}` | `admin:zones:write` | none | no |
+| GET | `/api/v1/admin/sites/{id}` | `admin:zones:read` | none | no |
+| POST | `/api/v1/admin/sites/{id}/take-down` | `admin:zones:write` | none | no |
+| GET | `/api/v1/admin/tokens` | `admin:tokens:read` | none | no |
+| GET | `/api/v1/admin/usage` | `admin:users:read` | none | no |
+| GET | `/api/v1/admin/usage/disk` | `admin:users:read` | none | no |
+| GET | `/api/v1/admin/users` | `admin:users:read` | none | no |
+| DELETE | `/api/v1/admin/users/{login}` | `admin:users:write` with step-up | none | no |
+| GET | `/api/v1/admin/users/{login}` | `admin:users:read` | none | no |
+| PUT | `/api/v1/admin/users/{login}` | `admin:users:write` with step-up | 16 KiB | no |
+| GET | `/api/v1/admin/users/{login}/limits` | `admin:users:read` | none | no |
+| PUT | `/api/v1/admin/users/{login}/limits` | `admin:users:write` | 16 KiB | no |
+| POST | `/api/v1/admin/users/{login}/password-reset` | `admin:users:write` with step-up | none | no |
+| DELETE | `/api/v1/admin/users/{login}/sessions` | `admin:users:write` with step-up | none | no |
+| DELETE | `/api/v1/admin/users/{login}/tokens` | `admin:tokens:write` | none | no |
+| GET | `/api/v1/admin/users/{login}/tokens` | `admin:tokens:read` | none | no |
+| DELETE | `/api/v1/admin/users/{login}/tokens/{name}` | `admin:tokens:write` | none | no |
+| GET | `/api/v1/admin/users/{login}/tokens/{name}` | `admin:tokens:read` | none | no |
+| PUT | `/api/v1/admin/users/{login}/tokens/{name}` | `admin:tokens:write`, with step-up for a session | 16 KiB | no |
+| POST | `/api/v1/admin/users/{login}/tokens/{name}/rotate` | `admin:tokens:write`, with step-up for a session | none | no |
+| POST | `/api/v1/auth/login` | public | 16 KiB | yes |
+| POST | `/api/v1/auth/login/second-factor` | public | 16 KiB | yes |
+| POST | `/api/v1/auth/oidc` | public | 32 KiB | yes |
+| POST | `/api/v1/auth/oidc/account` | public | 16 KiB | yes |
+| POST | `/api/v1/auth/oidc/options` | public | none | yes |
+| POST | `/api/v1/auth/passkey` | public | 80 KiB | yes |
+| POST | `/api/v1/auth/passkey/options` | public | 16 KiB | yes |
+| POST | `/api/v1/auth/password-reset` | public | 16 KiB | yes |
+| POST | `/api/v1/auth/password-reset/request` | public | 16 KiB | yes |
+| POST | `/api/v1/auth/register` | public | 16 KiB | yes |
+| DELETE | `/api/v1/auth/session` | session | none | yes |
+| GET | `/api/v1/auth/session` | public | none | yes |
+| DELETE | `/api/v1/auth/sessions` | session | none | yes |
+| POST | `/api/v1/auth/step-up` | session | 16 KiB | yes |
+| POST | `/api/v1/auth/step-up/oidc` | session | 32 KiB | yes |
+| POST | `/api/v1/auth/step-up/oidc/options` | session | none | yes |
+| POST | `/api/v1/auth/step-up/passkey` | session | 80 KiB | no |
+| POST | `/api/v1/auth/step-up/passkey/options` | session | none | no |
+| GET | `/api/v1/edit-link/text` | edit link | none | no |
+| PUT | `/api/v1/edit-link/text` | edit link | its own | no |
+| GET | `/api/v1/features` | public | none | yes |
+| GET | `/api/v1/hosting` | `sites:read` | none | no |
+| GET | `/api/v1/openapi.json` | public | none | yes |
+| DELETE | `/api/v1/settings/appearance` | `admin:settings:write` | none | no |
+| GET | `/api/v1/settings/appearance` | public | none | yes |
+| PUT | `/api/v1/settings/appearance` | `admin:settings:write` | 16 KiB | no |
+| DELETE | `/api/v1/settings/archives` | `admin:settings:write` | none | no |
+| GET | `/api/v1/settings/archives` | `admin:settings:read` | none | no |
+| PUT | `/api/v1/settings/archives` | `admin:settings:write` | 16 KiB | no |
+| DELETE | `/api/v1/settings/legal` | `admin:settings:write` | none | no |
+| GET | `/api/v1/settings/legal` | public | none | yes |
+| PUT | `/api/v1/settings/legal` | `admin:settings:write` | 320 KiB | no |
+| DELETE | `/api/v1/settings/lifetimes` | `admin:settings:write` | none | no |
+| GET | `/api/v1/settings/lifetimes` | `admin:settings:read` | none | no |
+| PUT | `/api/v1/settings/lifetimes` | `admin:settings:write` | 16 KiB | no |
+| DELETE | `/api/v1/settings/oidc` | `admin:settings:write` with step-up | none | no |
+| GET | `/api/v1/settings/oidc` | `admin:settings:read` | none | no |
+| PUT | `/api/v1/settings/oidc` | `admin:settings:write` with step-up | 256 KiB | no |
+| DELETE | `/api/v1/settings/quotas` | `admin:settings:write` | none | no |
+| GET | `/api/v1/settings/quotas` | `admin:settings:read` | none | no |
+| PUT | `/api/v1/settings/quotas` | `admin:settings:write` | 16 KiB | no |
+| DELETE | `/api/v1/settings/reserved-names` | `admin:settings:write` | none | no |
+| GET | `/api/v1/settings/reserved-names` | public | none | yes |
+| PUT | `/api/v1/settings/reserved-names` | `admin:settings:write` | 512 KiB | no |
+| DELETE | `/api/v1/settings/second-factor` | `admin:settings:write` with step-up | none | no |
+| GET | `/api/v1/settings/second-factor` | `admin:settings:read` | none | no |
+| PUT | `/api/v1/settings/second-factor` | `admin:settings:write` with step-up | 16 KiB | no |
+| DELETE | `/api/v1/settings/signup` | `admin:settings:write` with step-up | none | no |
+| GET | `/api/v1/settings/signup` | public | none | yes |
+| PUT | `/api/v1/settings/signup` | `admin:settings:write` with step-up | 16 KiB | no |
+| DELETE | `/api/v1/settings/smtp` | `admin:settings:write` with step-up | none | no |
+| GET | `/api/v1/settings/smtp` | `admin:settings:read` | none | no |
+| PUT | `/api/v1/settings/smtp` | `admin:settings:write` with step-up | 16 KiB | no |
+| DELETE | `/api/v1/settings/texts` | `admin:settings:write` | none | no |
+| GET | `/api/v1/settings/texts` | `admin:settings:read` | none | no |
+| PUT | `/api/v1/settings/texts` | `admin:settings:write` | 16 KiB | no |
+| DELETE | `/api/v1/settings/tokens` | `admin:settings:write` | none | no |
+| GET | `/api/v1/settings/tokens` | public | none | yes |
+| PUT | `/api/v1/settings/tokens` | `admin:settings:write` | 16 KiB | no |
+| DELETE | `/api/v1/settings/tools` | `admin:settings:write` | none | no |
+| GET | `/api/v1/settings/tools` | public | none | yes |
+| PUT | `/api/v1/settings/tools` | `admin:settings:write` | 16 KiB | no |
+| GET | `/api/v1/sites` | `sites:read` | none | no |
+| POST | `/api/v1/sites` | `sites:write` with an account | 16 KiB | no |
+| DELETE | `/api/v1/sites/{domain}/{name}` | `sites:write` with an account | none | no |
+| GET | `/api/v1/sites/{domain}/{name}` | `sites:read` | none | no |
+| PUT | `/api/v1/sites/{domain}/{name}` | `sites:write` with an account | 16 KiB | no |
+| POST | `/api/v1/sites/{domain}/{name}/archive` | `sites:write` with an account | its own | no |
+| GET | `/api/v1/sites/{domain}/{name}/files` | `sites:read` | none | no |
+| PUT | `/api/v1/sites/{domain}/{name}/lifetime` | `sites:write` with an account | 16 KiB | no |
+| DELETE | `/api/v1/sites/{domain}/{name}/password` | `sites:write` with an account | none | no |
+| PUT | `/api/v1/sites/{domain}/{name}/password` | `sites:write` with an account | 16 KiB | no |
+| POST | `/api/v1/sites/{domain}/{name}/put-up` | `sites:write` with an account | none | no |
+| POST | `/api/v1/sites/{domain}/{name}/take-down` | `sites:write` with an account | none | no |
+| GET | `/api/v1/sites/{domain}/{name}/text` | `sites:read` | none | no |
+| PUT | `/api/v1/sites/{domain}/{name}/text` | `sites:write` with an account | its own | no |
+| DELETE | `/api/v1/sites/{domain}/{name}/text/edit-link` | `sites:write` with an account | none | no |
+| POST | `/api/v1/sites/{domain}/{name}/text/edit-link` | `sites:write` with an account | none | no |
+| POST | `/api/v1/sites/{domain}/{name}/text/to-files` | `sites:write` with an account | 16 KiB | no |
+| POST | `/api/v1/sites/{domain}/{name}/versions` | `sites:write` with an account | none | no |
+| DELETE | `/api/v1/sites/{domain}/{name}/versions/{version}` | `sites:write` with an account | none | no |
+| GET | `/api/v1/sites/{domain}/{name}/versions/{version}/files` | `sites:read` | none | no |
+| DELETE | `/api/v1/sites/{domain}/{name}/versions/{version}/files/{path}` | `sites:write` with an account | none | no |
+| PUT | `/api/v1/sites/{domain}/{name}/versions/{version}/files/{path}` | `sites:write` with an account | its own | no |
+| POST | `/api/v1/sites/{domain}/{name}/versions/{version}/publish` | `sites:write` with an account | 16 KiB | no |
+| DELETE | `/api/v1/tokens` | `tokens:write` | none | no |
+| GET | `/api/v1/tokens` | `tokens:read` | none | no |
+| DELETE | `/api/v1/tokens/{name}` | `tokens:write` | none | no |
+| GET | `/api/v1/tokens/{name}` | `tokens:read` | none | no |
+| PUT | `/api/v1/tokens/{name}` | `tokens:write`, with step-up for a session | 16 KiB | no |
+| POST | `/api/v1/tokens/{name}/rotate` | `tokens:write`, with step-up for a session | none | no |
+| GET | `/api/v1/zones` | `admin:zones:read` | none | no |
+| DELETE | `/api/v1/zones/{domain}` | `admin:zones:write` | none | no |
+| GET | `/api/v1/zones/{domain}` | `admin:zones:read` | none | no |
+| PUT | `/api/v1/zones/{domain}` | `admin:zones:write` | 1024 KiB | no |
+| GET | `/api/v1/zones/{domain}/held-names` | `admin:zones:read` | none | no |
+| DELETE | `/api/v1/zones/{domain}/held-names/{name}` | `admin:zones:write` | none | no |
+| GET | `/healthz` | public | none | yes |
+| GET | `/metrics` | public | none | yes |
+| GET | `/readyz` | public | none | yes |

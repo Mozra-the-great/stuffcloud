@@ -386,7 +386,11 @@ async fn the_session_endpoint_hands_out_csrf_tokens() {
     );
     assert_eq!(
         state.as_object().unwrap().keys().collect::<Vec<_>>(),
-        ["authenticated", "csrf_token"]
+        [
+            "authenticated",
+            "csrf_token",
+            "second_factor_setup_required"
+        ]
     );
     // With the cookie: the same token, no new cookie.
     let cookie = vec![header("cookie", &format!("__Host-stuffcloud-csrf={token}"))];

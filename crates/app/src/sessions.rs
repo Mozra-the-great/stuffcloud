@@ -94,6 +94,11 @@ pub struct SessionState {
     /// How many recovery codes are left; only in the answer to a login that a recovery code completed (`GET /api/v1/account/second-factor` always says it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovery_codes_remaining: Option<u64>,
+    /// Whether the account needs a second factor and has none (settings group `second-factor`, ADR 0077): until it has
+    /// set one up, almost every route answers 403 `second-factor-setup-required`.
+    /// Always sent; optional in the schema because it came later (a client reads a missing one as `false`).
+    #[schema(required = false)]
+    pub second_factor_setup_required: bool,
 }
 
 /// Leaves the CSRF token out.
@@ -104,6 +109,10 @@ impl std::fmt::Debug for SessionState {
             .field("user", &self.user)
             .field("session", &self.session)
             .field("recovery_codes_remaining", &self.recovery_codes_remaining)
+            .field(
+                "second_factor_setup_required",
+                &self.second_factor_setup_required,
+            )
             .finish_non_exhaustive()
     }
 }
@@ -155,6 +164,7 @@ pub fn describe(
                 .transpose()?,
         }),
         recovery_codes_remaining: None,
+        second_factor_setup_required: session.lacks_factor,
     })
 }
 
@@ -198,6 +208,7 @@ async fn session_state(state: &AppState, request: Request<Body>) -> Result<Respo
             user: None,
             session: None,
             recovery_codes_remaining: None,
+            second_factor_setup_required: false,
         },
         Some(session) => describe(session, &token, state.auth().timeouts, state.now_millis())?,
     };
@@ -320,10 +331,11 @@ mod tests {
             user: None,
             session: None,
             recovery_codes_remaining: Some(9),
+            second_factor_setup_required: true,
         };
         assert_eq!(
             format!("{state:?}"),
-            "SessionState { authenticated: true, user: None, session: None, recovery_codes_remaining: Some(9), .. }"
+            "SessionState { authenticated: true, user: None, session: None, recovery_codes_remaining: Some(9), second_factor_setup_required: true, .. }"
         );
     }
 

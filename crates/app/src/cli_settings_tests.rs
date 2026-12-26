@@ -111,6 +111,42 @@ fn the_operator_switches_tools_off_and_on() {
     );
 }
 
+/// ADR 0077: the host has no account of its own, so it asks for a second factor that nobody has yet, and takes it back.
+#[test]
+fn the_operator_asks_for_a_second_factor_and_takes_it_back() {
+    let (_dir, env, db) = instance();
+    let login = stuffcloud_core::account::Login::parse("root").unwrap();
+    let _root = db
+        .register(
+            &stuffcloud_db::NewAccount {
+                login: &login,
+                email: None,
+                role: stuffcloud_core::session::Role::Admin,
+                password_hash: "not a hash",
+            },
+            None,
+            1000,
+        )
+        .unwrap();
+    let everybody = json!({"required_for": "everybody"});
+    for args in [
+        &["put", "second-factor", "--dry-run"][..],
+        &["put", "second-factor"],
+    ] {
+        let written = ok(args, &env, &everybody);
+        assert_eq!(written["result"], "created");
+        assert_eq!(
+            written["factor_demand"],
+            json!({"to_set_up": 1, "without_password": 0})
+        );
+    }
+    let read = ok(&["get", "second-factor"], &env, &Value::Null);
+    assert_eq!(read["required_for"], "everybody");
+    let gone = ok(&["delete", "second-factor"], &env, &Value::Null);
+    assert_eq!(gone["result"], "deleted");
+    assert!(gone.get("factor_demand").is_none());
+}
+
 #[test]
 fn the_operator_marks_a_group_as_managed_as_code() {
     let (_dir, env, _db) = instance();
@@ -273,7 +309,7 @@ fn an_unknown_group_is_named() {
     for args in [&["get", "tool"][..], &["put", "tool"], &["delete", "tool"]] {
         assert_eq!(
             failure(args, &MapEnvironment::default(), ""),
-            "\"tool\" is not a settings group (appearance, archives, legal, lifetimes, oidc, quotas, reserved-names, signup, smtp, texts, tokens, tools)"
+            "\"tool\" is not a settings group (appearance, archives, legal, lifetimes, oidc, quotas, reserved-names, second-factor, signup, smtp, texts, tokens, tools)"
         );
     }
 }

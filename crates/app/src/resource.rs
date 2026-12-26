@@ -35,8 +35,8 @@ use stuffcloud_core::field::JsonPointer;
 use stuffcloud_core::query::{ResourceQuery, WriteQuery};
 use stuffcloud_core::secret::{REDACTED, SecretField, shown};
 use stuffcloud_db::{
-    Change, DeleteOutcome, Document, LostLogins, Preconditions, PutOutcome, SecretWrite, Stored,
-    StoredSecret, WriteContext,
+    Change, DeleteOutcome, Document, FactorDemand, LostLogins, Preconditions, PutOutcome,
+    SecretWrite, Stored, StoredSecret, WriteContext,
 };
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -154,6 +154,28 @@ impl From<LostLogins> for LostLoginsDocument {
     }
 }
 
+/// How many accounts the settings group `second-factor` is about (ADR 0077).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct FactorDemandDocument {
+    /// How many have to set up a second factor before they can do anything else: the setting asks one of them, their
+    /// password alone logs in, and they have none. Disabled accounts are counted too.
+    #[schema(example = 12)]
+    pub to_set_up: u32,
+    /// How many the setting asks one of, and which are left alone because they have no password here: they log in
+    /// through the sign-in provider, or not at all yet.
+    #[schema(example = 3)]
+    pub without_password: u32,
+}
+
+impl From<FactorDemand> for FactorDemandDocument {
+    fn from(demand: FactorDemand) -> Self {
+        Self {
+            to_set_up: demand.to_set_up,
+            without_password: demand.without_password,
+        }
+    }
+}
+
 /// The answer to a write.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct WriteResult<T: ToSchema> {
@@ -173,6 +195,10 @@ pub struct WriteResult<T: ToSchema> {
     /// settings group `oidc`, when its issuer changes or the group is deleted; absent when there are none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lost_logins: Option<LostLoginsDocument>,
+    /// How many accounts have to set up a second factor after the write. Only for the settings group
+    /// `second-factor`, and absent when it is deleted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub factor_demand: Option<FactorDemandDocument>,
     /// The resource after the write; absent after a delete.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resource: Option<Envelope<T>>,
@@ -550,6 +576,12 @@ pub(crate) fn written<T: Writable + ToSchema>(
         PutOutcome::PreconditionFailed { .. } => return Err(precondition_failed()),
         PutOutcome::SecretRefused(refusal) => return Err(refused(&refusal)),
         PutOutcome::Stranded(found) => return Err(stranded(found)),
+        PutOutcome::OwnFactorMissing => {
+            return Err(Problem::with_detail(
+                ProblemKind::OwnSecondFactorMissing,
+                "this would ask a second factor of your own account, which has none: set up an authenticator app or a passkey first; nothing was changed",
+            ));
+        }
     };
     if written.repaired && !dry_run {
         // The audit row says it too (`repaired`), with who did it.
@@ -569,6 +601,7 @@ pub(crate) fn written<T: Writable + ToSchema>(
         ),
         secrets: written.effects.iter().copied().map(Into::into).collect(),
         lost_logins: written.lost_logins.map(Into::into),
+        factor_demand: written.factor_demand.map(Into::into),
         resource: Some(envelope::<T>(
             vault,
             (kind, key),
@@ -604,6 +637,7 @@ pub(crate) fn deleted<T: Writable + ToSchema>(
         diff: changes::<T>(Some(&previous), None),
         secrets: cleared_with::<T>(&previous),
         lost_logins: lost_logins.map(Into::into),
+        factor_demand: None,
         resource: None,
     })
 }

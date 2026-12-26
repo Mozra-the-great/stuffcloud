@@ -12,9 +12,9 @@ use stuffcloud_core::totp::{Secret, code_at, step_at};
 use super::*;
 use crate::store::{Preconditions, PutOutcome, WriteContext, Written};
 use crate::{
-    ActingSession, ActingToken, Change, Confirmation, Credential, Database, Disabling, IssuedSecret,
-    Lost, NewPasskey, NewSession, PasskeyAddition, Rotation, Session, SessionLookup, TokenFields,
-    TokenHash, TokenLookup, TokenWrite, recovery_entry, token_hash,
+    ActingSession, ActingToken, Change, Confirmation, Credential, Database, Disabling,
+    IssuedSecret, Lost, NewPasskey, NewSession, PasskeyAddition, Rotation, Session, SessionLookup,
+    TokenFields, TokenHash, TokenLookup, TokenWrite, recovery_entry, token_hash,
 };
 
 const T: Timeouts = Timeouts {
@@ -85,7 +85,7 @@ fn add_app(db: &Database, id: i64) {
 
 fn add_passkey(db: &Database, id: i64) {
     let byte = u8::try_from(id).unwrap();
-    let session = session(db, id, byte.wrapping_add(200));
+    let session = session(db, id, byte.wrapping_add(40));
     let codes: Vec<_> = set_from(&[[byte; CODE_BYTES]; COUNT])
         .iter()
         .take(1)
@@ -106,8 +106,8 @@ fn add_passkey(db: &Database, id: i64) {
         transports: vec![],
     };
     let rotation = Rotation {
-        token_hash: hash(byte.wrapping_add(210)),
-        csrf_hash: hash(byte.wrapping_add(220)),
+        token_hash: hash(byte.wrapping_add(80)),
+        csrf_hash: hash(byte.wrapping_add(120)),
     };
     let added = db
         .add_passkey(&new, &codes, session.id, &rotation, NOW)
@@ -352,13 +352,7 @@ fn a_write_under_way_is_refused_when_the_account_lacks_one_by_then() {
     let attempt = |credential: Credential, dry_run: bool| {
         let handle = db.acting_as(credential, NOW);
         assert_eq!(handle.lost(), None);
-        let result = handle.put(
-            "test",
-            "x",
-            "{}",
-            &Preconditions::default(),
-            &ctx(dry_run),
-        );
+        let result = handle.put("test", "x", "{}", &Preconditions::default(), &ctx(dry_run));
         assert_eq!(handle.check_caller().is_ok(), result.is_ok());
         (result, handle.lost())
     };
@@ -475,7 +469,9 @@ fn every_part_of_the_lookups_uses_an_index() {
             );
         }
         assert!(
-            !plan.iter().any(|step| step.starts_with("SCAN ") && step != "SCAN CONSTANT ROW"),
+            !plan
+                .iter()
+                .any(|step| step.starts_with("SCAN ") && step != "SCAN CONSTANT ROW"),
             "{plan:?}"
         );
     }

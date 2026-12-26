@@ -42,6 +42,8 @@ pub enum ProblemKind {
     Forbidden,
     /// 403: the operation needs a recent confirmation of the password or a passkey (step-up, A-05).
     StepUpRequired,
+    /// 403: the instance asks a second factor of this account, and it has none (ADR 0077).
+    SecondFactorSetupRequired,
     /// 403: a state-changing request failed the `Origin` / CSRF checks (SPEC 5.5).
     CsrfRejected,
     /// 403: the sign-up mode does not allow this registration.
@@ -80,6 +82,8 @@ pub enum ProblemKind {
     LastLoginMethod,
     /// 409: without this factor nothing would be left to pass the second step that stays on (ADR 0042).
     LastSecondFactor,
+    /// 409: the setting would ask a second factor of whoever changes it, who has none (ADR 0077).
+    OwnSecondFactorMissing,
     /// 409: the instance has no usable secrets key, so no secret value can be stored (#152).
     SecretsNotConfigured,
     /// 409: a stored secret is kept while a field it is bound to changes; it has to be entered again
@@ -142,6 +146,7 @@ impl ProblemKind {
             Self::Unauthenticated | Self::InvalidCredentials => StatusCode::UNAUTHORIZED,
             Self::Forbidden
             | Self::StepUpRequired
+            | Self::SecondFactorSetupRequired
             | Self::CsrfRejected
             | Self::SignupClosed
             | Self::SecondFactorLocked => StatusCode::FORBIDDEN,
@@ -156,6 +161,7 @@ impl ProblemKind {
             | Self::ProviderWithoutLoginTime
             | Self::LastLoginMethod
             | Self::LastSecondFactor
+            | Self::OwnSecondFactorMissing
             | Self::SecretsNotConfigured
             | Self::SecretNeedsReentry
             | Self::StrandedSites
@@ -207,6 +213,7 @@ impl ProblemKind {
             Self::ProviderWithoutLoginTime => Some("provider-without-login-time"),
             Self::LastLoginMethod => Some("last-login-method"),
             Self::LastSecondFactor => Some("last-second-factor"),
+            Self::OwnSecondFactorMissing => Some("own-second-factor-missing"),
             Self::SecretsNotConfigured => Some("secrets-not-configured"),
             Self::SecretNeedsReentry => Some("secret-needs-reentry"),
             Self::StrandedSites => Some("stranded-sites"),
@@ -221,6 +228,7 @@ impl ProblemKind {
             Self::TooManyRequests => Some("too-many-requests"),
             Self::Forbidden => Some("forbidden"),
             Self::StepUpRequired => Some("step-up-required"),
+            Self::SecondFactorSetupRequired => Some("second-factor-setup-required"),
             Self::CsrfRejected => Some("csrf-rejected"),
             Self::NotFound => Some("not-found"),
             Self::MethodNotAllowed => Some("method-not-allowed"),
@@ -270,6 +278,7 @@ impl ProblemKind {
             Self::ProviderWithoutLoginTime => "Sign-in provider without login time",
             Self::LastLoginMethod => "Last login method",
             Self::LastSecondFactor => "Last second factor",
+            Self::OwnSecondFactorMissing => "Own second factor missing",
             Self::SecretsNotConfigured => "Secrets not configured",
             Self::SecretNeedsReentry => "Secret has to be entered again",
             Self::StrandedSites => "Sites in the way",
@@ -284,6 +293,7 @@ impl ProblemKind {
             Self::TooManyRequests => "Too many requests",
             Self::Forbidden => "Forbidden",
             Self::StepUpRequired => "Step-up required",
+            Self::SecondFactorSetupRequired => "Second factor setup required",
             Self::CsrfRejected => "Cross-site request refused",
             Self::NotFound => "Not found",
             Self::MethodNotAllowed => "Method not allowed",
@@ -652,7 +662,8 @@ impl Problem {
 
     /// The answer to an error of the database: 401 when the credential of the request ended while it
     /// ran ([`DbError::CredentialEnded`], the one place that maps it, #327), 403 when its API token
-    /// lost a permission meanwhile ([`DbError::PermissionsReduced`], #334), the 401 of a failed login
+    /// lost a permission meanwhile ([`DbError::PermissionsReduced`], #334) or its account has to set up a
+    /// second factor since ([`DbError::SecondFactorMissing`], ADR 0077), the 401 of a failed login
     /// when it would have started a session for a disabled account, otherwise an internal error.
     #[must_use]
     pub fn database(error: &DbError) -> Self {
@@ -661,12 +672,23 @@ impl Problem {
             DbError::CredentialEnded(CredentialKind::Token) => token_ended(),
             DbError::CredentialEnded(CredentialKind::EditLink) => edit_link_refused(),
             DbError::PermissionsReduced => token_reduced(),
+            DbError::SecondFactorMissing => Self::factor_missing(),
             // Whatever proved who the person is: the answer does not say that the account exists.
             DbError::AccountDisabled(_) => {
                 Self::with_detail(ProblemKind::InvalidCredentials, INVALID_CREDENTIALS)
             }
             other => Self::internal(other),
         }
+    }
+
+    /// The answer to an account that needs a second factor and has none, also when that began while the
+    /// request ran (ADR 0077).
+    #[must_use]
+    pub fn factor_missing() -> Self {
+        Self::with_detail(
+            ProblemKind::SecondFactorSetupRequired,
+            "this instance asks a second factor of this account, and it has none: set up an authenticator app (POST /api/v1/account/totp) or a passkey (POST /api/v1/account/passkeys/options) in a browser session first; nothing was changed",
+        )
     }
 
     /// The kind.
@@ -725,13 +747,14 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 47] = [
+    const ALL: [ProblemKind; 49] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
         ProblemKind::InvalidCredentials,
         ProblemKind::Forbidden,
         ProblemKind::StepUpRequired,
+        ProblemKind::SecondFactorSetupRequired,
         ProblemKind::CsrfRejected,
         ProblemKind::SignupClosed,
         ProblemKind::SecondFactorLocked,
@@ -748,6 +771,7 @@ mod tests {
         ProblemKind::PasskeysUnavailable,
         ProblemKind::LastLoginMethod,
         ProblemKind::LastSecondFactor,
+        ProblemKind::OwnSecondFactorMissing,
         ProblemKind::SecretsNotConfigured,
         ProblemKind::SecretNeedsReentry,
         ProblemKind::StrandedSites,
@@ -806,6 +830,11 @@ mod tests {
                 (401, "Invalid credentials", t("invalid-credentials")),
                 (403, "Forbidden", t("forbidden")),
                 (403, "Step-up required", t("step-up-required")),
+                (
+                    403,
+                    "Second factor setup required",
+                    t("second-factor-setup-required")
+                ),
                 (403, "Cross-site request refused", t("csrf-rejected")),
                 (403, "Sign-up closed", t("signup-closed")),
                 (403, "Second factor locked", t("second-factor-locked")),
@@ -838,6 +867,11 @@ mod tests {
                 (409, "Passkeys unavailable", t("passkeys-unavailable")),
                 (409, "Last login method", t("last-login-method")),
                 (409, "Last second factor", t("last-second-factor")),
+                (
+                    409,
+                    "Own second factor missing",
+                    t("own-second-factor-missing")
+                ),
                 (409, "Secrets not configured", t("secrets-not-configured")),
                 (
                     409,
@@ -1069,6 +1103,9 @@ mod tests {
                 "the API token of this request lost permissions while it ran (its scopes were narrowed or the role of its account was lowered); nothing was changed"
             )
         );
+        let missing = Problem::database(&DbError::SecondFactorMissing);
+        assert_eq!(missing.kind(), ProblemKind::SecondFactorSetupRequired);
+        assert_eq!(missing.body(), Problem::factor_missing().body());
         let other = Problem::database(&DbError::UnknownUser(3));
         assert_eq!(other.kind(), ProblemKind::Internal);
         assert_eq!(other.body().detail, None);

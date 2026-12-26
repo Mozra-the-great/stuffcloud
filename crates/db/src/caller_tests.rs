@@ -1,5 +1,6 @@
 //! Tests of [`crate::caller`].
 
+use rusqlite::params;
 use stuffcloud_core::account::Login;
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::{Role, Timeouts, UserKind};

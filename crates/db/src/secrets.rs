@@ -28,7 +28,8 @@ use stuffcloud_core::secret::{binding_of, bound_values, changed_binding};
 use crate::required_factors::lacks_factor;
 use crate::routes::moves_routes;
 use crate::store::{
-    Change, Document, Preconditions, PutOutcome, Stored, WriteContext, Written, audit, finish, put_in, read,
+    Change, Document, Preconditions, PutOutcome, Stored, WriteContext, Written, audit, finish,
+    put_in, read,
 };
 use crate::{Database, DbError};
 

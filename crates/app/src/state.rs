@@ -8,9 +8,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use stuffcloud_core::api_token::DAY_MS;
 use stuffcloud_core::audit::DEFAULT_RETENTION_DAYS;
-use stuffcloud_db::{Database, DbError, served};
+use stuffcloud_db::{Database, DbError, Lost, served};
 
-use crate::access::{AccessPolicy, DenialKey, PERMISSIONS_REDUCED, Refused, note_refused_write};
+use crate::access::{
+    AccessPolicy, DenialKey, PERMISSIONS_REDUCED, Refused, SECOND_FACTOR_MISSING,
+    note_refused_write,
+};
 use crate::accounts::Accounts;
 use crate::auth::{AuthSettings, Authentication};
 use crate::config::Limits;
@@ -419,15 +422,17 @@ impl AppState {
     /// inside every write transaction, that the session or API token still exists with the token
     /// the request presented (`Database::acting_as`, #327). One that ended since the request was
     /// authenticated (while its body arrived or its password was checked) writes nothing, not
-    /// even as a dry run, and neither does an API token that may do less than it could then (#334). Every handler of a route that needs a session or a permission writes
+    /// even as a dry run, and neither does an API token that may do less than it could then (#334) or
+    /// anybody whose account has to set up a second factor since (ADR 0077). Every handler of a route that needs a session or a permission writes
     /// through this; an anonymous caller gets the plain handle (its guard decided already).
     ///
-    /// A write refused because the token lost a permission is counted and audited here, once for the
+    /// A write refused because the token lost a permission or the account its second factor is counted and audited here, once for the
     /// whole operation, in the same job and whatever the operation makes of the error (#354).
     ///
     /// # Errors
     ///
-    /// 401 when the credential ended, 403 when it is a token that lost a permission, otherwise as [`AppState::db`].
+    /// 401 when the credential ended, 403 when it is a token that lost a permission or the account has to
+    /// set up a second factor first, otherwise as [`AppState::db`].
     pub async fn db_as<T, F>(&self, caller: &Authentication, operation: F) -> Result<T, Problem>
     where
         T: Send + 'static,
@@ -443,9 +448,13 @@ impl AppState {
             };
             let acting = db.acting_as(credential, now);
             let outcome = operation(&acting);
-            // An edit link has no permissions that it could lose.
-            if let Some(refused) = refused.filter(|_refused| acting.lost_permissions()) {
-                note_refused_write(&state, db, &refused, PERMISSIONS_REDUCED);
+            // An edit link has nothing that it could lose.
+            if let (Some(refused), Some(lost)) = (refused, acting.lost()) {
+                let rule = match lost {
+                    Lost::Permissions => PERMISSIONS_REDUCED,
+                    Lost::SecondFactor => SECOND_FACTOR_MISSING,
+                };
+                note_refused_write(&state, db, &refused, rule);
             }
             outcome
         })

@@ -1,9 +1,9 @@
 # Authentication: threat model and ASVS check
 
-Issue: [#43](https://github.com/Mozra-the-great/stuffcloud/issues/43) (A-13), state of 2026-12-25.
+Issue: [#43](https://github.com/Mozra-the-great/stuffcloud/issues/43) (A-13), state of 2026-12-27.
 Basis: [SPEC 6](../SPEC.md#6-users-roles-and-authentication); ADR [0005](../adr/0005-auth-model.md),
 [0020](../adr/0020-second-factor-and-step-up.md), [0023](../adr/0023-api-tokens.md), [0031](../adr/0031-passkeys.md),
-[0043](../adr/0043-oidc-login.md).
+[0043](../adr/0043-oidc-login.md), [0077](../adr/0077-a-second-factor-that-the-instance-asks-for.md).
 
 This document says what threatens the login and the accounts, what the code does about it, and what is left. The rules themselves are
 in the SPEC and the ADRs. It was written by reading the code, function by function, and by the tests named in the ADRs; nobody
@@ -47,6 +47,9 @@ This is the complete list. Every way starts a session with new random tokens; th
 | Registration (`register`) | Open sign-up or an invitation | New account, role `user` | |
 | API token (`app/src/auth.rs`, `authenticate`) | 256 random bits | No; made by a session with a step-up, by a token within its own rights, on the host, or once from the bootstrap file | Never |
 
+An instance can demand a second factor (settings group `second-factor`, ADR 0077). An account whose password alone logs in then gets a session
+that sets a factor up, logs out or deletes the account, and nothing else.
+
 A reset link sets a new password and starts no session. On the host, `reset-link`, `2fa-reset` and the other commands need the
 database file and nothing else.
 
@@ -61,11 +64,11 @@ S spoofing, T tampering, R repudiation, I information disclosure, D denial of se
 | CSRF | S request of another site, planted cookie | `Origin`, `Sec-Fetch-Site` and a token bound to the session (`core/src/csrf.rs`, `check`); a cookie sent twice counts as none (`core/src/cookie.rs`, `lookup`) | A planted cookie can log somebody out (ADR 0005) |
 | Registration, invitations | E a role; I taken names; D many accounts | Always the role `user`; invitations are hashed, single use, limited in number and time (`register`, `create_invitation`); waits per address (`REGISTER_RULE`) | Taken names are visible with open sign-up; the address is not verified |
 | Password reset | S stolen link; I who has an account; E an admin's account | Hashed, once, 60 minutes, ends sessions and tokens (`redeem_password_reset`); always `202` (`request_password_reset`); admins and former admins only from the host; the second factor stays; the secret is in the fragment and leaves the address first (`web/apps/web/src/account/fragment.ts`) | Passkeys and links to a provider stay; the page says so |
-| Second factor | S guessing, using a code again; D locking the app; I copy of the database | Last step remembered, pause, daily cap and lock in one transaction (`db/src/second_factor.rs`, `complete_second_step`); recovery codes work once; TOTP secrets encrypted with the secrets key (`db/src/totp_secrets.rs`, `store`) | Plain text without a key, with a warning at every start; see section 5 |
+| Second factor | S guessing, using a code again; D locking the app; I copy of the database | Last step remembered, pause, daily cap and lock in one transaction (`db/src/second_factor.rs`, `complete_second_step`); recovery codes work once; TOTP secrets encrypted with the secrets key (`db/src/totp_secrets.rs`, `store`) | Plain text without a key, with a warning at every start; see section 5. Off by default as a demand: `second-factor` asks admins or everybody (`db/src/required_factors.rs`, `core/src/policy.rs`, `admit`), read with every request and in every write |
 | Step-up | E unlocked browser, stolen session | Password and factor, or a passkey, in the last 5 minutes, new tokens, wrong tries counted (`Database::step_up`); demanded per route (`app/src/server.rs`, `table`) | In the 5 minutes after a login an open browser can do everything |
 | Passkeys | S phishing, replay, copied key | Exact origin, relying party and user verification (`passkey/src/lib.rs`, `verify`); a challenge is answered once and for its purpose only (`app/src/open_table.rs`, `take`); the counter is compared in the transaction (`complete_passkey_login`) | The copy of a synced passkey is not noticed |
 | Provider | S mixed-up or injected answer, false token; E groups | State, nonce, PKCE and a cookie of the browser (`app/src/oidc_api.rs`, `login_inner`); signature, issuer, audience, times (`oidc/src/token.rs`, `verify`); a person is issuer and subject, never an address; the last admin stays (`settle_role`) | A hostile provider can enter every linked account and give each mapped role; who leaves there [stays here](../OIDC.md#when-somebody-leaves) |
-| API tokens, service accounts | S leak; E more rights | Hashed; rights are scopes cut to the role; a new token has no more than its maker (`core/src/api_token.rs`, `check_grant`), checked again in the transaction (`put_token`); revoking goes down the tree; admin scopes need an end | A token without an end works until it is revoked |
+| API tokens, service accounts | S leak; E more rights | Hashed; rights are scopes cut to the role; a new token has no more than its maker (`core/src/api_token.rs`, `check_grant`), checked again in the transaction (`put_token`); revoking goes down the tree; admin scopes need an end | A token without an end works until it is revoked. Those of an account without the factor it needs wait (ADR 0077) |
 | Edit links of texts | S a link that leaks; E more than the text; I a guess at what exists; D the places of others | Hashed, one for each text, replaced and withdrawn at once, except for a change that is being published at that moment; two requests that name no site (`app/src/access.rs`, `EditLink`), checked again in the transaction (`db/src/edit_links.rs`); it ends when the text becomes files, and a page or script that came through it needs a yes of the owner then (`app/src/site_conversions.rs`, `agreed`); one answer for every link that opens nothing; the CSRF check stays; pace and places apart from those of accounts (`app/src/hosting.rs`, `admit_link_write`); the secret is in the fragment and in `Authorization` | Who has the link can empty the text, and nobody can be told apart (ADR 0069) |
 | Authorisation | E a forgotten check | Every route has a requirement, compared with the OpenAPI document at the start (`app/src/access.rs`, `verify`); one matrix (`core/src/policy.rs`, `decide`); a test asks every route as every caller | |
 | Secrets at rest | I backup; T a swapped value | XChaCha20-Poly1305, bound to place, fields and key (`core/src/keyring.rs`, `associated_data`); files for the owner only (`db/src/files.rs`) | Who has database and key has all; who can write the database can write a password hash |
@@ -82,13 +85,13 @@ tokens end at the time somebody chose, so they are not affected. Keep the host i
 | What | Where |
 |---|---|
 | Refuse common passwords, and the name of the service, without a file of the operator | [#513](https://github.com/Mozra-the-great/stuffcloud/issues/513) |
-| A setting that requires a second factor | [#514](https://github.com/Mozra-the-great/stuffcloud/issues/514) |
 
 ## 5. Accepted
 
 | What | Why |
 |---|---|
-| A login through the provider asks for no second factor here, and `acr` and `amr` are not read | Decided by the owner (ADR 0043, decision 15): the provider demands it, and providers name their methods differently. It also holds for somebody who turns on a second factor here later. #514 decides it again for accounts that must have one |
+| A login through the provider asks for no second factor here, and `acr` and `amr` are not read | Decided by the owner (ADR 0043, decision 15): the provider demands it, and providers name their methods differently. It also holds for somebody who turns on a second factor here later. A demand of the instance (ADR 0077) leaves accounts without a password here alone for that reason; one that has a password too needs a factor, however it logs in |
+| Who knows only the password of an account without a second factor can set one up, or delete the account, also where one is demanded | The password is the whole proof such an account has. Every change of a factor ends the other sessions and is mailed to the owner (ADR 0040), and the host can undo it. The answer to a write of the setting says how many such accounts are left (ADR 0077) |
 | The role that a provider gave lasts until the next login through it, for a passkey, a password and a token too | The app hears nothing from the provider between logins. The guide says [what to do](../OIDC.md#when-somebody-leaves); a test fixes the behaviour |
 | Recovery codes have 80 random bits and are stored as a salted SHA-256, not with a password hash | 2^80 tries per code are out of reach (ADR 0020, addendum of 2026-12-25) |
 | The address of a registration is not verified | Nobody is ever logged in or linked by an address, and a reset link goes only to the address stored. Somebody can take a foreign address: its owner cannot register with it then, and gets an account without an address through the provider, until an admin deletes the other account |
@@ -122,8 +125,8 @@ does not have the thing.
 | 6.2.12 Checked against breached passwords | **Not met by default** | `STUFFCLOUD_PASSWORD_BLOCKLIST_FILE`; #513 brings only common ones |
 | 6.3.1 Measures against guessing as documented | Met | `app/src/throttle.rs` |
 | 6.3.2 No default accounts | Met | `app/src/bootstrap.rs` |
-| 6.3.3 Second factor required | **Not met** | Offered, not demanded: #514 |
-| 6.3.4 No undocumented way in, same strength everywhere | Partly | The provider's login asks for no factor here, section 5 |
+| 6.3.3 Second factor required | Met when set | `required_for` of the settings group `second-factor`; off by default, a decision of the owner (ADR 0077) |
+| 6.3.4 No undocumented way in, same strength everywhere | Partly | The provider's login asks for no factor here, also when the instance demands one, section 5 |
 | 6.4.1 Initial secrets random and short-lived | Met | Invitations and reset links |
 | 6.4.2 No secret questions | Met | |
 | 6.4.3 Reset does not go around the second factor | Met | `redeem_password_reset` starts no session and leaves the factor |
@@ -136,7 +139,7 @@ does not have the thing.
 | 6.8.1 No mix-up between providers | Met | Issuer and subject are stored together |
 | 6.8.2 Signatures always checked | Met | `oidc/src/token.rs`, `verify` |
 | 6.8.3 SAML | Not applicable | |
-| 6.8.4 Strength and time of the provider's login | Partly | `auth_time` for a link and a step-up; `acr` and `amr` are not read, section 5 |
+| 6.8.4 Strength and time of the provider's login | Partly | `auth_time` for a link and a step-up; `acr` and `amr` are not read, also where a second factor is demanded: ADR 0077, decision 8, and section 5 |
 
 ### V7 Session management
 

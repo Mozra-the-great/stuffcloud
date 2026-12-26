@@ -144,6 +144,8 @@ pub struct ApiCaller {
     /// token by id and this hash in its transaction, so a token rotated, revoked or expired
     /// while the request ran does nothing (#317).
     pub token_hash: TokenHash,
+    /// Whether the owner lacks the second factor it needs, as stored now (ADR 0077).
+    pub owner_lacks_factor: bool,
 }
 
 /// An edit link that opens a text (ADR 0069). Never its secret, and nobody knows who has it.
@@ -239,6 +241,7 @@ impl Authentication {
                 id: session.id,
                 token_hash: session.token_hash,
                 expires_at: session.created_at.saturating_add(timeouts.absolute_ms),
+                lacked_factor: session.lacks_factor,
             })),
             Self::Token(caller) => Some(Credential::Token {
                 token: ActingToken {
@@ -249,7 +252,19 @@ impl Authentication {
                     owner: account_of(&caller.owner),
                     scopes: &caller.scopes,
                 })),
+                lacked_factor: caller.owner_lacks_factor,
             }),
+        }
+    }
+
+    /// Whether the account behind the request needs a second factor and has none, as stored now
+    /// (ADR 0077). An edit link says nothing about who has it, so it lacks none.
+    #[must_use]
+    pub const fn lacks_factor(&self) -> bool {
+        match self {
+            Self::Anonymous | Self::EditLink(_) => false,
+            Self::Session(session) => session.lacks_factor,
+            Self::Token(caller) => caller.owner_lacks_factor,
         }
     }
 
@@ -565,6 +580,7 @@ async fn resolve_token(
         return Ok(TokenCheck::Paced(wait_ms));
     }
     Ok(TokenCheck::Accepted(ApiCaller {
+        owner_lacks_factor: token.owner_lacks_factor,
         owner: token.owner,
         scopes: token.scopes,
         token_id: token.id,
@@ -1179,6 +1195,7 @@ mod tests {
             created_at: 0,
             last_seen_at: 0,
             stepped_up_at: None,
+            lacks_factor: false,
         });
         // The session's id is not part of it: the account and the kind of credential are.
         assert_eq!(session.actor().as_deref(), Some("user:3/session"));
@@ -1188,6 +1205,7 @@ mod tests {
             token_id: 8,
             expires_at: None,
             token_hash: [0; 32].into(),
+            owner_lacks_factor: false,
         });
         assert_eq!(token.actor().as_deref(), Some("user:3/token:8"));
     }
@@ -1215,10 +1233,12 @@ mod tests {
             token_id: 8,
             expires_at: None,
             token_hash: [7; 32].into(),
+            owner_lacks_factor: false,
         });
         assert_eq!(
             token.credential(&timeouts),
             Some(Credential::Token {
+                lacked_factor: false,
                 token: ActingToken {
                     id: 8,
                     hash: [7; 32].into()

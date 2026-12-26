@@ -81,6 +81,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0072](0072-a-group-of-its-own-for-edge.md) | `edge` has a group of its own: that of the directory of its file, to which `app` gives the file | Accepted | 2026-12-25 |
 | [0073](0073-ten-minutes-after-wrong-passwords-of-a-site.md) | Ten minutes at most after wrong passwords of a site; a /56 of IPv6 a minute as before | Accepted | 2026-12-25 |
 | [0075](0075-seeing-and-ending-single-sessions.md) | The owner sees the own sessions with times and the way of the login, and without a device or an address; ending a single one needs a step-up, signing out everywhere none; an admin ends all sessions of a person without disabling the account | Accepted | 2026-12-26 |
+| [0077](0077-a-second-factor-that-the-instance-asks-for.md) | A setting asks admins or everybody for a second factor: without one an account sets one up, logs out or deletes itself, and nothing else; a passkey counts, what the provider says about its login does not; whoever turns it on needs one | Accepted | 2026-12-27 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

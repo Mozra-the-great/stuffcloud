@@ -22,6 +22,7 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasher as _, RandomState};
 use std::net::IpAddr;
+use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -110,8 +111,7 @@ pub struct Attempt {
     /// The client, the line and the network at this site, and the last two alone.
     client: Option<Client>,
     site: u64,
-    /// When it began.
-    at: i64,
+    number: Number,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,57 +126,71 @@ struct Client {
 /// So many attempts are remembered with their times: as many as can be undecided at a site, and the last one before them.
 const KEPT: usize = PER_SITE + 1;
 
+/// Which attempt it is. Its time does not tell: two can have the same, and [`Wrong::keep`] changes it.
+type Number = NonZeroU64;
+
 /// Wrong passwords, and attempts that nobody has decided yet.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 struct Wrong {
     count: u32,
-    /// When the last ones began, the latest at the end. Not empty as long as something is counted.
-    times: Vec<i64>,
+    /// The last ones with the time when they began, the latest first. Not empty as long as something is counted.
+    last: [Option<(Number, i64)>; KEPT],
 }
 
 impl Wrong {
     fn failures(&self) -> Failures {
         Failures {
             count: self.count,
-            last_at: self.times.last().copied().unwrap_or_default(),
+            last_at: self
+                .last
+                .iter()
+                .flatten()
+                .next()
+                .map_or(0, |(_number, time)| *time),
         }
     }
 
     /// Keeps what still counts at `now`; `false`: nothing does.
     fn keep(&mut self, rule: Rule, now: i64) -> bool {
         let current = rule.current(self.failures(), now);
-        // A clock that was set back.
-        for time in &mut self.times {
+        // A clock that was set back, or a request that took longer to arrive than the one before.
+        for (_number, time) in self.last.iter_mut().flatten() {
             *time = (*time).min(now);
         }
         current.count > 0
     }
 
-    fn add(&mut self, now: i64) {
+    fn add(&mut self, number: Number, now: i64) {
         self.count = self.count.saturating_add(1);
-        if self.times.len() >= KEPT {
-            let _oldest = self.times.remove(0);
+        // Up to the first free place, or over the oldest one.
+        let free = self.last.iter().take_while(|one| one.is_some()).count();
+        let mut moved = Some((number, now));
+        for one in self.last.iter_mut().take(free.saturating_add(1)) {
+            moved = std::mem::replace(one, moved);
         }
-        self.times.push(now);
     }
 
-    /// The attempt that began at `at` was no wrong one. The wait begins at the one before it again, and not at another one that was
-    /// decided meanwhile.
-    fn take_back(&mut self, at: i64) {
+    /// Attempt `number` was no wrong one. The wait begins at the one before it again, and not at another one that was decided meanwhile.
+    fn take_back(&mut self, number: Number) {
+        let known = self.last.iter().flatten().count();
+        let is_it =
+            |one: &&mut Option<(Number, i64)>| one.is_some_and(|(other, _)| other == number);
         // One that is not known any more stays counted.
-        let Some(place) = self.times.iter().rposition(|time| *time == at) else {
+        let Some(found) = self.last.iter_mut().find(is_it) else {
             return;
         };
         self.count = self.count.saturating_sub(1);
         // Without any time those that are left would be forgotten at once.
-        if self.count == 0 || self.times.len() > 1 {
-            let _time = self.times.remove(place);
+        if self.count == 0 || known > 1 {
+            *found = None;
         }
     }
 }
 
 #[derive(Debug, Default)]
 struct Tables {
+    /// How many attempts there were.
+    attempts: u64,
     /// Wrong passwords of clients, of lines and of networks, for each site.
     clients: HashMap<u64, Wrong>,
     lines_here: HashMap<u64, Wrong>,
@@ -190,6 +204,12 @@ struct Tables {
 }
 
 impl Tables {
+    /// The number of the next attempt. A `u64` does not run out.
+    fn number(&mut self) -> Number {
+        self.attempts = self.attempts.saturating_add(1);
+        Number::new(self.attempts).unwrap_or(Number::MIN)
+    }
+
     /// Forgets everybody who could start anew.
     fn forget(&mut self, now: i64) {
         forget_failures(&mut self.clients, CLIENT_RULE, now);
@@ -250,10 +270,10 @@ fn forget_idle(map: &mut HashMap<u64, i64>, pace: Pace, now: i64) {
     });
 }
 
-/// Takes the attempt back that began at `at`.
-fn take_back(map: &mut HashMap<u64, Wrong>, key: u64, at: i64) {
+/// Takes attempt `number` back.
+fn take_back(map: &mut HashMap<u64, Wrong>, key: u64, number: Number) {
     if let Some(wrong) = map.get_mut(&key) {
-        wrong.take_back(at);
+        wrong.take_back(number);
     }
 }
 
@@ -293,6 +313,9 @@ impl Attempts {
     ///
     /// The time to wait in milliseconds. Then nothing was counted.
     pub fn begin(&self, client: Option<IpAddr>, host: &str, now: i64) -> Result<Attempt, i64> {
+        let mut guard = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
+        // Its fields one by one, which a guard does not lend.
+        let tables = &mut *guard;
         let attempt = Attempt {
             client: client.map(|address| Client {
                 here: self.random.hash_one((Bucket::of(address), host)),
@@ -302,11 +325,8 @@ impl Attempts {
                 network: self.random.hash_one(network_of(address)),
             }),
             site: self.random.hash_one(host),
-            at: now,
+            number: tables.number(),
         };
-        let mut guard = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
-        // Its fields one by one, which a guard does not lend.
-        let tables = &mut *guard;
         tables.forget(now);
         let capacity = self.capacity;
         let Some(client) = attempt.client else {
@@ -341,7 +361,7 @@ impl Attempts {
             (&mut tables.networks_here, client.network_here),
         ] {
             let mut wrong = map.remove(&key).unwrap_or_default();
-            wrong.add(now);
+            wrong.add(attempt.number, now);
             remember(map, key, wrong, capacity, |wrong| wrong.failures().last_at);
         }
         Ok(attempt)
@@ -360,9 +380,13 @@ impl Attempts {
     pub fn undo(&self, attempt: Attempt) {
         let mut tables = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(client) = attempt.client {
-            take_back(&mut tables.clients, client.here, attempt.at);
-            take_back(&mut tables.lines_here, client.line_here, attempt.at);
-            take_back(&mut tables.networks_here, client.network_here, attempt.at);
+            take_back(&mut tables.clients, client.here, attempt.number);
+            take_back(&mut tables.lines_here, client.line_here, attempt.number);
+            take_back(
+                &mut tables.networks_here,
+                client.network_here,
+                attempt.number,
+            );
         }
     }
 }

@@ -103,8 +103,18 @@ def uid_problem(user: object) -> str | None:
 # Before a new entry: what else can that group read?
 ADDED_GROUPS = {"app": frozenset({65531})}
 
-# Services that share neither user nor group with any other one: the internet can reach `edge`.
-ALONE = frozenset({"edge"})
+# The internet can reach `edge`, so it shares neither user nor group with any other service.
+EDGE_DOCKERFILE = "docker/edge/Dockerfile"
+
+
+def is_edge(name: str, service: Mapping[str, Any]) -> bool:
+    """Whether this is `edge`, by its name or, under another one, by what it is built from."""
+    build = service.get("build")
+    if isinstance(build, Mapping):
+        path = f"{build.get('context')}/{build.get('dockerfile') or 'Dockerfile'}"
+    else:
+        path = f"{build}/Dockerfile"
+    return name == "edge" or path.endswith(EDGE_DOCKERFILE)
 
 
 def added_groups(name: str, groups: object) -> list[str]:
@@ -120,7 +130,7 @@ def added_groups(name: str, groups: object) -> list[str]:
 def check_groups(services: Mapping[str, Mapping[str, Any]]) -> list[str]:
     """Services with different users have different groups, so nobody reads what another one gives to its group."""
     out: list[str] = []
-    known: list[tuple[str, int, int]] = []
+    known: list[tuple[str, int, int, bool]] = []
     for name in sorted(services):
         service = services[name]
         out.extend(f"service {name}: {problem}" for problem in added_groups(name, service.get("group_add")))
@@ -130,13 +140,13 @@ def check_groups(services: Mapping[str, Mapping[str, Any]]) -> list[str]:
         if not group.isdecimal() or int(group) == 0:
             out.append(f"service {name}: user {user!r} has no group; write `uid:gid` (without one it is that of root)")
             continue
-        uid, gid = int(user), int(group)
-        for other, other_uid, other_gid in known:
+        uid, gid, alone = int(user), int(group), is_edge(name, service)
+        for other, other_uid, other_gid, other_alone in known:
             if gid == other_gid and uid != other_uid:
                 out.append(f"service {name}: its group {gid} is that of {other}, which runs as another user")
-            elif uid == other_uid and ALONE & {name, other}:
-                out.append(f"service {name}: its user {uid} is that of {other}, but one of the two has to be alone (ALONE)")
-        known.append((name, uid, gid))
+            elif uid == other_uid and (alone or other_alone):
+                out.append(f"service {name}: its user {uid} is that of {other}, but one of the two is `edge`, which shares it with nobody")
+        known.append((name, uid, gid, alone))
     return out
 
 

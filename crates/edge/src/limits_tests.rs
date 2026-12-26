@@ -1,3 +1,5 @@
+use proptest::prelude::*;
+
 use super::*;
 
 /// The time does not start at 0, so a state of a quiet key is not that of a busy one.
@@ -210,27 +212,162 @@ fn an_attempt_takes_back_only_itself() {
 
 #[test]
 fn only_the_times_of_the_last_attempts_are_kept() {
+    let number = |number| Number::new(number).unwrap();
     let mut wrong = Wrong::default();
     for time in 1..=20 {
-        wrong.add(time);
+        wrong.add(number(time), i64::try_from(time).unwrap());
     }
-    assert_eq!(wrong.times, (12..=20).collect::<Vec<_>>());
+    let numbers = |wrong: &Wrong| -> Vec<u64> {
+        let known = wrong.last.iter().flatten();
+        known.map(|(number, _time)| number.get()).collect()
+    };
+    assert_eq!(numbers(&wrong), (12..=20).rev().collect::<Vec<_>>());
     // One whose time is gone stays counted.
-    wrong.take_back(11);
-    assert_eq!((wrong.count, wrong.times.len()), (20, 9));
-    for time in 12..=20 {
-        wrong.take_back(time);
+    wrong.take_back(number(11));
+    assert_eq!((wrong.count, numbers(&wrong).len()), (20, 9));
+    // The place of one that was taken back is the next to be used, so the older ones are kept.
+    wrong.take_back(number(15));
+    wrong.add(number(21), 21);
+    assert_eq!(numbers(&wrong), [21, 20, 19, 18, 17, 16, 14, 13, 12]);
+    for time in [12, 13, 14, 16, 17, 18, 19, 20, 21] {
+        wrong.take_back(number(time));
     }
     // Eleven are left, and they are not forgotten for want of a time.
     let left = Failures {
         count: 11,
-        last_at: 20,
+        last_at: 21,
     };
     assert_eq!(wrong.failures(), left);
     let mut one = Wrong::default();
-    one.add(5);
-    one.take_back(5);
-    assert_eq!((one.count, one.times.len()), (0, 0));
+    one.add(number(5), 5);
+    one.take_back(number(5));
+    assert_eq!((one.count, numbers(&one).len()), (0, 0));
+    // `docs/EDGE.md` has the memory that follows from it.
+    assert_eq!(size_of::<Wrong>(), 152);
+}
+
+/// What is known of a client, its line and its network at a site.
+fn known(attempts: &Attempts, attempt: Attempt) -> [Failures; 3] {
+    let tables = attempts.tables.lock().unwrap();
+    let client = attempt.client.unwrap();
+    [
+        failures(&tables.clients, client.here),
+        failures(&tables.lines_here, client.line_here),
+        failures(&tables.networks_here, client.network_here),
+    ]
+}
+
+/// The second review of #558: the time of a request is taken before its body is there, so an older one can come later. It changes the times of
+/// everybody, and an attempt that was known by its time was not found any more.
+#[test]
+fn an_older_request_of_somebody_else_hides_no_attempt() {
+    let from = |network: u16| {
+        let address = format!("2001:db8:{network:x}::1").parse().unwrap();
+        move |attempts: &Attempts, site, now| attempts.begin(Some(address), site, now)
+    };
+    let (visitor, other) = (from(1), from(2));
+    for right in [false, true] {
+        let attempts = Attempts::new(CAPACITY);
+        let mut now = NOW;
+        for count in 0..16 {
+            now += CLIENT_RULE.delay_ms(count);
+            let _wrong = visitor(&attempts, SITE, now).unwrap();
+        }
+        now += 600_000;
+        let attempt = visitor(&attempts, SITE, now).unwrap();
+        assert_eq!(known(&attempts, attempt).map(|one| one.count), [17; 3]);
+        let _older = other(&attempts, "other.example.org", now - 1).unwrap();
+        if right {
+            attempts.succeeded(attempt);
+        } else {
+            attempts.undo(attempt);
+        }
+        let before = Failures {
+            count: 16,
+            last_at: now - 600_000,
+        };
+        let client = if right { Failures::default() } else { before };
+        assert_eq!(known(&attempts, attempt), [client, before, before]);
+        assert!(visitor(&attempts, SITE, now + 1_000).is_ok());
+    }
+}
+
+const TEN_MINUTES_LATER: i64 = 1_800_000_600_000;
+
+/// What becomes of an attempt.
+#[derive(Debug, Clone, Copy)]
+enum Fate {
+    Wrong,
+    Unchecked,
+    Right,
+}
+
+proptest! {
+    /// After an attempt was taken back everything is as if it had not been, whatever the order of the times is and whoever else tries something
+    /// meanwhile. The other table never sees those attempts, only that somebody asked at that time.
+    #[test]
+    fn an_attempt_that_was_no_wrong_one_leaves_nothing(
+        steps in prop::collection::vec(
+            (
+                // Two /64 in each of three /56 of one /48.
+                prop::sample::select(vec![0x000_u16, 0x001, 0x100, 0x101, 0x200, 0x201]),
+                prop::sample::select(vec!["a.example.org", "b.example.org"]),
+                NOW..TEN_MINUTES_LATER,
+                0..PER_SITE,
+                prop_oneof![Just(Fate::Wrong), Just(Fate::Unchecked), Just(Fate::Right)],
+            ),
+            1..60,
+        ),
+    ) {
+        let attempts = Attempts::new(CAPACITY);
+        let without = Attempts {
+            random: attempts.random.clone(),
+            ..Attempts::new(CAPACITY)
+        };
+        let decide = |attempt: Attempt, fate| match fate {
+            Fate::Wrong => {}
+            Fate::Unchecked => attempts.undo(attempt),
+            Fate::Right => {
+                attempts.succeeded(attempt);
+                let here = attempt.client.unwrap().here;
+                let _gone = without.tables.lock().unwrap().clients.remove(&here);
+            }
+        };
+        let mut open: Vec<(usize, Attempt, Fate)> = Vec::new();
+        let mut seen = Vec::new();
+        for (step, (subnet, host, now, takes, fate)) in steps.into_iter().enumerate() {
+            let address = format!("2001:db8:0:{subnet:x}::1").parse().unwrap();
+            without.tables.lock().unwrap().forget(now);
+            if let Ok(attempt) = attempts.begin(Some(address), host, now) {
+                if matches!(fate, Fate::Wrong) {
+                    let client = attempt.client.unwrap();
+                    let mut tables = without.tables.lock().unwrap();
+                    let tables = &mut *tables;
+                    for (map, key) in [
+                        (&mut tables.clients, client.here),
+                        (&mut tables.lines_here, client.line_here),
+                        (&mut tables.networks_here, client.network_here),
+                    ] {
+                        map.entry(key).or_default().add(attempt.number, now);
+                    }
+                }
+                seen.push(attempt);
+                open.push((step.saturating_add(takes), attempt, fate));
+            }
+            open.retain(|(end, attempt, fate)| {
+                if *end <= step {
+                    decide(*attempt, *fate);
+                }
+                *end > step
+            });
+        }
+        for (_end, attempt, fate) in open {
+            decide(attempt, fate);
+        }
+        for attempt in seen {
+            prop_assert_eq!(known(&attempts, attempt), known(&without, attempt));
+        }
+    }
 }
 
 #[test]
@@ -582,7 +719,7 @@ fn at(site: u64) -> Attempt {
     Attempt {
         client: None,
         site,
-        at: 0,
+        number: Number::MIN,
     }
 }
 

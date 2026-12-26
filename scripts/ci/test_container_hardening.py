@@ -139,7 +139,7 @@ class GroupTests(unittest.TestCase):
         self.assertEqual(ch.added_groups("app", ["edge"]), ["the additional group 'edge' is not in ADDED_GROUPS"])
 
     def test_edge_shares_its_user_with_nobody(self) -> None:
-        said = ", but one of the two has to be alone (ALONE)"
+        said = ", but one of the two is `edge`, which shares it with nobody"
         self.assertEqual(
             ch.check_groups({"app": service(), "edge": service(), "web": service()}),
             [f"service edge: its user 65532 is that of app{said}", f"service web: its user 65532 is that of edge{said}"],
@@ -147,6 +147,22 @@ class GroupTests(unittest.TestCase):
         self.assertEqual(
             ch.check_groups({"app": service(user="7:8"), "edge": service(user="7:9")}),
             [f"service edge: its user 7 is that of app{said}"],
+        )
+
+    def test_edge_is_known_by_what_it_is_built_from(self) -> None:
+        for build in (
+            {"context": "/src", "dockerfile": "docker/edge/Dockerfile"},
+            {"context": "docker/edge", "dockerfile": "Dockerfile"},
+            {"context": "docker/edge"},
+            "./docker/edge",
+        ):
+            self.assertTrue(ch.is_edge("door", {"build": build}), build)
+        for build in ({"context": "/src", "dockerfile": "docker/app/Dockerfile"}, {"context": "docker/app"}, "./docker/app", None):
+            self.assertFalse(ch.is_edge("door", {"build": build}), build)
+            self.assertTrue(ch.is_edge("edge", {"build": build}), build)
+        self.assertEqual(
+            ch.check_groups({"app": service(), "door": service(build="docker/edge")}),
+            ["service door: its user 65532 is that of app, but one of the two is `edge`, which shares it with nobody"],
         )
 
     def test_a_missing_group_hides_nobody(self) -> None:

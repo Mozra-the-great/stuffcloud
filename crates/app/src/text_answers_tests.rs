@@ -33,6 +33,13 @@ async fn in_time<T>(work: impl Future<Output = T>) -> T {
         .expect("nobody waits for ever")
 }
 
+/// A place that is free. A test with a long wait ends here soon when there is none.
+async fn place(answers: &TextAnswers, user_id: i64) -> AnswerPlace {
+    in_time(answers.begin(user_id, usual(), Shares::ONE))
+        .await
+        .unwrap()
+}
+
 /// What the account is told that gets no place.
 async fn no_place(answers: &TextAnswers, user_id: i64) -> Problem {
     in_time(answers.begin(user_id, usual(), Shares::ONE))
@@ -85,10 +92,10 @@ async fn a_place_is_waited_for() {
         wait: 600 * SECOND,
         ..AnswerLimits::default()
     }));
-    let first = answers.begin(1, usual(), Shares::ONE).await.unwrap();
+    let first = place(&answers, 1).await;
     let mut others = Vec::new();
     for user_id in 2..=4 {
-        others.push(answers.begin(user_id, usual(), Shares::ONE).await.unwrap());
+        others.push(place(&answers, user_id).await);
     }
     let waiting = tokio::spawn({
         let answers = Arc::clone(&answers);
@@ -106,7 +113,7 @@ async fn few_requests_of_an_account_wait() {
         wait: 600 * SECOND,
         ..AnswerLimits::default()
     }));
-    let first = answers.begin(1, usual(), Shares::ONE).await.unwrap();
+    let first = place(&answers, 1).await;
     let wait = |user_id| {
         let answers = Arc::clone(&answers);
         tokio::spawn(async move { answers.begin(user_id, usual(), Shares::ONE).await })
@@ -121,13 +128,13 @@ async fn few_requests_of_an_account_wait() {
         "{said}"
     );
     // It is no matter of the others, and whoever waited gets a place.
-    drop(answers.begin(2, usual(), Shares::ONE).await.unwrap());
+    drop(place(&answers, 2).await);
     drop(first);
     for request in waiting {
         drop(in_time(request).await.unwrap().unwrap());
     }
     // Nobody waits any more, so others can.
-    let place = answers.begin(1, usual(), Shares::ONE).await.unwrap();
+    let place = place(&answers, 1).await;
     let again = wait(1);
     tokio::time::sleep(Duration::from_millis(100)).await;
     drop(place);
@@ -144,7 +151,7 @@ async fn few_requests_with_a_link_wait_in_all() {
     }));
     let mut taken = Vec::new();
     for user_id in 1..=4 {
-        taken.push(answers.begin(user_id, usual(), Shares::ONE).await.unwrap());
+        taken.push(place(&answers, user_id).await);
     }
     let wait = |holder: Holder| {
         let answers = Arc::clone(&answers);

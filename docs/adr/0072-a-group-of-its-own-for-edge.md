@@ -33,7 +33,8 @@
   (`tests/serving/test_site_passwords.py` looks at every file of the real `app`), and the dev stack looks at all four volumes with the user and group of `edge`.
 - Negative: an instance that already has `edge` needs steps by hand ([EDGE.md](../EDGE.md), "Updating"). With some of them missing, sites with a password are closed. With none of
   them done everything runs on with the group of `app`, and only a warning of `app` at its start says so.
-- Negative: `app` is in the group of `edge`. Today that gives `app` nothing that it did not have, because `edge` owns no files.
+- Negative: `app` is in the group of `edge`. Today that gives `app` nothing that it did not have, because `edge` owns no files. Since [ADR 0074](0074-a-text-that-can-be-read-once.md) `edge` does: the
+  marks of texts that were read, in `STUFFCLOUD_EDGE_MARKS_DIR` (owner `edge`, `0770`), which `app` takes away through this group.
 
 ## Open points
 

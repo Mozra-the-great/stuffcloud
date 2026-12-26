@@ -723,6 +723,7 @@ fn session(db: &Database, user: &User, byte: u8) -> Credential {
         id: session.id,
         token_hash: hash,
         expires_at: NOW + 1_000_000,
+        lacked_factor: false,
     })
 }
 

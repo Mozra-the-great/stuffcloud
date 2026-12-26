@@ -52,6 +52,7 @@ fn of(session: &Session) -> Credential {
         id: session.id,
         token_hash: session.token_hash,
         expires_at: NOW + T.absolute_ms,
+        lacked_factor: session.lacks_factor,
     })
 }
 
@@ -83,6 +84,7 @@ fn token(db: &Database, user: &User, byte: u8) -> Credential {
             hash: hash(byte),
         },
         permissions: Scopes::none(),
+        lacked_factor: false,
     }
 }
 
@@ -270,6 +272,7 @@ fn admitted(token_id: i64, permissions: &[&str]) -> Credential {
             hash: hash(1),
         },
         permissions: Scopes::parse(permissions.iter().copied()).unwrap(),
+        lacked_factor: false,
     }
 }
 
@@ -351,18 +354,18 @@ fn a_handle_knows_that_its_token_lost_a_permission() {
     let held = admitted(id, &["admin:users:write"]);
     let attempt = |credential: &Credential| {
         let acting = db.acting_as(credential.clone(), NOW);
-        assert!(!acting.lost_permissions());
+        assert_eq!(acting.lost(), None);
         let written = acting.set_role(robot.id, Role::Admin, None, NOW).is_ok();
         let checked = acting.check_caller().is_ok();
         assert_eq!(written, checked);
-        (written, acting.lost_permissions())
+        (written, acting.lost())
     };
-    assert_eq!(attempt(&held), (true, false));
+    assert_eq!(attempt(&held), (true, None));
     set_scopes(&db, id, "admin:users:read");
-    assert_eq!(attempt(&held), (false, true));
+    assert_eq!(attempt(&held), (false, Some(Lost::Permissions)));
     let _revoked = db.revoke_all_tokens(robot.id, &ctx(false)).unwrap();
-    assert_eq!(attempt(&held), (false, false));
-    assert!(!db.lost_permissions());
+    assert_eq!(attempt(&held), (false, None));
+    assert_eq!(db.lost(), None);
 }
 
 /// #342: the check without a write, for a request that is about to check a password.

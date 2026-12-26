@@ -65,6 +65,7 @@ use crate::auth::{
     SESSION_KIND, USER_KIND, actor, audit, audit_sparsely, insert_session, rotate_in,
 };
 use crate::passkeys::{IsUsable, count_passkeys, remove_all, second_step_is_stuck, second_step_on};
+use crate::required_factors::needs_factor;
 use crate::sign_in_changes::record as record_change;
 use crate::totp_secrets;
 use crate::{Database, DbError, NewSession, Rotation, Session, TokenHash};
@@ -160,6 +161,8 @@ pub struct SecondFactorStatus {
     pub last_failed_at: Option<i64>,
     /// How many passkeys the account has (of any relying party): one is enough for the second step.
     pub passkeys: usize,
+    /// Whether the account needs a second factor, whether it has one or not ([`crate::required_factors`]).
+    pub required: bool,
 }
 
 /// Result of [`Database::begin_totp`].
@@ -863,6 +866,7 @@ pub(crate) fn status(
             .map_err(|_range| DbError::Corrupt("a stored failure count is out of range"))?,
         last_failed_at,
         passkeys: count_passkeys(conn, user_id)?,
+        required: needs_factor(conn, user_id)?,
     })
 }
 

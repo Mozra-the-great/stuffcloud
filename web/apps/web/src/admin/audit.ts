@@ -263,6 +263,8 @@ export const ACTION_TEXTS = {
   'site.password_removed': 'audit.action.sitePasswordRemoved',
   'site.password_set': 'audit.action.sitePasswordSet',
   'site.published': 'audit.action.sitePublished',
+  'site.text_presumed_read': 'audit.action.siteTextPresumedRead',
+  'site.text_read': 'audit.action.siteTextRead',
   'site.text_to_files': 'audit.action.siteTextToFiles',
   'site.unpublished': 'audit.action.siteUnpublished',
   'site.version_dropped': 'audit.action.siteVersionDropped',

@@ -127,10 +127,11 @@ curl -X PUT -H "Authorization: Bearer $SECRET" --json '{"password":"tomatoes in 
 ```
 
 Or a text instead of files: one request renders, stores and publishes it, on a site that has no files yet. `GET` on the same address returns it for editing. With
-`"pictures":true` its page loads the pictures of Markdown files from their own servers, if the admin allows it; those servers learn the address of every reader:
+`"pictures":true` its page loads the pictures of Markdown files from their own servers, if the admin allows it; those servers learn the address of every reader. With `"once":true` the text can be read once: its page asks first, and after the first
+visitor who confirms it is gone for good ([docs/EDGE.md](docs/EDGE.md) says what a deployment needs for it):
 
 ```sh
-curl -X PUT -H "Authorization: Bearer $SECRET" --json '{"title":"Notes","files":[{"name":"notes.md","content":"# Tomatoes"}],"pictures":false}' $api/text
+curl -X PUT -H "Authorization: Bearer $SECRET" --json '{"title":"Notes","files":[{"name":"notes.md","content":"# Tomatoes"}],"pictures":false,"once":false}' $api/text
 ```
 
 A text has at most 50 files, 1 MB each and 2 MB together. The settings group `texts` (admin area, API or `stuffcloud-app settings put texts`) changes that, up to 200 files and 10 MB. **Larger texts need more memory of the

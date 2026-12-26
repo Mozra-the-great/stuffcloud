@@ -102,7 +102,8 @@ class SitePasswordTest(unittest.TestCase):
         self.assertEqual((found.st_gid, stat.S_IMODE(found.st_mode)), (GROUP, 0o640))
         self.assertEqual([path.name for path in self.edge.directory.iterdir()], [file.name])
         for directory in self.app.directories:
-            if directory == self.edge.directory:
+            # The marks are what `edge` writes itself (ADR 0074).
+            if directory in (self.edge.directory, self.edge.marks):
                 continue
             files = 0
             for path in directory.rglob("*"):

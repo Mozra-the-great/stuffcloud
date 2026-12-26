@@ -1,5 +1,5 @@
 //! The database between `app` and `edge` (H-19, ADR 0060): which sites have a password, its hash, and the keys that
-//! sign the cookie of a visitor. Nothing else, so whoever takes over `edge` finds no account, session or credential
+//! sign the cookie of a visitor; and which texts can be read once (ADR 0074). Nothing else, so whoever takes over `edge` finds no account, session or credential
 //! of the app here.
 //!
 //! - **`app` writes, `edge` reads.** `edge` gets the directory read-only, and reads the file with the group of the directory, which is its own.
@@ -12,11 +12,14 @@
 //!
 //! The functions block; `edge` calls them on the thread pool for that.
 
+pub mod marks;
+
 use std::fs;
 use std::io;
 use std::path::Path;
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
+use stuffcloud_core::read_once::{READ_ID_BYTES, ReadId};
 use stuffcloud_core::site_pass::{KEY_BYTES, PassKey, PasswordVersion, VERSION_BYTES};
 
 /// The name of the file in its directory. The directory is what a container mounts: a rename replaces the file.
@@ -26,7 +29,7 @@ pub const FILE_NAME: &str = "edge.sqlite3";
 const NEW_FILE_NAME: &str = "edge.sqlite3.new";
 
 /// The version of the schema. `edge` reads this one only.
-pub const FORMAT: i32 = 2;
+pub const FORMAT: i32 = 3;
 
 const SCHEMA: &str = include_str!("schema.sql");
 
@@ -59,6 +62,30 @@ pub enum EdgeDbError {
     NoKey,
 }
 
+impl EdgeDbError {
+    /// Whether something is there that is no such file, or not a whole one. `false`: it could not be read at this moment, and nobody knows what it is.
+    #[must_use]
+    pub fn is_damaged(&self) -> bool {
+        use rusqlite::ErrorCode;
+        let Self::Sqlite(error) = self else {
+            return false;
+        };
+        !matches!(
+            error.sqlite_error_code(),
+            Some(
+                ErrorCode::CannotOpen
+                    | ErrorCode::DatabaseBusy
+                    | ErrorCode::DatabaseLocked
+                    | ErrorCode::DiskFull
+                    | ErrorCode::OutOfMemory
+                    | ErrorCode::PermissionDenied
+                    | ErrorCode::ReadOnly
+                    | ErrorCode::SystemIoFailure
+            )
+        )
+    }
+}
+
 /// Where a request came in. The listener alone says so (ADR 0009).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -68,17 +95,35 @@ pub enum Side {
     Internet,
 }
 
-/// A site that asks for a password.
+/// The password of a site.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Password {
+    /// The Argon2id hash of the password in its NFKC form, as a PHC string.
+    pub hash: String,
+    /// Which password it is.
+    pub version: PasswordVersion,
+}
+
+/// A text that can be read once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Once {
+    /// This version, and `app` knows of nobody who has read it. There may be a mark all the same ([`crate::marks`]).
+    Unread(ReadId),
+    /// Somebody has read it.
+    Read,
+}
+
+/// A site that `edge` decides about: it has a password, or is a text that can be read once, or both.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProtectedSite {
     /// `<name>.<site base>`, in lower case.
     pub host: String,
     /// Whether the internet gets the site.
     pub public: bool,
-    /// The Argon2id hash of the password in its NFKC form, as a PHC string.
-    pub password_hash: String,
-    /// Which password it is.
-    pub version: PasswordVersion,
+    /// Its password, if it has one.
+    pub password: Option<Password>,
+    /// Set when it is a text that can be read once.
+    pub once: Option<Once>,
 }
 
 /// Bytes in a [`Mark`].
@@ -103,7 +148,7 @@ pub struct DatedKey {
 pub struct Contents {
     /// Which file it is.
     pub mark: Mark,
-    /// The sites with a password. [`read`] gives them by host.
+    /// The sites that `edge` decides about. [`read`] gives them by host.
     pub sites: Vec<ProtectedSite>,
     /// The keys, the one that signs last.
     pub keys: Vec<DatedKey>,
@@ -112,10 +157,10 @@ pub struct Contents {
 /// What `edge` needs to decide about a visitor of a site.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Protection {
-    /// The hash of the password.
-    pub password_hash: String,
-    /// Which password it is.
-    pub version: PasswordVersion,
+    /// Its password, if it has one.
+    pub password: Option<Password>,
+    /// Set when it is a text that can be read once.
+    pub once: Option<Once>,
     /// The key that signs new cookies.
     pub signs: PassKey,
     /// Every key that counts, the signing one included.
@@ -297,8 +342,19 @@ fn fill(new: &Path, directory: &Path, contents: &Contents) -> Result<(), EdgeDbE
     tx.pragma_update(None, "user_version", FORMAT)?;
     for site in &contents.sites {
         let _one = tx.execute(
-            "INSERT INTO protected_sites (host, is_public, password_hash, password_version) VALUES (?1, ?2, ?3, ?4)",
-            params![site.host, site.public, site.password_hash, site.version.0],
+            "INSERT INTO protected_sites (host, is_public, password_hash, password_version, read_once, read_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                site.host,
+                site.public,
+                site.password.as_ref().map(|password| &password.hash),
+                site.password.as_ref().map(|password| password.version.0),
+                site.once.is_some(),
+                site.once.and_then(|once| match once {
+                    Once::Unread(id) => Some(id.to_bytes()),
+                    Once::Read => None,
+                }),
+            ],
         )?;
     }
     for key in &contents.keys {
@@ -317,8 +373,8 @@ fn fill(new: &Path, directory: &Path, contents: &Contents) -> Result<(), EdgeDbE
     Ok(file.sync_all()?)
 }
 
-/// Opens the file for one question and checks its format.
-fn open(directory: &Path) -> Result<Connection, EdgeDbError> {
+/// Opens the file, whatever its format.
+fn connect(directory: &Path) -> Result<Connection, EdgeDbError> {
     // The directory may be reached through a link, the file may not be one.
     let path = directory.canonicalize()?.join(FILE_NAME);
     let conn = Connection::open_with_flags(
@@ -329,6 +385,12 @@ fn open(directory: &Path) -> Result<Connection, EdgeDbError> {
     )
     .map_err(|error| why_closed(directory, &path, error))?;
     conn.execute_batch("PRAGMA trusted_schema = OFF; PRAGMA cell_size_check = ON;")?;
+    Ok(conn)
+}
+
+/// Opens the file for one question and checks its format.
+fn open(directory: &Path) -> Result<Connection, EdgeDbError> {
+    let conn = connect(directory)?;
     let format = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if format == FORMAT {
         Ok(conn)
@@ -351,6 +413,21 @@ fn keys(conn: &Connection) -> Result<(PassKey, Vec<PassKey>), EdgeDbError> {
     }
 }
 
+/// The password and what can be read once, from the four columns of a site from `first` on.
+fn guards(row: &Row<'_>, first: usize) -> rusqlite::Result<(Option<Password>, Option<Once>)> {
+    let at = |offset: usize| first.saturating_add(offset);
+    let hash: Option<String> = row.get(at(0))?;
+    let version: Option<[u8; VERSION_BYTES]> = row.get(at(1))?;
+    let once: bool = row.get(at(2))?;
+    let id: Option<[u8; READ_ID_BYTES]> = row.get(at(3))?;
+    let password = hash.zip(version).map(|(hash, version)| Password {
+        hash,
+        version: PasswordVersion(version),
+    });
+    let id = id.map(ReadId::from_bytes);
+    Ok((password, once.then(|| id.map_or(Once::Read, Once::Unread))))
+}
+
 /// How the site `host` is protected; `None` when a listener on this `side` does not know it. An internal site on the
 /// side of the internet takes the same steps as a name that does not exist.
 ///
@@ -362,14 +439,15 @@ pub fn find(directory: &Path, side: Side, host: &str) -> Result<Option<Protectio
     let (signs, keys) = keys(&conn)?;
     let found = conn
         .query_row(
-            "SELECT password_hash, password_version FROM protected_sites WHERE host = ?1 AND (is_public = 1 OR ?2)",
+            "SELECT password_hash, password_version, read_once, read_id FROM protected_sites
+             WHERE host = ?1 AND (is_public = 1 OR ?2)",
             params![host, side == Side::Lan],
-            |row| Ok((row.get(0)?, row.get::<_, [u8; VERSION_BYTES]>(1)?)),
+            |row| guards(row, 0),
         )
         .optional()?;
-    Ok(found.map(|(password_hash, version)| Protection {
-        password_hash,
-        version: PasswordVersion(version),
+    Ok(found.map(|(password, once)| Protection {
+        password,
+        once,
         signs,
         keys,
     }))
@@ -384,15 +462,16 @@ pub fn read(directory: &Path) -> Result<Contents, EdgeDbError> {
     let conn = open(directory)?;
     let mark = conn.query_row("SELECT mark FROM file_mark", [], |row| row.get(0))?;
     let mut statement = conn.prepare(
-        "SELECT host, is_public, password_hash, password_version FROM protected_sites ORDER BY host",
+        "SELECT host, is_public, password_hash, password_version, read_once, read_id FROM protected_sites ORDER BY host",
     )?;
     let sites = statement
         .query_map([], |row| {
+            let (password, once) = guards(row, 2)?;
             Ok(ProtectedSite {
                 host: row.get(0)?,
                 public: row.get(1)?,
-                password_hash: row.get(2)?,
-                version: PasswordVersion(row.get(3)?),
+                password,
+                once,
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -413,6 +492,32 @@ pub fn read(directory: &Path) -> Result<Contents, EdgeDbError> {
         sites,
         keys,
     })
+}
+
+/// Which file it is, whatever its format: that of an older or newer build says it too, because [`Mark`] is in all of them. `None`: there is no
+/// file.
+///
+/// # Errors
+///
+/// [`EdgeDbError::Sqlite`] or [`EdgeDbError::Io`] when something is there and does not say it.
+pub fn mark_of(directory: &Path) -> Result<Option<Mark>, EdgeDbError> {
+    let path = directory.join(FILE_NAME);
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            // The directory itself has to be there.
+            let _there = fs::metadata(directory)?;
+            return Ok(None);
+        }
+        found => {
+            let _there = found?;
+        }
+    }
+    let conn = connect(directory)?;
+    Ok(Some(Mark(conn.query_row(
+        "SELECT mark FROM file_mark",
+        [],
+        |row| row.get(0),
+    )?)))
 }
 
 /// Whether the file can be used at all.

@@ -143,6 +143,7 @@ impl Scene {
                 language: None,
             }],
             pictures: false,
+            once: None,
             size: None,
             etag: format!("text-{number}"),
         };

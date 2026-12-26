@@ -18,6 +18,7 @@ fn text(names: &[&str]) -> TextSpec {
             })
             .collect(),
         pictures: false,
+        once: false,
     }
 }
 

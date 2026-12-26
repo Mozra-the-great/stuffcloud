@@ -244,6 +244,7 @@ fn row(visibility: &str, owned: bool) -> SiteRow {
         owned,
         password: None,
         text: None,
+        once: None,
     }
 }
 
@@ -376,7 +377,7 @@ fn a_text_with_pictures_keeps_the_rules_of_a_site() {
     // Nobody's text is a site of nobody.
     let mut nobodys = row("internal", false);
     nobodys.text = Some(true);
-    let (_name, kind) = route_of(&nobodys, true).unwrap();
+    let kind = route_of(&nobodys, true).unwrap().kind;
     assert_eq!(kind.suffix(), "internal-anonymous");
 }
 

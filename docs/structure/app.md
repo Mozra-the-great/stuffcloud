@@ -91,6 +91,7 @@ Operator guide: `docs/OIDC.md`.
 - `site_files.rs`: the routes of versions and files, the publish that outlives its request
 - `site_passwords.rs`: the password of a site and new keys, shared by the routes and `cli_sites.rs`; ADR 0063
 - `site_routes.rs`: keeps the route files as the database says; ADR 0050
+- `text_reads.rs`: what `edge` has noted: which texts were read that could be read once, and when all count as read; ADR 0074
 - `site_texts.rs`: texts as sites: read, store and publish one, write old pages again; ADR 0067
 - `site_work.rs`: what the app does by itself: ends, deletions, cut-off publishes; the only place that deletes sites in
   the store
@@ -169,6 +170,7 @@ One test binary, `tests/integration/`:
 - `site_routes.rs`: the route files end to end
 - `site_store.rs`: crashes at each step, broken disks, slow and parallel uploads, the passes of the app
 - `site_store_id.rs`: which directory belongs to which database; a disk that is not mounted, the hand-over
+- `texts_once.rs`: texts that can be read once, through the API; ADR 0074
 - `site_texts.rs`: texts end to end: limits, broken disks, crashes, old pages
 - `sites.rs`: hosted sites end to end, limits, whose site it is
 - `slow_clients.rs`: clients that keep places, on a real socket; ADR 0070

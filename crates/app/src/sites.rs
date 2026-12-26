@@ -24,7 +24,7 @@ use stuffcloud_core::site_request::{
     LifetimeRequest, MIN_SITE_PASSWORD_CHARS, NewSiteRequest, SiteQuery, SiteSpec,
 };
 use stuffcloud_core::site_state::{Refusal, SiteState, Version};
-use stuffcloud_core::site_text::SavedText;
+use stuffcloud_core::site_text::{ReadOnce, SavedText};
 use stuffcloud_core::subdomain::{RANDOM_LEN, Subdomain};
 use stuffcloud_core::unzip::FREE_BYTES;
 use stuffcloud_core::zone::{Domain, ReservedBy};
@@ -179,6 +179,8 @@ pub struct SiteTextFacts {
     pub title: Option<String>,
     /// How many files it has.
     pub files: usize,
+    /// Whether it can be read once. Then it is on no address but the first page of the site, and gone for good after somebody read it there.
+    pub once: bool,
     /// The `ETag` of the text, not that of the site. Absent for admins: whoever guesses a text could check it with this.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub etag: Option<String>,
@@ -192,18 +194,38 @@ pub struct SiteTextFacts {
     /// and only the owner of the site changes the text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edit_link_since: Option<String>,
+    /// When somebody read it (RFC 3339, UTC); its content is gone since then. Nobody is told who. Absent: nobody has, or everybody can. Up to
+    /// five seconds late, and as late as it is stopped while the server is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_at: Option<String>,
+    /// `true`: nobody knows whether somebody read it. It counts as read since `read_at`, because the server was put back to an older state, which does not
+    /// know what was read since. Absent otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub presumed_read: bool,
+}
+
+/// When a text was read that can be read once, and whether that is only presumed.
+pub(crate) fn read_of(text: &SavedText) -> Result<(Option<String>, bool), Problem> {
+    match text.once {
+        Some(ReadOnce::Read { at, presumed }) => Ok((Some(rfc3339(at)?), presumed)),
+        Some(ReadOnce::Unread(_)) | None => Ok((None, false)),
+    }
 }
 
 impl SiteTextFacts {
     fn new(text: &SavedText, edit_link_at: Option<i64>, view: View<'_>) -> Result<Self, Problem> {
         let own = view == View::Own;
+        let (read_at, presumed_read) = read_of(text)?;
         Ok(Self {
             title: own.then(|| text.record.title.clone()),
             files: text.record.files.len(),
+            once: text.once.is_some(),
             etag: own.then(|| format!("\"{}\"", text.record.etag)),
             pictures_shown: text.shows_pictures,
             rewrite_failed_at: text.rewrite_failed_at.map(rfc3339).transpose()?,
             edit_link_since: edit_link_at.map(rfc3339).transpose()?,
+            read_at,
+            presumed_read,
         })
     }
 }
@@ -716,6 +738,8 @@ pub struct HostingDocument {
     pub site_passwords: bool,
     /// The shortest one, in characters.
     pub site_password_min_length: usize,
+    /// Whether a text can be one that is read once (`once` in `PUT /api/v1/sites/{domain}/{name}/text`).
+    pub texts_read_once: bool,
     /// The zones in which the caller may make sites.
     pub zones: Vec<HostingZoneDocument>,
     /// The lifetime of a site for which none is chosen.
@@ -798,6 +822,7 @@ pub async fn get_hosting(State(state): State<AppState>, request: Request<Body>) 
     let (parts, _body) = request.into_parts();
     let enabled = state.hosting().is_configured();
     let site_passwords = state.site_routes().can_protect();
+    let texts_read_once = state.site_routes().can_read_once();
     let host = match Host::of(&parts) {
         Ok(host) => host,
         Err(problem) => return problem.into_response(),
@@ -818,6 +843,7 @@ pub async fn get_hosting(State(state): State<AppState>, request: Request<Body>) 
                 enabled,
                 site_passwords,
                 site_password_min_length: MIN_SITE_PASSWORD_CHARS,
+                texts_read_once,
                 zones: options
                     .zones
                     .into_iter()

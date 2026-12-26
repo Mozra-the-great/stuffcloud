@@ -6,7 +6,7 @@
 ## What is in it
 
 - [ ] No new dependency without a reason in `scripts/ci/check_edge_dependencies.py`. Never `stuffcloud-app` or `stuffcloud-db`.
-- [ ] No outgoing connection, no process that is started, no file that is written, except into the directories for reports and marks (from part 3 on).
+- [ ] No outgoing connection, no process that is started, no file that is written, except empty ones into the directory of the marks ([ADR 0074](../adr/0074-a-text-that-can-be-read-once.md)), and later reports into theirs.
 - [ ] No new column in `crates/edge-db/src/schema.sql` that says something about an account, and none that `edge` does not need. A change of the schema raises `FORMAT`.
 
 ## What `app` writes for it
@@ -18,6 +18,17 @@ For every pull request that touches `crates/app/src/edge_file.rs`, `site_routes.
 - [ ] Whatever ends access (a new password, a site that goes, new keys) is answered with success only when the old file cannot count any more.
 - [ ] No answer, audit row, export or log line has a password, a hash, a key or a mark.
 - [ ] A write that changes whether a site has a password, or which, changes its `ETag` and its random version.
+
+## Texts that can be read once
+
+For every pull request that touches `crates/edge-db/src/marks.rs`, `crates/app/src/text_reads.rs`, `crates/db/src/site_reads.rs` or what `crates/core/src/caddy.rs` says about them ([ADR 0074](../adr/0074-a-text-that-can-be-read-once.md)).
+
+- [ ] The mark is on the disk before the answer has the id. Whatever goes wrong before that leaves the text unread, whatever goes wrong after it leaves it read.
+- [ ] The file is read once more after the mark, and only the same id that is still unread is named.
+- [ ] A mark is made only for an id that is in the file, so nobody can fill the directory.
+- [ ] `app` takes the marks before it reads the database for the file, and removes one only when neither the file on the disk nor the database takes its text for unread.
+- [ ] Every new way to a file of `edge` that is not ours, and every new way that `app` replaces or deletes its own, has a test for whether the texts count as read.
+- [ ] No path leads to a file of such a text, and Caddy believes `X-Stuffcloud-Text` from `edge` alone.
 
 ## Requests
 

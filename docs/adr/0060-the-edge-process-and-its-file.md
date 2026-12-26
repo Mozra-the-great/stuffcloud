@@ -126,11 +126,11 @@ everybody for a site":
 2. Done with [ADR 0063](0063-the-password-of-a-site.md): `app` writes the file (directory, lock, order, marks, keys, command), `edge` joins the dev stack with a user of its own, and `docker/caddy/Caddyfile.dev` gets the global options that the head of `serving.caddy` names; with the password of #53 in API and CLI
    (its page comes with #58), and the cookie on the privacy page.
 3. Reports: the form, the directory for them, the way into the queue of [#55](https://github.com/Mozra-the-great/stuffcloud/issues/55).
-4. Burn after reading (#53): the directory of the marks and decision 15.
+4. Burn after reading (#53): done with [ADR 0074](0074-a-text-that-can-be-read-once.md), which changes details of decisions 14 and 15: `app` leaves files alone that are no marks, and the marks need no largest number.
 
 ## Consequences
 
-- Positive: whoever takes over `edge` gets the hashes of site passwords and the keys of the cookie, and nothing of accounts. Nothing it can write is read by anybody.
+- Positive: whoever takes over `edge` gets the hashes of site passwords and the keys of the cookie, and nothing of accounts. Nothing it can write is read by anybody (since ADR 0074: `app` sees that a file with a known name exists).
 - Positive: `edge` works for as long as `app` is down, and a restart of either needs no order.
 - Negative: whoever takes over `edge` can make cookies for every site with a password until the keys are replaced. Something in this process has to know them.
 - Negative: it also sees the names of all sites with a password, those of internal ones too, which nobody on the internet can find out otherwise.
@@ -144,7 +144,7 @@ everybody for a site":
 
 ## Open points
 
-- Whether Caddy or `edge` sends a text that is read once (part 4). `edge` should not get the files of sites.
+- Whether Caddy or `edge` sends a text that is read once: Caddy, after `edge` has said yes ([ADR 0074](0074-a-text-that-can-be-read-once.md)).
 - What a visitor sees who got in while the password changes, beyond being asked again: [#53](https://github.com/Mozra-the-great/stuffcloud/issues/53).
 - Metrics of `edge`: H-16.
 

@@ -97,6 +97,9 @@
 //! stuffcloud-app site replace-keys [--dry-run]
 //!                            every visitor of a site with a password has to give it again: after a restore of the
 //!                            whole server, or when somebody may have read the keys (docs/EDGE.md)
+//! stuffcloud-app site presume-texts-read [--dry-run]
+//!                            all texts that can be read once and that nobody has read count as read (#53, ADR 0074): after a
+//!                            restore of the whole server, because the copy does not know which were read since (docs/EDGE.md)
 //! stuffcloud-app user list [--search <text>] [--role <role>] [--state <active|disabled>]
 //!                          [--limit <n>] [--after <login>]
 //! stuffcloud-app user get <login>
@@ -177,6 +180,7 @@ use crate::site_routes::{CHECK_EVERY, SiteRoutes, TICK, spawn_keeper};
 use crate::site_work::{self, spawn_store_keeper, spawn_time_keeper};
 use crate::state::{AppState, Clock, SystemClock};
 use crate::stranded::{AffectedSites, check_app_address, report_site_settings};
+use crate::text_reads::lacks_marks;
 use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
 use crate::{
@@ -194,7 +198,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | caddyfile | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | limits get <login> | limits put <login> [--dry-run] < <document> | usage list [--after <next>] [--limit <n>] | usage disk | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | zone held-names <domain> [--after <name>] [--limit <n>] | zone release-name <domain> <name> [--former-app] [--dry-run] | site list [--after <id>] [--limit <n>] | site get <id> | site take-down <id> [--dry-run] | site delete <id> [--dry-run] | site set-password <id> [--dry-run] < <document> | site remove-password <id> [--dry-run] | site set-edit-link <id> [--dry-run] | site remove-edit-link <id> [--dry-run] | site replace-keys [--dry-run] | site check-archive <file> | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]\n\nsettings put texts: texts above 2000 text_kilobytes need more memory of the server, up to 40 MB for each 1000 more";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | caddyfile | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | limits get <login> | limits put <login> [--dry-run] < <document> | usage list [--after <next>] [--limit <n>] | usage disk | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | zone held-names <domain> [--after <name>] [--limit <n>] | zone release-name <domain> <name> [--former-app] [--dry-run] | site list [--after <id>] [--limit <n>] | site get <id> | site take-down <id> [--dry-run] | site delete <id> [--dry-run] | site set-password <id> [--dry-run] < <document> | site remove-password <id> [--dry-run] | site set-edit-link <id> [--dry-run] | site remove-edit-link <id> [--dry-run] | site replace-keys [--dry-run] | site presume-texts-read [--dry-run] | site check-archive <file> | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]\n\nsettings put texts: texts above 2000 text_kilobytes need more memory of the server, up to 40 MB for each 1000 more";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -490,6 +494,9 @@ const ROUTES_NOT_CHANGED: &str = "warning: STUFFCLOUD_ROUTES_DIR is not set for 
 /// The same for the file of `edge`, when there are sites with a password.
 const EDGE_NOT_CHANGED: &str = "warning: STUFFCLOUD_EDGE_DIR is not set for this command, so edge does not know about it yet; a running app that has the variable tells it within a minute, otherwise nothing does (docs/EDGE.md)";
 
+/// The same for the marks of the texts that can be read once.
+const MARKS_NOT_KNOWN: &str = "warning: STUFFCLOUD_EDGE_MARKS_DIR is not set for this command, so it does not know which texts were read since the app looked last; a running app that has the variable does (docs/EDGE.md)";
+
 /// What hashes the passwords of sites on the host, with the settings of the deployment.
 pub(crate) fn passwords_of_sites<E: Environment + ?Sized>(env: &E) -> Result<Passwords, String> {
     let config = config::from_env(env).map_err(|errors| errors.to_string())?;
@@ -514,7 +521,13 @@ fn follow_routes<E: Environment + ?Sized>(
     let db = open_database(env)?;
     routes
         .follow(&db, before)
-        .map(|()| lacks_edge(&routes, &db).then_some(EDGE_NOT_CHANGED))
+        .map(|()| {
+            if lacks_edge(&routes, &db) {
+                Some(EDGE_NOT_CHANGED)
+            } else {
+                lacks_marks(&routes, &db).then_some(MARKS_NOT_KNOWN)
+            }
+        })
         .map_err(|sentence| {
             let standing = routes.standing();
             let reason = standing.unchecked.or(standing.error).unwrap_or_default();
@@ -534,6 +547,12 @@ fn start_routes(config: &Config, db: &Database) -> Arc<SiteRoutes> {
             tracing::warn!(
                 target: "stuffcloud::routes",
                 "there are sites with a password, but STUFFCLOUD_EDGE_DIR is not set: edge learns nothing about them any more, so nobody gets in, or whoever knows an old password (docs/EDGE.md)"
+            );
+        }
+        if lacks_marks(&routes, db) {
+            tracing::warn!(
+                target: "stuffcloud::routes",
+                "there are texts that can be read once, but STUFFCLOUD_EDGE_MARKS_DIR is not set: nobody can read them (docs/EDGE.md)"
             );
         }
     } else {

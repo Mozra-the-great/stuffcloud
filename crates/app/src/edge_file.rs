@@ -1,4 +1,4 @@
-//! The file that tells `edge` which sites have a password (ADR 0060, ADR 0063), kept as the database says.
+//! The file that tells `edge` which sites have a password, and which texts can be read once (ADR 0060, ADR 0063), kept as the database says.
 //!
 //! [`crate::site_routes`] calls `EdgeFile::follow` in each of its passes, with its lock and with what it has read from the
 //! database, **before** it changes a route. So every site with a password is known to `edge` when Caddy begins to ask for it, and one
@@ -16,18 +16,25 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
+use stuffcloud_core::read_once::ReadId;
 use stuffcloud_core::site_pass::{KEY_BYTES, PassKey};
-use stuffcloud_db::{Database, DbError, EdgeMarks, GuardedSite};
+use stuffcloud_db::{Database, DbError, EdgeMarks, EdgeOrigin, GuardedSite, GuardedText};
 use stuffcloud_edge_db::{
-    Contents, DatedKey, EdgeDbError, FILE_NAME, MARK_BYTES, Mark, ProtectedSite,
+    Contents, DatedKey, EdgeDbError, FILE_NAME, MARK_BYTES, Mark, Once, Password, ProtectedSite,
+    marks,
 };
 
+use crate::sampler::LogSampler;
 use crate::site_routes::SiteRoutes;
 use crate::state::{Clock, SystemClock};
 
 /// After how many days another key signs.
 pub const KEY_DAYS: u64 = 7;
+
+/// How often one line about the marks may be in the log.
+const LOG_INTERVAL: Duration = Duration::from_mins(1);
 
 const KEY_MS: u64 = KEY_DAYS * 24 * 60 * 60 * 1000;
 
@@ -41,6 +48,23 @@ pub(crate) trait Files: Send + Sync + fmt::Debug {
     fn write(&self, directory: &Path, contents: &Contents) -> Result<(), EdgeDbError>;
     fn settle(&self, directory: &Path) -> io::Result<()>;
     fn remove(&self, directory: &Path) -> io::Result<()>;
+
+    fn mark_of(&self, directory: &Path) -> Result<Option<Mark>, EdgeDbError> {
+        stuffcloud_edge_db::mark_of(directory)
+    }
+
+    fn marked_at(&self, marks: &Path, id: ReadId) -> io::Result<Option<i64>> {
+        marks::marked_at(marks, id)
+    }
+
+    fn list_marks(&self, marks: &Path, limit: usize) -> io::Result<(Vec<ReadId>, usize)> {
+        marks::list(marks, limit)
+    }
+
+    fn remove_mark(&self, marks: &Path, id: ReadId) -> io::Result<()> {
+        marks::remove(marks, id)
+    }
+
     /// Whether `edge` gets the file through the group of the directory.
     fn has_its_group(&self, directory: &Path) -> bool {
         stuffcloud_edge_db::has_its_group(directory)
@@ -102,9 +126,13 @@ fn unsettled(error: impl fmt::Display) -> Failure {
 #[derive(Debug)]
 pub struct EdgeFile {
     /// `STUFFCLOUD_EDGE_DIR`.
-    directory: PathBuf,
-    clock: Arc<dyn Clock>,
-    files: Box<dyn Files>,
+    pub(crate) directory: PathBuf,
+    /// `STUFFCLOUD_EDGE_MARKS_DIR`; `None`: no text can be read once.
+    pub(crate) marks: Option<PathBuf>,
+    pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) files: Box<dyn Files>,
+    /// For what `crate::text_reads` says about the marks.
+    pub(crate) log: LogSampler,
 }
 
 fn random<const N: usize>() -> Result<[u8; N], Failure> {
@@ -140,8 +168,14 @@ fn protected(site: GuardedSite) -> ProtectedSite {
     ProtectedSite {
         host: site.host,
         public: site.public,
-        password_hash: site.password.hash,
-        version: site.password.version,
+        password: site.password.map(|password| Password {
+            hash: password.hash,
+            version: password.version,
+        }),
+        once: site.once.map(|once| match once {
+            GuardedText::Unread(id) => Once::Unread(id),
+            GuardedText::Read => Once::Read,
+        }),
     }
 }
 
@@ -151,9 +185,18 @@ impl EdgeFile {
     pub fn new(directory: PathBuf) -> Self {
         Self {
             directory,
+            marks: None,
             clock: Arc::new(SystemClock),
             files: Box::new(RealFiles),
+            log: LogSampler::new(LOG_INTERVAL),
         }
+    }
+
+    /// The same with a directory for the marks of texts that were read.
+    #[must_use]
+    pub fn with_marks(mut self, marks: Option<PathBuf>) -> Self {
+        self.marks = marks;
+        self
     }
 
     /// The same with another clock.
@@ -181,7 +224,7 @@ impl EdgeFile {
             Err(error) => {
                 let reason =
                     format!("the database does not say which file of edge is its own: {error}");
-                return self.give_up(reason, None, &wanted);
+                return self.give_up(db, reason, None, &wanted);
             }
         };
         let known = old.as_ref().filter(|old| marks.know(&old.mark.0));
@@ -191,7 +234,7 @@ impl EdgeFile {
                 error: Some(reason),
                 ..Left::default()
             },
-            Err(Failure::Unwritten(reason)) => self.give_up(reason, known, &wanted),
+            Err(Failure::Unwritten(reason)) => self.give_up(db, reason, known, &wanted),
         }
     }
 
@@ -250,10 +293,31 @@ impl EdgeFile {
         Ok(())
     }
 
+    /// Whether the old entry `site` is right but for a text that was read since. While the mark of `edge` is there, nobody gets that a second time.
+    fn only_lacks_a_read(&self, site: &ProtectedSite, wanted: &[ProtectedSite]) -> bool {
+        let (Some(marks), Some(Once::Unread(id))) = (&self.marks, site.once) else {
+            return false;
+        };
+        let read = ProtectedSite {
+            once: Some(Once::Read),
+            ..site.clone()
+        };
+        wanted.contains(&read) && matches!(self.files.marked_at(marks, id), Ok(Some(_)))
+    }
+
     /// The new file could not be written. `known` is the old one, if it was made from this database.
-    fn give_up(&self, reason: String, known: Option<&Contents>, wanted: &[ProtectedSite]) -> Left {
+    fn give_up(
+        &self,
+        db: &Database,
+        reason: String,
+        known: Option<&Contents>,
+        wanted: &[ProtectedSite],
+    ) -> Left {
         if let Some(old) = known
-            && old.sites.iter().all(|site| wanted.contains(site))
+            && old
+                .sites
+                .iter()
+                .all(|site| wanted.contains(site) || self.only_lacks_a_read(site, wanted))
         {
             return Left {
                 error: Some(reason),
@@ -266,6 +330,13 @@ impl EdgeFile {
                 },
             };
         }
+        // So nobody takes it for lost. Should that fail, texts that can be read once count as read, and the file goes all the same.
+        let _noted = db.edge_origin().and_then(|origin| {
+            db.set_edge_origin(&EdgeOrigin {
+                deleted: true,
+                ..origin
+            })
+        });
         match self.files.remove(&self.directory) {
             Ok(()) => Left {
                 error: Some(reason),

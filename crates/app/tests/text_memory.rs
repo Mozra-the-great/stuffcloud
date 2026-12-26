@@ -37,18 +37,23 @@ fn a_body_takes_about_its_length() {
             format!("{piece},").repeat(times / 2)
         )
     };
-    let meta = r#"{"pictures":false,"title":"","files":[{"name":"a","content":""}],"meta":["#;
+    let meta =
+        r#"{"pictures":false,"once":false,"title":"","files":[{"name":"a","content":""}],"meta":["#;
     for (body, valid) in [
         (largest(meta, r#"{"":0}"#, "]}"), true),
         (largest(meta, "[0]", "]}"), true),
         (largest(meta, "0", "]}"), true),
         (
-            largest(r#"{"pictures":false,"title":"","files":["#, "0", "]}"),
+            largest(
+                r#"{"pictures":false,"once":false,"title":"","files":["#,
+                "0",
+                "]}",
+            ),
             false,
         ),
         (
             largest(
-                r#"{"pictures":false,"title":"","files":["#,
+                r#"{"pictures":false,"once":false,"title":"","files":["#,
                 r#"{"name":"","content":""}"#,
                 "]}",
             ),
@@ -56,14 +61,14 @@ fn a_body_takes_about_its_length() {
         ),
         (
             format!(
-                r#"{{"pictures":false,"title":"","files":"{}"}}"#,
+                r#"{{"pictures":false,"once":false,"title":"","files":"{}"}}"#,
                 "x".repeat(30_000_000)
             ),
             false,
         ),
         (
             format!(
-                r#"{{"pictures":false,"title":"","files":[],"{}":0}}"#,
+                r#"{{"pictures":false,"once":false,"title":"","files":[],"{}":0}}"#,
                 "x".repeat(30_000_000)
             ),
             false,

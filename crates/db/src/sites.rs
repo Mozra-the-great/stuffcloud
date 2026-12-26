@@ -29,7 +29,7 @@ use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::settings::{Quotas, ReservedNames, storage_of};
 use stuffcloud_core::site_pass::PasswordVersion;
 use stuffcloud_core::site_state::{Life, SiteState, Version};
-use stuffcloud_core::site_text::{NextText, PageForm, SavedText, TextRecord};
+use stuffcloud_core::site_text::{NextText, PageForm, ReadOnce, SavedText, TextRecord};
 use stuffcloud_core::subdomain::{RANDOM_LEN, Subdomain};
 use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_core::zone::{
@@ -479,7 +479,8 @@ const SELECT_SITE: &str = "SELECT s.id, z.dns_name, z.site_base, s.name, s.chose
             d.bytes, d.files, d.folders, d.created_at, d.updated_at,
             d.sets_end, d.ends_at, s.password_version,
             EXISTS (SELECT 1 FROM instance_state i WHERE i.name = 'site_archive:' || d.draft),
-            d.text, t.record, t.renderer, t.pictures, t.rewrite_failed_at, l.created_at
+            d.text, t.record, t.renderer, t.pictures, t.rewrite_failed_at, l.created_at,
+            t.read_at, t.read_presumed
      FROM sites s JOIN zones z ON z.id = s.zone_id LEFT JOIN site_drafts d ON d.site_id = s.id
           LEFT JOIN site_texts t ON t.site_id = s.id LEFT JOIN site_edit_links l ON l.site_id = s.id";
 
@@ -512,6 +513,8 @@ struct RawText {
     record: String,
     page: PageForm,
     rewrite_failed_at: Option<i64>,
+    read_at: Option<i64>,
+    read_presumed: bool,
 }
 
 /// The three numbers of a usage from the column `first` on. The table holds none below zero.
@@ -585,6 +588,8 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawSite> {
                     pictures: row.get(32)?,
                 },
                 rewrite_failed_at: row.get(33)?,
+                read_at: row.get(35)?,
+                read_presumed: row.get(36)?,
             }),
             None => None,
         },
@@ -619,8 +624,17 @@ impl RawSite {
         let text = self
             .text
             .map(|text| {
+                let record = TextRecord::parse(&text.record).ok_or_else(broken)?;
+                let once = record.once.map(|id| {
+                    text.read_at
+                        .map_or(ReadOnce::Unread(id), |at| ReadOnce::Read {
+                            at,
+                            presumed: text.read_presumed,
+                        })
+                });
                 Ok::<_, DbError>(SavedText {
-                    record: TextRecord::parse(&text.record).ok_or_else(broken)?,
+                    record,
+                    once,
                     page: text.page,
                     shows_pictures: text.page.pictures && pictures_allowed,
                     rewrite_failed_at: text.rewrite_failed_at,

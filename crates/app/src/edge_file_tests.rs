@@ -39,13 +39,13 @@ pub(crate) fn password(byte: u8) -> SitePassword {
 pub(crate) struct Instance {
     pub(crate) dir: tempfile::TempDir,
     pub(crate) db: Database,
-    owner: SiteOwner<'static>,
+    pub(crate) owner: SiteOwner<'static>,
 }
 
 impl Instance {
     pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["edge", "routes"] {
+        for name in ["edge", "marks", "routes"] {
             std::fs::create_dir(dir.path().join(name)).unwrap();
         }
         let db = Database::open(&dir.path().join("test.sqlite3")).unwrap();
@@ -78,6 +78,10 @@ impl Instance {
 
     pub(crate) fn edge(&self) -> PathBuf {
         self.dir.path().join("edge")
+    }
+
+    pub(crate) fn marks(&self) -> PathBuf {
+        self.dir.path().join("marks")
     }
 
     /// A site without content.
@@ -157,9 +161,10 @@ pub(crate) fn told(contents: &Contents) -> Vec<(String, bool, SitePassword)> {
     let sites = contents.sites.iter().cloned();
     sites
         .map(|site| {
+            let password = site.password.unwrap();
             let password = SitePassword {
-                hash: site.password_hash,
-                version: site.version,
+                hash: password.hash,
+                version: password.version,
             };
             (site.host, site.public, password)
         })
@@ -374,14 +379,20 @@ fn new_keys_on_demand_end_every_pass() {
     assert_eq!(instance.follow(&file), Left::default());
     let before = instance.contents();
     let (host, now) = ("garden.example.org", NOW / 1000);
-    let cookie = issue(&before.keys[0].key, host, &before.sites[0].version, now).to_hex();
+    let cookie = issue(
+        &before.keys[0].key,
+        host,
+        &before.sites[0].password.as_ref().unwrap().version,
+        now,
+    )
+    .to_hex();
     let is_in = |contents: &Contents| {
         let keys: Vec<PassKey> = contents.keys.iter().map(|key| key.key.clone()).collect();
         is_valid(
             &keys,
             cookie.as_bytes(),
             host,
-            &contents.sites[0].version,
+            &contents.sites[0].password.as_ref().unwrap().version,
             now,
         )
     };
@@ -582,6 +593,20 @@ fn new_keys_that_are_asked_for_during_a_pass_are_not_lost() {
     assert!(!keys.contains(&instance.contents().keys[0]));
 }
 
+/// A group that whoever runs the tests is in, and `path` does not belong to.
+#[cfg(unix)]
+pub(crate) fn another_group(path: &Path) -> u32 {
+    use std::os::unix::fs::MetadataExt as _;
+    let own = std::fs::metadata(path).unwrap().gid();
+    let said = std::process::Command::new("id").arg("-G").output().unwrap();
+    String::from_utf8(said.stdout)
+        .unwrap()
+        .split_whitespace()
+        .map(|group| group.parse().unwrap())
+        .find(|group| *group != own)
+        .expect("whoever runs this test has to be in a second group")
+}
+
 /// #104: an operator gives the directory to the group of `edge`. The next pass gives the file to it too, with the same keys, so nobody has to give
 /// the password again.
 #[cfg(unix)]
@@ -599,13 +624,7 @@ fn another_group_of_the_directory_is_given_to_the_file() {
 
     let group = |path: &Path| std::fs::metadata(path).unwrap().gid();
     let own = group(&instance.edge());
-    let said = std::process::Command::new("id").arg("-G").output().unwrap();
-    let other = String::from_utf8(said.stdout)
-        .unwrap()
-        .split_whitespace()
-        .map(|group| group.parse().unwrap())
-        .find(|group| *group != own)
-        .expect("whoever runs this test has to be in a second group");
+    let other = another_group(&instance.edge());
     std::os::unix::fs::chown(instance.edge(), None, Some(other)).unwrap();
     assert!(!lends_own_group(&instance.edge()));
     let file = instance.edge().join(FILE_NAME);

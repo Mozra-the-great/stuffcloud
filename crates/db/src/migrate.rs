@@ -193,6 +193,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "edit_links",
         sql: include_str!("../migrations/0033_edit_links.sql"),
     },
+    Migration {
+        version: 34,
+        name: "texts_read_once",
+        sql: include_str!("../migrations/0034_texts_read_once.sql"),
+    },
 ];
 
 /// What [`migrate`] did.
@@ -610,7 +615,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             migrate(&mut conn, MIGRATIONS).unwrap().applied,
-            [27, 28, 29, 30, 31, 32, 33]
+            [27, 28, 29, 30, 31, 32, 33, 34]
         );
         let drafts: i64 = conn
             .query_row(
@@ -653,7 +658,7 @@ mod tests {
             report.applied,
             vec![
                 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
-                30, 31, 32, 33
+                30, 31, 32, 33, 34
             ]
         );
         let provenance: Option<i64> = conn
@@ -723,7 +728,7 @@ mod tests {
             report.applied,
             vec![
                 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
-                31, 32, 33
+                31, 32, 33, 34
             ]
         );
         let origins: Vec<(i64, String)> = {
@@ -922,5 +927,23 @@ mod tests {
             assert_eq!(conn.last_insert_rowid(), number);
             let _ = conn.execute("DELETE FROM oidc_identities", []).unwrap();
         }
+    }
+
+    /// What the file of `edge` was made from is known after the update, so no text counts as read because of it.
+    #[test]
+    fn the_migration_to_texts_read_once_knows_the_file_of_edge() {
+        let mut conn = memory();
+        let _report = migrate(&mut conn, &MIGRATIONS[..33]).unwrap();
+        conn.execute_batch("UPDATE edge_file SET last = zeroblob(16), next = randomblob(16)")
+            .unwrap();
+        let _report = migrate(&mut conn, MIGRATIONS).unwrap();
+        let same: bool = conn
+            .query_row(
+                "SELECT written = last AND writing = next AND deleted = 0 FROM edge_file",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(same);
     }
 }

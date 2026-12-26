@@ -30,6 +30,7 @@ fn mixed() -> Value {
             {"name": "app.js", "language": "text", "content": "alert(1)"},
         ],
         "pictures": false,
+        "once": false,
     })
 }
 

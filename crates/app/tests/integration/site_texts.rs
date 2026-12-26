@@ -31,6 +31,7 @@ pub(crate) fn notes(content: &str) -> Value {
         "title": "Notes",
         "files": [{"name": "notes.md", "language": null, "content": content}],
         "pictures": false,
+        "once": false,
     })
 }
 
@@ -107,6 +108,7 @@ async fn a_text_is_stored_read_and_replaced() {
             {"name": "main.rs", "language": "text", "content": "fn main() {}"},
         ],
         "pictures": false,
+        "once": false,
     });
 
     let tried = hosted.put_text(GARDEN, &text).await;
@@ -148,7 +150,7 @@ async fn a_text_is_stored_read_and_replaced() {
                 {"name": "notes.md", "language": null, "content": "# In May\r\n\u{e4}"},
                 {"name": "main.rs", "language": "text", "content": "fn main() {}"},
             ],
-            "pictures": false,
+            "pictures": false, "once": false,
             "meta": {
                 "address": "garden.example.org",
                 "raw": ["raw/notes.md.txt", "raw/main.rs.txt"],
@@ -259,33 +261,41 @@ async fn what_is_no_text_is_refused_and_leaves_nothing() {
         .await
         .assert_problem(400, "malformed-body");
     for (text, pointer) in [
-        (json!({"pictures": false, "title": "x"}), "/files"),
         (
-            json!({"pictures": false, "title": "x", "files": []}),
+            json!({"pictures": false, "once": false, "title": "x"}),
             "/files",
         ),
         (
-            json!({"title": "x", "files": [{"name": "x", "content": ""}]}),
+            json!({"pictures": false, "once": false, "title": "x", "files": []}),
+            "/files",
+        ),
+        (
+            json!({"once": false, "title": "x", "files": [{"name": "x", "content": ""}]}),
+            "/pictures",
+        ),
+        // Whoever does not know it must not make a text for everybody of one that can be read once.
+        (
+            json!({"pictures": false, "title": "x", "files": [{"name": "x", "content": ""}]}),
+            "/once",
+        ),
+        (
+            json!({"pictures": "yes", "once": false, "title": "x", "files": [{"name": "x", "content": ""}]}),
             "/pictures",
         ),
         (
-            json!({"pictures": "yes", "title": "x", "files": [{"name": "x", "content": ""}]}),
-            "/pictures",
-        ),
-        (
-            json!({"pictures": false, "title": "x", "files": [{"name": "../x", "content": ""}]}),
+            json!({"pictures": false, "once": false, "title": "x", "files": [{"name": "../x", "content": ""}]}),
             "/files/0/name",
         ),
         (
-            json!({"pictures": false, "title": "x", "files": [{"name": "x", "content": "", "language": "klingon"}]}),
+            json!({"pictures": false, "once": false, "title": "x", "files": [{"name": "x", "content": "", "language": "klingon"}]}),
             "/files/0/language",
         ),
         (
-            json!({"pictures": false, "title": "x".repeat(201), "files": [{"name": "x", "content": ""}]}),
+            json!({"pictures": false, "once": false, "title": "x".repeat(201), "files": [{"name": "x", "content": ""}]}),
             "/title",
         ),
         (
-            json!({"pictures": false, "title": "x", "files": [{"name": "x", "content": "x".repeat(1_000_001)}]}),
+            json!({"pictures": false, "once": false, "title": "x", "files": [{"name": "x", "content": "x".repeat(1_000_001)}]}),
             "/files/0/content",
         ),
     ] {
@@ -298,7 +308,7 @@ async fn what_is_no_text_is_refused_and_leaves_nothing() {
     let reply = hosted
         .put_text(
             GARDEN,
-            &json!({"pictures": false, "title": "", "files": files}),
+            &json!({"pictures": false, "once": false, "title": "", "files": files}),
         )
         .await;
     assert!(reply.json()["errors"].as_array().unwrap().len() <= 50);
@@ -342,7 +352,7 @@ async fn the_largest_text_arrives_however_it_is_escaped() {
     hosted.create(GARDEN).await;
     let half = "\\u00e4".repeat(500_000);
     let body = format!(
-        r#"{{"pictures": false, "title": "", "files": [{{"name": "a", "content": "{half}"}}, {{"name": "b", "content": "{half}"}}]}}"#
+        r#"{{"pictures": false, "once": false, "title": "", "files": [{{"name": "a", "content": "{half}"}}, {{"name": "b", "content": "{half}"}}]}}"#
     );
     let reply = hosted
         .app
@@ -938,7 +948,7 @@ async fn admins_see_that_a_site_is_a_text_and_not_which() {
         assert_eq!(reply.status, 200, "{}", reply.text());
         let text = reply.text();
         assert!(
-            text.contains(r#"{"files":1,"pictures_shown":false}"#),
+            text.contains(r#"{"files":1,"once":false,"pictures_shown":false}"#),
             "{method} {path}: {text}"
         );
         assert!(!text.contains("Notes") && !text.contains("title"), "{text}");
@@ -955,18 +965,21 @@ async fn an_answer_does_not_repeat_the_body() {
     hosted.create(GARDEN).await;
     let long = "x".repeat(3_000_000);
     for body in [
-        json!({"pictures": false, "title": "", "files": long}),
-        json!({"pictures": false, "title": "", "files": [{"name": long, "content": ""}]}),
-        json!({"pictures": false, "title": "", "files": [{"name": "a", "content": "", "language": long}]}),
-        json!({"pictures": false, "title": "", "files": [{"name": "a", "content": "", (long.clone()): 1}]}),
-        json!({"pictures": false, "title": "", "files": [], (long.clone()): 1}),
+        json!({"pictures": false, "once": false, "title": "", "files": long}),
+        json!({"pictures": false, "once": false, "title": "", "files": [{"name": long, "content": ""}]}),
+        json!({"pictures": false, "once": false, "title": "", "files": [{"name": "a", "content": "", "language": long}]}),
+        json!({"pictures": false, "once": false, "title": "", "files": [{"name": "a", "content": "", (long.clone()): 1}]}),
+        json!({"pictures": false, "once": false, "title": "", "files": [], (long.clone()): 1}),
     ] {
         let reply = hosted.put_text(GARDEN, &body).await;
         assert_eq!(reply.status, 422);
         assert!(reply.text().len() < 2000, "{}", reply.text().len());
     }
     let reply = hosted
-        .put_text(GARDEN, &json!({"pictures": false, "title": "", "files": 1}))
+        .put_text(
+            GARDEN,
+            &json!({"pictures": false, "once": false, "title": "", "files": 1}),
+        )
         .await;
     assert_eq!(
         reply.json()["errors"][0]["detail"],
@@ -978,7 +991,7 @@ async fn an_answer_does_not_repeat_the_body() {
     let reply = hosted
         .put_text(
             GARDEN,
-            &json!({"pictures": false, "title": "", "files": files}),
+            &json!({"pictures": false, "once": false, "title": "", "files": files}),
         )
         .await;
     assert_eq!(
@@ -1660,7 +1673,7 @@ async fn the_admin_sets_how_large_a_text_can_be() {
                 |(number, size)| json!({"name": format!("{number}"), "content": "x".repeat(*size)}),
             )
             .collect();
-        json!({"title": "", "files": files, "pictures": false})
+        json!({"title": "", "files": files, "pictures": false, "once": false})
     };
     let large = sized(&[3000, 1000, 1000]);
     assert_eq!(hosted.put_text(GARDEN, &large).await.status, 201);
@@ -1703,7 +1716,7 @@ async fn the_admin_sets_how_large_a_text_can_be() {
 
 /// A text with one file of so many bytes.
 fn of_size(bytes: usize) -> Value {
-    json!({"title": "", "files": [{"name": "a", "content": "x".repeat(bytes)}], "pictures": false})
+    json!({"title": "", "files": [{"name": "a", "content": "x".repeat(bytes)}], "pictures": false, "once": false})
 }
 
 /// #539: the admin can allow more than the defaults, and what is stored stays when the admin allows less again.
@@ -1754,7 +1767,7 @@ async fn a_text_can_be_larger_when_the_admin_allows_it() {
         let files: Vec<Value> = (0..count)
             .map(|number| json!({"name": format!("{number}"), "content": "x"}))
             .collect();
-        json!({"title": "", "files": files, "pictures": false})
+        json!({"title": "", "files": files, "pictures": false, "once": false})
     };
     assert_eq!(hosted.put_text(MEADOW, &many(201)).await.status, 422);
     assert_eq!(hosted.put_text(MEADOW, &many(200)).await.status, 201);
@@ -1874,7 +1887,7 @@ async fn a_larger_text_may_take_longer() {
     // It does not say how long it is, so it may be the longest.
     let slow = || {
         let body = Script::body([
-            Piece::Data(br#"{"title": "", "pictures": false, "#),
+            Piece::Data(br#"{"title": "", "pictures": false, "once": false, "#),
             Piece::Pause(Duration::from_millis(2500)),
             Piece::Data(br#""files": [{"name": "a", "content": ""}]}"#),
         ]);
@@ -1902,7 +1915,7 @@ async fn a_text_is_checked_by_the_settings_of_the_moment_when_it_is_there() {
     let begun = |gate: &Gate| {
         let body = Script::body([
             Piece::Data(
-                br#"{"title": "", "pictures": false, "files": [{"name": "a", "content": ""}"#,
+                br#"{"title": "", "pictures": false, "once": false, "files": [{"name": "a", "content": ""}"#,
             ),
             Piece::Held(gate.clone()),
             Piece::Data(br#", {"name": "b", "content": ""}]}"#),
@@ -2004,7 +2017,7 @@ async fn the_largest_text_has_two_entries_beside_its_files() {
     let files: Vec<Value> = (0..MOST_FILES)
         .map(|index| json!({"name": format!("{index}.txt"), "language": null, "content": "x"}))
         .collect();
-    let largest = json!({"title": "Many", "files": files, "pictures": false});
+    let largest = json!({"title": "Many", "files": files, "pictures": false, "once": false});
     let made = hosted.put_text(GARDEN, &largest).await;
     assert_eq!(made.status, 201, "{}", made.text());
     let usage = hosted.meta(GARDEN).await["usage"].clone();

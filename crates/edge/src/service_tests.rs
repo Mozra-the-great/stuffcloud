@@ -19,6 +19,9 @@ use tracing_subscriber::filter::LevelFilter;
 use super::*;
 use crate::answer::COOKIE_HEADER;
 
+#[path = "once_tests.rs"]
+mod once;
+
 const NOW: i64 = 1_800_000_000_500;
 const OPEN: &str = "open.example.org";
 const HOME: &str = "home.example.org";
@@ -40,8 +43,11 @@ fn contents(version: u8, keys: Vec<DatedKey>) -> Contents {
     let site = |host: &str, public| ProtectedSite {
         host: host.to_owned(),
         public,
-        password_hash: password_hash.clone(),
-        version: PasswordVersion([version; 16]),
+        password: Some(Password {
+            hash: password_hash.clone(),
+            version: PasswordVersion([version; 16]),
+        }),
+        once: None,
     };
     Contents {
         mark: Mark([1; 16]),
@@ -50,9 +56,13 @@ fn contents(version: u8, keys: Vec<DatedKey>) -> Contents {
     }
 }
 
+/// Below the directory of the file, to have one temporary directory; a deployment has two.
+const MARKS: &str = "marks";
+
 fn service(side: Side, directory: &Path, scheme: Scheme) -> Service {
     let config = Config {
         directory: directory.to_owned(),
+        marks: Some(directory.join(MARKS)),
         lan: "127.0.0.1:0".parse().unwrap(),
         tunnel: None,
         scheme,
@@ -71,6 +81,7 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     let directory = tempfile::tempdir().unwrap();
+    std::fs::create_dir(directory.path().join(MARKS)).unwrap();
     write(directory.path(), &contents(1, vec![key(1)])).unwrap();
     Fixture {
         lan: service(Side::Lan, directory.path(), Scheme::Https),
@@ -322,6 +333,7 @@ async fn only_the_exact_method_and_path_are_known() {
         403,
         "no origin"
     );
+    assert_eq!(status("POST", "/.stuffcloud/view?a=b").await, 403);
     for (method, target) in [
         ("HEAD", "/authorize"),
         ("POST", "/authorize"),
@@ -344,7 +356,18 @@ async fn only_the_exact_method_and_path_are_known() {
         // Not built yet: nothing may look as if it worked.
         ("GET", "/.stuffcloud/report"),
         ("POST", "/.stuffcloud/report"),
-        ("POST", "/.stuffcloud/view"),
+        // A text that can be read once.
+        ("GET", "/.stuffcloud/view"),
+        ("HEAD", "/.stuffcloud/view"),
+        ("PUT", "/.stuffcloud/view"),
+        ("post", "/.stuffcloud/view"),
+        ("POST", "/.stuffcloud/view/"),
+        ("POST", "/.stuffcloud//view"),
+        ("POST", "/.stuffcloud/%76iew"),
+        ("POST", "/.stuffcloud/x/../view"),
+        ("POST", "/.stuffcloud/text"),
+        ("GET", "/.stuffcloud/text/"),
+        ("GET", "/.stuffcloud/%74ext"),
         // What `app` has.
         ("GET", "/api/v1/auth/session"),
         ("GET", "/readyz"),
@@ -654,7 +677,9 @@ async fn a_hash_that_cannot_be_used_costs_nobody_an_attempt() {
     let fixture = fixture();
     let mut broken = contents(1, vec![key(1)]);
     for site in &mut broken.sites {
-        "nothing".clone_into(&mut site.password_hash);
+        if let Some(password) = &mut site.password {
+            "nothing".clone_into(&mut password.hash);
+        }
     }
     write(fixture.directory.path(), &broken).unwrap();
     for _ in 0..8 {

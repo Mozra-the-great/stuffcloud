@@ -104,8 +104,13 @@ impl Database {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let site = match find(&tx, &target.into(), whose)? {
-            Ok(site) if site.text.is_none() => return Ok(SiteStep::Refused(Refusal::NoText)),
-            Ok(site) => site,
+            Ok(site) => match &site.text {
+                None => return Ok(SiteStep::Refused(Refusal::NoText)),
+                Some(text) if text.once.is_some() => {
+                    return Ok(SiteStep::Refused(Refusal::ReadOnce));
+                }
+                Some(_text) => site,
+            },
             Err(refused) => return Ok(refused),
         };
         let _rows = tx.execute(
@@ -172,6 +177,15 @@ pub(crate) fn end_account_links(
         audit(tx, &ctx, EDIT_LINK_REMOVED, SITE_KIND, &site.to_string())?;
     }
     Ok(sites.len())
+}
+
+/// Ends the edit link of a site whose content becomes another one, if it has one.
+pub(crate) fn end_link(tx: &Transaction<'_>, site: i64, ctx: &WriteContext) -> Result<(), DbError> {
+    let links = tx.execute("DELETE FROM site_edit_links WHERE site_id = ?1", [site])?;
+    if links > 0 {
+        audit(tx, ctx, EDIT_LINK_REMOVED, SITE_KIND, &site.to_string())?;
+    }
+    Ok(())
 }
 
 /// The site has changed, so its entity tag is another one.

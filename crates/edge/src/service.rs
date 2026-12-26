@@ -4,6 +4,8 @@
 //! |---|---|---|
 //! | `GET /authorize` | Caddy, before each request to a site with a password | 204 with a pass, 401 with the form without one |
 //! | `POST /.stuffcloud/unlock` | the form | 303 to `/` with the cookie, 403 after a wrong password, 429 after too many |
+//! | `GET` or `HEAD` `/.stuffcloud/text` | Caddy, for the page of a text that can be read once | 200 with the page that asks, 410 after somebody has read it |
+//! | `POST /.stuffcloud/view` | the form of that page | 200 with the id of the text for Caddy, once; 410 for everybody else |
 //! | `GET /healthz` | the health check, LAN side only; Caddy never passes it on | 204, or 503 when nobody can get in |
 //! | anything else | | the page for an unknown address, 404 |
 //!
@@ -11,11 +13,14 @@
 //! does not have is unknown, and so is an internal site on the side of the internet, before anything else is looked at. When
 //! the file cannot be read, nobody gets in.
 //!
+//! **A text that can be read once** (ADR 0074) is never let through by `/authorize`, whoever asks. The mark that it is read is on the disk
+//! before the one answer with its id, and the file of `app` is read again after it: a text that was replaced or taken offline in this moment is not sent.
+//!
 //! Of a form everything that the head tells is checked before its body is read. Then it needs one of [`FORMS`] places, which it keeps until it
 //! is answered, so forms never take the connections that `/authorize` and the health check need.
 
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -28,9 +33,11 @@ use stuffcloud_core::cookie::{Lookup, lookup};
 use stuffcloud_core::csrf::{Scheme, check_origin};
 use stuffcloud_core::password_form::{is_form, password_of};
 use stuffcloud_core::platform_page::UNLOCK_PATH;
+use stuffcloud_core::read_once::{FRONT_PATH, ReadId, VIEW_PATH, is_confirmed};
 use stuffcloud_core::site_address::SiteAddress;
 use stuffcloud_core::site_pass::{PASS_COOKIE, PASS_SECONDS, is_valid, issue};
-use stuffcloud_edge_db::{EdgeDbError, Protection, Side, find};
+use stuffcloud_edge_db::marks::{Marking, mark, marked_at};
+use stuffcloud_edge_db::{EdgeDbError, Once, Password, Protection, Side, find};
 use tokio::sync::Semaphore;
 
 use crate::answer::{self, Answer};
@@ -63,6 +70,8 @@ const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 pub struct Service {
     side: Side,
     directory: PathBuf,
+    /// Where the marks of the texts go that were read.
+    marks: Option<PathBuf>,
     scheme: Scheme,
     attempts: Attempts,
     checks: Checks,
@@ -79,6 +88,8 @@ pub struct Service {
 enum Route {
     Authorize,
     Unlock,
+    Front,
+    View,
     Health,
     Nothing,
 }
@@ -92,6 +103,8 @@ impl Route {
         match (method.as_str(), target.path()) {
             ("GET", "/authorize") => Self::Authorize,
             ("POST", UNLOCK_PATH) => Self::Unlock,
+            ("GET" | "HEAD", FRONT_PATH) => Self::Front,
+            ("POST", VIEW_PATH) => Self::View,
             ("GET", "/healthz") if side == Side::Lan => Self::Health,
             _ => Self::Nothing,
         }
@@ -101,6 +114,8 @@ impl Route {
         match self {
             Self::Authorize => "authorize",
             Self::Unlock => "unlock",
+            Self::Front => "front",
+            Self::View => "view",
             Self::Health => "health",
             Self::Nothing => "nothing",
         }
@@ -156,6 +171,25 @@ async fn discard<B: Body>(body: B) {
     let _done = tokio::time::timeout(UNWANTED_TIME, all).await;
 }
 
+/// Whether the visitor may go on: the site has no password, or the visitor has given it.
+fn is_in(headers: &HeaderMap, address: &SiteAddress, protection: &Protection, now: i64) -> bool {
+    let Some(password) = &protection.password else {
+        return true;
+    };
+    // Two cookies: one was planted, and nobody can say which.
+    let Lookup::Found(cookie) = lookup(values(headers, &COOKIE), PASS_COOKIE.name()) else {
+        return false;
+    };
+    let seconds = now.div_euclid(1000);
+    is_valid(
+        &protection.keys,
+        cookie,
+        address.host(),
+        &password.version,
+        seconds,
+    )
+}
+
 impl Service {
     /// The service of one side.
     #[must_use]
@@ -163,6 +197,7 @@ impl Service {
         Self {
             side,
             directory: config.directory.clone(),
+            marks: config.marks.clone(),
             scheme: config.scheme,
             attempts: Attempts::new(CAPACITY),
             checks: Checks::new(config.checks, MAX_WAIT),
@@ -194,7 +229,7 @@ impl Service {
         let side = self.side_name();
         let status = answer.status().as_u16();
         let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        if route == Route::Unlock {
+        if matches!(route, Route::Unlock | Route::View) {
             tracing::info!(target: TARGET, side, request = route.name(), status, ms, "request");
         } else {
             // One for each file of a site.
@@ -215,9 +250,14 @@ impl Service {
                 Err(_unreadable) => answer::unavailable(),
             },
             Route::Authorize => self.authorize(request.headers(), now).await,
-            Route::Unlock => {
+            Route::Front => self.front(request.headers(), now).await,
+            Route::Unlock | Route::View => {
                 let (head, body) = request.into_parts();
                 match self.form(&head.headers, body.size_hint().lower()).await {
+                    Ok((address, protection)) if route == Route::View => {
+                        self.view(&head.headers, &address, &protection, body, now)
+                            .await
+                    }
                     Ok((address, protection)) => {
                         self.unlock(&head.headers, &address, protection, body, now)
                             .await
@@ -279,21 +319,109 @@ impl Service {
             Ok(found) => found,
             Err(answer) => return *answer,
         };
-        // Two of them: one was planted, and nobody can say which.
-        let Lookup::Found(cookie) = lookup(values(headers, &COOKIE), PASS_COOKIE.name()) else {
-            return answer::ask_password();
-        };
-        let seconds = now.div_euclid(1000);
-        if is_valid(
-            &protection.keys,
-            cookie,
-            address.host(),
-            &protection.version,
-            seconds,
-        ) {
-            answer::pass()
-        } else {
+        if !is_in(headers, &address, &protection, now) {
             answer::ask_password()
+        } else if protection.once.is_some() {
+            // Whatever Caddy would do with a yes: no file of such a text is served by its path.
+            answer::missing()
+        } else {
+            answer::pass()
+        }
+    }
+
+    /// The page of a text that can be read once. It reads nothing and changes nothing, so a program that looks at the address leaves the text
+    /// there.
+    async fn front(&self, headers: &HeaderMap, now: i64) -> Answer {
+        let (address, protection) = match self.site(headers).await {
+            Ok(found) => found,
+            Err(answer) => return *answer,
+        };
+        if !is_in(headers, &address, &protection, now) {
+            return answer::ask_password();
+        }
+        let id = match protection.once {
+            None => return answer::unknown(),
+            Some(Once::Read) => return answer::already_read(),
+            Some(Once::Unread(id)) => id,
+        };
+        match self.with_marks(move |marks| marked_at(marks, id)).await {
+            Ok(None) => answer::ask_read_once(),
+            Ok(Some(_at)) => answer::already_read(),
+            Err(()) => answer::unavailable(),
+        }
+    }
+
+    /// Does something with the directory of the marks, on a thread for blocking work. It goes on when the visitor goes away.
+    async fn with_marks<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Path) -> std::io::Result<T> + Send + 'static,
+    ) -> Result<T, ()> {
+        let side = self.side_name();
+        let Some(marks) = self.marks.clone() else {
+            tracing::error!(target: TARGET, side, "there is a text that can be read once, but STUFFCLOUD_EDGE_MARKS_DIR is not set: nobody can read it (docs/EDGE.md)");
+            return Err(());
+        };
+        tokio::task::spawn_blocking(move || work(&marks))
+            .await
+            .unwrap_or_else(|broken| Err(std::io::Error::other(broken)))
+            .map_err(|error| {
+                tracing::error!(target: TARGET, side, %error, "the directory of the marks cannot be used: nobody can read a text that can be read once");
+            })
+    }
+
+    /// Lets the one visitor read the text who is the first to say so.
+    async fn view<B>(
+        &self,
+        headers: &HeaderMap,
+        address: &SiteAddress,
+        protection: &Protection,
+        body: B,
+        now: i64,
+    ) -> Answer
+    where
+        B: Body<Data = Bytes>,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        let id = match protection.once {
+            _ if !is_in(headers, address, protection, now) => Err(answer::ask_password()),
+            None => Err(answer::unknown()),
+            Some(Once::Read) => Err(answer::already_read()),
+            Some(Once::Unread(id)) => Ok(id),
+        };
+        let id = match id {
+            Ok(id) => id,
+            Err(answer) => {
+                discard(body).await;
+                return answer;
+            }
+        };
+        let Ok(_place) = self.forms.try_acquire() else {
+            discard(body).await;
+            return answer::refused(StatusCode::TOO_MANY_REQUESTS);
+        };
+        match read(body, self.body_time).await {
+            Ok(body) if is_confirmed(&body) => {}
+            Ok(_other) => return answer::refused(StatusCode::BAD_REQUEST),
+            Err(status) => return answer::refused(status),
+        }
+        match self.with_marks(move |marks| mark(marks, id)).await {
+            Ok(Marking::First) => self.after_mark(address, id).await,
+            Ok(Marking::Taken) => answer::already_read(),
+            Err(()) => answer::unavailable(),
+        }
+    }
+
+    /// The text is read now, as far as everybody else is told. Whether this is still what the site shows, the file says that is there now: `app` may
+    /// have written another one, and taken an older mark of this text away, since this request looked.
+    async fn after_mark(&self, address: &SiteAddress, id: ReadId) -> Answer {
+        match self.find(address.host().to_owned()).await {
+            Ok(Some(protection)) => match protection.once {
+                Some(Once::Unread(there)) if there == id => answer::read_now(id),
+                Some(Once::Read) => answer::already_read(),
+                _ => answer::refused(StatusCode::CONFLICT),
+            },
+            Ok(None) => answer::unknown(),
+            Err(()) => answer::unavailable(),
         }
     }
 
@@ -351,6 +479,10 @@ impl Service {
         B: Body<Data = Bytes>,
         B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
+        let Some(Password { hash, version }) = protection.password else {
+            discard(body).await;
+            return answer::unknown();
+        };
         let Ok(_place) = self.forms.try_acquire() else {
             discard(body).await;
             return answer::too_many_attempts(1_000);
@@ -367,16 +499,14 @@ impl Service {
             Ok(attempt) => attempt,
             Err(wait) => return answer::too_many_attempts(wait),
         };
-        let checked = self
-            .checks
-            .check(attempt, password, protection.password_hash);
+        let checked = self.checks.check(attempt, password, hash);
         match checked.await {
             Ok(true) => {
                 self.attempts.succeeded(attempt);
                 let pass = issue(
                     &protection.signs,
                     address.host(),
-                    &protection.version,
+                    &version,
                     now.div_euclid(1000),
                 );
                 answer::unlocked(&PASS_COOKIE.set(&pass, Some(PASS_SECONDS.into())))

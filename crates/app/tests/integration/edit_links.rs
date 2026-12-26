@@ -847,6 +847,7 @@ async fn no_attack_gets_further_through_a_link() {
         let through_link = hosted.change_with(&secret, text).await;
         let mut mine = text.clone();
         mine["pictures"] = json!(false);
+        mine["once"] = json!(false);
         let own = hosted.put_text(MEADOW, &mine).await;
         assert_eq!(through_link.status, own.status, "{text}: {}", own.text());
         if own.status != 200 {

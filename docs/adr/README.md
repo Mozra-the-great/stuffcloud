@@ -80,6 +80,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0071](0071-converting-texts-and-files.md) | A text becomes a site with files and back in one request; what a site is changes with its publish, and the edit link ends with the text; a file that gets another type needs a yes to that very text | Accepted | 2026-12-26 |
 | [0072](0072-a-group-of-its-own-for-edge.md) | `edge` has a group of its own: that of the directory of its file, to which `app` gives the file | Accepted | 2026-12-25 |
 | [0073](0073-ten-minutes-after-wrong-passwords-of-a-site.md) | Ten minutes at most after wrong passwords of a site; a /56 of IPv6 a minute as before | Accepted | 2026-12-25 |
+| [0074](0074-a-text-that-can-be-read-once.md) | A text that can be read once: `edge` notes it with an empty file that can exist only once, Caddy sends the page only then, `app` follows and deletes; when nobody can know, a text counts as read; no edit link next to it | Accepted | 2026-12-26 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

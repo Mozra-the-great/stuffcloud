@@ -3225,6 +3225,90 @@
         }
       }
     },
+    "/api/v1/admin/texts/presume-read": {
+      "post": {
+        "tags": [
+          "sites"
+        ],
+        "summary": "`POST /api/v1/admin/texts/presume-read`.",
+        "operationId": "presumeTextsRead",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Count only, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "All texts of this instance that can be read once and that nobody had read count as read, and their content goes for good (or a dry run). For after a restore of the whole server: the copy does not know which of them were read since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextsPresumedRead"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:zones:write, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The texts count as read in the database, but the web server may still send one (still-served)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/tokens": {
       "get": {
         "tags": [
@@ -12565,7 +12649,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The text with all its files, also while the site is offline. A client that takes it too slowly is cut off",
+            "description": "The text with all its files, also while the site is offline. That does not count as reading one that can be read once; after somebody read it, it has no title and no files, and `meta.read_at`. A client that takes it too slowly is cut off",
             "headers": {
               "ETag": {
                 "schema": {
@@ -12825,7 +12909,7 @@
             }
           },
           "409": {
-            "description": "The site has files of its own and `replace_files` is not true, has a new version or is being published (conflict), the site or the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured)",
+            "description": "The site has files of its own and `replace_files` is not true, has a new version or is being published (conflict), the site or the account would have too much (limit-reached), this instance has no texts that can be read once (read-once-not-configured), or it hosts no sites (hosting-not-configured)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18226,7 +18310,9 @@
         "required": [
           "title",
           "files",
-          "pictures"
+          "pictures",
+          "once",
+          "presumed_read"
         ],
         "properties": {
           "edit_link_since": {
@@ -18243,9 +18329,24 @@
             },
             "description": "Its files, in the order of the page."
           },
+          "once": {
+            "type": "boolean",
+            "description": "Whether it could be read once only."
+          },
           "pictures": {
             "type": "boolean",
             "description": "Whether its pictures were wanted on the page."
+          },
+          "presumed_read": {
+            "type": "boolean",
+            "description": "Whether nobody knows that, and it only counts as read."
+          },
+          "read_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When somebody read it, whoever that was; its title and files are gone since then. null: nobody has, or everybody could."
           },
           "title": {
             "type": "string",
@@ -18269,7 +18370,7 @@
           },
           "name": {
             "type": "string",
-            "description": "Its name. Its content is the file `raw/<name>.txt` of the site.",
+            "description": "Its name. Its content is the file `raw/<name>.txt` of the site; for a text that can be read once it is in a directory with 32 characters.",
             "example": "notes.md"
           }
         }
@@ -18623,6 +18724,7 @@
           "enabled",
           "site_passwords",
           "site_password_min_length",
+          "texts_read_once",
           "zones",
           "default_lifetime",
           "max_days",
@@ -18693,6 +18795,10 @@
           "texts": {
             "$ref": "#/components/schemas/TextLimitsDocument",
             "description": "What a new text can be."
+          },
+          "texts_read_once": {
+            "type": "boolean",
+            "description": "Whether a text can be one that is read once (`once` in `PUT /api/v1/sites/{domain}/{name}/text`)."
           },
           "zones": {
             "type": "array",
@@ -21219,6 +21325,7 @@
         "description": "What a site says of its text.",
         "required": [
           "files",
+          "once",
           "pictures_shown"
         ],
         "properties": {
@@ -21241,9 +21348,24 @@
             "description": "How many files it has.",
             "minimum": 0
           },
+          "once": {
+            "type": "boolean",
+            "description": "Whether it can be read once. Then it is on no address but the first page of the site, and gone for good after somebody read it there."
+          },
           "pictures_shown": {
             "type": "boolean",
             "description": "Whether its page shows pictures from other servers now, which learn the network address of every reader."
+          },
+          "presumed_read": {
+            "type": "boolean",
+            "description": "`true`: nobody knows whether somebody read it. It counts as read since `read_at`, because the server was put back to an older state, which does not\nknow what was read since. Absent otherwise."
+          },
+          "read_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When somebody read it (RFC 3339, UTC); its content is gone since then. Nobody is told who. Absent: nobody has, or everybody can. Up to\nfive seconds late, and as late as it is stopped while the server is."
           },
           "rewrite_failed_at": {
             "type": [
@@ -21549,15 +21671,26 @@
             "type": "boolean",
             "description": "Whether the page shows its pictures now. Not when the admin allows none, and for a moment after a change of that also while the\npage is still to be written again."
           },
+          "presumed_read": {
+            "type": "boolean",
+            "description": "`true`: nobody knows whether somebody read it. It counts as read since `read_at`, because the server was put back to an older state, which does not\nknow what was read since. Absent otherwise."
+          },
           "raw": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Where each file is as it was sent, below the address and in the order of `files`. It is served as\n`text/plain; charset=utf-8`, whatever its name says.",
+            "description": "Where each file is as it was sent, below the address and in the order of `files`. It is served as\n`text/plain; charset=utf-8`, whatever its name says. Empty for a text that can be read once.",
             "example": [
               "raw/notes.md.txt"
             ]
+          },
+          "read_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When somebody read it (RFC 3339, UTC), if it could be read once; the title and the files are gone since then. Nobody is told who. Absent: nobody has."
           },
           "rewrite_failed_at": {
             "type": [
@@ -21625,6 +21758,10 @@
             },
             "description": "The files, in the order of the page. How many and how large they can be says the admin (`texts` in `GET /api/v1/hosting`): by default\n50, each 1 000 000 bytes at most and 2 000 000 together. That does not count for files that are stored already."
           },
+          "once": {
+            "type": "boolean",
+            "description": "`true`: **the text can be read once.** The site shows a page that asks first; the text is there for the first visitor who agrees, and gone for good after that.\nWhoever only looks at the address, as a program does that makes a preview, reads nothing. There are no raw files to load, the text has no edit link, and one that\nit has ends. With a password visitors give that first. Its owner can read it here without using it up."
+          },
           "pictures": {
             "type": "boolean",
             "description": "Whether the page shows the pictures that Markdown names with an `https:` address, 500 at most and a link to each one\nafter them. `false`: there is a link to each. **A picture is\nloaded from the server that it is on, and that server learns the network address of everybody who reads the page**, but neither\nthe address of the page nor anything in it. When the admin allows no pictures, the choice is kept and the page has links\n(`meta.pictures_shown`)."
@@ -21679,7 +21816,14 @@
           },
           {
             "type": "object",
+            "required": [
+              "edit_link_ended"
+            ],
             "properties": {
+              "edit_link_ended": {
+                "type": "boolean",
+                "description": "Whether the edit link of the text ended with this (or would, in a dry run), because the text can be read once now."
+              },
               "replaced_files": {
                 "oneOf": [
                   {
@@ -21695,6 +21839,25 @@
           }
         ],
         "description": "The answer to a `PUT` of a text by the owner of its site."
+      },
+      "TextsPresumedRead": {
+        "type": "object",
+        "description": "The answer to `POST /api/v1/admin/texts/presume-read`.",
+        "required": [
+          "dry_run",
+          "texts"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "texts": {
+            "type": "integer",
+            "description": "How many texts there were that nobody had read. Their content is gone now (or would be, in a dry run).",
+            "minimum": 0
+          }
+        }
       },
       "ToFilesRequest": {
         "type": "object",

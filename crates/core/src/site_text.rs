@@ -5,6 +5,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::read_once::ReadId;
+
 /// One file of a [`TextRecord`].
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextFileRecord {
@@ -28,6 +30,9 @@ pub struct TextRecord {
     /// have more than 2 000 000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
+    /// It can be read once: which version of it this is. Its files lie in a directory with this name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub once: Option<ReadId>,
     /// The entity tag of the whole text, content included. So it also says whether the raw files are those of this record.
     pub etag: String,
 }
@@ -61,6 +66,20 @@ pub struct NextText {
     pub rewrite: bool,
 }
 
+/// How a published text stands that can be read once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadOnce {
+    /// Nobody has read this version, as far as the database knows.
+    Unread(ReadId),
+    /// Its content is gone.
+    Read {
+        /// When somebody read it (Unix milliseconds).
+        at: i64,
+        /// Nobody knows whether somebody has: it counts as read because the database is not the one that was here last.
+        presumed: bool,
+    },
+}
+
 /// The text of a site as it is published.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedText {
@@ -73,9 +92,25 @@ pub struct SavedText {
     /// When the app tried in vain to write the page with the renderer it has now (Unix milliseconds). The page is the old one
     /// until it succeeds.
     pub rewrite_failed_at: Option<i64>,
+    /// `None`: everybody who gets the site can read it, as often as they want.
+    pub once: Option<ReadOnce>,
 }
 
 impl TextRecord {
+    /// What is kept of a text that was read: that it could be read once. No title, no name of a file, and no tag that somebody could compare
+    /// with that of a text they guess.
+    #[must_use]
+    pub fn read(id: ReadId, etag: String) -> Self {
+        Self {
+            title: String::new(),
+            files: Vec::new(),
+            pictures: false,
+            size: Some(0),
+            once: Some(id),
+            etag,
+        }
+    }
+
     /// As it is stored.
     #[must_use]
     pub fn to_json(&self) -> String {
@@ -122,8 +157,13 @@ mod tests {
             ],
             pictures: false,
             size: Some(12),
+            once: None,
             etag: "abc".to_owned(),
         }
+    }
+
+    fn record_of_nothing() -> TextRecord {
+        TextRecord::read(ReadId::from_bytes([0; 16]), "e".to_owned())
     }
 
     #[test]
@@ -157,6 +197,19 @@ mod tests {
         assert_eq!(
             old.record.to_json(),
             r#"{"title":"","files":[],"pictures":false,"etag":"a"}"#
+        );
+        let once = TextRecord {
+            once: Some(ReadId::from_bytes([0xab; 16])),
+            ..record_of_nothing()
+        };
+        assert_eq!(
+            once.to_json(),
+            r#"{"title":"","files":[],"pictures":false,"size":0,"once":"abababababababababababababababab","etag":"e"}"#
+        );
+        assert_eq!(TextRecord::parse(&once.to_json()), Some(once.clone()));
+        assert_eq!(
+            TextRecord::parse(&once.to_json().replace("abab", "../a")),
+            None
         );
         for wrong in ["", "{}", "[]", "null"] {
             assert_eq!(TextRecord::parse(wrong), None);

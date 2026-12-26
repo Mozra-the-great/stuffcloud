@@ -157,6 +157,7 @@
 "xn--"
 "application/x-www-form-urlencoded"
 "password="
+"read=once"
 "https://holiday.example.org"
 ":8443"
 "PK\x01\x02"

@@ -6,6 +6,9 @@
 //!
 //! **When the places are all taken, the request goes whose JSON body has been awaited for the longest**, among those of an account when it is the account that has no more. A request
 //! that the server itself is at is never ended for another one, nor an upload, which has limits of its own.
+//!
+//! **Somebody with a stolen session or token is not to keep the owner out**, who is logged in on another one. So whichever of them has a large part of the
+//! places of the account makes room itself, and a few places are kept for the requests that end a session, a token or an edit link.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -37,6 +40,18 @@ pub struct BodyPace {
     pub bytes_per_second: u64,
 }
 
+/// Places on top of all others, for requests that sign out or withdraw something ([`crate::access::Endpoints::revoke`]) and nothing else. Such a request
+/// takes one when it finds no other place. They have no body, so nobody holds one for longer than the server needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeptPlaces {
+    /// For all accounts together.
+    pub all: usize,
+    /// For one account.
+    pub per_account: usize,
+    /// For one session or token: fewer than for the account, so that one of them cannot take them all.
+    pub per_sender: usize,
+}
+
 /// How many requests there are at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RequestLimits {
@@ -46,6 +61,8 @@ pub struct RequestLimits {
     pub accounts: usize,
     /// Of one account.
     pub per_account: usize,
+    /// For ending sessions, tokens and edit links when an account has no other place.
+    pub kept: KeptPlaces,
     /// For the health, the readiness and the metrics.
     pub probes: usize,
     /// How slowly a JSON document may arrive.
@@ -59,6 +76,11 @@ impl Default for RequestLimits {
             strangers: 192,
             accounts: 256,
             per_account: 64,
+            kept: KeptPlaces {
+                all: 16,
+                per_account: 4,
+                per_sender: 1,
+            },
             probes: 32,
             bodies: BodyPace {
                 grace: Duration::from_secs(10),
@@ -68,6 +90,25 @@ impl Default for RequestLimits {
     }
 }
 
+/// A session or token that has this part of the places of its account, or more, makes room itself.
+const LARGE_PART: usize = 4;
+
+/// With what an account shows who it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Credential {
+    /// The session with this number.
+    Session(i64),
+    /// The API token with this number.
+    Token(i64),
+}
+
+/// A session or a token of an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Sender {
+    pub(crate) user_id: i64,
+    pub(crate) credential: Credential,
+}
+
 /// Whose request it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Who {
@@ -75,7 +116,7 @@ pub(crate) enum Who {
     /// is a text and never goes for another one, and few of them run at once (ADR 0069).
     Stranger,
     /// An account, with a session or an API token.
-    Account(i64),
+    Account(Sender),
     /// Whoever asks how the app is.
     Probe,
 }
@@ -87,13 +128,59 @@ struct Pool {
     line: Line<Who>,
 }
 
+/// How many requests the accounts have, by session and token. Whoever has none is not in it.
+#[derive(Debug, Default)]
+struct Shares(BTreeMap<i64, BTreeMap<Credential, usize>>);
+
+impl Shares {
+    fn of_account(&self, user_id: i64) -> usize {
+        self.0
+            .get(&user_id)
+            .map_or(0, |senders| senders.values().sum())
+    }
+
+    fn of(&self, sender: Sender) -> usize {
+        self.0
+            .get(&sender.user_id)
+            .and_then(|senders| senders.get(&sender.credential))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn all(&self) -> usize {
+        self.0.values().flat_map(BTreeMap::values).sum()
+    }
+
+    fn begins(&mut self, sender: Sender) {
+        let senders = self.0.entry(sender.user_id).or_default();
+        let count = senders.entry(sender.credential).or_default();
+        *count = count.saturating_add(1);
+    }
+
+    fn ends(&mut self, sender: Sender) {
+        if let Some(senders) = self.0.get_mut(&sender.user_id) {
+            senders.retain(|credential, count| {
+                if *credential == sender.credential {
+                    *count = count.saturating_sub(1);
+                }
+                *count > 0
+            });
+            if senders.is_empty() {
+                let _none = self.0.remove(&sender.user_id);
+            }
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Table {
     strangers: Pool,
     accounts: Pool,
     probes: Pool,
-    /// The requests of each account that has some.
-    by_account: BTreeMap<i64, usize>,
+    /// What of the pool of accounts belongs to whom.
+    shares: Shares,
+    /// Those in the places for ending something ([`KeptPlaces`]).
+    kept: Shares,
 }
 
 impl Table {
@@ -103,6 +190,50 @@ impl Table {
             Who::Account(_) => &mut self.accounts,
             Who::Probe => &mut self.probes,
         }
+    }
+
+    /// Ends the wait for one body of the account, which has no more places, so that `sender` gets one; `false`: nobody can go.
+    ///
+    /// Whoever has a large part of the places already makes room itself, or somebody who has even more. So a flood out of one session ends its own
+    /// requests and none of another session. For everybody else it is a body of another session or token, rather of
+    /// one with a large part, and then of one that has as many places as itself: whoever has the fewest needs them the most.
+    fn make_room_in_account(&mut self, sender: Sender, per_account: usize) -> bool {
+        let own = self.shares.of(sender);
+        let (shares, line) = (&self.shares, &mut self.accounts.line);
+        let same = |other: &Who| *other == Who::Account(sender);
+        let others = |at_least: usize| {
+            move |other: &Who| match other {
+                Who::Account(other) => {
+                    other.user_id == sender.user_id
+                        && *other != sender
+                        && shares.of(*other) >= at_least
+                }
+                Who::Stranger | Who::Probe => false,
+            }
+        };
+        let large = per_account.div_ceil(LARGE_PART);
+        if own >= large {
+            line.send_first_away(same) || line.send_first_away(others(own.saturating_add(1)))
+        } else {
+            line.send_first_away(others(large))
+                || line.send_first_away(others(own))
+                || line.send_first_away(others(0))
+                || line.send_first_away(same)
+        }
+    }
+
+    /// Takes one of the places for ending something, if one is left for `who`.
+    fn takes_kept(&mut self, who: Who, limits: KeptPlaces) -> bool {
+        let Who::Account(sender) = who else {
+            return false;
+        };
+        let free = self.kept.all() < limits.all
+            && self.kept.of_account(sender.user_id) < limits.per_account
+            && self.kept.of(sender) < limits.per_sender;
+        if free {
+            self.kept.begins(sender);
+        }
+        free
     }
 }
 
@@ -128,12 +259,17 @@ impl Requests {
         self.table.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A place, for which another request goes when all are taken.
+    /// A place, for which another request goes when all are taken. With `revokes` it is one that ends a session, a token or an edit link, and can
+    /// have one of [`KeptPlaces`].
     ///
     /// # Errors
     ///
     /// 429 when nobody can go: none of the account when it has enough of them, or none at all.
-    pub(crate) fn begin(self: &Arc<Self>, who: Who) -> Result<Arc<RequestPlace>, Problem> {
+    pub(crate) fn begin(
+        self: &Arc<Self>,
+        who: Who,
+        revokes: bool,
+    ) -> Result<Arc<RequestPlace>, Problem> {
         let most = match who {
             Who::Stranger => self.limits.strangers,
             Who::Account(_) => self.limits.accounts,
@@ -141,18 +277,26 @@ impl Requests {
         };
         let mut table = self.table();
         let own = match who {
-            Who::Account(id) => table.by_account.get(&id).copied().unwrap_or_default(),
+            Who::Account(sender) => table.shares.of_account(sender.user_id),
             Who::Stranger | Who::Probe => 0,
         };
-        let pool = table.pool(who);
         // Those that were sent away count until they are gone, and each made room for one. So one is enough when the account and the server are full.
-        let account_full = own >= self.limits.per_account;
-        let full = account_full || pool.taken >= most;
-        if full
-            && !pool
-                .line
-                .send_first_away(|other| !account_full || *other == who)
-        {
+        let most_own = self.limits.per_account;
+        let full = table.pool(who).taken >= most;
+        let (account_full, has_room) = match who {
+            Who::Account(sender) if own >= most_own => {
+                (true, table.make_room_in_account(sender, most_own))
+            }
+            _ => (
+                false,
+                !full || table.pool(who).line.send_first_away(|_other| true),
+            ),
+        };
+        if !has_room {
+            if revokes && table.takes_kept(who, self.limits.kept) {
+                drop(table);
+                return Ok(self.place(who, true));
+            }
             drop(table);
             return Err(if account_full {
                 self.turned_away.note(Reason::AccountFull);
@@ -164,19 +308,25 @@ impl Requests {
                 Problem::places("as many requests are running as the server takes at once")
             });
         }
+        let pool = table.pool(who);
         pool.taken = pool.taken.saturating_add(1);
-        if let Who::Account(id) = who {
-            let _before = table.by_account.insert(id, own.saturating_add(1));
+        if let Who::Account(sender) = who {
+            table.shares.begins(sender);
         }
         drop(table);
-        if full {
+        if full || account_full {
             self.turned_away.note(Reason::PlaceNeeded);
         }
-        Ok(Arc::new(RequestPlace {
+        Ok(self.place(who, false))
+    }
+
+    fn place(self: &Arc<Self>, who: Who, kept: bool) -> Arc<RequestPlace> {
+        Arc::new(RequestPlace {
             requests: Arc::clone(self),
             who,
+            kept,
             turn: Mutex::default(),
-        }))
+        })
     }
 }
 
@@ -185,6 +335,8 @@ impl Requests {
 pub(crate) struct RequestPlace {
     requests: Arc<Requests>,
     who: Who,
+    /// Whether it is one of [`KeptPlaces`].
+    kept: bool,
     turn: Mutex<Option<Turn>>,
 }
 
@@ -227,19 +379,16 @@ impl Drop for RequestPlace {
     fn drop(&mut self) {
         self.goes_on();
         let mut table = self.requests.table();
+        match self.who {
+            Who::Account(sender) if self.kept => {
+                table.kept.ends(sender);
+                return;
+            }
+            Who::Account(sender) => table.shares.ends(sender),
+            Who::Stranger | Who::Probe => {}
+        }
         let pool = table.pool(self.who);
         pool.taken = pool.taken.saturating_sub(1);
-        if let Who::Account(id) = self.who {
-            let left = table
-                .by_account
-                .get(&id)
-                .map_or(0, |own| own.saturating_sub(1));
-            let _before = if left == 0 {
-                table.by_account.remove(&id)
-            } else {
-                table.by_account.insert(id, left)
-            };
-        }
     }
 }
 

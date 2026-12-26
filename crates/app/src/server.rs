@@ -171,8 +171,8 @@ fn own_table(endpoints: Endpoints) -> Endpoints {
     let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));
     endpoints
         .get(&v1(SESSION_PATH), Requirement::Public, get_session)
-        .delete(&v1(SESSION_PATH), Requirement::Session, delete_session)
-        .delete(&v1(SESSIONS_PATH), Requirement::Session, delete_sessions)
+        .revoke(&v1(SESSION_PATH), Requirement::Session, delete_session)
+        .revoke(&v1(SESSIONS_PATH), Requirement::Session, delete_sessions)
         .post(
             &v1(LOGIN_PATH),
             Requirement::Public,
@@ -463,7 +463,7 @@ fn site_table(endpoints: Endpoints) -> Endpoints {
         .get(&v1(SITE_TEXT_PATH), read, get_site_text)
         .put(&v1(SITE_TEXT_PATH), own, Takes::Pieces, put_site_text)
         .post(&v1(EDIT_LINK_PATH), own, Takes::Nothing, set_edit_link)
-        .delete(&v1(EDIT_LINK_PATH), own, remove_edit_link)
+        .revoke(&v1(EDIT_LINK_PATH), own, remove_edit_link)
         .get(&v1(SITE_FILES_PATH), read, list_site_files)
         .post(&v1(VERSIONS_PATH), own, Takes::Nothing, start_site_version)
         .post(
@@ -653,7 +653,7 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
     let issue_users = Requirement::Issue(Permission::new(Area::AdminUsers, Level::Write));
     endpoints
         .get(&v1(TOKENS_PATH), read_tokens, list_own_tokens)
-        .delete(&v1(TOKENS_PATH), write_tokens, revoke_all_own_tokens)
+        .revoke(&v1(TOKENS_PATH), write_tokens, revoke_all_own_tokens)
         .get(&v1(TOKEN_PATH), read_tokens, get_own_token)
         .put(
             &v1(TOKEN_PATH),
@@ -661,7 +661,7 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
             Takes::Json(SMALL),
             put_own_token,
         )
-        .delete(&v1(TOKEN_PATH), write_tokens, revoke_own_token)
+        .revoke(&v1(TOKEN_PATH), write_tokens, revoke_own_token)
         .post(
             &v1(TOKEN_ROTATE_PATH),
             issue_tokens,

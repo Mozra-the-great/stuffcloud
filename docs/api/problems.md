@@ -409,7 +409,8 @@ An archive is refused because of that pace only before anything of it is read (a
 So after a very large archive `Retry-After` can be some hours, for the next file and for the next archive. Taking a site offline, deleting it and dropping
 a version have none. Refused requests and dry runs count
 too, but no archive that is refused because of the files or because it finds no place. `Retry-After` says when the next one passes. Reading a text has a pace of its own, which counts the seconds that its answers take: 30 at once, then one in five. And no more uploads, or other requests for files (list, remove, start or publish a version), run at once than an
-account or the server has places for. Then `Retry-After` is five seconds. The same holds for all requests together (ADR 0070): an account has 64 at once, and
+account or the server has places for. Then `Retry-After` is five seconds. The same holds for all requests together (ADR 0070): an account has 64 at once (signing out and withdrawing
+a token or an edit link have a few more that nothing else can take), and
 a request whose JSON body is not here yet can lose its place to another one when all places, or all of the account, are taken: the detail is "the server needed the place of this request for another one
 before the body was here", and nothing of it was done. In all these cases the request can be sent again as it was.
 

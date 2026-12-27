@@ -69,6 +69,8 @@ pub enum GuardedText {
     Unread(ReadId),
     /// Somebody has.
     Read,
+    /// Nobody knows whether somebody has, so nobody gets it until the operator says what it is.
+    Unknown,
 }
 
 /// Bytes of a mark.

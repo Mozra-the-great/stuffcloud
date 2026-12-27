@@ -177,6 +177,20 @@ pub const ALREADY_READ: Page<'static> = Page {
     form: Form::None,
 };
 
+/// The same text while nobody knows whether somebody has read it (ADR 0074, decision 12). It does not say that it was opened, and promises nothing.
+pub const LOCKED: Page<'static> = Page {
+    english: (
+        "This text is locked at the moment",
+        "Please ask the person who sent it to you.",
+    ),
+    german: (
+        "Dieser Text ist gerade gesperrt",
+        "Bitte frag die Person, die ihn dir geschickt hat.",
+    ),
+    links: &[],
+    form: Form::None,
+};
+
 /// The pages that Caddy sends: the name of the snippet, the status, the page.
 pub const PAGES: [(&str, &str, Page<'static>); 5] = [
     ("unknown", "404", UNKNOWN),
@@ -278,7 +292,9 @@ mod tests {
         assert!(html.contains("<form method=\"post\" action=\"/.stuffcloud/view\">"));
         assert!(html.contains("<button name=\"read\" value=\"once\" "));
         assert!(!html.contains("<input") && !html.contains("autofocus"));
-        assert!(!ALREADY_READ.html().contains("<form"));
+        for page in [ALREADY_READ, LOCKED] {
+            assert!(!page.html().contains("<form"));
+        }
     }
 
     #[test]
@@ -325,6 +341,11 @@ mod tests {
                 ALREADY_READ,
                 "This text has been opened already",
                 "Dieser Text wurde schon geöffnet",
+            ),
+            (
+                LOCKED,
+                "This text is locked at the moment",
+                "Dieser Text ist gerade gesperrt",
             ),
         ] {
             assert_eq!((page.english.0, page.german.0), (english, german));
@@ -374,6 +395,7 @@ mod tests {
             wait.page(),
             READ_ONCE,
             ALREADY_READ,
+            LOCKED,
         ] {
             let html = page.html();
             assert!(!html.contains(['{', '}']) && !html.contains("<script"));

@@ -61,12 +61,17 @@ need the variable as well; without it they warn. `GET /api/v1/hosting` says `tex
 | an older database was put back | `stuffcloud-app site settle-texts read`: **all** unread texts count as read, also those stored since then, and their content is deleted. Their owners see that and store them again |
 | nothing was put back: the file was lost, the volume was forgotten in an update, or the server moved | `stuffcloud-app site settle-texts unread`: they can be read once, as before |
 
-With `--dry-run` both only say how many there are. `unread` opens all texts that are closed, also those of an earlier incident that you never decided: if a database was put back at any time since your last decision, take `read`. **When you are not sure, take `read`** too: after `unread` somebody could see a text a second time. Until you decide, visitors see that the text was opened already, and the owner still has the content.
+With `--dry-run` both only say how many there are. `unread` opens all texts that are closed, also those of an earlier incident that you never decided: if a database was put back at any time since your last decision, take `read`. **When you are not sure, take `read`** too: after `unread` somebody could see a text a second time. Until you decide, visitors see that the text is locked at the moment and that they should ask the person who sent it (status 423), and the owner still has the content.
 
 ## Moving to another server
 
 Stop `app`, `edge` and Caddy, and take the directories of `STUFFCLOUD_EDGE_DIR` and `STUFFCLOUD_EDGE_MARKS_DIR` along with the data directory, the sites and the routes, with their owners and modes. Then nothing changes for anybody. The file holds keys and hashes of passwords, so copy it like the database.
 Without the directory of the file all visitors have to give their password again, and the unread texts are closed until you run `site settle-texts unread`. **Without the marks, texts that were read since `app` last ran count as unread**: start and stop the old `app` once more after `edge` is stopped, so it has seen them all.
+
+## Updating
+
+Update `app` first, then `edge`. When a version changes the format of the file, `edge` answers 503 for all sites with a password and all texts that can be read once until both are updated, whichever comes first, and it opens nothing and uses no text up. After that visitors give the password of a site
+again. Texts stay what they were: unread, read or locked. The same holds for the way back to an older version. The page for locked texts brought the last new format.
 
 ## Updating: `edge` gets a group of its own
 

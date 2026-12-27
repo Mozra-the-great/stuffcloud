@@ -55,7 +55,7 @@ class Edge:
             database.executescript(SCHEMA)
             database.execute(f"PRAGMA user_version = {int(FORMAT[0])}")
             rows = [(host(name), public, HASHED, version) for name, public in sites.items()]
-            database.executemany("INSERT INTO protected_sites VALUES (?, ?, ?, ?, 0, NULL)", rows)
+            database.executemany("INSERT INTO protected_sites VALUES (?, ?, ?, ?, 0, NULL, 0)", rows)
             database.execute("INSERT INTO pass_keys (key, made_at) VALUES (?, 1)", (b"k" * 32,))
             database.execute("INSERT INTO file_mark VALUES (?)", (b"m" * 16,))
         new.replace(self.directory / "edge.sqlite3")

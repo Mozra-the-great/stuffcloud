@@ -175,6 +175,7 @@ fn protected(site: GuardedSite) -> ProtectedSite {
         once: site.once.map(|once| match once {
             GuardedText::Unread(id) => Once::Unread(id),
             GuardedText::Read => Once::Read,
+            GuardedText::Unknown => Once::Unknown,
         }),
     }
 }
@@ -293,16 +294,21 @@ impl EdgeFile {
         Ok(())
     }
 
-    /// Whether the old entry `site` is right but for a text that was read since. While the mark of `edge` is there, nobody gets that a second time.
+    /// Whether the old entry `site` is right but for a text that counts as read since, and shows nobody that text: the mark of `edge` is there, or
+    /// it was locked already.
     fn only_lacks_a_read(&self, site: &ProtectedSite, wanted: &[ProtectedSite]) -> bool {
-        let (Some(marks), Some(Once::Unread(id))) = (&self.marks, site.once) else {
-            return false;
+        let is_closed = match (site.once, &self.marks) {
+            (Some(Once::Unknown), _) => true,
+            (Some(Once::Unread(id)), Some(marks)) => {
+                matches!(self.files.marked_at(marks, id), Ok(Some(_)))
+            }
+            _ => false,
         };
         let read = ProtectedSite {
             once: Some(Once::Read),
             ..site.clone()
         };
-        wanted.contains(&read) && matches!(self.files.marked_at(marks, id), Ok(Some(_)))
+        is_closed && wanted.contains(&read)
     }
 
     /// The new file could not be written. `known` is the old one, if it was made from this database.

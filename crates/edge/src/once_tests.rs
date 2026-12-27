@@ -1,6 +1,6 @@
 //! A text that can be read once (#53, ADR 0074).
 
-use stuffcloud_core::platform_page::{ALREADY_READ, MISSING, READ_ONCE};
+use stuffcloud_core::platform_page::{ALREADY_READ, LOCKED, MISSING, READ_ONCE};
 use stuffcloud_core::read_once::TEXT_HEADER;
 use stuffcloud_edge_db::marks;
 
@@ -75,6 +75,10 @@ fn is_read() -> Got {
     page(410, HeaderSet::Page, &ALREADY_READ)
 }
 
+fn is_locked() -> Got {
+    page(423, HeaderSet::Page, &LOCKED)
+}
+
 fn yes(id: ReadId) -> Got {
     Got {
         status: 200,
@@ -115,6 +119,87 @@ async fn looking_reads_nothing_and_the_first_form_reads_it() {
     assert_eq!(front(&fixture.lan, NOTE, &[]).await, is_read());
     assert_eq!(view(&fixture.lan, NOTE, &[], CONFIRMED).await, is_read());
     assert_eq!(marks_of(&fixture), []);
+}
+
+/// Nobody knows whether somebody has read it: it says so, whatever is asked, and notes nothing.
+#[tokio::test]
+async fn a_text_that_nobody_knows_about_is_locked_and_gets_no_mark() {
+    let fixture = texts(Once::Unknown);
+    for service in [&fixture.lan, &fixture.internet] {
+        assert_eq!(front(service, NOTE, &[]).await, is_locked());
+        let head = ask(service, NOW, ("HEAD", FRONT_PATH), &[("host", NOTE)], "").await;
+        assert_eq!(head, is_locked(), "the server leaves the body of it out");
+        for body in [CONFIRMED, "", "read=twice"] {
+            assert_eq!(view(service, NOTE, &[], body).await, is_locked());
+        }
+    }
+    let cached = is_locked().headers;
+    assert!(
+        cached
+            .iter()
+            .any(|(name, value)| name == "cache-control" && value.contains("no-store")),
+        "{cached:?}"
+    );
+
+    // The password comes first, and says nothing about the text.
+    tell(&fixture, &with(Once::Unknown, true, true));
+    assert_eq!(front(&fixture.internet, NOTE, &[]).await.status, 401);
+    let refused = view(&fixture.internet, NOTE, &[], CONFIRMED).await;
+    assert_eq!(refused.status, 401);
+    let cookie = unlock(&fixture.internet, NOW, NOTE, RIGHT).await.cookie();
+    assert_eq!(
+        front(&fixture.internet, NOTE, &[&cookie]).await,
+        is_locked()
+    );
+    assert_eq!(
+        view(&fixture.internet, NOTE, &[&cookie], CONFIRMED).await,
+        is_locked()
+    );
+
+    // The internet learns nothing of an internal one.
+    tell(&fixture, &with(Once::Unknown, false, false));
+    let never = "never.example.org";
+    assert_eq!(
+        front(&fixture.internet, NOTE, &[]).await,
+        front(&fixture.internet, never, &[]).await
+    );
+    assert_eq!(
+        view(&fixture.internet, NOTE, &[], CONFIRMED).await,
+        view(&fixture.internet, never, &[], CONFIRMED).await
+    );
+    assert_eq!(front(&fixture.lan, NOTE, &[]).await, is_locked());
+    assert_eq!(marks_of(&fixture), []);
+
+    // The operator says what it is: that nobody has read it, or that it counts as read.
+    tell(&fixture, &with(Once::Unread(id(7)), true, false));
+    assert_eq!(front(&fixture.lan, NOTE, &[]).await, asks());
+    tell(&fixture, &with(Once::Read, true, false));
+    assert_eq!(front(&fixture.lan, NOTE, &[]).await, is_read());
+}
+
+/// `app` and `edge` are updated one after the other. Until both are of the same build nobody reads a text, and none is used up.
+#[tokio::test]
+async fn a_file_of_an_older_or_newer_app_opens_nothing() {
+    for format in [
+        stuffcloud_edge_db::FORMAT - 1,
+        stuffcloud_edge_db::FORMAT + 1,
+    ] {
+        let fixture = texts(Once::Unread(id(7)));
+        let file = fixture.directory.path().join(FILE_NAME);
+        // Where SQLite keeps `user_version` (its file format, 1.3).
+        let mut bytes = std::fs::read(&file).unwrap();
+        bytes[60..64].copy_from_slice(&format.to_be_bytes());
+        std::fs::write(&file, bytes).unwrap();
+        let read = stuffcloud_edge_db::check(fixture.directory.path());
+        assert!(matches!(read, Err(EdgeDbError::Format(found)) if found == format));
+        for service in [&fixture.lan, &fixture.internet] {
+            assert_eq!(front(service, NOTE, &[]).await.status, 503);
+            assert_eq!(view(service, NOTE, &[], CONFIRMED).await.status, 503);
+        }
+        assert_eq!(marks_of(&fixture), []);
+        tell(&fixture, &with(Once::Unread(id(7)), true, false));
+        assert_eq!(view(&fixture.lan, NOTE, &[], CONFIRMED).await, yes(id(7)));
+    }
 }
 
 /// The acceptance criterion of #53: two first views at once result in exactly one success.
@@ -330,6 +415,7 @@ impl<F: FnOnce() + Unpin> Body for Late<F> {
 async fn whoever_is_first_only_because_the_mark_is_gone_already_reads_nothing() {
     for (then, expected) in [
         (Once::Read, is_read().status),
+        (Once::Unknown, is_locked().status),
         (Once::Unread(id(8)), 409),
         (Once::Unread(id(7)), 200),
     ] {
@@ -418,6 +504,7 @@ async fn what_the_file_says_after_the_mark_counts() {
     assert_eq!(after().await, (200, true));
     for (contents, status) in [
         (with(Once::Read, true, false), 410),
+        (with(Once::Unknown, true, false), 423),
         (with(Once::Unread(id(8)), true, false), 409),
         (contents(1, vec![key(1)]), 404),
     ] {

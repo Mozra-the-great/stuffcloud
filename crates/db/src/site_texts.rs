@@ -12,15 +12,18 @@ use std::num::NonZeroU32;
 use rusqlite::{Connection, Transaction, params};
 use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::lifetime::{End, Lifetime};
+use stuffcloud_core::read_once::ReadId;
 use stuffcloud_core::site_state::{Event, Moment, Refusal, SiteState};
-use stuffcloud_core::site_text::{NextText, PageForm, TextRecord};
+use stuffcloud_core::site_text::{NextRead, NextText, PageForm, ReadOnce, TextRecord};
 use stuffcloud_core::text_settings::TextSettings;
 
 use crate::account_limits::quotas_of;
+use crate::edit_links::end_link;
 use crate::site_conversions::replace_content;
 use crate::site_life::{
     SiteBatch, SiteStep, close, grace_clock, grant, hosting_usage, site_of, step, stored,
 };
+use crate::site_reads::WIPE_AFTER_MS;
 use crate::sites::{Site, SiteOwner, SiteUsage, Whose, lifetimes, select_readable, text_settings};
 use crate::store::{Change, Preconditions, WriteContext, finish};
 use crate::{Database, DbError};
@@ -76,8 +79,28 @@ pub enum TextStart {
     },
 }
 
-/// Makes the text of the version that of the site. Called in the transaction that finishes its publish.
-pub(crate) fn publish_text(tx: &Transaction<'_>, site: &Site) -> Result<(), DbError> {
+/// Whether somebody has read the text of the site, which could be read once.
+fn is_read(site: &Site) -> bool {
+    let once = site.text.as_ref().and_then(|text| text.once);
+    matches!(once, Some(ReadOnce::Read { .. }))
+}
+
+/// The store does not have to have the files of the site any more.
+fn drop_usage(tx: &Transaction<'_>, site: i64) -> Result<(), DbError> {
+    let _rows = tx.execute(
+        "UPDATE sites SET bytes = 0, files = 0, folders = 0 WHERE id = ?1",
+        [site],
+    )?;
+    Ok(())
+}
+
+/// Makes the text of the version that of the site. Called in the transaction that finishes its publish. A text that can be read once ends the edit
+/// link of the site: whoever has the link could read it as often as they want.
+pub(crate) fn publish_text(
+    tx: &Transaction<'_>,
+    site: &Site,
+    ctx: &WriteContext,
+) -> Result<(), DbError> {
     let Some(text) = site
         .version
         .as_ref()
@@ -85,18 +108,42 @@ pub(crate) fn publish_text(tx: &Transaction<'_>, site: &Site) -> Result<(), DbEr
     else {
         return Ok(());
     };
+    if text.rewrite && is_read(site) {
+        // Somebody read it while the app wrote its page again. It stays read, and what the store has now goes too.
+        return drop_usage(tx, site.id);
+    }
+    if text.record.once.is_some() {
+        end_link(tx, site.id, ctx)?;
+    }
+    // The same text stays what it is. Of another one the version itself says what was settled while it was on its way.
+    let (unknown, read) = if text.rewrite {
+        let once = site.text.as_ref().and_then(|text| text.once);
+        (matches!(once, Some(ReadOnce::Unknown(_))), false)
+    } else {
+        (text.read == NextRead::Unknown, text.read == NextRead::Read)
+    };
     let _rows = tx.execute(
-        "INSERT INTO site_texts (site_id, record, renderer, pictures) VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO site_texts (site_id, record, renderer, pictures, read_id, read_unknown, read_at, read_presumed, wipe_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
          ON CONFLICT (site_id) DO UPDATE
          SET record = excluded.record, renderer = excluded.renderer, pictures = excluded.pictures,
-             rewrite_failed_at = NULL",
+             rewrite_failed_at = NULL, read_id = excluded.read_id, read_unknown = excluded.read_unknown,
+             read_at = excluded.read_at, read_presumed = excluded.read_presumed, wipe_at = excluded.wipe_at",
         params![
             site.id,
             text.record.to_json(),
             text.page.renderer,
-            text.page.pictures
+            text.page.pictures,
+            text.record.once.map(ReadId::name),
+            unknown,
+            read.then_some(ctx.now),
+            read,
+            read.then_some(ctx.now.saturating_add(WIPE_AFTER_MS))
         ],
     )?;
+    if read {
+        drop_usage(tx, site.id)?;
+    }
     Ok(())
 }
 
@@ -240,6 +287,7 @@ impl Database {
             record: new.record.clone(),
             page: new.page,
             rewrite: false,
+            read: NextRead::New,
         };
         insert_version(&tx, (site.id, new.draft), Some(&next), &new.usage, ctx.now)?;
         let change = if old.is_none() {
@@ -313,8 +361,8 @@ impl Database {
 
     /// The texts whose page `renderer` would write in another way, because another one wrote it, or because it shows pictures and
     /// should not, or the other way round. By the ids of their sites and after the site `after`. Left out are
-    /// those that have a new version, those that are over (a new end brings them back here), and those for which it failed
-    /// after `tried_since`.
+    /// those that have a new version, those that are over (a new end brings them back here), those that somebody read who could do so once, and
+    /// those for which it failed after `tried_since`.
     ///
     /// # Errors
     ///
@@ -333,6 +381,7 @@ impl Database {
                AND (t.renderer <> ?1
                     OR t.pictures <> (coalesce(json_extract(t.record, '$.pictures'), 0) AND ?5))
                AND s.state IN ('published', 'unpublished') AND s.grace_from IS NULL AND d.site_id IS NULL
+               AND t.read_at IS NULL
                AND (t.rewrite_failed_at IS NULL OR t.rewrite_failed_at <= ?2) AND s.id > ?3
              ORDER BY s.id LIMIT ?4",
             params![
@@ -376,6 +425,7 @@ impl Database {
             record: record.clone(),
             page,
             rewrite: true,
+            read: NextRead::New,
         };
         insert_version(&tx, (id, draft), Some(&next), usage, now)?;
         let site = site_of(&tx, id)?.ok_or(DbError::Corrupt("a site is gone after its change"))?;
@@ -394,7 +444,8 @@ impl Database {
         let Some(site) = site_of(&tx, id)? else {
             return Ok(SiteStep::NotFound);
         };
-        if !has_draft(&site, draft) {
+        // Once a text was read, nothing of it comes into the store again.
+        if !has_draft(&site, draft) || is_read(&site) {
             return Ok(SiteStep::Refused(Refusal::NoVersion));
         }
         let step = step(&tx, site, Event::BeginReplace { end: None }, &ctx)?;

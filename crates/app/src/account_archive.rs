@@ -24,6 +24,7 @@ use std::time::Duration;
 use axum::body::Bytes;
 use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::site_state::{SiteState, Version};
+use stuffcloud_core::site_text::ReadOnce;
 use stuffcloud_core::zip::{BLOCK_BYTES, DosTime, Entry, EntryName, ZipWriter};
 use stuffcloud_db::{AccountData, Session, Site, SiteVersion, Whose};
 use stuffcloud_storage::{DraftId, FileEntry, Object, SiteKey, StorageBackend, StorageError, Tree};
@@ -153,10 +154,11 @@ fn folder_of(site: &Site, version: &str) -> Option<SafeRelPath> {
     folder(&site.address).or_else(|| folder(&format!("_{}", site.address)))
 }
 
-/// Whether the site has a published version. What the store has under the name of one that was never published is not of
-/// this site.
+/// Whether the site has a published version with files. What the store has under the name of one that was never published is not of
+/// this site, and a text that could be read once has none after somebody read it.
 pub(crate) fn is_published(site: &Site) -> bool {
-    site.state != SiteState::Draft
+    let once = site.text.as_ref().and_then(|text| text.once);
+    site.state != SiteState::Draft && !matches!(once, Some(ReadOnce::Read { .. }))
 }
 
 /// One version of a site that goes into the archive.

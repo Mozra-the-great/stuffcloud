@@ -173,6 +173,8 @@ class Stub:
         self.received: list[Received] = []
         # Requests whose head is here, their body maybe not yet.
         self.begun = 0
+        # What `edge` answers the form of a text that can be read once: the status, and the text it names.
+        self.view: tuple[int, dict[str, str]] = (410, {})
         stub = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -209,6 +211,9 @@ class Stub:
             return 401, page, b"<title>password</title>"
         if target == "/.stuffcloud/unlock":
             return 303, {**page, "Location": "/", "Set-Cookie": f"{self.PASS}; Path=/; Secure; HttpOnly"}, b""
+        if target.partition("?")[0] == "/.stuffcloud/view":
+            status, more = self.view
+            return status, {**page, **more}, b"<title>edge</title>"
         return 200, page, b"<title>form</title>"
 
     def app(self) -> tuple[int, dict[str, str], bytes]:

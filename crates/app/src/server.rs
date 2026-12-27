@@ -92,6 +92,9 @@ use crate::sites::{
     put_site_up, set_site_lifetime, take_any_site_down, take_site_down,
 };
 use crate::state::AppState;
+use crate::text_reads::{
+    CONFIRM_UNREAD_PATH, PRESUME_READ_PATH, confirm_texts_unread, presume_texts_read,
+};
 use crate::token_api::{
     ADMIN_TOKENS_PATH, SERVICE_ACCOUNT_PATH, SERVICE_ACCOUNTS_PATH, TOKEN_PATH, TOKEN_ROTATE_PATH,
     TOKENS_PATH, USER_TOKEN_PATH, USER_TOKEN_ROTATE_PATH, USER_TOKENS_PATH, delete_service_account,
@@ -571,6 +574,18 @@ fn site_table(endpoints: Endpoints) -> Endpoints {
             write_all,
             Takes::Nothing,
             replace_pass_keys,
+        )
+        .post(
+            &v1(PRESUME_READ_PATH),
+            write_all,
+            Takes::Nothing,
+            presume_texts_read,
+        )
+        .post(
+            &v1(CONFIRM_UNREAD_PATH),
+            write_all,
+            Takes::Nothing,
+            confirm_texts_unread,
         )
 }
 

@@ -113,7 +113,7 @@ async fn purge_audit_with<F: AsyncFn()>(state: &AppState, between: F) -> usize {
     purged
 }
 
-/// Takes what deleted accounts left in the database file out of it; nothing to do is the usual case. Returns
+/// Takes what deleted accounts, and texts that were read once, left in the database file out of it; nothing to do is the usual case. Returns
 /// what is still there, `None` when that failed. The next run tries again; what another program holds up
 /// is in the log, because only the operator can end that.
 pub async fn clean_file(state: &AppState) -> Option<Traces> {
@@ -122,7 +122,7 @@ pub async fn clean_file(state: &AppState) -> Option<Traces> {
     if left == Some(Traces::Held) {
         tracing::warn!(
             target: "stuffcloud::maintenance",
-            "deleted accounts have traces in the write-ahead log of the database, because another program reads it; trying again in ten minutes"
+            "deleted accounts, or texts that were read once, have traces in the write-ahead log of the database, because another program reads it; trying again in ten minutes"
         );
     }
     left

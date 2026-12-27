@@ -12,7 +12,7 @@
 - A site has an owner, an end, a password, a place in the limits of its owner and a way to be taken down. A text needs all of that.
 - A saved page is as old as the renderer that wrote it. A mistake in the renderer that was repaired must not live on in old pages.
 - Rendering costs up to 150 ms of a core and 70 MB for a text of 2 MB, and its page is up to eight times as large as the text.
-- "Burn after reading" (#53) will be for texts only, so a text has to be recognisable.
+- "Burn after reading" (#53, since then [ADR 0074](0074-a-text-that-can-be-read-once.md)) is for texts only, so a text has to be recognisable.
 
 ## Decision
 

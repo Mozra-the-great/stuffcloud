@@ -6,13 +6,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use stuffcloud_core::hosting::Visibility;
-use stuffcloud_core::site_route::SiteKind;
+use stuffcloud_core::read_once::ReadId;
+use stuffcloud_core::site_route::{Guard, SiteKind};
 use stuffcloud_db::SitePassword;
 use stuffcloud_edge_db::{Contents, EdgeDbError};
 
 use super::*;
 use crate::edge_file::Files;
 use crate::edge_file::tests::{CTX, Instance, password};
+
+#[path = "text_reads_tests.rs"]
+mod texts;
 
 /// Which of the steps fail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +106,10 @@ impl Files for Faulty {
         stuffcloud_edge_db::remove(directory)?;
         self.step()
     }
+    fn remove_mark(&self, marks: &Path, id: ReadId) -> io::Result<()> {
+        self.step()?;
+        stuffcloud_edge_db::marks::remove(marks, id)
+    }
 }
 
 /// What a visitor gets from a site.
@@ -128,7 +136,7 @@ fn seen(instance: &Instance) -> BTreeMap<String, Seen> {
     for entry in entries {
         let file = entry.unwrap().file_name().into_string().unwrap();
         let (name, suffix) = file.split_once('.').unwrap();
-        let protected = SiteKind::of_suffix(suffix).unwrap().protected();
+        let protected = SiteKind::of_suffix(suffix).unwrap().guard() != Guard::None;
         // Of two files, Caddy follows the one that asks.
         *kinds.entry(name.to_owned()).or_default() |= protected;
     }
@@ -146,7 +154,9 @@ fn seen(instance: &Instance) -> BTreeMap<String, Seen> {
 }
 
 fn routes(instance: &Instance, disk: &Faulty) -> SiteRoutes {
-    let edge = EdgeFile::new(instance.edge()).with_files(Box::new(disk.clone()));
+    let edge = EdgeFile::new(instance.edge())
+        .with_marks(Some(instance.marks()))
+        .with_files(Box::new(disk.clone()));
     SiteRoutes {
         disk: Box::new(disk.clone()),
         patience: Duration::from_millis(20),

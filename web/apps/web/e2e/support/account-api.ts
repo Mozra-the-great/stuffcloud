@@ -305,6 +305,7 @@ const HOSTING: Body<'HostingDocument'> = {
   storage_used_bytes: 0,
   site_limits: { bytes: 200_000_000, files: 5000, folders: 5000 },
   site_passwords: false,
+  texts_read_once: false,
   site_password_min_length: 8,
 };
 

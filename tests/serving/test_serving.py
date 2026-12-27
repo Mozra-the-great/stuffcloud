@@ -29,6 +29,8 @@ CLASSES = {
 }
 INTERNAL = tuple(f"internal-{name}{end}" for name in CLASSES for end in ("", "-protected"))
 PUBLIC = tuple(f"public-{name}{end}" for name in CLASSES if name != "anonymous" for end in ("", "-protected"))
+# The texts that can be read once (ADR 0074).
+ONCE = tuple(f"{who}-{name}-once" for who in ("internal", "public") for name in ("text", "text-pictures"))
 PROTECTED = tuple(kind for kind in (*INTERNAL, *PUBLIC) if kind.endswith("-protected"))
 ENTRY = {"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none"}
 PASS = {"Cookie": Stub.PASS}
@@ -86,6 +88,9 @@ class ServingTest(unittest.TestCase):
     def assert_page(self, answer: Answer, status: int, message: str = "") -> None:
         self.assertEqual(answer.status, status, message)
         self.assertEqual(answer.policy(), header_set("page"), message)
+
+    def edge_of(self, port: Listener) -> Stub:
+        return self.stack.edge_lan if port == self.stack.lan else self.stack.edge_tunnel
 
     def listeners(self, kind: str) -> list[tuple[str, Listener]]:
         found = [("lan", self.stack.lan)]
@@ -566,9 +571,6 @@ class InterstitialTest(ServingTest):
 
 
 class EdgeTest(ServingTest):
-    def edge_of(self, port: Listener) -> Stub:
-        return self.stack.edge_lan if port == self.stack.lan else self.stack.edge_tunnel
-
     def test_every_path_of_a_protected_site_asks_first(self) -> None:
         for kind in PROTECTED:
             for _, port in self.listeners(kind):
@@ -614,10 +616,10 @@ class EdgeTest(ServingTest):
                 self.assertEqual(self.edge_of(port).received[-1].get("X-Forwarded-For"), client, (port, source, name))
 
     def test_the_routes_and_no_other(self) -> None:
-        open_ = {("GET", "/.stuffcloud/report"), ("POST", "/.stuffcloud/report"), ("POST", "/.stuffcloud/unlock"), ("POST", "/.stuffcloud/view")}
+        open_ = {("GET", "/.stuffcloud/report"), ("POST", "/.stuffcloud/report"), ("POST", "/.stuffcloud/unlock")}
         targets = (
             "/.stuffcloud/report", "/.stuffcloud/unlock", "/.stuffcloud/view", "/.stuffcloud/", "/.stuffcloud", "/.stuffcloud/authorize",
-            "/.stuffcloud/report/", "/.stuffcloud/report/x", "/authorize",
+            "/.stuffcloud/report/", "/.stuffcloud/report/x", "/.stuffcloud/text", "/authorize",
         )
         for method, target, name in itertools.product(("GET", "HEAD", "POST", "PUT", "DELETE"), targets, ("public-account", "internal-account")):
             before = len(self.stack.edge_lan.received)
@@ -638,7 +640,7 @@ class EdgeTest(ServingTest):
         )
         for port, name in ((self.stack.lan, "internal-account"), (self.stack.tunnel, "public-account")):
             received = self.edge_of(port).received
-            for route, method in (("report", "GET"), ("report", "POST"), ("unlock", "POST"), ("view", "POST")):
+            for route, method in (("report", "GET"), ("report", "POST"), ("unlock", "POST")):
                 cases = [(way, "", "") for way in ways]
                 cases += [(ways[4], "?", ""), (ways[4], "?a=/authorize&b=%2f..", ""), (ways[4], "", f"http://{host(name)}")]
                 for way, query, origin in cases:
@@ -680,6 +682,142 @@ class EdgeTest(ServingTest):
             self.assert_page(ask(port, host(kind), headers=PASS), 502, kind)
         self.assert_page(ask(port, host("internal-account"), "/.stuffcloud/report"), 502)
         self.assertEqual(ask(port, host("internal-account")).status, 200)
+
+
+class OnceTest(ServingTest):
+    """A text that can be read once (#53, ADR 0074): Caddy sends its page only when `edge` names it, and nothing of it otherwise."""
+
+    TEXT = "0123456789abcdef" * 2
+    PAGE = b"<!DOCTYPE html><title>the text itself</title>" + b"<p>carrots</p>" * 100
+    HEADER = "X-Stuffcloud-Text"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        for kind in ONCE:
+            (cls.stack.routes / BASE / f"{kind}.{kind}").touch()
+            cls.stack.file(kind, f"{cls.TEXT}/index.html", cls.PAGE)
+            cls.stack.file(kind, f"{cls.TEXT}/raw/notes.md.txt", b"carrots")
+
+    def ways(self) -> list[tuple[str, str, Listener]]:
+        found = [(kind, "lan", self.stack.lan) for kind in ONCE]
+        return found + [(kind, "tunnel", self.stack.tunnel) for kind in ONCE if kind.startswith("public")]
+
+    def answers(self, status: int, **more: str) -> None:
+        for stub in (self.stack.edge_lan, self.stack.edge_tunnel):
+            stub.view = (status, {name.replace("_", "-"): value for name, value in more.items()})
+
+    def view(self, port: Listener, kind: str, headers: dict[str, str] | None = None) -> Answer:
+        return ask(port, host(kind), "/.stuffcloud/view", "POST", headers or {}, b"read=once")
+
+    def test_no_path_leads_to_a_file(self) -> None:
+        targets = (
+            f"/{self.TEXT}/index.html", f"/{self.TEXT}/", f"/{self.TEXT}", f"/{self.TEXT}/raw/notes.md.txt", "/index.html", "/raw/notes.md.txt",
+            f"/{self.TEXT.upper()}/index.html", f"/x/../{self.TEXT}/index.html", f"/%30{self.TEXT[1:]}/index.html", f"//{self.TEXT}//index.html",
+            "/.stuffcloud/text", "/.stuffcloud/view", "/.stuffcloud/x",
+        )
+        self.answers(200, X_Stuffcloud_Text=self.TEXT)
+        for (kind, _, port), target, method in itertools.product(self.ways(), targets, ("GET", "HEAD", "POST")):
+            if (method, target) == ("POST", "/.stuffcloud/view"):
+                continue
+            with self.subTest(kind=kind, target=target, method=method):
+                # `PASS`: also for whoever `edge` lets in.
+                answer = ask(port, host(kind), target, method, {**PASS, self.HEADER: self.TEXT})
+                self.assert_page(answer, 404)
+                self.assertNotIn(b"carrots", answer.body)
+
+    def test_the_first_page_is_that_of_edge(self) -> None:
+        for kind, listener, port in self.ways():
+            stub = self.stack.edge_lan if listener == "lan" else self.stack.edge_tunnel
+            for method, target in itertools.product(("GET", "HEAD"), ("/", "/?a=/authorize", "//")):
+                with self.subTest(kind=kind, listener=listener, method=method, target=target):
+                    answer = ask(port, host(kind), target, method, {**PASS, self.HEADER: self.TEXT})
+                    self.assertEqual((answer.status, answer.policy()), (200, header_set("page-form")))
+                    asked = stub.received[-1]
+                    self.assertEqual((asked.method, asked.target.partition("?")[0], asked.body), (method, "/.stuffcloud/text", b""))
+                    self.assertEqual((asked.get("Cookie"), asked.get("Host"), asked.get(self.HEADER)), (Stub.PASS, host(kind), None))
+            if kind.startswith("public"):
+                self.assertIn(b"Continue", ask(port, host(kind), headers=ENTRY).body)
+
+    def test_the_page_goes_out_whole_when_edge_names_it(self) -> None:
+        self.answers(200, X_Stuffcloud_Text=self.TEXT, X_Stub="must not reach the visitor", Set_Cookie="a=b")
+        for kind, listener, port in self.ways():
+            name = CLASSES[kind.split("-", 1)[1].removesuffix("-once")]
+            tricks = ({}, {"Range": "bytes=0-3"}, {"If-None-Match": "*"}, {"If-Modified-Since": "Fri, 01 Jan 2100 00:00:00 GMT"}, {"If-Match": '"x"'})
+            for headers in tricks:
+                with self.subTest(kind=kind, listener=listener, headers=headers):
+                    answer = self.view(port, kind, headers)
+                    self.assertEqual((answer.status, answer.body), (200, self.PAGE))
+                    self.assertEqual(answer.policy(), header_set(name, listener, protected=True))
+                    self.assertEqual((answer.get("Cache-Control"), answer.get("Content-Type")), ("no-store", "text/html; charset=utf-8"))
+                    for hidden in ("Etag", "Last-Modified", "Accept-Ranges", "Set-Cookie", self.HEADER):
+                        self.assertIsNone(answer.get(hidden), hidden)
+            packed = self.view(port, kind, {"Accept-Encoding": "gzip"})
+            self.assertEqual((packed.status, packed.get("Content-Encoding")), (200, "gzip"))
+
+    def test_every_other_answer_of_edge_is_passed_on(self) -> None:
+        for status in (400, 401, 403, 404, 410, 413, 429, 503):
+            # Named all the same: only 200 counts.
+            self.answers(status, X_Stuffcloud_Text=self.TEXT)
+            for kind, _, port in self.ways():
+                with self.subTest(kind=kind, status=status):
+                    answer = self.view(port, kind)
+                    self.assertEqual((answer.status, answer.body), (status, b"<title>edge</title>"))
+                    self.assertIsNone(answer.get(self.HEADER))
+
+    def test_what_edge_cannot_have_meant_opens_nothing(self) -> None:
+        (self.stack.files / "carrots.html").write_bytes(self.PAGE)
+        named = (
+            "", "x", self.TEXT[1:], self.TEXT + "0", self.TEXT.upper(), f"../{self.TEXT}", f"{self.TEXT}/raw", f"..%2f{self.TEXT}", "../../..",
+            f"{self.TEXT}, {self.TEXT}", "f" * 32,
+        )
+        for name in named:
+            self.answers(200, X_Stuffcloud_Text=name)
+            for kind, _, port in self.ways():
+                with self.subTest(kind=kind, name=name):
+                    answer = self.view(port, kind)
+                    self.assert_page(answer, 404 if name == "f" * 32 else 502)
+        self.answers(200)
+        for kind, _, port in self.ways():
+            self.assert_page(self.view(port, kind, {self.HEADER: self.TEXT}), 502, kind)
+
+    def test_nobody_reads_while_edge_is_down(self) -> None:
+        for kind in ONCE:
+            for method, target in (("GET", "/"), ("POST", "/.stuffcloud/view")):
+                self.assert_page(ask(self.stack.lan_without_edge, host(kind), target, method, PASS), 502, kind)
+
+    def test_the_header_of_a_visitor_is_dropped_on_every_site(self) -> None:
+        for port in (self.stack.lan, self.stack.tunnel):
+            for kind, target, method in (
+                ("public-text-once", "/", "GET"), ("public-text-once", "/.stuffcloud/view", "POST"), ("public-account", "/.stuffcloud/report", "POST"),
+                ("public-account-protected", "/", "GET"), ("public-account-protected", "/.stuffcloud/unlock", "POST"),
+            ):
+                for name in (self.HEADER, self.HEADER.lower(), self.HEADER.upper()):
+                    ask(port, host(kind), target, method, {name: self.TEXT})
+                    received = self.edge_of(port).received[-1]
+                    self.assertIsNone(received.get(self.HEADER), (kind, target))
+
+    def test_a_large_form_is_refused_before_edge_hears_of_it(self) -> None:
+        before = len(self.stack.edge_lan.received)
+        answer = self.lan("internal-text-once", "/.stuffcloud/view", method="POST", body=b"x" * 64_001)
+        self.assert_page(answer, 413)
+        self.assertEqual(len(self.stack.edge_lan.received), before)
+
+    def test_edge_gets_the_path_of_its_route(self) -> None:
+        self.answers(410)
+        for target in ("/.stuffcloud/view?a=b", "/.STUFFCLOUD/VIEW", "/x/../.stuffcloud/view", "/.stuffcloud/%76iew", "//.stuffcloud//view"):
+            with self.subTest(target=target):
+                self.assertEqual(self.lan("internal-text-once", target, method="POST").status, 410)
+                asked = self.stack.edge_lan.received[-1]
+                self.assertEqual((asked.method, asked.target.partition("?")[0]), ("POST", "/.stuffcloud/view"))
+
+    def test_the_strictest_of_two_routes_counts(self) -> None:
+        for other in ("internal-text", "public-text", "internal-text-protected"):
+            name = f"two-{other}"
+            self.stack.site(name, other)
+            (self.stack.routes / BASE / f"{name}.internal-text-once").touch()
+            answer = self.lan(name, "/index.html", headers=PASS)
+            self.assert_page(answer, 404, other)
 
 
 class TunnelTlsTest(ServingTest):

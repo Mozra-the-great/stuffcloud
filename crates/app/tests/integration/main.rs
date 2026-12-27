@@ -60,6 +60,7 @@ mod slow_clients;
 #[path = "../../../text/tests/strict/mod.rs"]
 #[expect(dead_code, reason = "the tests of the page use the rest of it")]
 mod strict;
+mod texts_once;
 mod tokens;
 mod tool_switches;
 mod totp_secrets;

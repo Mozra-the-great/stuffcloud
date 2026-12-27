@@ -10,7 +10,7 @@ use stuffcloud_core::site_pass::{PassKey, PasswordVersion};
 use stuffcloud_edge::config::Config;
 use stuffcloud_edge::server::{Limits, serve};
 use stuffcloud_edge::service::Service;
-use stuffcloud_edge_db::{Contents, DatedKey, Mark, ProtectedSite, Side, write};
+use stuffcloud_edge_db::{Contents, DatedKey, Mark, Password, ProtectedSite, Side, write};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
@@ -30,8 +30,11 @@ pub(crate) fn fill(directory: &Path) {
         sites: vec![ProtectedSite {
             host: "open.example.org".to_owned(),
             public: true,
-            password_hash: "no hash".to_owned(),
-            version: PasswordVersion([1; 16]),
+            password: Some(Password {
+                hash: "no hash".to_owned(),
+                version: PasswordVersion([1; 16]),
+            }),
+            once: None,
         }],
         keys: vec![DatedKey {
             key: PassKey::new([1; 32]),
@@ -55,6 +58,7 @@ pub(crate) async fn start(limits: Limits) -> Edge {
     let address: SocketAddr = "127.0.0.1:0".parse().unwrap();
     let config = Config {
         directory: directory.path().to_owned(),
+        marks: None,
         lan: address,
         tunnel: None,
         scheme: Scheme::Https,

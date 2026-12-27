@@ -135,6 +135,11 @@ ALLOWLIST: dict[tuple[str, str], Allowed] = {
     ("crates/db/src/migrate.rs", "sha2"): Allowed(
         1, "migration checksums: detect an edited migration file"
     ),
+    ("crates/edge-db/src/tests.rs", "literal-key"): Allowed(
+        1,
+        "a unit test (the module is behind #[cfg(test)] in lib.rs): the made-up id of a text that can "
+        "be read once, no key, token or salt (#53; accepted by the owner)",
+    ),
 }
 
 # The manifests that may depend on the `sha1` crate (HMAC-SHA1 of TOTP only), with the reason.

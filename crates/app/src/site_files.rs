@@ -28,7 +28,7 @@ use stuffcloud_core::lifetime::Lifetime;
 use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::settings::BYTES_PER_ENTRY;
 use stuffcloud_core::site_request::{FileQuery, PublishRequest};
-use stuffcloud_core::site_state::{Refusal, SiteState, Version};
+use stuffcloud_core::site_state::{Refusal, Version};
 use stuffcloud_db::{
     Change, Database, Preconditions, Site, SiteStep, SiteTarget, SiteUsage, UploadRequest,
     UploadRoom, UsageChange, Whose, WriteContext,
@@ -36,6 +36,7 @@ use stuffcloud_db::{
 use stuffcloud_storage::{DraftId, FilePage, LimitKind, SiteKey, StorageError, Tree};
 use utoipa::ToSchema;
 
+use crate::account_archive::is_published;
 use crate::accounts::parse_body;
 use crate::auth::Authentication;
 use crate::hosting::{Place, UploadLimits, difference, noted, site_limits, storage_problem};
@@ -687,7 +688,8 @@ async fn site_files(
     let _files = state.hosting().files()?;
     // What the store has under the name of a site that was never published is not of this site: maybe an older copy of the
     // database was brought back, and somebody else has the name now.
-    if site.state == SiteState::Draft {
+    // Those of a text that was read are gone, or about to be.
+    if !is_published(&site) {
         return Ok(axum::Json(FileList::NONE).into_response());
     }
     let place =

@@ -3,7 +3,7 @@
 //!
 //! The hooks of the connection notice the writes, so no write that is added later can forget to say so.
 //!
-//! The same read says which of them have a password ([`Serving`], ADR 0063): what `edge` is told and what the web server is
+//! The same read says which of them have a password, or are a text that can be read once ([`Serving`], ADR 0063): what `edge` is told and what the web server is
 //! told can never come from two states of the database.
 
 use std::cell::Cell;
@@ -13,11 +13,12 @@ use rusqlite::hooks::Action;
 use rusqlite::{Connection, params};
 use stuffcloud_core::Subdomain;
 use stuffcloud_core::hosting::{SiteClass, Visibility};
-use stuffcloud_core::site_route::{NO_INTERSTITIAL, Routes, SiteKind, is_site_base};
+use stuffcloud_core::read_once::ReadId;
+use stuffcloud_core::site_route::{Guard, NO_INTERSTITIAL, Routes, SiteKind, is_site_base};
 use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_core::zone::site_address;
 
-use crate::site_passwords::{GuardedSite, SitePassword, password_of};
+use crate::site_passwords::{GuardedSite, GuardedText, SitePassword, password_of};
 use crate::site_texts::pictures_allowed;
 use crate::{Database, DbError, WriteContext};
 
@@ -107,7 +108,7 @@ pub(crate) fn watch(conn: &mut Connection) -> Result<(), DbError> {
 pub struct Serving {
     /// The route files that should be there.
     pub routes: Routes,
-    /// The sites among them that ask for a password, by host.
+    /// The sites among them that ask for a password, and the texts that can be read once, by host.
     pub guarded: Vec<GuardedSite>,
 }
 
@@ -127,11 +128,13 @@ struct SiteRow {
     /// Whether it is a text, and then whether its page may load pictures.
     text: Option<bool>,
     password: Option<SitePassword>,
+    /// A text that can be read once: its id, and whether nobody gets it any more: somebody has read it, or may have.
+    once: Option<(String, bool)>,
 }
 
 /// The name of a site and the kind of its route. A row that this build cannot read has none: what it means is not
 /// known, so it is not served.
-fn route_of(site: &SiteRow, public_sites: bool) -> Option<(Subdomain, SiteKind)> {
+fn route_of(site: &SiteRow, public_sites: bool) -> Option<Route> {
     let name = Subdomain::parse(&site.name).ok()?;
     let visibility = Visibility::parse(&site.visibility).ok()?;
     if visibility == Visibility::Public && !public_sites {
@@ -143,8 +146,25 @@ fn route_of(site: &SiteRow, public_sites: bool) -> Option<(Subdomain, SiteKind)>
         (true, Some(false)) => SiteClass::Text,
         (true, Some(true)) => SiteClass::PicturedText,
     };
-    let kind = SiteKind::new(visibility, class, site.password.is_some())?;
-    Some((name, kind))
+    let once = match &site.once {
+        None => None,
+        Some((_id, true)) => Some(GuardedText::Read),
+        Some((id, false)) => Some(GuardedText::Unread(ReadId::parse(id).ok()?)),
+    };
+    let guard = match (once, &site.password) {
+        (Some(_), _) => Guard::Once,
+        (None, Some(_)) => Guard::Edge,
+        (None, None) => Guard::None,
+    };
+    let kind = SiteKind::new(visibility, class, guard)?;
+    Some(Route { name, kind, once })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Route {
+    name: Subdomain,
+    kind: SiteKind,
+    once: Option<GuardedText>,
 }
 
 /// The one statement that says which sites are served: `?1` limits it to the sites of an account, and `?2` is
@@ -160,7 +180,8 @@ fn route_of(site: &SiteRow, public_sites: bool) -> Option<(Subdomain, SiteKind)>
 /// [ADR 0050]: https://github.com/Mozra-the-great/stuffcloud/blob/main/docs/adr/0050-routes-follow-the-database.md
 const SERVED: &str = "SELECT zones.site_base, zones.interstitial, zones.public_sites,
             sites.name, sites.visibility, sites.owner_id IS NOT NULL, sites.password_hash, sites.password_version,
-            CASE WHEN site_texts.site_id IS NOT NULL THEN site_texts.pictures AND ?2 END
+            CASE WHEN site_texts.site_id IS NOT NULL THEN site_texts.pictures AND ?2 END,
+            site_texts.read_id, site_texts.read_at IS NOT NULL OR site_texts.read_unknown
      FROM zones LEFT JOIN sites ON sites.zone_id = zones.id AND sites.state = 'published'
           AND NOT EXISTS (
               SELECT 1 FROM users WHERE users.id = sites.owner_id AND users.disabled_at IS NOT NULL)
@@ -180,6 +201,10 @@ fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
                 owned: row.get(5)?,
                 password: password_of(row.get(6)?, row.get(7)?),
                 text: row.get(8)?,
+                once: row
+                    .get::<_, Option<String>>(9)?
+                    .map(|id| row.get(10).map(|read| (id, read)))
+                    .transpose()?,
             }),
             None => None,
         },
@@ -227,16 +252,17 @@ impl Database {
                 continue;
             }
             if let Some(site) = row.site
-                && let Some((name, kind)) = route_of(&site, row.public_sites)
+                && let Some(Route { name, kind, once }) = route_of(&site, row.public_sites)
             {
                 files.extend([kind.file_name(&name)]);
-                serving
-                    .guarded
-                    .extend(site.password.map(|password| GuardedSite {
+                if kind.guard() != Guard::None {
+                    serving.guarded.push(GuardedSite {
                         host: site_address(name.as_str(), &row.site_base),
                         public: kind.visibility() == Visibility::Public,
-                        password,
-                    }));
+                        password: site.password,
+                        once,
+                    });
+                }
             }
             if !files.is_empty() {
                 serving

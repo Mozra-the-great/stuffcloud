@@ -205,6 +205,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "read_once"
+path = "fuzz_targets/read_once.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "site_pass"
 path = "fuzz_targets/site_pass.rs"
 test = false

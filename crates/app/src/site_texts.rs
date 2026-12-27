@@ -12,6 +12,7 @@
 //! - **Whoever has the edit link of a text** (ADR 0069) reads and replaces its title and files at `/api/v1/edit-link/text`, by the same steps, with the
 //!   rights and limits of the account of the site, and with places of its own. Pictures stay as the owner wants them, and no answer says
 //!   anything about the site or the account that the text does not say.
+//! - **A text that can be read once** (`once`, #53, ADR 0074) has its files in a directory with a random name, one for each version. What its owner reads here does not count.
 //! - Titles, names and contents are in the answers to their owner, and in no log line and no metric.
 
 use std::fmt;
@@ -35,6 +36,7 @@ use stuffcloud_core::etag::{Condition, EntityTag};
 use stuffcloud_core::lean::parse_lean;
 use stuffcloud_core::lifetime::Lifetime;
 use stuffcloud_core::path::SafeRelPath;
+use stuffcloud_core::read_once::{READ_ID_BYTES, ReadId};
 use stuffcloud_core::scope::{Area, Level, Permission, Scopes};
 use stuffcloud_core::settings::BYTES_PER_ENTRY;
 use stuffcloud_core::site_request::TextQuery;
@@ -64,11 +66,14 @@ use crate::resource::{
     write_query,
 };
 use crate::site_files::to_the_end;
+use crate::site_routes::SiteRoutes;
 use crate::site_work::{BATCH, by_itself, carry_out, note_unreadable};
 use crate::sites::{
-    Host, SiteKeyPath, SiteWritten, UsageDocument, View, failed, find, stepped, written,
+    Host, ReadState, SiteKeyPath, SiteWritten, UsageDocument, View, failed, find, read_of, stepped,
+    written,
 };
 use crate::state::AppState;
+use crate::text_reads::not_configured;
 use crate::text_shares::{Room, Shares, body_bytes, size_of, stored_size, usual_settings};
 use crate::token_api::{run, with_etag, write, write_context_with, written_response};
 
@@ -134,6 +139,11 @@ pub struct TextSpec {
     /// the address of the page nor anything in it. When the admin allows no pictures, the choice is kept and the page has links
     /// (`meta.pictures_shown`).
     pub pictures: bool,
+    /// `true`: **the text can be read once.** The site shows a page that asks first; the text is there for the first visitor who agrees, and gone for good after that.
+    /// Whoever only looks at the address, as a program does that makes a preview, reads nothing. There are no raw files to load, the text has no edit link, and one that
+    /// it has ends. With a password visitors give that first. Its owner can read it here without using it up.
+    #[serde(default)]
+    pub once: bool,
 }
 
 /// Reads the list of the files, and of those that are too many only one: enough to say so.
@@ -174,7 +184,7 @@ pub fn parse_text(bytes: &[u8]) -> Result<TextSpec, Problem> {
 
 // The rules are those of `stuffcloud_text::Text::new`, which takes the content over instead of copying it.
 impl Writable for TextSpec {
-    const FIELDS: &'static [&'static str] = &["title", "files", "pictures"];
+    const FIELDS: &'static [&'static str] = &["title", "files", "pictures", "once"];
 }
 
 /// `PUT /api/v1/edit-link/text`: what whoever has the edit link of a text can change of it.
@@ -339,6 +349,8 @@ impl Editor {
                     title: text.title,
                     files: text.files,
                     pictures: before.is_some_and(|before| before.pictures),
+                    // Such a text has no link.
+                    once: false,
                 })
             }
         }
@@ -375,7 +387,7 @@ pub struct TextMeta {
     #[schema(example = "garden.example.org")]
     pub address: String,
     /// Where each file is as it was sent, below the address and in the order of `files`. It is served as
-    /// `text/plain; charset=utf-8`, whatever its name says.
+    /// `text/plain; charset=utf-8`, whatever its name says. Empty for a text that can be read once.
     #[schema(example = json!(["raw/notes.md.txt"]))]
     pub raw: Vec<String>,
     /// The entity tag of the text, as in the `ETag` header.
@@ -387,6 +399,12 @@ pub struct TextMeta {
     /// failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rewrite_failed_at: Option<String>,
+    /// When somebody read it (RFC 3339, UTC), if it could be read once; the title and the files are gone since then. Nobody is told who. Absent: nobody has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_at: Option<String>,
+    /// How it stands with the reading, for a text that can be read once. Absent for one that everybody can read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_state: Option<ReadState>,
 }
 
 /// A text as `GET` returns it: the writable shape plus `meta`.
@@ -420,14 +438,17 @@ struct Tagged<'a> {
     files: &'a [TextFileSpec],
     #[serde(skip_serializing_if = "Option::is_none")]
     pictures: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    once: Option<bool>,
 }
 
-/// The entity tag of a text of the site `site`.
-fn tag(site: i64, title: &str, files: &[TextFileSpec], pictures: bool) -> String {
+/// The entity tag of a text of the site `site`; `pictures` and `once`: whether it shows pictures, and can be read once.
+fn tag(site: i64, title: &str, files: &[TextFileSpec], (pictures, once): (bool, bool)) -> String {
     let tagged = Tagged {
         title,
         files,
         pictures: pictures.then_some(true),
+        once: once.then_some(true),
     };
     // Nothing of it can fail to become JSON. Should it, no text would be the one of an empty document.
     let document = serde_json::to_string(&tagged).unwrap_or_default();
@@ -453,7 +474,8 @@ impl Allowed {
         };
         let is_there = limits != TextLimits::LARGEST
             && self.before.as_ref().is_some_and(|before| {
-                tag(site, &before.title, files, before.pictures) == before.etag
+                let kind = (before.pictures, before.once.is_some());
+                tag(site, &before.title, files, kind) == before.etag
             });
         if is_there {
             TextLimits::LARGEST
@@ -463,10 +485,18 @@ impl Allowed {
     }
 }
 
-/// Checks a text and renders its page.
+/// A version that nobody can guess, and that no text had before.
+fn new_read_id() -> Result<ReadId, Problem> {
+    let mut bytes = [0; READ_ID_BYTES];
+    getrandom::fill(&mut bytes).map_err(|error| Problem::internal(&error))?;
+    Ok(ReadId::from_bytes(bytes))
+}
+
+/// Checks a text and renders its page. `spec.once` belongs to `once`, which says which version it is.
 fn render(
     site: i64,
     mut spec: TextSpec,
+    once: Option<ReadId>,
     limits: TextLimits,
     pictures_allowed: bool,
 ) -> Result<Rendered, Problem> {
@@ -491,7 +521,13 @@ fn render(
             .collect(),
         pictures: spec.pictures,
         size: Some(size_of(spec.files.iter().map(|file| file.content.as_str()))),
-        etag: tag(site, &spec.title, &spec.files, spec.pictures),
+        once,
+        etag: tag(
+            site,
+            &spec.title,
+            &spec.files,
+            (spec.pictures, once.is_some()),
+        ),
     };
     let files = spec
         .files
@@ -514,7 +550,8 @@ fn render(
     let usage = SiteUsage {
         bytes: raw.saturating_add(length(page.len())),
         files: length(text.files().len()).saturating_add(1),
-        folders: 1,
+        // That of the raw files, and that of the version.
+        folders: if once.is_some() { 2 } else { 1 },
     };
     Ok(Rendered {
         text,
@@ -585,6 +622,20 @@ pub(crate) fn new_draft() -> Result<DraftId, Problem> {
     Ok(DraftId::from_bytes(bytes))
 }
 
+/// Where a file of a text is that everybody has at `path`. One that can be read once has all of them in the directory of its version, which no
+/// visitor gets to: the web server opens the page there only when `edge` says so.
+fn placed(path: &SafeRelPath, once: Option<ReadId>) -> Result<SafeRelPath, StorageError> {
+    let Some(id) = once else {
+        return Ok(path.clone());
+    };
+    SafeRelPath::parse(&format!("{}/{}", id.name(), path.as_str())).map_err(|error| {
+        StorageError::Io {
+            action: "placing a file of a text",
+            source: std::io::Error::other(error.to_string()),
+        }
+    })
+}
+
 /// Makes the draft and puts all files of a text into it.
 async fn fill(
     files: &dyn StorageBackend,
@@ -593,13 +644,14 @@ async fn fill(
     limits: Limits,
 ) -> Result<(), StorageError> {
     files.create(draft).await?;
+    let once = rendered.record.once;
     for file in rendered.text.files() {
         let mut content = file.content().as_bytes();
-        let _stored = files
-            .put(draft, file.raw_path(), limits, &mut content)
-            .await?;
+        let path = placed(file.raw_path(), once)?;
+        let _stored = files.put(draft, &path, limits, &mut content).await?;
     }
     if let Ok(path) = SafeRelPath::parse(PAGE) {
+        let path = placed(&path, once)?;
         let mut page = rendered.page.as_bytes();
         let _stored = files.put(draft, &path, limits, &mut page).await?;
     }
@@ -649,6 +701,8 @@ pub struct TextWritten {
     /// the site had none of its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replaced_files: Option<UsageDocument>,
+    /// Whether the edit link of the text ended with this (or would, in a dry run), because the text can be read once now.
+    pub edit_link_ended: bool,
 }
 
 /// The first of the limits of a site that `usage` exceeds.
@@ -694,9 +748,31 @@ async fn checked(
     let work = blocking(move || {
         let spec = editor.parse(&body, allowed.before.as_ref())?;
         let limits = allowed.limits(site, &spec.files);
-        render(site, spec, limits, allowed.settings.pictures)
+        let once = spec.once.then(new_read_id).transpose()?;
+        render(site, spec, once, limits, allowed.settings.pictures)
     });
     watched(site, HANGS.saturating_mul(shares.times()), work).await
+}
+
+/// Refuses a text that can be read once on an instance where nobody could read it.
+fn readable(state: &AppState, rendered: Rendered) -> Result<Rendered, Problem> {
+    if rendered.record.once.is_some() && !state.site_routes().can_read_once() {
+        return Err(not_configured());
+    }
+    Ok(rendered)
+}
+
+/// The site before its text is replaced. Somebody may have read that a moment ago: once it is gone, nobody could tell its owner.
+fn replaced(
+    db: &Database,
+    routes: &SiteRoutes,
+    editor: &Editor,
+    site: i64,
+) -> Result<Site, Problem> {
+    routes.take_reads(db);
+    db.site_by_id(site, editor.whose())
+        .map_err(failed)?
+        .ok_or_else(|| editor.unknown())
 }
 
 /// The whole of a `PUT`, in the task that goes on when the request goes away. With the entity tag of the text after it.
@@ -723,20 +799,17 @@ async fn replace(
     let room = Room::of(&allowed.settings, allowed.before.as_ref());
     let shares = Shares::of_text(length(body.len())).min(room.largest());
     let _rendering = hosting.begin_rendering(room, shares).await?;
-    let rendered = Arc::new(checked(site, (wanted.editor.clone(), body), allowed, shares).await?);
+    let rendered = checked(site, (wanted.editor.clone(), body), allowed, shares).await?;
+    let rendered = Arc::new(readable(&state, rendered)?);
     let etag = format!("\"{}\"", rendered.record.etag);
     let (editor, lifetime, ctx) = (wanted.editor, wanted.lifetime, wanted.ctx);
-    let replaces_files = wanted.replaces_files;
     let draft = new_draft()?;
     let (before, start, limits) = {
         let (editor, ctx) = (editor.clone(), ctx.clone());
         let (rendered, version) = (Arc::clone(&rendered), draft.as_str().to_owned());
-        let preconditions = wanted.preconditions;
+        let (preconditions, routes) = (wanted.preconditions, Arc::clone(state.site_routes()));
         write(&state, &wanted.parts, move |db| {
-            let before = db
-                .site_by_id(site, editor.whose())
-                .map_err(failed)?
-                .ok_or_else(|| editor.unknown())?;
+            let before = replaced(db, &routes, &editor, site)?;
             let limits = site_limits(&db.quotas_for(Some(editor.user_id())).map_err(failed)?);
             if let Some(kind) = exceeded(&rendered.usage, &limits) {
                 return Err(storage_problem(&StorageError::Limit(kind), &limits));
@@ -749,7 +822,7 @@ async fn replace(
                 page: rendered.form,
                 usage: rendered.usage,
                 lifetime,
-                replaces_files,
+                replaces_files: wanted.replaces_files,
             };
             let start = db.start_text(&new, &editor.owner(), &ctx).map_err(failed)?;
             Ok((before, start, limits))
@@ -761,6 +834,7 @@ async fn replace(
             site: written(change.into(), Some(&before), Some(after), View::Own, &ctx)?,
             replaced_files: (before.text.is_none() && before.state != SiteState::Draft)
                 .then(|| before.usage.into()),
+            edit_link_ended: before.edit_link_at.is_some() && after.edit_link_at.is_none(),
         })
     };
     let change = match start {
@@ -812,7 +886,10 @@ async fn replace(
 /// The site, and how much memory there is for texts now, with room for the one that it has.
 async fn found(state: &AppState, editor: &Editor) -> Result<(Site, Room), Problem> {
     let (editor, now) = (editor.clone(), state.now_millis());
+    let routes = Arc::clone(state.site_routes());
     run(state, move |db| {
+        // Somebody may have read it a moment ago.
+        routes.take_reads(db);
         let site = editor.find(db, now)?;
         let room = Room::read(db, &site).map_err(failed)?;
         Ok((site, room))
@@ -955,7 +1032,7 @@ async fn put_linked(state: &AppState, request: Request<Body>) -> Result<Response
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the permission sites:write, the caller may not host such a site there any more, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site; it is made first, with PUT /api/v1/sites/{domain}/{name} or POST /api/v1/sites", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The site has files of its own and `replace_files` is not true, has a new version or is being published (conflict), the site or the account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The site has files of its own and `replace_files` is not true, has a new version or is being published (conflict), the site or the account would have too much (limit-reached), this instance has no texts that can be read once (read-once-not-configured), or it hosts no sites (hosting-not-configured)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
@@ -1013,12 +1090,13 @@ pub async fn put_linked_text(State(state): State<AppState>, request: Request<Bod
 async fn read_raw(
     files: &dyn StorageBackend,
     tree: &Tree,
-    name: &str,
+    (name, once): (&str, Option<ReadId>),
     most: u64,
 ) -> Result<Option<String>, StorageError> {
     let Some(path) = raw_path_of(name) else {
         return Ok(None);
     };
+    let path = placed(&path, once)?;
     let object = match files.get(tree, &path).await {
         Ok(object) => object,
         Err(StorageError::FileNotFound | StorageError::SiteNotFound) => return Ok(None),
@@ -1051,11 +1129,12 @@ pub(crate) async fn read_text(
         title: record.title.clone(),
         files: Vec::with_capacity(record.files.len()),
         pictures: record.pictures,
+        once: record.once.is_some(),
     };
     // Never more than there is room for, whatever somebody did to the files.
     let mut left = stored_size(record);
     for file in &record.files {
-        let content = read_raw(files, &tree, &file.name, left)
+        let content = read_raw(files, &tree, (&file.name, record.once), left)
             .await
             .map_err(|error| storage_problem(&error, &Limits::NONE))?;
         let Some(content) = content else {
@@ -1070,7 +1149,7 @@ pub(crate) async fn read_text(
     }
     let (id, etag) = (site.id, record.etag.clone());
     blocking(move || {
-        let found = tag(id, &spec.title, &spec.files, spec.pictures);
+        let found = tag(id, &spec.title, &spec.files, (spec.pictures, spec.once));
         Ok((found == etag).then_some(spec))
     })
     .await
@@ -1091,8 +1170,24 @@ async fn read(
         if needs(saved) > shares {
             return Ok(None);
         }
-        if let Some(text) = read_text(files, &site, &saved.record).await? {
-            let raw = text.files.iter().filter_map(|file| raw_path_of(&file.name));
+        let (read_at, read_state) = read_of(saved)?;
+        let text = if read_at.is_some() {
+            // There is nothing to read any more, and nobody replaces it.
+            Some(TextSpec {
+                title: String::new(),
+                files: Vec::new(),
+                pictures: false,
+                once: true,
+            })
+        } else {
+            read_text(files, &site, &saved.record).await?
+        };
+        if let Some(text) = text {
+            let raw = text
+                .files
+                .iter()
+                .filter(|_file| !text.once)
+                .filter_map(|file| raw_path_of(&file.name));
             return Ok(Some(TextDocument {
                 meta: TextMeta {
                     address: site.address.clone(),
@@ -1100,6 +1195,8 @@ async fn read(
                     etag: format!("\"{}\"", saved.record.etag),
                     pictures_shown: saved.shows_pictures,
                     rewrite_failed_at: saved.rewrite_failed_at.map(rfc3339).transpose()?,
+                    read_at,
+                    read_state,
                 },
                 text,
             }));
@@ -1193,7 +1290,7 @@ async fn answer(
     operation_id = "getSiteText",
     params(SiteKeyPath),
     responses(
-        (status = 200, description = "The text with all its files, also while the site is offline. A client that takes it too slowly is cut off", body = TextDocument, headers(("ETag" = String, description = "The entity tag of the text"))),
+        (status = 200, description = "The text with all its files, also while the site is offline. That does not count as reading one that can be read once; after somebody read it, it has no title and no files, and `meta.read_at`. A client that takes it too slowly is cut off", body = TextDocument, headers(("ETag" = String, description = "The entity tag of the text"))),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the permission sites:read", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site, or it is not a text", body = ProblemBody, content_type = "application/problem+json"),
@@ -1283,8 +1380,9 @@ async fn rewrite(
             "the raw files are not those of the text",
         ));
     };
+    let once = record.once;
     // What an admin allows now is a rule for new texts.
-    let work = blocking(move || render(id, spec, TextLimits::LARGEST, form.pictures));
+    let work = blocking(move || render(id, spec, once, TextLimits::LARGEST, form.pictures));
     let rendered = watched(id, HANGS.saturating_mul(shares.times()), work).await?;
     let Ok(_room) = hosting.begin_room(rendered.usage).await else {
         return Ok(Rewrite::NoRoom);

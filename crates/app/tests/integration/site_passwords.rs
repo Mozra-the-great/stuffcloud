@@ -24,6 +24,10 @@ fn told(hosted: &Hosted) -> Contents {
     read(&hosted.app.edge_dir()).unwrap()
 }
 
+fn password_of(site: &ProtectedSite) -> &stuffcloud_edge_db::Password {
+    site.password.as_ref().unwrap()
+}
+
 fn sites(hosted: &Hosted) -> Vec<ProtectedSite> {
     told(hosted).sites
 }
@@ -87,7 +91,7 @@ async fn a_password_is_set_changed_and_removed() {
         (one[0].host.as_str(), one[0].public),
         ("garden.example.org", false)
     );
-    assert!(one[0].password_hash.starts_with("$argon2id$"));
+    assert!(password_of(&one[0]).hash.starts_with("$argon2id$"));
     let protected = ["example.org/garden.internal-account-protected"];
     assert_eq!(hosted.routes(), protected);
 
@@ -97,8 +101,8 @@ async fn a_password_is_set_changed_and_removed() {
         let next = set(&hosted, GARDEN, password).await;
         assert_eq!(next.json()["result"], "updated");
         let now = (sites(&hosted).remove(0), etag(&next));
-        assert_ne!(now.0.version, last.0.version);
-        assert_ne!(now.0.password_hash, last.0.password_hash);
+        assert_ne!(password_of(&now.0).version, password_of(&last.0).version);
+        assert_ne!(password_of(&now.0).hash, password_of(&last.0).hash);
         assert_ne!(now.1, last.1);
         last = now;
     }
@@ -117,7 +121,7 @@ async fn a_password_is_set_changed_and_removed() {
         ["example.org/garden.public-account-protected"]
     );
     let now = sites(&hosted).remove(0);
-    assert!(now.public && now.version == last.0.version);
+    assert!(now.public && password_of(&now).version == password_of(&last.0).version);
 
     // Offline, `edge` forgets it, and knows it again when it is back.
     let down = hosted.post(&format!("{GARDEN}/take-down"), None).await;
@@ -189,7 +193,7 @@ async fn nobody_is_shown_a_password() {
     assert_eq!(copy.json()["sites"][0]["has_password"], true);
     texts.push(copy.text());
     texts.push(hosted.log.text());
-    let hash = sites(&hosted).remove(0).password_hash;
+    let hash = password_of(&sites(&hosted)[0]).hash.clone();
     for text in texts {
         assert!(!text.contains("tomatoes") && !text.contains("argon2"));
         assert!(!text.contains(&hash));

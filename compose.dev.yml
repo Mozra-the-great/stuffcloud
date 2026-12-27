@@ -20,7 +20,7 @@
 #            reset mail, A-10) to `mailpit:1025`: the `smtp` group of docker/app/bootstrap.dev.json
 #   edge     asks for the password of a site (crates/edge, docker/edge/Dockerfile, ADR 0060). Only Caddy talks to it. It can read
 #            the volume `edge-file`, where `app` writes the file with the sites that have a password, and no other
-#            one. It runs as a user and with a group of its own: `app` gives the file to that group, so it can read it and never change it
+#            one. In the volume `edge-marks` it notes which texts were read that can be read once (ADR 0074). It runs as a user and with a group of its own: `app` gives the file to that group, so it can read it and never change it
 #
 # Every service is hardened the same way and CI enforces it for every service in this file
 # and every Dockerfile in the repository (scripts/ci/check_container_hardening.py):
@@ -172,7 +172,7 @@ services:
       context: .
       dockerfile: docker/app/Dockerfile
     image: stuffcloud-dev-app:local
-    # The group of `edge`, only to give it its file. The hardening gate allows that to `app` alone.
+    # The group of `edge`, to give it its file and to take its marks away. The hardening gate allows that to `app` alone.
     group_add:
       - "65531"
     environment:
@@ -182,6 +182,7 @@ services:
       STUFFCLOUD_SITES_DIR: /sites
       STUFFCLOUD_ROUTES_DIR: /routes
       STUFFCLOUD_EDGE_DIR: /edge
+      STUFFCLOUD_EDGE_MARKS_DIR: /marks
       STUFFCLOUD_LOG_FORMAT: text
       STUFFCLOUD_BOOTSTRAP_CONFIG: /etc/stuffcloud/bootstrap.json
       # The address of `caddy` above, not the whole network: another container is no proxy. Every
@@ -202,6 +203,10 @@ services:
       - type: volume
         source: edge-file
         target: /edge
+      # What `edge` writes: which texts were read. Never on a tmpfs, or they could be read again.
+      - type: volume
+        source: edge-marks
+        target: /marks
       - type: bind
         source: ./docker/app/bootstrap.dev.json
         target: /etc/stuffcloud/bootstrap.json
@@ -228,6 +233,7 @@ services:
       edge: {}
     environment:
       STUFFCLOUD_EDGE_TUNNEL_LISTEN: 0.0.0.0:8002
+      STUFFCLOUD_EDGE_MARKS_DIR: /marks
       # This stack only: its sites are plain HTTP. The tunnel listener is told `http` too, so the form works on the LAN listener alone.
       STUFFCLOUD_EDGE_SITE_SCHEME: http
     volumes:
@@ -236,6 +242,13 @@ services:
         source: edge-file
         target: /edge
         read_only: true
+        volume:
+          nocopy: true
+      # The only place that it can write to. Taken over, it could fill the disk of the volume: a server gives the marks a small file system of
+      # their own (docs/EDGE.md).
+      - type: volume
+        source: edge-marks
+        target: /marks
         volume:
           nocopy: true
     healthcheck:
@@ -291,5 +304,6 @@ volumes:
   app-data:
   caddy-data:
   edge-file:
+  edge-marks:
   site-files:
   site-routes:

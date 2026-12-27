@@ -14,6 +14,7 @@
 //! | `STUFFCLOUD_ROUTES_DIR` | unset | directory of the files that tell the web server which sites there are (must exist, writable for the app and read-only for the web server, neither the data directory nor a directory inside or around it; [`crate::site_routes`], ADR 0050). Unset, no site is served, and a host command that changes a zone or a site warns; unsetting it later leaves the files as they are, so empty the directory then |
 //! | `STUFFCLOUD_SITES_DIR` | unset | directory of the files of hosted sites (must exist, writable for the app alone and readable for the web server, nothing else belongs there, neither the data directory nor that of the routes nor a directory inside or around one of them; [`crate::hosting`], ADR 0057). One app process at a time uses it. Unset, nobody can host; existing sites can still be taken offline and deleted, but no account that has files of sites (ADR 0045) |
 //! | `STUFFCLOUD_EDGE_DIR` | unset | directory of the file that tells `edge` which sites have a password (must exist, writable for the app and read-only for `edge`, nothing else belongs there, no directory inside or around one of the others; needs `STUFFCLOUD_ROUTES_DIR`; [`crate::edge_file`], ADR 0063). Unset, no site can get a password; a site that has one asks for it all the same, so nobody gets in |
+//! | `STUFFCLOUD_EDGE_MARKS_DIR` | unset | directory in which `edge` notes that a text was read that can be read once (must exist, writable for `edge` and the app, on a disk that outlasts a restart, no directory inside or around one of the others; needs `STUFFCLOUD_EDGE_DIR`; [`crate::text_reads`], ADR 0074). Unset, no text can be read once, and nobody can read one that is there |
 //! | `STUFFCLOUD_SITES_RESERVE_MB` | `1000` | megabytes (a million bytes each) that stay free on the disk of `STUFFCLOUD_SITES_DIR` (0 to 1000000): with less, uploads are answered with 503, while publishing and deleting go on. The database is often on the same disk and cannot write when it is full. `0`: nobody looks |
 //! | `STUFFCLOUD_LISTEN` | `127.0.0.1:8000` | address the API listens on; with port 0 the system chooses a free port, and the log line `listening` names it |
 //! | `STUFFCLOUD_LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
@@ -317,6 +318,8 @@ pub struct Config {
     pub routes_dir: Option<PathBuf>,
     /// Directory of the file for `edge`; `None`: no site gets a password.
     pub edge_dir: Option<PathBuf>,
+    /// Directory in which `edge` notes which texts were read; `None`: no text can be read once.
+    pub edge_marks_dir: Option<PathBuf>,
     /// Directory of the files of the sites; `None`: nobody hosts here.
     pub sites_dir: Option<PathBuf>,
     /// The free space on the disk of the sites that uploads leave alone, in bytes; 0: none.
@@ -361,7 +364,11 @@ impl Config {
             self.routes_dir.clone(),
             self.data_dir.join("stuffcloud-routes.lock"),
         )
-        .with_edge(self.edge_dir.clone().map(EdgeFile::new))
+        .with_edge(
+            self.edge_dir
+                .clone()
+                .map(|edge| EdgeFile::new(edge).with_marks(self.edge_marks_dir.clone())),
+        )
     }
 }
 
@@ -830,8 +837,33 @@ fn account_settings<E: Environment + ?Sized>(reader: &mut Reader<'_, E>) -> Acco
 struct SiteDirectories {
     routes: Option<PathBuf>,
     edge: Option<PathBuf>,
+    marks: Option<PathBuf>,
     sites: Option<PathBuf>,
     reserve_bytes: u64,
+}
+
+/// Where `edge` notes which texts were read. It writes there, so nothing else may lie in it.
+fn marks_directory<E: Environment + ?Sized>(
+    reader: &mut Reader<'_, E>,
+    edge: Option<&Path>,
+    others: [Option<&Path>; 3],
+) -> Option<PathBuf> {
+    const NAME: &str = "STUFFCLOUD_EDGE_MARKS_DIR";
+    let marks = reader.var(NAME).map(PathBuf::from)?;
+    let mut others = others.into_iter().chain([edge]).flatten();
+    if others.any(|other| share_files(&marks, other)) {
+        reader.fail(
+            NAME,
+            "must be none of STUFFCLOUD_DATA_DIR, STUFFCLOUD_ROUTES_DIR, STUFFCLOUD_SITES_DIR and STUFFCLOUD_EDGE_DIR, nor inside one of them nor around it: edge can be reached from the internet and writes there",
+        );
+    }
+    if edge.is_none() {
+        reader.fail(
+            NAME,
+            "needs STUFFCLOUD_EDGE_DIR: edge has to know which texts can be read once",
+        );
+    }
+    Some(marks)
 }
 
 fn site_directories<E: Environment + ?Sized>(
@@ -888,6 +920,11 @@ fn site_directories<E: Environment + ?Sized>(
             );
         }
     }
+    let marks_dir = marks_directory(
+        reader,
+        edge_dir.as_deref(),
+        [data_dir, routes_dir.as_deref(), sites_dir.as_deref()],
+    );
     let sites_reserve_megabytes = reader.number(
         "STUFFCLOUD_SITES_RESERVE_MB",
         DEFAULT_RESERVE_MEGABYTES,
@@ -897,6 +934,7 @@ fn site_directories<E: Environment + ?Sized>(
     SiteDirectories {
         routes: routes_dir,
         edge: edge_dir,
+        marks: marks_dir,
         sites: sites_dir,
         reserve_bytes: sites_reserve_megabytes.saturating_mul(1_000_000),
     }
@@ -934,6 +972,7 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
     let SiteDirectories {
         routes: routes_dir,
         edge: edge_dir,
+        marks: edge_marks_dir,
         sites: sites_dir,
         reserve_bytes: sites_reserve_bytes,
     } = site_directories(&mut reader, data_dir.as_deref());
@@ -998,6 +1037,7 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
             data_dir,
             routes_dir,
             edge_dir,
+            edge_marks_dir,
             sites_dir,
             sites_reserve_bytes,
             app_url,
@@ -1264,6 +1304,54 @@ mod tests {
         let config = from_env(&without).unwrap();
         assert_eq!(config.edge_dir, None);
         assert!(config.site_routes().enabled() && !config.site_routes().can_protect());
+    }
+
+    /// `edge` writes there.
+    #[test]
+    fn the_marks_of_edge_have_a_directory_of_their_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let [routes, sites, edge, marks] =
+            ["routes", "sites", "edge", "marks"].map(|name| dir.path().join(name));
+        let with = |marks: &Path| {
+            base(&data)
+                .with("STUFFCLOUD_ROUTES_DIR", routes.to_str().unwrap())
+                .with("STUFFCLOUD_SITES_DIR", sites.to_str().unwrap())
+                .with("STUFFCLOUD_EDGE_DIR", edge.to_str().unwrap())
+                .with("STUFFCLOUD_EDGE_MARKS_DIR", marks.to_str().unwrap())
+        };
+        let config = from_env(&with(&marks)).unwrap();
+        assert_eq!(config.edge_marks_dir.as_ref(), Some(&marks));
+        assert!(config.site_routes().can_read_once());
+        for wrong in [
+            &data,
+            &data.join("marks"),
+            &routes,
+            &routes.join("marks"),
+            &sites,
+            &sites.join("marks"),
+            &edge,
+            &edge.join("marks"),
+            dir.path(),
+        ] {
+            let refused = from_env(&with(wrong)).unwrap_err().to_string();
+            assert!(
+                refused.contains("STUFFCLOUD_EDGE_MARKS_DIR: must be none of STUFFCLOUD_DATA_DIR"),
+                "{wrong:?}: {refused}"
+            );
+        }
+        let alone = base(&data)
+            .with("STUFFCLOUD_ROUTES_DIR", routes.to_str().unwrap())
+            .with("STUFFCLOUD_EDGE_MARKS_DIR", marks.to_str().unwrap());
+        let refused = from_env(&alone).unwrap_err().to_string();
+        assert!(refused.contains("STUFFCLOUD_EDGE_MARKS_DIR: needs STUFFCLOUD_EDGE_DIR"));
+        let without = base(&data)
+            .with("STUFFCLOUD_ROUTES_DIR", routes.to_str().unwrap())
+            .with("STUFFCLOUD_EDGE_DIR", edge.to_str().unwrap());
+        let config = from_env(&without).unwrap();
+        assert_eq!(config.edge_marks_dir, None);
+        assert!(config.site_routes().can_protect() && !config.site_routes().can_read_once());
     }
 
     #[test]

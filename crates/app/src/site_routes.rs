@@ -31,11 +31,13 @@ use std::time::{Duration, Instant};
 
 use stuffcloud_core::site_route::{Change, Routes, changes, is_route_file, is_site_base};
 use stuffcloud_db::{Database, Served, Serving, served};
+use stuffcloud_edge_db::FILE_NAME;
 use tokio::task::JoinHandle;
 
 use crate::edge_file::{EdgeFile, Left};
 use crate::sampler::LogSampler;
 use crate::state::AppState;
+use crate::text_reads::Looked;
 
 /// How often the keeper looks whether something is left to do.
 pub const TICK: Duration = Duration::from_secs(5);
@@ -143,6 +145,10 @@ pub struct Standing {
     pub missing: usize,
     /// The first thing that went wrong.
     pub error: Option<String>,
+    /// Whether the marks of `edge` cannot be read: nobody knows which texts were read that can be read once, and their content stays.
+    pub marks_unread: bool,
+    /// Texts that nobody gets until the operator says whether they were read. No pass can do anything about them.
+    pub unknown_texts: usize,
 }
 
 impl Standing {
@@ -453,6 +459,19 @@ impl SiteRoutes {
         self.enabled() && self.edge.is_some()
     }
 
+    /// Whether texts can be read once: `edge` can say that somebody did.
+    #[must_use]
+    pub fn can_read_once(&self) -> bool {
+        self.enabled() && self.edge.as_ref().is_some_and(|edge| edge.marks.is_some())
+    }
+
+    /// Notes the texts that were read since the last pass, for whoever is about to look at one. What cannot be read is a matter of the next pass.
+    pub(crate) fn take_reads(&self, db: &Database) {
+        if let Some(edge) = &self.edge {
+            let _taken = edge.take_reads(db);
+        }
+    }
+
     /// Whether this instance writes routes.
     #[must_use]
     pub const fn enabled(&self) -> bool {
@@ -512,9 +531,15 @@ impl SiteRoutes {
         let root = self.directory.as_ref()?;
         let _turn = unpoisoned(&self.turn);
         let lock = locked(&self.lock_file, self.patience);
+        // Before the database is read: what `edge` has noted belongs into this pass. Without the lock another process does it.
+        let looked = match (&self.edge, &lock) {
+            (Some(edge), Ok(_locked)) => edge.look(db),
+            _ => Looked::All,
+        };
+        let marks_unread = matches!(looked, Looked::MarksUnread(_));
         // Read with the lock: whoever comes last has seen every write that came before.
         let mut standing = match db.serving() {
-            Ok(serving) => self.pass(db, root, serving, lock.is_ok()),
+            Ok(serving) => self.pass(db, root, serving, (lock.is_ok(), looked)),
             Err(error) => Standing {
                 unchecked: Some(format!(
                     "the sites cannot be read from the database: {error}"
@@ -526,17 +551,42 @@ impl SiteRoutes {
             // What has to go is gone for now. Nobody can promise that it stays so, so nobody gets a success.
             let _first = standing.unchecked.get_or_insert_with(|| reason.clone());
         }
+        standing.marks_unread = marks_unread;
+        standing.unknown_texts = db.unknown_texts().unwrap_or_default();
         let _line = self.report(&standing);
         let before = std::mem::replace(&mut *unpoisoned(&self.standing), standing.clone());
         let worse = standing.worse_than(&before);
         Some((standing, worse))
     }
 
-    fn pass(&self, db: &Database, root: &Path, serving: Serving, locked: bool) -> Standing {
+    fn pass(
+        &self,
+        db: &Database,
+        root: &Path,
+        serving: Serving,
+        (locked, reads): (bool, Looked),
+    ) -> Standing {
         let Serving { routes, guarded } = serving;
         // Without the lock another process may write a newer file at this moment, so this one stays as it is.
-        let left = match &self.edge {
-            Some(edge) if locked => edge.follow(db, guarded),
+        let left = match (&self.edge, reads) {
+            (Some(_edge), Looked::FileUnknown(reason)) => Left {
+                error: Some(reason),
+                stale: Some(PathBuf::from(FILE_NAME)),
+                closed: guarded.len(),
+            },
+            (Some(edge), reads) if locked => {
+                let left = edge.follow(db, guarded.clone());
+                if left == Left::default() {
+                    edge.clear(db, &guarded);
+                }
+                match reads {
+                    Looked::MarksUnread(reason) => Left {
+                        error: Some(left.error.unwrap_or(reason)),
+                        ..left
+                    },
+                    _ => left,
+                }
+            }
             _ => Left::default(),
         };
         let mut standing = Pass {
@@ -586,16 +636,26 @@ pub const STILL_SERVED: &str = "the change is saved, but a site may still be ser
 /// The same when the database was already as it was asked to be.
 pub const STILL_THERE: &str = "nothing had to be changed, but a site may still be served that should not be: its route could not be removed or checked; the server tries again until it is done, and the reason is in its log";
 
-/// One look of the keeper: a pass when one is due or the last one failed. Returns whether there was one.
+/// One look of the keeper: a pass when one is due, the last one failed, or somebody has read a text that can be read once. Returns whether there was one.
 async fn keep(state: &AppState, due: bool) -> bool {
-    let routes = state.site_routes();
-    if !(due || routes.standing().failed()) {
-        return false;
+    let (db, routes) = (state.database(), std::sync::Arc::clone(state.site_routes()));
+    let now = state.now_millis();
+    let look = move || {
+        let read = || routes.edge.as_ref().is_some_and(|edge| edge.has_reads(&db));
+        let due = due || routes.standing().failed() || read();
+        if due {
+            // What is wrong is in the log, the metrics and the readiness already.
+            let _said = routes.apply(&db);
+        }
+        let wipe = db.next_wipe().ok().flatten();
+        (due, wipe.is_some_and(|at| at <= now))
+    };
+    let (passed, wipe) = tokio::task::spawn_blocking(look).await.unwrap_or_default();
+    if wipe {
+        // The files of a text that was read have waited long enough.
+        state.hosting().wake();
     }
-    let (db, routes) = (state.database(), std::sync::Arc::clone(routes));
-    // What is wrong is in the log, the metrics and the readiness already.
-    let _said = tokio::task::spawn_blocking(move || routes.apply(&db)).await;
-    true
+    passed
 }
 
 /// Compares the routes with the database every `every` ticks, and at each tick while something is wrong, until the

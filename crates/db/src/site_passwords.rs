@@ -13,6 +13,7 @@
 use std::fmt;
 
 use rusqlite::{Transaction, params};
+use stuffcloud_core::read_once::ReadId;
 use stuffcloud_core::site_pass::{PasswordVersion, VERSION_BYTES};
 
 use crate::routes::{answers_for_routes, moved_sites};
@@ -48,7 +49,7 @@ impl fmt::Debug for SitePassword {
     }
 }
 
-/// A served site that asks for a password.
+/// A served site that is not open to everybody at once: it asks for a password, or it is a text that can be read once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuardedSite {
     /// `<name>.<site base>`.
@@ -56,7 +57,18 @@ pub struct GuardedSite {
     /// Whether the internet gets it.
     pub public: bool,
     /// Its password.
-    pub password: SitePassword,
+    pub password: Option<SitePassword>,
+    /// Which text it is that can be read once, and whether it was.
+    pub once: Option<GuardedText>,
+}
+
+/// A text that can be read once, as `edge` has to know it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuardedText {
+    /// Nobody has read it, as far as the database knows.
+    Unread(ReadId),
+    /// Somebody has.
+    Read,
 }
 
 /// Bytes of a mark.
@@ -232,7 +244,10 @@ impl Database {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let rows = tx.execute(
-            "UPDATE edge_file SET last = ?3, next = ?4 WHERE last IS ?1 AND next IS ?2",
+            // What `EdgeOrigin` says follows. A file that is there now was not deleted.
+            "UPDATE edge_file SET last = ?3, next = ?4, written = coalesce(?3, written), writing = ?4,
+                    deleted = CASE WHEN ?4 IS NULL THEN 0 ELSE deleted END
+             WHERE last IS ?1 AND next IS ?2",
             params![seen.last, seen.next, marks.last, marks.next],
         )?;
         tx.commit()?;

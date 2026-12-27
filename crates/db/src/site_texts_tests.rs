@@ -29,7 +29,7 @@ pub(crate) const PLAIN: PageForm = PageForm {
     renderer: 1,
     pictures: false,
 };
-const NEWER: PageForm = PageForm {
+pub(crate) const NEWER: PageForm = PageForm {
     renderer: 2,
     pictures: false,
 };
@@ -66,12 +66,13 @@ pub(crate) fn record(etag: &str) -> TextRecord {
         }],
         pictures: false,
         size: None,
+        once: None,
         etag: etag.to_owned(),
     }
 }
 
 pub(crate) struct Scene {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     pub(crate) db: Database,
     pub(crate) alice: SiteOwner<'static>,
     pub(crate) bob: SiteOwner<'static>,
@@ -90,13 +91,18 @@ impl Scene {
         };
         let (alice, bob) = (user("alice"), user("bob"));
         let scene = Self {
-            _dir: dir,
+            dir,
             db,
             alice,
             bob,
         };
         scene.zone(true);
         scene
+    }
+
+    /// Where the file of the database is.
+    pub(crate) fn directory(&self) -> &std::path::Path {
+        self.dir.path()
     }
 
     pub(crate) fn zone(&self, enabled: bool) {
@@ -174,7 +180,13 @@ impl Scene {
         self.db.start_text(&new, &self.alice, ctx).unwrap()
     }
 
-    fn begin(&self, site: i64, number: i64, lifetime: Option<Lifetime>, now: i64) -> SiteStep {
+    pub(crate) fn begin(
+        &self,
+        site: i64,
+        number: i64,
+        lifetime: Option<Lifetime>,
+        now: i64,
+    ) -> SiteStep {
         self.db
             .begin_text(site, &draft(number), lifetime, &self.alice, &ctx(now))
             .unwrap()
@@ -214,7 +226,7 @@ impl Scene {
             .collect()
     }
 
-    fn to_rewrite(&self, renderer: u32, tried_since: i64) -> Vec<i64> {
+    pub(crate) fn to_rewrite(&self, renderer: u32, tried_since: i64) -> Vec<i64> {
         let many = NonZeroU32::new(9).unwrap();
         let batch = self
             .db

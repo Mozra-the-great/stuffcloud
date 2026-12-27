@@ -165,7 +165,7 @@ fn site_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value
         ("/api/v1/sites/{domain}/{name}/text", "PUT") => (
             Some("/api/v1/sites/example.net/garden/text"),
             Some(
-                json!({"title": "", "files": [{"name": "a.md", "content": ""}], "pictures": false}),
+                json!({"title": "", "files": [{"name": "a.md", "content": ""}], "pictures": false, "once": false}),
             ),
         ),
         ("/api/v1/sites/{domain}/{name}/text/to-files", "POST") => (
@@ -420,7 +420,12 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ("/api/v1/tokens/{name}", "DELETE") => (Some("/api/v1/tokens/own"), None),
         ("/api/v1/tokens/{name}/rotate", "POST") => (Some("/api/v1/tokens/own/rotate"), None),
         (path, method) if path.contains("/sites") => site_request(path, method),
-        ("/api/v1/admin/pass-keys/replace", "POST") => (None, None),
+        (
+            "/api/v1/admin/pass-keys/replace"
+            | "/api/v1/admin/texts/presume-read"
+            | "/api/v1/admin/texts/confirm-unread",
+            "POST",
+        ) => (None, None),
         (path, "PUT") if path.starts_with("/api/v1/settings/") => {
             (None, Some(settings_document(path)))
         }
@@ -482,7 +487,7 @@ async fn scene() -> Scene {
         .unwrap();
     make_site(&app, user.id).await;
     let admin = app.session_for(user.id);
-    let text = json!({"title": "", "files": [{"name": "a.md", "content": "a"}], "pictures": false});
+    let text = json!({"title": "", "files": [{"name": "a.md", "content": "a"}], "pictures": false, "once": false});
     for (path, body) in [
         (
             "/api/v1/sites/example.net/lawn",

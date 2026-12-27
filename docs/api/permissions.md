@@ -94,6 +94,8 @@ then, and an API token of such an account passes public routes only.
 | DELETE | `/api/v1/admin/sites/{id}` | `admin:zones:write` | none | no |
 | GET | `/api/v1/admin/sites/{id}` | `admin:zones:read` | none | no |
 | POST | `/api/v1/admin/sites/{id}/take-down` | `admin:zones:write` | none | no |
+| POST | `/api/v1/admin/texts/confirm-unread` | `admin:zones:write` | none | no |
+| POST | `/api/v1/admin/texts/presume-read` | `admin:zones:write` | none | no |
 | GET | `/api/v1/admin/tokens` | `admin:tokens:read` | none | no |
 | GET | `/api/v1/admin/usage` | `admin:users:read` | none | no |
 | GET | `/api/v1/admin/usage/disk` | `admin:users:read` | none | no |

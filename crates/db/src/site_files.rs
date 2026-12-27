@@ -387,7 +387,11 @@ impl Database {
             Ok((row.get(0)?, (!filling).then_some(place)))
         })?;
         let mut leaving_sites = conn.prepare(
-            "SELECT site_base, name FROM site_removals WHERE name IS NOT NULL ORDER BY id",
+            // And the files of a text that was read.
+            "SELECT site_base, name FROM site_removals WHERE name IS NOT NULL
+             UNION ALL
+             SELECT z.site_base, s.name FROM site_texts t JOIN sites s ON s.id = t.site_id JOIN zones z ON z.id = s.zone_id
+             WHERE t.wipe_at IS NOT NULL",
         )?;
         let mut leaving_drafts =
             conn.prepare("SELECT draft FROM site_removals WHERE draft IS NOT NULL ORDER BY id")?;

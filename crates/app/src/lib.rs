@@ -42,7 +42,8 @@
 //!   for a reset link by e-mail.
 //! - [`site_routes`]: the files that tell the web server which sites there are, kept as the database says
 //!   (H-03, ADR 0050).
-//! - [`site_passwords`]: the password of a site (H-04); [`edge_file`]: the file that tells `edge` about it (ADR 0063).
+//! - [`site_passwords`]: the password of a site (H-04); [`edge_file`]: the file that tells `edge` about it (ADR 0063);
+//!   [`text_reads`]: texts that can be read once, and the marks of `edge` that say that one was (#53, ADR 0074).
 //! - [`sampler`]: the rate limit of log lines a client can trigger (refused cross-site requests).
 //! - [`problem`]: RFC 9457 problem details, the only error format.
 //! - [`health`], [`metrics`], [`telemetry`]: probes, Prometheus metrics, structured logs
@@ -129,6 +130,7 @@ pub mod state;
 pub mod stranded;
 pub mod telemetry;
 pub mod text_answers;
+pub mod text_reads;
 pub mod text_shares;
 pub mod throttle;
 mod tls_provider;

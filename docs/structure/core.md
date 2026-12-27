@@ -14,6 +14,7 @@ Domain types and validation, API building blocks. No I/O.
 - `password_form.rs`: the form for the password of a site; ADR 0060
 - `path.rs`: `SafeRelPath`, the relative path of a file in a site
 - `platform_page.rs`: the pages of stuffcloud on a site address, sent by Caddy and `edge`
+- `read_once.rs`: the id, the form and the paths of a text that can be read once; ADR 0074
 - `site_address.rs`: the host of a site as a request names it, its origin; ADR 0060
 - `site_pass.rs`: the cookie of a visitor who gave the password of a site; ADR 0060
 - `site_request.rs`: what a client sends about its sites, the rule for the password of one, the queries of a list of

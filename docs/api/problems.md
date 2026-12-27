@@ -206,6 +206,13 @@ This instance cannot ask for the password of a site, because its operator has no
 ([docs/EDGE.md](../EDGE.md), ADR 0063). A password can be neither set nor replaced; one that a site has can be removed.
 `GET /api/v1/hosting` says it before anybody tries (`site_passwords`).
 
+<a id="read-once-not-configured"></a>
+## read-once-not-configured (409)
+
+This instance has no texts that can be read once, because its operator has not set `STUFFCLOUD_EDGE_DIR` and `STUFFCLOUD_EDGE_MARKS_DIR`
+([docs/EDGE.md](../EDGE.md), ADR 0074). Send the text without `once`, or with `false`; everybody who gets the site can read it then.
+`GET /api/v1/hosting` says it before anybody tries (`texts_read_once`).
+
 <a id="last-admin"></a>
 ## last-admin (409)
 

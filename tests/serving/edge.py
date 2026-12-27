@@ -41,6 +41,10 @@ class Edge:
         if directory is None:
             os.chown(self.directory, -1, GROUP)
             self.directory.chmod(0o750)
+        # Where it notes which texts were read (ADR 0074).
+        self.marks = pathlib.Path(tempfile.mkdtemp(prefix="stuffcloud-marks-"))
+        os.chown(self.marks, -1, GROUP)
+        self.marks.chmod(0o770)
         self.lan, self.tunnel = free_ports(2)
         self.log = tempfile.TemporaryFile()  # noqa: SIM115
 
@@ -51,7 +55,7 @@ class Edge:
             database.executescript(SCHEMA)
             database.execute(f"PRAGMA user_version = {int(FORMAT[0])}")
             rows = [(host(name), public, HASHED, version) for name, public in sites.items()]
-            database.executemany("INSERT INTO protected_sites VALUES (?, ?, ?, ?)", rows)
+            database.executemany("INSERT INTO protected_sites VALUES (?, ?, ?, ?, 0, NULL)", rows)
             database.execute("INSERT INTO pass_keys (key, made_at) VALUES (?, 1)", (b"k" * 32,))
             database.execute("INSERT INTO file_mark VALUES (?)", (b"m" * 16,))
         new.replace(self.directory / "edge.sqlite3")
@@ -59,6 +63,7 @@ class Edge:
     def _command(self) -> tuple[list[str], dict[str, str]]:
         environment = {
             "STUFFCLOUD_EDGE_DIR": str(self.directory),
+            "STUFFCLOUD_EDGE_MARKS_DIR": str(self.marks),
             "STUFFCLOUD_EDGE_LAN_LISTEN": f"127.0.0.1:{self.lan}",
             "STUFFCLOUD_EDGE_TUNNEL_LISTEN": f"127.0.0.1:{self.tunnel}",
             "STUFFCLOUD_LOG_LEVEL": "debug",
@@ -69,7 +74,8 @@ class Edge:
         options = [part for name, value in environment.items() for part in ("--env", f"{name}={value}")]
         return [
             "docker", "run", "--rm", "--network", "host", "--user", f"65531:{GROUP}", "--read-only", "--cap-drop", "ALL",
-            "--security-opt", "no-new-privileges:true", "--volume", f"{self.directory}:{self.directory}:ro", *options, image, "serve",
+            "--security-opt", "no-new-privileges:true", "--volume", f"{self.directory}:{self.directory}:ro",
+            "--volume", f"{self.marks}:{self.marks}", *options, image, "serve",
         ], {}
 
     def start(self) -> None:
@@ -95,6 +101,15 @@ class Edge:
     def said(self) -> str:
         self.log.seek(0)
         return self.log.read().decode("utf-8", "replace")
+
+
+def view(listener: Listener, name: str, body: bytes = b"read=once", client: str = "192.0.2.1", **more: str) -> Answer:
+    """What the form of a text that can be read once sends."""
+    headers = {
+        "Origin": f"https://{host(name)}", "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded",
+        "Cf-Connecting-Ip": client, **{key.replace("_", "-"): value for key, value in more.items()},
+    }
+    return ask(listener, host(name), "/.stuffcloud/view", "POST", headers, body, source=CONNECTOR)
 
 
 def unlock(listener: Listener, name: str, word: str = WORD, client: str = "192.0.2.1", **more: str) -> Answer:

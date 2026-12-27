@@ -7,9 +7,21 @@
 use std::fmt::Write as _;
 
 use crate::password_form::PASSWORD_FIELD;
+use crate::read_once::{CONFIRM_FIELD, VIEW_PATH};
 
 /// The path that takes the password of a site.
 pub const UNLOCK_PATH: &str = "/.stuffcloud/unlock";
+
+/// What a visitor can send from a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// Nothing.
+    None,
+    /// The password of the site.
+    Password,
+    /// That the text is to be shown now, once.
+    ReadOnce,
+}
 
 /// What a visitor reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,8 +32,8 @@ pub struct Page<'a> {
     pub german: (&'static str, &'a str),
     /// Links below each text: address, English, German.
     pub links: &'static [(&'static str, &'static str, &'static str)],
-    /// Whether the form for the password of the site is below the texts.
-    pub asks_password: bool,
+    /// The form below the texts.
+    pub form: Form,
 }
 
 const REPORT: (&str, &str, &str) = (
@@ -38,7 +50,7 @@ pub const UNKNOWN: Page<'static> = Page {
         "Unter dieser Adresse gibt es keine Seite.",
     ),
     links: &[],
-    asks_password: false,
+    form: Form::None,
 };
 
 /// A site has no such page.
@@ -46,7 +58,7 @@ pub const MISSING: Page<'static> = Page {
     english: ("Not found", "This site has no such page."),
     german: ("Nicht gefunden", "Diese Seite gibt es hier nicht."),
     links: &[("/", "Start page", "Startseite"), REPORT],
-    asks_password: false,
+    form: Form::None,
 };
 
 /// The script of a service worker was asked for (ADR 0032).
@@ -57,7 +69,7 @@ pub const WORKER: Page<'static> = Page {
         "Seiten können hier keinen Service Worker einrichten.",
     ),
     links: &[],
-    asks_password: false,
+    form: Form::None,
 };
 
 /// Something failed that is not the fault of the visitor.
@@ -68,7 +80,7 @@ pub const ERROR: Page<'static> = Page {
         "Bitte später noch einmal versuchen.",
     ),
     links: &[],
-    asks_password: false,
+    form: Form::None,
 };
 
 /// The warning before a public site.
@@ -82,7 +94,7 @@ pub const INTERSTITIAL: Page<'static> = Page {
         "Sie gehört nicht zum Betreiber dieses Servers, und niemand hat sie geprüft. Gib hier keine Passwörter oder Zahlungsdaten ein.",
     ),
     links: &[("", "Continue to the site", "Weiter zur Seite"), REPORT],
-    asks_password: false,
+    form: Form::None,
 };
 
 /// A site with a password, and a visitor who has not given it.
@@ -96,7 +108,7 @@ pub const PASSWORD: Page<'static> = Page {
         "Gib das Passwort ein, das du für diese Seite bekommen hast.",
     ),
     links: &[],
-    asks_password: true,
+    form: Form::Password,
 };
 
 /// The password was wrong.
@@ -137,6 +149,34 @@ impl WaitTexts {
     }
 }
 
+/// A text that can be read once, before anybody has. It says what is lost, because nobody can bring it back.
+pub const READ_ONCE: Page<'static> = Page {
+    english: (
+        "This text can be read once",
+        "Whoever opens it now is the only one who can: after that this address shows it to nobody any more, not even to you. That is also so when the connection breaks before all of it has arrived.",
+    ),
+    german: (
+        "Dieser Text lässt sich einmal lesen",
+        "Wer ihn jetzt öffnet, ist der Einzige: Danach zeigt diese Adresse ihn niemandem mehr, auch dir nicht. Das gilt auch, wenn die Verbindung abbricht, bevor er ganz angekommen ist.",
+    ),
+    links: &[],
+    form: Form::ReadOnce,
+};
+
+/// The same text afterwards, until its site ends.
+pub const ALREADY_READ: Page<'static> = Page {
+    english: (
+        "This text has been opened already",
+        "It could be read once. If it was not you who opened it, tell the person who gave you this address.",
+    ),
+    german: (
+        "Dieser Text wurde schon geöffnet",
+        "Er ließ sich einmal lesen. Wenn nicht du ihn geöffnet hast, sag es der Person, von der du diese Adresse hast.",
+    ),
+    links: &[],
+    form: Form::None,
+};
+
 /// The pages that Caddy sends: the name of the snippet, the status, the page.
 pub const PAGES: [(&str, &str, Page<'static>); 5] = [
     ("unknown", "404", UNKNOWN),
@@ -164,17 +204,27 @@ impl Page<'_> {
     }
 
     fn form(&self) -> String {
-        if !self.asks_password {
-            return String::new();
-        }
-        format!(
-            "<form method=\"post\" action=\"{UNLOCK_PATH}\">
+        match self.form {
+            Form::None => String::new(),
+            Form::Password => format!(
+                "<form method=\"post\" action=\"{UNLOCK_PATH}\">
 <p><label for=\"password\">Password / <span lang=\"de\">Passwort</span></label><br>
 <input id=\"password\" name=\"{PASSWORD_FIELD}\" type=\"password\" autocomplete=\"current-password\" required autofocus style=\"font: inherit; width: 100%; box-sizing: border-box; padding: 0.5rem\"></p>
 <p><button style=\"font: inherit; padding: 0.5rem 1.5rem\">Open / <span lang=\"de\">Öffnen</span></button></p>
 </form>
 "
-        )
+            ),
+            Form::ReadOnce => {
+                let (name, value) = CONFIRM_FIELD;
+                // No `autofocus`: a key that somebody presses by chance must not open it.
+                format!(
+                    "<form method=\"post\" action=\"{VIEW_PATH}\">
+<p><button name=\"{name}\" value=\"{value}\" style=\"font: inherit; padding: 0.5rem 1.5rem\">Read the text now / <span lang=\"de\">Text jetzt lesen</span></button></p>
+</form>
+"
+                )
+            }
+        }
     }
 
     /// The document, without a line feed at the end.
@@ -222,6 +272,16 @@ mod tests {
     }
 
     #[test]
+    fn only_the_page_before_the_text_has_the_button_that_opens_it() {
+        let html = READ_ONCE.html();
+        assert_eq!(html.matches("<form ").count(), 1);
+        assert!(html.contains("<form method=\"post\" action=\"/.stuffcloud/view\">"));
+        assert!(html.contains("<button name=\"read\" value=\"once\" "));
+        assert!(!html.contains("<input") && !html.contains("autofocus"));
+        assert!(!ALREADY_READ.html().contains("<form"));
+    }
+
+    #[test]
     fn a_page_says_the_same_in_both_languages() {
         let html = MISSING.html();
         assert!(html.contains("<title>Not found</title>"));
@@ -256,6 +316,16 @@ mod tests {
                 "Das war nicht das Passwort",
             ),
             (wait.page(), "Too many attempts", "Zu viele Versuche"),
+            (
+                READ_ONCE,
+                "This text can be read once",
+                "Dieser Text lässt sich einmal lesen",
+            ),
+            (
+                ALREADY_READ,
+                "This text has been opened already",
+                "Dieser Text wurde schon geöffnet",
+            ),
         ] {
             assert_eq!((page.english.0, page.german.0), (english, german));
             let html = page.html();
@@ -302,6 +372,8 @@ mod tests {
             PASSWORD,
             WRONG_PASSWORD,
             wait.page(),
+            READ_ONCE,
+            ALREADY_READ,
         ] {
             let html = page.html();
             assert!(!html.contains(['{', '}']) && !html.contains("<script"));

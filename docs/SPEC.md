@@ -91,7 +91,7 @@ Components
   a server: the site-password check, burn-after-reading and the abuse report
   (sections 8.3 and 8.6). Caddy asks it via `forward_auth` or proxies only those
   routes to it. It never opens the database: `app` writes a small file for it with the
-  sites that have a password, their hashes and the keys of its cookie, and nothing about accounts. It has
+  sites that have a password, their hashes and the keys of its cookie, the texts that can be read once, and nothing about accounts. It has
   no upload, account or admin code linked in (a CI gate), so a bug there is not
   reachable from outside. It has its own [review checklist](security/edge-review.md) and fuzz targets
   ([ADR 0060](adr/0060-the-edge-process-and-its-file.md)). How to run it: [EDGE.md](EDGE.md).
@@ -661,7 +661,9 @@ Rules
   passwords slow a visitor down and never lock anybody out ([ADR 0060](adr/0060-the-edge-process-and-its-file.md)). The owner sets, changes
   and removes it; each new one ends old access. When the answer says that a change is done, it holds for every visitor; until then, and after `503 still-served`, the site may be served as it was before (each step in between closes it, none opens it; [ADR 0063](adr/0063-the-password-of-a-site.md)).
 - Unlisted by default: unguessable name, `X-Robots-Tag: noindex`.
-- **Burn after reading** (view once), for text pastes only; enforced by `edge`.
+- **Burn after reading** (view once), for text pastes only; enforced by `edge`. The site shows a page that asks. Only its form reads the text, so a program that makes a preview does not. The first one gets it, also while `app` is
+  stopped, and it counts as read before its first byte is sent. No path leads to its files, it has no edit link, and with a password that comes first. The owner sees when it was read and nothing about who; the content is off the disk about
+  two minutes later. After a restore from a backup nobody gets the unread texts until the operator says what they are, and nothing is deleted before that ([ADR 0074](adr/0074-a-text-that-can-be-read-once.md)).
 
 ### 8.4 Quotas (admin-adjustable defaults)
 | | Anonymous | Account |
@@ -722,8 +724,8 @@ run at once, 4 for one account; lists of files come in pages (ADR 0057).
 `recovery_codes` (hashes), `sessions` (token and CSRF token as hashes, a random public id, timestamps, the way of the login),
 `invitations` and `password_resets` (token hashes, expiry, single use),
 `api_tokens` (owner, name, scopes, expiry), `sites` (id, owner?, zone, name, kind, state, expires_at, visibility,
-password_hash?, burn_after_read, usage), `site_drafts` (the version on its way in), `site_removals` (files that have to go),
-`site_name_holds` (chosen names of deleted sites), `site_files`, `site_texts` (what is a text), `site_edit_links`
+password_hash?, usage), `site_drafts` (the version on its way in), `site_removals` (files that have to go),
+`site_name_holds` (chosen names of deleted sites), `site_files`, `site_texts` (what is a text, whether it can be read once and when it was), `site_edit_links`
 (hash of the secret of an edit link), `builder_projects`, `reports`, `blocklist`, `zones` (domain,
 sub-level?, enabled, hosting roles, anonymous allowed, public allowed, interstitial,
 DNS provider reference), `zone_reserved_names`, `zone_hosters` (allow-list of accounts),
@@ -900,7 +902,7 @@ configuration can be managed as code.
   document; so do `user list|get|put` and `reset-link` for the accounts of persons, `session list|end|end-all` for their sessions (#512) and
   `settings get|put|delete <group>` for every settings group (A-09, ADR 0038; `put --managed <true|false>` for the mark of section
   10.2), `zone list|get|put|delete` for the zones (H-02; a command that changes what is served warns when it does not know `STUFFCLOUD_ROUTES_DIR`), and `invitation list|create|revoke` for the invitations.
-  `site list|get|take-down|delete` is for the sites of everybody (H-05), and so are `site set-password|remove-password` and `site set-edit-link|remove-edit-link` (ADR 0069); `site replace-keys` ends all access that was given for a password (ADR 0063). It has no upload: the storage belongs to the running app, which also deletes
+  `site list|get|take-down|delete` is for the sites of everybody (H-05), and so are `site set-password|remove-password` and `site set-edit-link|remove-edit-link` (ADR 0069); `site replace-keys` ends all access that was given for a password (ADR 0063), and `site settle-texts read|unread` says what the unread texts are that can be read once, after a restore or a lost file of `edge` (ADR 0074). It has no upload: the storage belongs to the running app, which also deletes
   the files after a command, and the API takes them from the host as from anywhere.
 
 ### 10.6 Declarative configuration
@@ -974,7 +976,8 @@ zones:
 - Containers: one static binary per service on a `distroless` (or `scratch`)
   base, no shell, non-root user, read-only root filesystem, all capabilities
   dropped, `no-new-privileges`; only the data directory and the directories of the sites are writable, and `edge`
-  writes nothing: it gets the directory of its own file read-only, and never the data directory (ADR 0060).
+  writes nothing but empty marks into the directory of `STUFFCLOUD_EDGE_MARKS_DIR`: it gets the directory of its own file read-only,
+  and never the data directory (ADR 0060, ADR 0074).
 - Backups: a documented data directory (SQLite + site files) picked up by the
   homelab Restic job; temporary sites may be excluded. The database and the site files belong together: restore both from the same
   moment, or a site can show, and a copy of an account can have, files of another account (ADR 0058). Without a secrets key the database holds
@@ -990,7 +993,7 @@ zones:
   that has files of sites is not deleted, because nobody would delete them. What is stored about an account and for
   how long: [ACCOUNT-DATA.md](ACCOUNT-DATA.md).
 - Hosting needs `STUFFCLOUD_SITES_DIR` (the files) and `STUFFCLOUD_ROUTES_DIR` (which sites are served), writable for `app` and read-only for Caddy. One
-  process at a time uses the first. It must be neither `STUFFCLOUD_DATA_DIR` nor inside it nor around it (the start is refused): Caddy would get the database. The same holds for `STUFFCLOUD_ROUTES_DIR`, and between the two. Passwords for sites need `edge` and `STUFFCLOUD_EDGE_DIR`, a directory of its own apart from all of these ([EDGE.md](EDGE.md)). `STUFFCLOUD_SITES_RESERVE_MB`
+  process at a time uses the first. It must be neither `STUFFCLOUD_DATA_DIR` nor inside it nor around it (the start is refused): Caddy would get the database. The same holds for `STUFFCLOUD_ROUTES_DIR`, and between the two. Passwords for sites need `edge` and `STUFFCLOUD_EDGE_DIR`, a directory of its own apart from all of these, and texts that can be read once `STUFFCLOUD_EDGE_MARKS_DIR` too ([EDGE.md](EDGE.md)). `STUFFCLOUD_SITES_RESERVE_MB`
   (default 1000) stays free on its disk: with less, uploads and new versions are answered with `503`, while publishing and deleting go on. With an open sign-up give the sites a disk
   of their own that has enough inodes, and see what ADR 0057 (addendum) says about the limits. A copy of it and of the database belong together: with an older database the app deletes no more than 10 unknown versions, and no
   unknown site. When the directory has no site although the database knows sites with files, the app does not use it and says so: probably a disk is not mounted. Do not back
@@ -1238,7 +1241,8 @@ Test layers and what each must cover:
 - **Edge tests**: the public routes in isolation, with hostile `Host`, cookie and
   header combinations; the response headers (CSP, `nosniff`, COOP, `noindex`)
   asserted for every kind of hosted content. `tests/serving/test_edge.py` runs the real `edge` behind the real Caddy, `test_site_passwords.py` the real `app` too; fuzz
-  targets `site_address`, `password_form` and `site_pass`, and `forwarded_for` for the address of the client.
+  targets `site_address`, `password_form`, `read_once` and `site_pass`, and `forwarded_for` for the address of the client. Texts that can be read once (ADR 0074): of many visitors at one moment one gets it
+  (`test_texts_once.py`, with the real `app`, `edge` and Caddy), and no failure or crash at any step of `app` shows one twice (`crates/app/src/text_reads_tests.rs`).
 - **Text tests** (hosted texts, ADR 0064): one corpus of attacks goes into every place where a text of a stranger gets into a page (code in
   every language, Markdown, raw files, names, titles). A strict reader, which knows the few elements that a page may have, reads every page of
   the tests and of the fuzz target `text_page`. A test and the fuzz target `text_repeat` repeat short pieces up to the largest size: time and memory have to grow with the length only. The same site is served by the real Caddy and opened in both browsers, on a site whose headers

@@ -7,7 +7,11 @@ use hyper::header::{CONTENT_TYPE, HeaderName, HeaderValue, LOCATION, RETRY_AFTER
 use hyper::{Response, StatusCode};
 use stuffcloud_core::cookie::SetCookie;
 use stuffcloud_core::headers::HeaderSet;
-use stuffcloud_core::platform_page::{ERROR, PASSWORD, Page, UNKNOWN, WRONG_PASSWORD, WaitTexts};
+use stuffcloud_core::platform_page::{
+    ALREADY_READ, ERROR, Form, MISSING, PASSWORD, Page, READ_ONCE, UNKNOWN, WRONG_PASSWORD,
+    WaitTexts,
+};
+use stuffcloud_core::read_once::{ReadId, TEXT_HEADER};
 
 /// An answer of `edge`.
 pub type Answer = Response<Full<Bytes>>;
@@ -27,10 +31,9 @@ fn with_headers(status: StatusCode, set: HeaderSet, body: String) -> Answer {
 }
 
 fn page(status: StatusCode, page: &Page<'_>) -> Answer {
-    let set = if page.asks_password {
-        HeaderSet::PageForm
-    } else {
-        HeaderSet::Page
+    let set = match page.form {
+        Form::None => HeaderSet::Page,
+        Form::Password | Form::ReadOnce => HeaderSet::PageForm,
     };
     let mut answer = with_headers(status, set, page.html());
     let html = HeaderValue::from_static("text/html; charset=utf-8");
@@ -43,6 +46,36 @@ fn page(status: StatusCode, page: &Page<'_>) -> Answer {
 #[must_use]
 pub fn unknown() -> Answer {
     page(StatusCode::NOT_FOUND, &UNKNOWN)
+}
+
+/// A text that can be read once has one page and no other.
+#[must_use]
+pub fn missing() -> Answer {
+    page(StatusCode::NOT_FOUND, &MISSING)
+}
+
+/// The page that asks whether the text is to be shown now.
+#[must_use]
+pub fn ask_read_once() -> Answer {
+    page(StatusCode::OK, &READ_ONCE)
+}
+
+/// Somebody has read the text.
+#[must_use]
+pub fn already_read() -> Answer {
+    page(StatusCode::GONE, &ALREADY_READ)
+}
+
+/// Caddy sends this version of the text now. The only answer with this header, and only after the mark is on the disk.
+#[must_use]
+pub fn read_now(id: ReadId) -> Answer {
+    let name = HeaderName::from_bytes(TEXT_HEADER.as_bytes());
+    let (Ok(name), Ok(id)) = (name, HeaderValue::from_str(&id.name())) else {
+        return unavailable();
+    };
+    let mut answer = with_headers(StatusCode::OK, HeaderSet::Page, String::new());
+    let _new = answer.headers_mut().insert(name, id);
+    answer
 }
 
 /// Nobody gets in, because `edge` cannot know who may.

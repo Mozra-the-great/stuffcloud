@@ -47,7 +47,7 @@
 5. **Keys**: 32 random bytes with the time they were made. After 7 days there is a new one; the one before counts for 12 hours more, as long as a cookie lives. What counts is the distance between two times, so a clock that was wrong
    keeps no key for ever. `POST /api/v1/admin/pass-keys/replace` (`admin:zones:write`) and `stuffcloud-app site replace-keys` make new ones at once.
 6. **Marks**: the table `edge_file` has the last mark and the one on its way (ADR 0060, decision 5). They are moved only if nobody changed them since they were read, so keys that somebody asks for during a pass are not lost. A file with another mark, a missing
-   one and a broken one all mean new keys: there is no note that `app` deleted it, because the only price is that visitors give the password again. Texts that are read once (part 4 of H-19) will need that note, or something better.
+   one and a broken one all mean new keys: there is no note that `app` deleted it, because the only price is that visitors give the password again. Texts that are read once need that note, and have it since [ADR 0074](0074-a-text-that-can-be-read-once.md).
 7. **`STUFFCLOUD_EDGE_DIR`** says where the file is. It cannot overlap with one of the other directories, and needs `STUFFCLOUD_ROUTES_DIR`. **Without it nobody can set a password** (`409 site-passwords-not-configured`, and `site_passwords: false` in
    `GET /api/v1/hosting`), but one can be removed. If it is taken away later, the routes still ask, so nobody new gets in, and `app` and the host commands warn.
 8. **Rights**: the file is `0640` and belongs to `app`. `edge` runs as a user of its own **with the group of `app`**. The main database stays `0600`, and `edge` does not get that directory.

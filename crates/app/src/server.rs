@@ -151,8 +151,9 @@ fn v1(path: &str) -> String {
 /// For the same reason every write of the settings groups `smtp` and `signup` is
 /// `Requirement::StepUp(admin:settings:write)` (#320, ADR 0026), and so is one of `oidc` ([`oidc_table`]): the `smtp` group decides where
 /// the reset mail goes (a server of one's own receives every reset link), the `signup` group
-/// whether anyone may register a lasting account. The other settings groups turn nobody into a
-/// session or an account and stay `admin:settings:write`.
+/// whether anyone may register a lasting account. Every write of `second-factor` needs the step-up too
+/// ([`factor_table`], ADR 0077): a token could otherwise take away the rule that it is subject to itself. The other
+/// settings groups turn nobody into a session or an account and stay `admin:settings:write`.
 ///
 /// An account that needs a second factor and has none passes the public routes and those marked
 /// `while_setting_up` (ADR 0077): what it takes to set one up, to log out and to delete the account. A route

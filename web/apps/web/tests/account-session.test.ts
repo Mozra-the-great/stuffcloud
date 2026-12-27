@@ -729,6 +729,7 @@ describe('a session that needs a second factor first (ADR 0077)', () => {
     expect(toasts).toHaveLength(1);
     expect(toasts[0]?.message).toContain(SAID);
     expect(toasts[0]?.duration).toBe(0);
+    expect(toasts[0]?.key).toBe('second-factor');
     expect(toasts[0]?.action?.label).toBe('Manage the second factor');
     toasts[0]?.action?.onclick();
     expect(opened.mock.calls).toEqual([['/account/second-factor', '_blank', 'noopener']]);

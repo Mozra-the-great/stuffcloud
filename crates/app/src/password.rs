@@ -1052,17 +1052,21 @@ mod tests {
     async fn what_is_easy_to_guess() {
         let names = ["quokka", "lichen@example.com"];
         let here = cheap().for_host("pelican.example.org");
-        for (password, easy) in [
+        // The message says which one it was by its number: no password belongs into an output, not even one of a test.
+        for (number, (password, easy)) in [
             ("password1234", true),
             ("quokka123456", true),
             ("lichen123456", true),
             ("pelican12345", true),
             ("marmalade123", false),
-        ] {
-            assert_eq!(here.easy_now(password, &names), easy, "{password}");
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(here.easy_now(password, &names), easy, "number {number}");
             for whose in [PasswordOf::Account, PasswordOf::Site] {
                 let asked = here.easy(password, &names, whose).await;
-                assert_eq!(asked.unwrap(), easy, "{password}");
+                assert_eq!(asked.unwrap(), easy, "number {number}");
             }
         }
         assert!(!cheap().easy_now("pelican12345", &names));

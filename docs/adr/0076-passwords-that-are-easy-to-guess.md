@@ -22,7 +22,7 @@
    - three words at most in all, where the same one again and again counts once;
    - four more digits or signs next to a word, two without one. A letter counts as two. Without a word a year, a date and a pair of equal digits count as one, because long random numbers have them by chance.
 
-   The words are about 1,900, German and English, about 13 KB in the program, and nothing is loaded or hashed.
+   The words are about 1,900, German and English, about 14 KB in the program, and nothing is loaded or hashed.
 2. **The rule against false alarms**: a word is enough when three of its letters or more are in none of these pieces, and so are four words of any kind. Two different ordinary words usually pass, but not always: a second one that is short, or partly a row of keys, can count as
    free characters. So hardly any passphrase of three words is refused (one of 199,992 below), and one like "the new secret password" passes too, of which each word is known.
 3. **Names** count like the word "password": the login name, the parts of the e-mail address, "stuffcloud", and the host of the app address with its parts. There is no setting for a name of the instance, so its address is its name. For the password
@@ -35,7 +35,7 @@
 7. **The file of the operator adds to this.** It is compared exactly, as before.
 8. **The answer says why and what helps** (another word or two), and never which part was found. The web app has no copy of the words.
 9. **The work is bounded by the length of the password**: at most 256 characters, and the ways to take them apart are counted place by place instead of tried one after the other. Names that lead from one place to the same other one count once, so an e-mail address with 73 equal
-   or similar parts costs what one part costs. The worst passwords and names that we found take 2 to 3 ms (release build), a usual password 0.3 ms.
+   or similar parts costs what one part costs. The worst passwords and names that we found take 3 to 4 ms (release build), a usual password 0.3 ms.
 10. **The question comes last and waits like a hash**: only when every other rule holds, with a place in the queue of the password hashes, and on the blocking pool. So nobody keeps the threads busy that serve requests, and a full queue answers 429 as before.
 
 ## Where the words come from

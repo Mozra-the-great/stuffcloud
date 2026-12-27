@@ -374,6 +374,30 @@ fn the_work_for_one_password_is_bounded() {
     }
 }
 
+/// The most work that a search for it has found: a digit that stands for two letters, names of all lengths out of both, and
+/// 63 ordinary words that lie over each other.
+#[test]
+fn the_most_work_that_was_found_is_bounded() {
+    let password = format!(
+        "{}{}",
+        "1".repeat(142),
+        "vju11ane1enaw1111amscaro11namer1kar1navypferdemonday1sabe11as1adam1ange1skypek1ngamer1came1kevajan1najoanna1eon1ea"
+    );
+    assert_eq!(password.chars().count(), MAX_PASSWORD_CHARS);
+    let login = format!("{}.{}", "l".repeat(24), "l".repeat(6));
+    let parts = |lengths: std::ops::RangeInclusive<usize>| -> String {
+        lengths
+            .map(|n| if n % 2 == 0 { "i" } else { "l" }.repeat(n))
+            .collect::<Vec<_>>()
+            .join(".")
+    };
+    let address = format!("{}@{}", parts(3..=10), parts(11..=21));
+    let names = [login.as_str(), address.as_str(), "cloud.example.org"];
+    let work = work(&password, &names);
+    assert!((300_000..=450_000).contains(&work), "{work}");
+    let _verdict = easy_to_guess(&password, &names);
+}
+
 /// From one place there are never more pieces than there are places to go to, for each kind of piece.
 #[test]
 fn equal_and_alike_names_count_once() {

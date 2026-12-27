@@ -6,12 +6,10 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::account::{
-    MAX_PASSWORD_BYTES, PasswordContext, PasswordPolicy, PasswordProblem, PasswordWeakness,
-    bounded, normalize_password,
+    MAX_PASSWORD_BYTES, PasswordContext, PasswordPolicy, bounded, normalize_password,
 };
 use crate::api_token::parse_timestamp;
 use crate::body::{Action, Writable};
-use crate::easy_password::easy_to_guess;
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
 use crate::hosting::Visibility;
 use crate::lifetime::{Lifetime, Preset};
@@ -138,9 +136,9 @@ impl fmt::Debug for SitePasswordRequest {
     }
 }
 
-/// Every rule that a password of a site breaks. `weakness`: what the caller found out about it.
+/// Every rule that a password of a site breaks. `breached`: it is on the list of the operator.
 #[must_use]
-pub fn site_password_errors(password: &str, weakness: Option<PasswordWeakness>) -> Vec<FieldError> {
+pub fn site_password_errors(password: &str, breached: bool) -> Vec<FieldError> {
     let mut errors = Vec::new();
     bounded(password, MAX_PASSWORD_BYTES, "password", &mut errors);
     if !errors.is_empty() {
@@ -161,28 +159,23 @@ pub fn site_password_errors(password: &str, weakness: Option<PasswordWeakness>) 
         email: None,
     };
     let policy = PasswordPolicy::new(MIN_SITE_PASSWORD_CHARS).unwrap_or_default();
-    errors.extend(policy.field_errors(password, &nobody, weakness, &pointer));
+    errors.extend(policy.field_errors(password, &nobody, breached, &pointer));
     errors
 }
 
-/// The error of a password that is the name of its site or the address `<name>.<site base>`, in any case, or little more than that
-/// ([`easy_to_guess`]): the first thing that somebody tries. The request does not say which site it is, so this comes once the site is known.
+/// The error of a password that is the name of its site or the address `<name>.<site base>`, in any case: the first thing that somebody
+/// tries. The request does not say which site it is, so this comes once the site is known.
 #[must_use]
 pub fn site_password_names_site(password: &str, name: &str, address: &str) -> Option<FieldError> {
     let folded = normalize_password(password).to_lowercase();
     let is = |text: &str| folded == text.to_lowercase();
-    let detail = if is(name) || is(address) {
-        "the password must not be the name or the address of the site".to_owned()
-    } else if easy_to_guess(password, &[name, address]) {
-        PasswordProblem::Easy.to_string()
-    } else {
-        return None;
-    };
-    Some(FieldError::new(
-        JsonPointer::root().key("password"),
-        FieldErrorCode::InvalidValue,
-        detail,
-    ))
+    (is(name) || is(address)).then(|| {
+        FieldError::new(
+            JsonPointer::root().key("password"),
+            FieldErrorCode::InvalidValue,
+            "the password must not be the name or the address of the site",
+        )
+    })
 }
 
 impl Action for SitePasswordRequest {
@@ -190,7 +183,7 @@ impl Action for SitePasswordRequest {
     const OPTIONAL: &'static [&'static str] = &[];
 
     fn validate(&self) -> Vec<FieldError> {
-        site_password_errors(&self.password, None)
+        site_password_errors(&self.password, false)
     }
 }
 
@@ -513,9 +506,8 @@ mod tests {
 
     #[test]
     fn the_password_of_a_site_can_be_said_on_the_telephone_but_not_guessed() {
-        let details = |password: &str, breached: bool| -> Vec<String> {
-            let errors =
-                site_password_errors(password, breached.then_some(PasswordWeakness::Listed));
+        let details = |password: &str, breached| -> Vec<String> {
+            let errors = site_password_errors(password, breached);
             assert!(
                 errors
                     .iter()
@@ -563,23 +555,7 @@ mod tests {
                 "the password must not be the name or the address of the site"
             );
         }
-        for easy in [
-            "holiday-photos-2026",
-            "holiday photos",
-            "Holidayphotos1!",
-            "example.org",
-        ] {
-            assert_eq!(
-                refused(easy).unwrap().detail,
-                PasswordProblem::Easy.to_string(),
-                "{easy}"
-            );
-        }
-        for good in [
-            "holiday-photos of the seaside",
-            "marmalade",
-            "seaside.example.org",
-        ] {
+        for good in ["holiday-photos-2026", "holiday photos", "example.org", ""] {
             assert_eq!(refused(good), None, "{good}");
         }
     }

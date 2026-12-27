@@ -161,8 +161,9 @@ async fn the_password_of_a_site() {
         "sunshine",
         "app.example.com",
         "stuffcloud",
-        "garden2026!",
-        "Garden Example",
+        // Two ordinary words, of which one is the name of the site or its owner.
+        "garden-monkey",
+        "alice-monkey",
     ] {
         let reply = hosted
             .ask(

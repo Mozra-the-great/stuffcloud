@@ -147,7 +147,7 @@ use std::time::Duration;
 
 use stuffcloud_db::{Database, DbError, Served, SiteFiles, served};
 
-use stuffcloud_core::account::{Login, PasswordContext};
+use stuffcloud_core::account::{Login, PasswordContext, PasswordProblem};
 use stuffcloud_core::api_token::{ApiSecret, ServiceAccountSpec, TokenSpec};
 use stuffcloud_core::body::Writable;
 use stuffcloud_core::csrf::Origin;
@@ -972,11 +972,13 @@ fn bootstrap_admin_hash(
             .as_ref()
             .map(stuffcloud_core::account::Email::as_str),
     };
-    let weakness = to_come
-        .then(|| passwords.weakness(password, &context))
-        .flatten();
-    let problems = passwords.policy().check(password, &context, weakness);
-    if let Some(problem) = problems.first() {
+    let breached = to_come && passwords.breached(password);
+    let problems = passwords.policy().check(password, &context, breached);
+    let easy = || {
+        let names = [context.login, context.email.unwrap_or_default()];
+        (to_come && passwords.easy_now(password, &names)).then_some(PasswordProblem::Easy)
+    };
+    if let Some(problem) = problems.first().copied().or_else(easy) {
         return Err(format!("STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD: {problem}"));
     }
     passwords.hash_now(password).map(Some)
@@ -1842,7 +1844,7 @@ mod tests {
                 refusal(&with_first_admin(dir.path(), easy)),
                 format!(
                     "STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD: {}",
-                    stuffcloud_core::account::PasswordProblem::Easy
+                    PasswordProblem::Easy
                 ),
                 "{easy}"
             );

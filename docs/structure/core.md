@@ -67,7 +67,7 @@ Domain types and validation, API building blocks. No I/O.
 - `api_token.rs`: API tokens: secret format + visible prefix, token names, expiry timestamps, the `TokenSpec` shape,
   `check_grant`: subset + expiry rules
 - `audit.rs`: the query of the audit log, its retention; ADR 0035
-- `easy_password.rs`: which passwords are easy to guess: our own words and rules, bounded in time; ADR 0076
+- `easy_password.rs`: which passwords are easy to guess: words and rules, bounded in time; ADR 0076
 - `sign_in_change.rs`: the kinds of changes to the ways to log in and to API tokens; ADR 0040, ADR 0042
 
 ## Ways to log in (`src/`)

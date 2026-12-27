@@ -3,8 +3,8 @@
 //!
 //! - **Write-only.** No answer has the password or its hash; a site says only whether it has one.
 //! - **Everything cheap comes before the hash**: the pace of the account, whether this instance can ask for passwords, whether the site
-//!   is there and as the caller has seen it, and the rule. A hash runs in the queue of the logins, one for all sites at a time
-//!   ([`crate::password::Passwords::hash_for_site`]).
+//!   is there and as the caller has seen it, and the rule. Whether the password is easy to guess is asked last. That and the hash run
+//!   in the queue of the logins, one for all sites at a time ([`crate::password::Passwords::hash_for_site`]).
 //! - **Every `PUT` is a new password**, also with the same text: whoever is in has to give it again.
 //! - The answer comes when `edge` and the web server know it ([`crate::edge_file`]).
 
@@ -14,8 +14,9 @@ use axum::extract::{Path, State};
 use axum::http::Request;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
-use stuffcloud_core::account::PasswordContext;
+use stuffcloud_core::account::PasswordProblem;
 use stuffcloud_core::etag::EntityTag;
+use stuffcloud_core::field::JsonPointer;
 use stuffcloud_core::site_pass::{PasswordVersion, VERSION_BYTES};
 use stuffcloud_core::site_request::{
     SitePasswordRequest, site_password_errors, site_password_names_site,
@@ -24,7 +25,8 @@ use stuffcloud_db::{Database, Site, SitePassword, Whose, WriteContext};
 use utoipa::ToSchema;
 
 use crate::accounts::{action_of, parse_body};
-use crate::password::Passwords;
+use crate::auth::Authentication;
+use crate::password::{PasswordOf, Passwords};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{precondition_failed, preconditions};
 use crate::sites::{
@@ -47,11 +49,7 @@ pub(crate) fn not_configured() -> Problem {
 }
 
 fn check_rule(password: &str, passwords: &Passwords) -> Result<(), Problem> {
-    let nobody = PasswordContext {
-        login: "",
-        email: None,
-    };
-    let errors = site_password_errors(password, passwords.weakness(password, &nobody));
+    let errors = site_password_errors(password, passwords.breached(password));
     if errors.is_empty() {
         Ok(())
     } else {
@@ -59,10 +57,16 @@ fn check_rule(password: &str, passwords: &Passwords) -> Result<(), Problem> {
     }
 }
 
-/// Refuses the name and the address of the site, and what is easy to guess for somebody who knows them.
+/// Refuses the name and the address of the site.
 fn check_names(password: &str, site: &Site) -> Result<(), Problem> {
     site_password_names_site(password, &site.name, &site.address)
         .map_or(Ok(()), |error| Err(Problem::validation(vec![error])))
+}
+
+/// 422 for one that somebody guesses who knows the instance, the site or its owner.
+fn easy() -> Problem {
+    let pointer = JsonPointer::root().key("password");
+    Problem::validation(vec![PasswordProblem::Easy.field_error(&pointer)])
 }
 
 /// A password that was never used before.
@@ -90,6 +94,8 @@ async fn set_inner(
         return Err(not_configured());
     }
     let whose = Host::of(&parts)?.whose();
+    let caller = Authentication::of(&parts);
+    let login = caller.user().map_or("", |user| user.login.as_str());
     let (wanted, conditions) = (key.clone(), preconditions(&parts.headers)?);
     let site = run(state, move |db| {
         let site = find(db, &wanted, whose)?;
@@ -101,6 +107,13 @@ async fn set_inner(
     })
     .await?;
     check_names(&request.password, &site)?;
+    let names = [site.name.as_str(), site.address.as_str(), login];
+    if passwords
+        .easy(&request.password, &names, PasswordOf::Site)
+        .await?
+    {
+        return Err(easy());
+    }
     // A dry run writes nothing, so nothing has to be hashed.
     let hash = if ctx.dry_run {
         String::new()
@@ -272,8 +285,13 @@ pub(crate) fn host_step(
             let request: SitePasswordRequest = action_of(document)?;
             check_rule(&request.password, passwords)?;
             // One that cannot be read is refused below.
-            if let Some((site, _owner)) = anybodys(db, id)? {
+            if let Some((site, owner)) = anybodys(db, id)? {
                 check_names(&request.password, &site)?;
+                let owner = owner.unwrap_or_default();
+                let names = [site.name.as_str(), site.address.as_str(), &owner];
+                if passwords.easy_now(&request.password, &names) {
+                    return Err(easy());
+                }
             }
             let hash = passwords
                 .hash_now(&request.password)

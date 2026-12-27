@@ -22,29 +22,49 @@
    - three words at most in all, where the same one again and again counts once;
    - four more digits or signs next to a word, two without one. A letter counts as two. Without a word a year, a date and a pair of equal digits count as one, because long random numbers have them by chance.
 
-   The words are about 2,000, German and English, about 16 KB in the program, and nothing is loaded or hashed. They were written for this from general knowledge. The lists named below were used to measure, and what was missed showed which kinds of words were missing (teams,
-   bands, brands, places and so on). No list was copied, and there is no data of persons.
-2. **The rule against false alarms**: a word is enough when three of its letters or more are in none of these pieces, and so are two different ordinary ones, or four words of any kind. So a passphrase passes, even one like "the new secret password", of which each word is known.
+   The words are about 1,900, German and English, about 13 KB in the program, and nothing is loaded or hashed.
+2. **The rule against false alarms**: a word is enough when three of its letters or more are in none of these pieces, and so are four words of any kind. Two different ordinary words usually pass, but not always: a second one that is short, or partly a row of keys, can count as
+   free characters. So hardly any passphrase of three words is refused (one of 199,992 below), and one like "the new secret password" passes too, of which each word is known.
 3. **Names** count like the word "password": the login name, the parts of the e-mail address, "stuffcloud", and the host of the app address with its parts. There is no setting for a name of the instance, so its address is its name. For the password
-   of a site, the name and the address of the site count too. A part of a name with fewer than three characters is ignored: it would be found by chance everywhere, so a very short name refuses nothing.
+   of a site, the name and the address of the site and the login name of its owner count too. A part of a name with fewer than three characters is ignored: it would be found by chance everywhere, so a very short name refuses nothing.
 4. **How it is compared**: NFKC, without case and accents, and a digit or sign that is often written for a letter counts as that letter too (`P@ssw0rd`). Spaces and `-_.,` between the pieces are ignored, but only if eight characters remain and at most a third of
-   the password goes. A password that is made of signs stays what it is. What is hashed does not change.
+   the password goes. One sign that is always the same between all characters (`p.a.s.s.w.o.r.d`) goes in any case. A password that is made of signs stays what it is. What is hashed does not change.
 5. **Everywhere a password is set**: sign-up, invitation, reset, change, the first admin, and the password of a site through the API and on the host. The minimum lengths stay (12 for accounts, 8 for sites).
 6. **Existing passwords go on working**, at the login and at the step-up: nothing is checked there. The password in the variables of the first admin is checked only while that account is still to be made. Later the variables are ignored, and an instance that
    still has them must start after an update.
 7. **The file of the operator adds to this.** It is compared exactly, as before.
 8. **The answer says why and what helps** (another word or two), and never which part was found. The web app has no copy of the words.
-9. **The work is bounded**: at most 256 characters, and the ways to take them apart are counted place by place instead of tried one after the other. The longest password with the most ways takes 2.4 ms (release build).
+9. **The work is bounded by the length of the password**: at most 256 characters, and the ways to take them apart are counted place by place instead of tried one after the other. Names that lead from one place to the same other one count once, so an e-mail address with 73 equal
+   or similar parts costs what one part costs. The worst passwords and names that we found take 2 to 3 ms (release build), a usual password 0.3 ms.
+10. **The question comes last and waits like a hash**: only when every other rule holds, with a place in the queue of the password hashes, and on the blocking pool. So nobody keeps the threads busy that serve requests, and a full queue answers 429 as before.
+
+## Where the words come from
+
+- The first part (words of a login form, everyday words, first names) was written from general knowledge.
+- Then two lists of common passwords were measured (the two in the first table below), **and we looked at what the rules missed.** About 1,300 words and names were added after that, by kinds: teams, bands, brands, places, animals, jobs and so on. At least 130 of them are
+  words that we had seen among the misses. No list was copied, but this part is not independent of the lists.
+- Later we took out what hardly anybody would write down without having seen it on a list (whole sentences, names of bands and of celebrities, most insults), and added words around self-hosting.
+- There are no names or addresses of accounts in the words. First names are there because they are common.
 
 ## What it covers
 
-Measured on 2026-12-26 with two files of SecLists (`100k-most-used-passwords-NCSC.txt`, `xato-net-10-million-passwords-100000.txt`), without any name. Each number is "refused of those that are long enough".
+Measured on 2026-12-27 with files of SecLists, without any name. Each number is "refused of those that are long enough".
+
+The first two lists (`100k-most-used-passwords-NCSC.txt`, `xato-net-10-million-passwords-100000.txt`) are the ones that showed us what was missing, so **these numbers are better than those of a list that we did not know**:
 
 | Among the first | NCSC, 8 characters (sites) | xato, 8 characters | NCSC, 12 characters (accounts) | xato, 12 characters |
 |---|---|---|---|---|
-| 1,000 lines | 297 of 335 (89 %) | 176 of 203 (87 %) | 5 of 9 | none is long enough |
-| 10,000 lines | 2,277 of 3,884 (59 %) | 2,202 of 3,336 (66 %) | 48 of 72 (67 %) | 17 of 24 (71 %) |
-| 100,000 lines | 24,182 of 47,324 (51 %) | 24,182 of 39,329 (61 %) | 389 of 1,212 (32 %) | 199 of 488 (41 %) |
+| 1,000 lines | 290 of 335 (87 %) | 164 of 203 (81 %) | 5 of 9 | none is long enough |
+| 10,000 lines | 2,162 of 3,884 (56 %) | 2,160 of 3,336 (65 %) | 44 of 72 (61 %) | 15 of 24 (63 %) |
+| 100,000 lines | 23,563 of 47,324 (50 %) | 23,994 of 39,329 (61 %) | 372 of 1,212 (31 %) | 188 of 488 (39 %) |
+
+The third one (`Language-Specific/German_common-password-list-top-100000.txt`) played no part in choosing the words, and we looked only at the numbers, not at what was missed:
+
+| Among the first | German, 8 characters (sites) | German, 12 characters (accounts) |
+|---|---|---|
+| 1,000 lines | 396 of 576 (69 %) | 12 of 16 |
+| 10,000 lines | 3,344 of 6,790 (49 %) | 143 of 316 (45 %) |
+| 100,000 lines | 29,061 of 81,979 (35 %) | 1,614 of 7,661 (21 %) |
 
 What is missed: words of other languages, Russian words typed on an English keyboard, rarer names and words, and strings that look random and are on the lists because of programs that used them. An operator who wants those refused gives a file.
 
@@ -52,9 +72,9 @@ False alarms, with 50,000 random passwords per kind (fewer where some were too s
 
 | Random password | Refused |
 |---|---|
-| 3 or 4 words, together or with spaces | 0 of 199,992 |
-| 2 words, at least 12 characters | 122 of 89,905 (0.14 %) |
-| 1 word, at least 8 characters | 880 of 21,376 (4 %) |
+| 3 or 4 words, together or with spaces | 1 of 199,992 (`junegutschange`: rows of months and letters, and one word) |
+| 2 words, at least 12 characters | 130 of 89,905 (0.14 %) |
+| 1 word, at least 8 characters | 897 of 21,376 (4 %) |
 | 12 or 16 letters and digits | 1 of 100,000 |
 | 12 or 16 letters, digits and signs | 0 of 100,000 |
 | 8 letters and digits; 8 letters, digits and signs | 43 and 8 of 50,000 |

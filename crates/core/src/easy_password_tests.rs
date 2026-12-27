@@ -48,6 +48,20 @@ fn what_is_tried_first_is_easy() {
         "Smith-Alice-1987",
         "cloud.example.org",
         "ExampleCloud1!",
+        // Along the keys, also with shift and on a German keyboard.
+        "asdfghjkl;'",
+        "qwertzuiopü+",
+        "asdfghjklöä#",
+        "yxcvbnm,.-",
+        "!QAZ@WSX#EDC",
+        // The same sign between all characters.
+        "p.a.s.s.w.o.r.d",
+        "m*o*n*k*e*y*1",
+        "nextcloud-docker",
+        // The same small word more often than a password may have words.
+        "unserunserunserunser1",
+        "Raspberry2026!",
+        "changepassword now",
         // Full width letters are the same letters.
         "\u{ff50}\u{ff41}\u{ff53}\u{ff53}word1234",
     ] {
@@ -73,6 +87,8 @@ fn a_word_that_is_not_listed_or_a_second_one_is_enough() {
         "alice's long passphrase",
         "vK9#qLw2",
         "x7Gp2mQz9RtL",
+        "x.7.G.p.2.m.Q.z",
+        "p.a-s.s.w.o.r-d.v.k.q",
         "481516472093",
         // Years, dates and pairs are in many random numbers.
         "198722051133",
@@ -225,6 +241,15 @@ fn signs_between_the_pieces() {
     // Eight characters have to be left.
     assert_eq!(folded("abc-defgh"), "abcdefgh");
     assert_eq!(folded("abc-defg"), "abc-defg");
+    // Between all characters it goes whatever is left, but only one sign that is always the same.
+    assert_eq!(folded("a.b.c.d"), "abcd");
+    assert_eq!(folded("a*b*c*"), "abc");
+    assert_eq!(folded("a*b*c-"), "a*b*c-");
+    assert_eq!(folded("a.b.cd"), "a.b.cd");
+    assert_eq!(folded(".a.b.c"), ".a.b.c");
+    assert_eq!(folded("a...b"), "a...b");
+    assert_eq!(folded("a1b1c1"), "a1b1c1");
+    assert_eq!(folded("a"), "a");
     // And a third of the password at most goes.
     assert_eq!(folded("ab-cd-ef-gh-"), "abcdefgh");
     assert_eq!(folded("ab-cd-ef-gh--"), "ab-cd-ef-gh--");
@@ -299,38 +324,96 @@ fn the_lists_are_written_as_they_are_compared() {
     }
 }
 
-/// The number of ways to take a password apart grows without end; the work must not. It is counted in pieces, because a clock
-/// says more about the machine: a repetition has the most, one from every place to every later one.
+/// The pieces that all questions about one password look at, one after the other.
+fn work(password: &str, names: &[&str]) -> usize {
+    let count = |pieces: &Pieces| pieces.iter().map(Vec::len).sum::<usize>();
+    let parts = Parts::of(&without_separators(fold(password)), names);
+    let common = count(&parts.common);
+    let words: usize = parts.ordinary.iter().map(count).sum();
+    // Once without an ordinary word, and once for each that is in the password.
+    let questions = parts.ordinary.len().saturating_add(1);
+    common.saturating_mul(questions).saturating_add(words)
+}
+
+/// The number of ways to take a password apart grows without end; the work must not, whatever the names are. It is counted in
+/// pieces, because a clock says more about the machine.
 #[test]
-fn the_longest_password_has_a_limited_number_of_pieces() {
+fn the_work_for_one_password_is_bounded() {
     let fill =
-        |unit: &str| -> Vec<char> { unit.chars().cycle().take(MAX_PASSWORD_CHARS).collect() };
-    let most = MAX_PASSWORD_CHARS * MAX_PASSWORD_CHARS;
-    for unit in [
-        "1",
-        "a",
-        "aaaaaaaaaaav",
-        "1234567890",
-        "11111112",
-        ORDINARY_WORDS,
+        |unit: &str, length: usize| -> String { unit.chars().cycle().take(length).collect() };
+    // As many ordinary words as fit, next to what the names are made of.
+    let packed = "monkeytigerlionbearwolfsunstarangelmoonrosekingmax7jimtomannaleonevaidaianlea";
+    let password = |repeated: &str| format!("{}v{packed}", fill(repeated, 175));
+    // 73 names in an address of 251 characters, all the same.
+    let same = format!("{}@{}", fill("aaa.", 63), fill("aaa.", 187));
+    // Different ones that begin at the same places and end at others.
+    let lengths = |unit: &str| -> String { (3..=21).map(|n| fill(unit, n) + ".").collect() };
+    // Different ones that all fit the same places, because a digit stands for several letters.
+    let alike = [
+        "iii", "iil", "ili", "ill", "lii", "lil", "lli", "lll", "11i", "1l1",
+    ]
+    .join(".");
+    for (what, password, name) in [
+        ("equal names", password("a"), same),
+        ("names of many lengths", password("a"), lengths("a")),
+        ("names that are alike", password("1"), alike),
+        ("many lengths and alike", password("1"), lengths("il")),
+        ("the name of a site", password("a"), fill("aaa-", 63)),
+        ("only words", fill(packed, 256), String::new()),
+        (
+            "only words of a login",
+            fill("passwordadminlogin", 256),
+            String::new(),
+        ),
+        ("a repetition", fill("a", 256), lengths("a")),
     ] {
-        let count = other_pieces(&fill(unit)).len();
-        assert!(count <= most, "{unit}: {count}");
+        let names = ["alice", name.as_str(), "cloud.example.org"];
+        let work = work(&password, &names);
+        assert!(work <= 200_000, "{what}: {work}");
+        let _verdict = easy_to_guess(&password, &names);
     }
-    let repeated = places(&fill("a"), &['a'], Kind::Word);
-    assert!(repeated.len() <= most, "{}", repeated.len());
-    // Millions of millions of ways lead through these, and the verdict comes all the same.
+}
+
+/// From one place there are never more pieces than there are places to go to, for each kind of piece.
+#[test]
+fn equal_and_alike_names_count_once() {
+    let password: Vec<char> = "1".repeat(12).chars().collect();
+    let count = |names: &[&str]| {
+        Parts::of(&password, names)
+            .common
+            .iter()
+            .map(Vec::len)
+            .sum::<usize>()
+    };
+    let one = count(&["iii"]);
+    assert_eq!(count(&["iii", "iii"]), one);
+    assert_eq!(
+        count(&["iii", "lll", "ili.lil"]),
+        one + count(&["iiiiii"]) - count(&[])
+    );
+}
+
+/// Millions of millions of ways lead through these, and the verdict comes all the same.
+#[test]
+fn the_longest_passwords_have_a_verdict() {
     for (unit, easy) in [
         ("aaaaaaaaaaav", false),
         ("11111112", true),
         ("passwordadminlogin", false),
         ("monkeytigerbananalionrocketsummerwinter", false),
     ] {
-        let password: String = fill(unit).iter().collect();
-        assert_eq!(
-            easy_to_guess(&password, &["aaa", "a.aaaa.aaaaa"]),
-            easy,
-            "{unit}"
-        );
+        let password: String = unit.chars().cycle().take(MAX_PASSWORD_CHARS).collect();
+        let names = ["aaa", "a.aaaa.aaaaa"];
+        assert_eq!(easy_to_guess(&password, &names), easy, "{unit}");
+    }
+}
+
+#[test]
+fn steps_of_three_to_five_reach_every_length() {
+    for length in 3..40 {
+        let row: String = "1234567890".chars().cycle().take(length).collect();
+        let same = "v".repeat(length);
+        assert!(easy(&format!("monkey{row}7391")), "{length}");
+        assert!(easy(&format!("monkey{same}7391")), "{length}");
     }
 }

@@ -66,7 +66,7 @@ proptest! {
     ) {
         let document = serde_json::json!({ "password": &password }).to_string();
         let accepted = parse_action::<SitePasswordRequest>(document.as_bytes()).is_ok();
-        prop_assert_eq!(accepted, site_password_errors(&password, None).is_empty());
+        prop_assert_eq!(accepted, site_password_errors(&password, false).is_empty());
         let characters = normalize_password(&password).chars().count();
         if accepted {
             prop_assert!((MIN_SITE_PASSWORD_CHARS..=256).contains(&characters));

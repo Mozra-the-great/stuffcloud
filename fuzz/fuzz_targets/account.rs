@@ -10,8 +10,8 @@
 use libfuzzer_sys::fuzz_target;
 use stuffcloud_core::account::{
     Email, EmailError, Identifier, Login, LoginError, MAX_LOGIN_LEN, MAX_PASSWORD_BYTES,
-    MIN_LOGIN_LEN, PasswordContext, PasswordPolicy, PasswordProblem, PasswordWeakness,
-    normalize_identifier, normalize_password,
+    MIN_LOGIN_LEN, PasswordContext, PasswordPolicy, PasswordProblem, normalize_identifier,
+    normalize_password,
 };
 use stuffcloud_core::easy_password::easy_to_guess;
 
@@ -69,7 +69,7 @@ fuzz_target!(|data: &[u8]| {
             login: "someone",
             email: Some("someone@example.com"),
         },
-        None,
+        false,
     );
     if text.len() <= MAX_PASSWORD_BYTES {
         let short = normalized.chars().count() < 12;
@@ -88,15 +88,4 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(easy, easy_to_guess(&normalized, &[]));
     let (name, rest) = text.split_once('\n').unwrap_or((text, text));
     assert!(!easy_to_guess(rest, &[]) || easy_to_guess(rest, &[name]));
-    if easy {
-        let with = PasswordPolicy::default().check(
-            text,
-            &PasswordContext {
-                login: "someone",
-                email: None,
-            },
-            Some(PasswordWeakness::Easy),
-        );
-        assert!(!with.is_empty());
-    }
 });

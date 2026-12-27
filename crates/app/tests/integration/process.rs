@@ -454,7 +454,9 @@ Connection: close
             r#"{"version":1,"settings":{"reserved-names":{"names":["other"]}}}"#,
         )
         .unwrap();
-        let app = start(&data, &bootstrap, &[]);
+        // The first admin is there, so its password is not looked at any more: also one that no new account may have (#513).
+        let easy = [("STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD", "password1234")];
+        let app = start(&data, &bootstrap, &easy);
         let address = app.address;
         let answer = raw_http(
             address,

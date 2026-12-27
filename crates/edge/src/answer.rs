@@ -8,7 +8,7 @@ use hyper::{Response, StatusCode};
 use stuffcloud_core::cookie::SetCookie;
 use stuffcloud_core::headers::HeaderSet;
 use stuffcloud_core::platform_page::{
-    ALREADY_READ, ERROR, Form, MISSING, PASSWORD, Page, READ_ONCE, UNKNOWN, WRONG_PASSWORD,
+    ALREADY_READ, ERROR, Form, LOCKED, MISSING, PASSWORD, Page, READ_ONCE, UNKNOWN, WRONG_PASSWORD,
     WaitTexts,
 };
 use stuffcloud_core::read_once::{ReadId, TEXT_HEADER};
@@ -64,6 +64,13 @@ pub fn ask_read_once() -> Answer {
 #[must_use]
 pub fn already_read() -> Answer {
     page(StatusCode::GONE, &ALREADY_READ)
+}
+
+/// Nobody knows whether somebody has read the text, so nobody gets it for now. `423` says that and no more: unlike `410` it is not for good, and
+/// unlike `503` it is no fault that goes away when a program tries again.
+#[must_use]
+pub fn locked() -> Answer {
+    page(StatusCode::LOCKED, &LOCKED)
 }
 
 /// Caddy sends this version of the text now. The only answer with this header, and only after the mark is on the disk.

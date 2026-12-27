@@ -106,6 +106,8 @@ fn a_text_that_can_be_read_once_is_found_with_and_without_a_password() {
             text("a.example.org", None, Once::Unread(id)),
             text("b.example.org", Some(password(3)), Once::Unread(id)),
             text("c.example.org", None, Once::Read),
+            text("d.example.org", None, Once::Unknown),
+            text("e.example.org", Some(password(3)), Once::Unknown),
         ],
         keys: vec![dated(1)],
     };
@@ -124,7 +126,7 @@ fn a_text_that_can_be_read_once_is_found_with_and_without_a_password() {
     let nothing = Contents {
         sites: vec![ProtectedSite {
             once: None,
-            ..text("d.example.org", None, Once::Read)
+            ..text("f.example.org", None, Once::Read)
         }],
         ..contents
     };
@@ -132,6 +134,29 @@ fn a_text_that_can_be_read_once_is_found_with_and_without_a_password() {
         write(dir.path(), &nothing),
         Err(EdgeDbError::Sqlite(_))
     ));
+}
+
+/// Whoever writes a state that says two things gets an error, and no file from which somebody could read the id.
+#[test]
+fn a_text_that_nobody_knows_about_has_no_id_in_the_file() {
+    let dir = directory();
+    write(dir.path(), &contents()).unwrap();
+    let conn = Connection::open(dir.path().join(FILE_NAME)).unwrap();
+    let insert = |once: bool, id: Option<[u8; READ_ID_BYTES]>| {
+        conn.execute(
+            "INSERT INTO protected_sites (host, is_public, password_hash, password_version, read_once, read_id, read_unknown)
+             VALUES ('x.example.org', 1, 'a hash', zeroblob(16), ?1, ?2, 1)",
+            params![once, id],
+        )
+    };
+    assert!(insert(false, None).is_err());
+    assert!(insert(true, Some([0; READ_ID_BYTES])).is_err());
+    assert_eq!(insert(true, None).unwrap(), 1);
+    drop(conn);
+    let found = find(dir.path(), Side::Internet, "x.example.org")
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.once, Some(Once::Unknown));
 }
 
 /// After an update the file is that of another build, and still says which one it is.
@@ -390,6 +415,7 @@ fn the_file_holds_these_columns_and_no_others() {
             "protected_sites.password_version",
             "protected_sites.read_id",
             "protected_sites.read_once",
+            "protected_sites.read_unknown",
         ]
     );
 }
@@ -513,8 +539,8 @@ fn the_messages_name_no_site() {
         "there is no file; app writes it at its start"
     );
     assert_eq!(
-        EdgeDbError::Format(4).to_string(),
-        "the file has format 4, this build reads 3"
+        EdgeDbError::Format(5).to_string(),
+        "the file has format 5, this build reads 4"
     );
     assert_eq!(
         EdgeDbError::Io(io::Error::other("full")).to_string(),

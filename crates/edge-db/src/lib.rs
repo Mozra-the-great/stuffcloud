@@ -29,7 +29,7 @@ pub const FILE_NAME: &str = "edge.sqlite3";
 const NEW_FILE_NAME: &str = "edge.sqlite3.new";
 
 /// The version of the schema. `edge` reads this one only.
-pub const FORMAT: i32 = 3;
+pub const FORMAT: i32 = 4;
 
 const SCHEMA: &str = include_str!("schema.sql");
 
@@ -111,6 +111,8 @@ pub enum Once {
     Unread(ReadId),
     /// Somebody has read it.
     Read,
+    /// Nobody knows whether somebody has, so nobody gets it for now. Not even `edge` learns which version it is.
+    Unknown,
 }
 
 /// A site that `edge` decides about: it has a password, or is a text that can be read once, or both.
@@ -342,8 +344,8 @@ fn fill(new: &Path, directory: &Path, contents: &Contents) -> Result<(), EdgeDbE
     tx.pragma_update(None, "user_version", FORMAT)?;
     for site in &contents.sites {
         let _one = tx.execute(
-            "INSERT INTO protected_sites (host, is_public, password_hash, password_version, read_once, read_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO protected_sites (host, is_public, password_hash, password_version, read_once, read_id, read_unknown)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 site.host,
                 site.public,
@@ -352,8 +354,9 @@ fn fill(new: &Path, directory: &Path, contents: &Contents) -> Result<(), EdgeDbE
                 site.once.is_some(),
                 site.once.and_then(|once| match once {
                     Once::Unread(id) => Some(id.to_bytes()),
-                    Once::Read => None,
+                    Once::Read | Once::Unknown => None,
                 }),
+                site.once == Some(Once::Unknown),
             ],
         )?;
     }
@@ -413,19 +416,24 @@ fn keys(conn: &Connection) -> Result<(PassKey, Vec<PassKey>), EdgeDbError> {
     }
 }
 
-/// The password and what can be read once, from the four columns of a site from `first` on.
+/// The password and what can be read once, from the five columns of a site from `first` on.
 fn guards(row: &Row<'_>, first: usize) -> rusqlite::Result<(Option<Password>, Option<Once>)> {
     let at = |offset: usize| first.saturating_add(offset);
     let hash: Option<String> = row.get(at(0))?;
     let version: Option<[u8; VERSION_BYTES]> = row.get(at(1))?;
     let once: bool = row.get(at(2))?;
     let id: Option<[u8; READ_ID_BYTES]> = row.get(at(3))?;
+    let unknown: bool = row.get(at(4))?;
     let password = hash.zip(version).map(|(hash, version)| Password {
         hash,
         version: PasswordVersion(version),
     });
-    let id = id.map(ReadId::from_bytes);
-    Ok((password, once.then(|| id.map_or(Once::Read, Once::Unread))))
+    let once = once.then(|| match id {
+        _ if unknown => Once::Unknown,
+        Some(id) => Once::Unread(ReadId::from_bytes(id)),
+        None => Once::Read,
+    });
+    Ok((password, once))
 }
 
 /// How the site `host` is protected; `None` when a listener on this `side` does not know it. An internal site on the
@@ -439,7 +447,7 @@ pub fn find(directory: &Path, side: Side, host: &str) -> Result<Option<Protectio
     let (signs, keys) = keys(&conn)?;
     let found = conn
         .query_row(
-            "SELECT password_hash, password_version, read_once, read_id FROM protected_sites
+            "SELECT password_hash, password_version, read_once, read_id, read_unknown FROM protected_sites
              WHERE host = ?1 AND (is_public = 1 OR ?2)",
             params![host, side == Side::Lan],
             |row| guards(row, 0),
@@ -462,7 +470,7 @@ pub fn read(directory: &Path) -> Result<Contents, EdgeDbError> {
     let conn = open(directory)?;
     let mark = conn.query_row("SELECT mark FROM file_mark", [], |row| row.get(0))?;
     let mut statement = conn.prepare(
-        "SELECT host, is_public, password_hash, password_version, read_once, read_id FROM protected_sites ORDER BY host",
+        "SELECT host, is_public, password_hash, password_version, read_once, read_id, read_unknown FROM protected_sites ORDER BY host",
     )?;
     let sites = statement
         .query_map([], |row| {

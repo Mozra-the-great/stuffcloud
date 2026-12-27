@@ -13,10 +13,13 @@ CREATE TABLE protected_sites (
     password_version  BLOB    CHECK (length(password_version) = 16),
     -- Whether it is a text that can be read once.
     read_once         INTEGER NOT NULL CHECK (read_once IN (0, 1)),
-    -- Which version of the text it is, while nobody has read it. NULL: somebody has.
+    -- Which version of the text it is, while nobody has read it. NULL: somebody has, or nobody knows.
     read_id           BLOB    CHECK (length(read_id) = 16),
+    -- Whether nobody knows if somebody has read it (ADR 0074, decision 12). Then nobody gets it, and the id is not here.
+    read_unknown      INTEGER NOT NULL CHECK (read_unknown IN (0, 1)),
     CHECK ((password_hash IS NULL) = (password_version IS NULL)),
-    CHECK (read_once = 1 OR (read_id IS NULL AND password_hash IS NOT NULL))
+    CHECK (read_once = 1 OR (read_id IS NULL AND password_hash IS NOT NULL)),
+    CHECK (read_unknown = 0 OR (read_once = 1 AND read_id IS NULL))
 ) STRICT, WITHOUT ROWID;
 
 -- The keys that sign the cookie of a visitor. The one with the highest id signs, all of them count.

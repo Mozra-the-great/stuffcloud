@@ -654,7 +654,7 @@ Rules
 - Unlisted by default: unguessable name, `X-Robots-Tag: noindex`.
 - **Burn after reading** (view once), for text pastes only; enforced by `edge`. The site shows a page that asks. Only its form reads the text, so a program that makes a preview does not. The first one gets it, also while `app` is
   stopped, and it counts as read before its first byte is sent. No path leads to its files, it has no edit link, and with a password that comes first. The owner sees when it was read and nothing about who; the content is off the disk about
-  two minutes later. After a restore from a backup nobody gets the unread texts until the operator says what they are, and nothing is deleted before that ([ADR 0074](adr/0074-a-text-that-can-be-read-once.md)).
+  two minutes later. After a restore from a backup nobody gets the unread texts until the operator says what they are: visitors see that the text is locked at the moment, and nothing is deleted before that ([ADR 0074](adr/0074-a-text-that-can-be-read-once.md)).
 
 ### 8.4 Quotas (admin-adjustable defaults)
 | | Anonymous | Account |

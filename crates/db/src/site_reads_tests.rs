@@ -500,7 +500,11 @@ fn a_text_that_nobody_knows_about_is_closed_until_somebody_decides() {
     assert_eq!(closed.usage, USAGE, "its files stay");
     assert_eq!(scene.to_wipe(NOW + HOUR), [sites[1]]);
     let shut: Vec<_> = scene.guarded().into_iter().map(|site| site.once).collect();
-    assert_eq!(shut, [Some(GuardedText::Read); 2]);
+    assert_eq!(
+        shut,
+        [Some(GuardedText::Unknown), Some(GuardedText::Read)],
+        "of the other one everybody knows it"
+    );
     assert_eq!(text(&scene.site(open)).once, None);
     // A mark that is there all the same decides it, and says when.
     assert_eq!(scene.db.unread_texts().unwrap(), [id(1)]);
@@ -601,7 +605,7 @@ fn a_version_that_is_being_published_is_settled_too() {
             let (state, shown) = if confirmed {
                 (ReadOnce::Unread(id(1)), GuardedText::Unread(id(1)))
             } else {
-                (ReadOnce::Unknown(id(1)), GuardedText::Read)
+                (ReadOnce::Unknown(id(1)), GuardedText::Unknown)
             };
             assert_eq!(text(&there).once, Some(state));
             assert_eq!(guarded(&scene), shown);

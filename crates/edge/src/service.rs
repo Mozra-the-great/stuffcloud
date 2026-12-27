@@ -354,6 +354,7 @@ impl Service {
         let id = match protection.once {
             None => return answer::unknown(),
             Some(Once::Read) => return answer::already_read(),
+            Some(Once::Unknown) => return answer::locked(),
             Some(Once::Unread(id)) => id,
         };
         match self
@@ -407,6 +408,7 @@ impl Service {
             _ if !is_in(headers, address, protection, now) => Err(answer::ask_password()),
             None => Err(answer::unknown()),
             Some(Once::Read) => Err(answer::already_read()),
+            Some(Once::Unknown) => Err(answer::locked()),
             Some(Once::Unread(id)) => Ok(id),
         };
         let id = match id {
@@ -439,6 +441,7 @@ impl Service {
             Ok(Some(protection)) => match protection.once {
                 Some(Once::Unread(there)) if there == id => answer::read_now(id),
                 Some(Once::Read) => answer::already_read(),
+                Some(Once::Unknown) => answer::locked(),
                 _ => answer::refused(StatusCode::CONFLICT),
             },
             Ok(None) => answer::unknown(),

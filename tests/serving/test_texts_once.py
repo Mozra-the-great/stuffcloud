@@ -241,6 +241,19 @@ class TextOnceTest(unittest.TestCase):
 class RestoreTest(unittest.TestCase):
     """The server is put back to an older state (docs/EDGE.md)."""
 
+    def assert_locked(self, app: App, name: str, cookie: str = "") -> None:
+        """The page for a text of which nobody knows whether somebody has read it, to everybody who looks or confirms."""
+        headers = {"Cookie": cookie} if cookie else {}
+        for listener in (app.stack.tunnel, app.stack.lan):
+            for answer in (ask(listener, host(name), "/", "GET", headers), view(listener, name, **headers)):
+                self.assertEqual((answer.status, answer.policy()), (423, header_set("page")), name)
+                self.assertIn(b"This text is locked at the moment", answer.body)
+                self.assertIn("Dieser Text ist gerade gesperrt".encode(), answer.body)
+                self.assertNotIn(b"opened", answer.body)
+                self.assertNotIn(b"the old secret", answer.body)
+                self.assertIn("no-store", answer.get("Cache-Control") or "")
+            self.assertEqual(ask(listener, host(name), "/", "HEAD", headers).status, 423)
+
     def test_an_older_database_shows_nothing_twice(self) -> None:
         edge = Edge()
         app = App(edge)
@@ -263,9 +276,23 @@ class RestoreTest(unittest.TestCase):
         shutil.copytree(copy, app.data)
         app.start()
         for name in ("one", "two"):
-            self.assertEqual(view(app.stack.tunnel, name).status, 410, name)
+            self.assert_locked(app, name)
             meta = person.expect(200, "GET", f"/sites/{BASE}/{name}")["meta"]["text"]
             self.assertEqual(meta["read_state"], "unknown", name)
+        # With a password nobody learns that before they gave it, and from the internet an internal one is unknown.
+        person.expect(200, "PUT", f"/sites/{BASE}/one/password", {"password": WORD})
+        for answer in (ask(app.stack.tunnel, host("one"), "/"), view(app.stack.tunnel, "one")):
+            self.assertEqual(answer.status, 401)
+            self.assertNotIn(b"locked", answer.body)
+        cookie = (unlock(app.stack.tunnel, "one", WORD).get("Set-Cookie") or "").split(";")[0]
+        self.assert_locked(app, "one", cookie)
+        person.expect(200, "DELETE", f"/sites/{BASE}/one/password")
+        person.expect(200, "PUT", f"/sites/{BASE}/one", {"visibility": "internal"})
+        unknown = ask(app.stack.tunnel, host("never-was-one"), "/")
+        self.assertEqual(ask(app.stack.tunnel, host("one"), "/").comparable(), unknown.comparable())
+        self.assertEqual(ask(app.stack.lan, host("one"), "/").status, 423)
+        person.expect(200, "PUT", f"/sites/{BASE}/one", {"visibility": "public"})
+        self.assertEqual(list(edge.marks.iterdir()), [])
         log = (app.stack.root / "app.log").read_text(encoding="utf-8")
         self.assertIn("settle-texts", log)
         self.assertEqual(app.host("site", "settle-texts", "read"), {"dry_run": False, "texts": 2})
@@ -279,8 +306,10 @@ class RestoreTest(unittest.TestCase):
         app.stop()
         (edge.directory / "edge.sqlite3").unlink()
         app.start()
-        self.assertEqual(view(app.stack.tunnel, "two").status, 410)
+        self.assert_locked(app, "two")
         self.assertEqual(app.host("site", "settle-texts", "unread"), {"dry_run": False, "texts": 1})
+        asked = ask(app.stack.tunnel, host("two"), "/")
+        self.assertEqual((asked.status, asked.policy()), (200, header_set("page-form")))
         self.assertIn(b"the old secret", view(app.stack.tunnel, "two").body)
         self.assertEqual(view(app.stack.tunnel, "two").status, 410)
 

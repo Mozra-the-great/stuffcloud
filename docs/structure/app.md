@@ -40,7 +40,7 @@ LAN API (axum) and command line, the binary `stuffcloud-app`.
 - `auth.rs`: session cookie + CSRF middleware, the only place that sets cookies
 - `held_time.rs`: for how much of the time one account may hold the places that texts share; ADR 0067
 - `invitations.rs`: admin invitations + reset links
-- `password.rs`: Argon2id, dummy hash, offline breached list
+- `password.rs`: Argon2id, dummy hash, offline breached list, the check for passwords easy to guess; ADR 0076
 - `session_list.rs`: the list of the own sessions, ending one, ending all of a person, shared with `cli_sessions.rs`;
   ADR 0075
 - `sessions.rs`: session endpoints

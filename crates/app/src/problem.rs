@@ -677,7 +677,9 @@ impl Problem {
             DbError::CredentialEnded(CredentialKind::Token) => token_ended(),
             DbError::CredentialEnded(CredentialKind::EditLink) => edit_link_refused(),
             DbError::PermissionsReduced => token_reduced(),
-            DbError::SecondFactorMissing => Self::factor_missing(),
+            DbError::SecondFactorMissing(kind) => {
+                Self::factor_missing(*kind == CredentialKind::Token)
+            }
             // Whatever proved who the person is: the answer does not say that the account exists.
             DbError::AccountDisabled(_) => {
                 Self::with_detail(ProblemKind::InvalidCredentials, INVALID_CREDENTIALS)
@@ -687,13 +689,16 @@ impl Problem {
     }
 
     /// The answer to an account that needs a second factor and has none, also when that began while the
-    /// request ran (ADR 0077).
+    /// request ran (ADR 0077). An API token (`to_token`) is not told that the account has none: whoever found the
+    /// token need not read that the password alone opens the account.
     #[must_use]
-    pub fn factor_missing() -> Self {
-        Self::with_detail(
-            ProblemKind::SecondFactorSetupRequired,
-            "this instance asks a second factor of this account, and it has none: set up an authenticator app (POST /api/v1/account/totp) or a passkey (POST /api/v1/account/passkeys/options) in a browser session first; nothing was changed",
-        )
+    pub fn factor_missing(to_token: bool) -> Self {
+        let detail = if to_token {
+            "this API token waits: the owner of the account has to log in in a browser and do what the page asks first, then the token works again; nothing was changed"
+        } else {
+            "this instance asks a second factor of this account, and it has none: set up an authenticator app (POST /api/v1/account/totp) or a passkey (POST /api/v1/account/passkeys/options) in a browser session first; nothing was changed"
+        };
+        Self::with_detail(ProblemKind::SecondFactorSetupRequired, detail)
     }
 
     /// The kind.
@@ -1114,9 +1119,18 @@ mod tests {
                 "the API token of this request lost permissions while it ran (its scopes were narrowed or the role of its account was lowered); nothing was changed"
             )
         );
-        let missing = Problem::database(&DbError::SecondFactorMissing);
-        assert_eq!(missing.kind(), ProblemKind::SecondFactorSetupRequired);
-        assert_eq!(missing.body(), Problem::factor_missing().body());
+        for (kind, start) in [
+            (
+                CredentialKind::Session,
+                "this instance asks a second factor of this account, and it has none: set up",
+            ),
+            (CredentialKind::Token, "this API token waits: the owner"),
+        ] {
+            let missing = Problem::database(&DbError::SecondFactorMissing(kind));
+            assert_eq!(missing.kind(), ProblemKind::SecondFactorSetupRequired);
+            let detail = missing.body().detail.unwrap();
+            assert!(detail.starts_with(start), "{detail}");
+        }
         let other = Problem::database(&DbError::UnknownUser(3));
         assert_eq!(other.kind(), ProblemKind::Internal);
         assert_eq!(other.body().detail, None);

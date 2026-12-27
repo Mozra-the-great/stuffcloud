@@ -78,7 +78,8 @@ export const en = {
   'admin.factor.admins': 'Admins',
   'admin.factor.adminsHint': 'Everybody with the role admin, not moderators.',
   'admin.factor.everybody': 'Everybody',
-  'admin.factor.everybodyHint': 'All people with an account. Service accounts have none.',
+  'admin.factor.everybodyHint':
+    'All people with an account. Service accounts have none; their API tokens go on working, so look through them.',
   'admin.factor.what':
     'Whoever needs one and has none can only set one up, sign out or delete the account, starting with the next request. Their API tokens do nothing until then. Sites stay online.',
   'admin.factor.provider':
@@ -743,7 +744,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.factor.admins': 'Admins',
   'admin.factor.adminsHint': 'Alle mit der Rolle Admin, nicht die Moderatoren.',
   'admin.factor.everybody': 'Alle',
-  'admin.factor.everybodyHint': 'Alle Personen mit einem Konto. Dienstkonten haben keinen.',
+  'admin.factor.everybodyHint':
+    'Alle Personen mit einem Konto. Dienstkonten haben keinen; ihre API-Tokens gelten weiter, also sieh sie durch.',
   'admin.factor.what':
     'Wer einen braucht und keinen hat, kann ab der nächsten Anfrage nur noch einen einrichten, sich abmelden oder das Konto löschen. Die eigenen API-Tokens tun bis dahin nichts. Seiten bleiben online.',
   'admin.factor.provider':

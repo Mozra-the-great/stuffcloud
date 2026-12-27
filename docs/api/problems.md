@@ -111,7 +111,7 @@ logs in, and it has neither an authenticator app nor a passkey. Set one up in a 
 `POST /api/v1/account/passkeys`), then repeat the request; nothing was changed. Until then the account can read its
 own state, confirm its password, log out and delete itself, and its API tokens reach public routes only; they work
 again afterwards. [permissions.md](permissions.md) lists the routes that stay open. `GET /api/v1/auth/session` says it
-beforehand (`second_factor_setup_required`).
+beforehand (`second_factor_setup_required`). The `detail` for an API token only says that its owner has to log in in a browser.
 
 <a id="second-factor-locked"></a>
 ## second-factor-locked (403)

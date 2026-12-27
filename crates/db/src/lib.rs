@@ -244,9 +244,10 @@ pub enum DbError {
     #[error("the API token of the request may do less than when the request was sent")]
     PermissionsReduced,
     /// The account of the caller has to set up a second factor since the request was sent: the settings
-    /// ask one of it now, or it lost the one it had ([`required_factors`]); nothing was written.
+    /// ask one of it now, or it lost the one it had ([`required_factors`]); nothing was written. With the kind of
+    /// credential, because an API token is told less than its owner (ADR 0077).
     #[error("the account of the request has to set up a second factor first")]
-    SecondFactorMissing,
+    SecondFactorMissing(CredentialKind),
     /// A secret could not be encrypted although there is a key; nothing was written.
     #[error("a secret could not be encrypted: {0}")]
     Cipher(String),
@@ -699,7 +700,7 @@ pub(crate) mod tests {
             "the API token of the request may do less than when the request was sent"
         );
         assert_eq!(
-            DbError::SecondFactorMissing.to_string(),
+            DbError::SecondFactorMissing(CredentialKind::Session).to_string(),
             "the account of the request has to set up a second factor first"
         );
         assert_eq!(

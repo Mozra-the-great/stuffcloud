@@ -321,6 +321,8 @@ pub(crate) struct Refused {
     /// The actor of the row: an API token is named (`user:<id>/token:<token id>`), so that its owner
     /// knows which one to revoke (#383); a session is its account (`user:<id>`).
     actor: String,
+    /// Whether an API token sent the request.
+    by_token: bool,
 }
 
 impl Refused {
@@ -333,7 +335,12 @@ impl Refused {
             | Authentication::Anonymous
             | Authentication::EditLink(_) => actor(user_id),
         };
-        Some(Self { user_id, actor })
+        let by_token = matches!(authentication, Authentication::Token(_));
+        Some(Self {
+            user_id,
+            actor,
+            by_token,
+        })
     }
 }
 
@@ -346,10 +353,11 @@ async fn refuse(
     method: &str,
 ) -> Response {
     note_rejection(state, denial.code(), method);
+    let by_token = refused.as_ref().is_some_and(|refused| refused.by_token);
     if let (false, Some(refused)) = (denial.is_unauthenticated(), refused) {
         audit_denial(state, refused, requirement, denial).await;
     }
-    problem_for(denial, requirement).into_response()
+    problem_for(denial, requirement, by_token).into_response()
 }
 
 /// The audit `kind` and the level text of a refused requirement.
@@ -627,9 +635,10 @@ pub(crate) fn note_refused_write(
 }
 
 /// The problem document for a refusal. The detail names the permission, which is public
-/// (`docs/api/permissions.md`), never anything about the account.
+/// (`docs/api/permissions.md`), never anything about the account, except to a browser session
+/// that has to set up a second factor (`by_token`: an API token sent the request).
 #[must_use]
-pub fn problem_for(denial: Denial, requirement: Requirement) -> Problem {
+pub fn problem_for(denial: Denial, requirement: Requirement, by_token: bool) -> Problem {
     let needed = requirement.label();
     match denial {
         Denial::Unauthenticated if requirement == Requirement::EditLink => Problem::with_detail(
@@ -662,7 +671,7 @@ pub fn problem_for(denial: Denial, requirement: Requirement) -> Problem {
                 "this needs a recent confirmation of your password or a passkey: POST /api/v1/auth/step-up or /api/v1/auth/step-up/passkey first ({needed})"
             ),
         ),
-        Denial::SecondFactorMissing => Problem::factor_missing(),
+        Denial::SecondFactorMissing => Problem::factor_missing(by_token),
     }
 }
 
@@ -932,6 +941,7 @@ mod tests {
             let refused = Refused {
                 user_id,
                 actor: actor(user_id),
+                by_token: false,
             };
             note_refused_write(&state, &db, &refused, FOREIGN_TOKEN);
         };
@@ -993,6 +1003,7 @@ mod tests {
             let refused = Refused {
                 user_id: 7,
                 actor: token_actor(7, token_id),
+                by_token: false,
             };
             note_refused_write(&state, &db, &refused, FOREIGN_TOKEN);
         };
@@ -1110,12 +1121,12 @@ mod tests {
             ),
         ];
         for (denial, kind, detail) in cases {
-            let problem = problem_for(denial, needed);
+            let problem = problem_for(denial, needed, false);
             assert_eq!(problem.kind(), kind, "{denial:?}");
             assert_eq!(problem.body().detail.as_deref(), Some(detail), "{denial:?}");
         }
         assert_eq!(
-            problem_for(Denial::Unauthenticated, Requirement::Session)
+            problem_for(Denial::Unauthenticated, Requirement::Session, false)
                 .body()
                 .detail
                 .as_deref(),

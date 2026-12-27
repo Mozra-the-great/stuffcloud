@@ -363,6 +363,11 @@ describe('the page of the admin area', () => {
       fake.on(`PUT ${PATH}`, two);
     });
     expect(screen.getByRole('radio', { name: /^Admins/ })).toHaveProperty('checked', true);
+    expect(
+      screen.getByText(
+        /Service accounts have none; their API tokens go on working, so look through them\.$/,
+      ),
+    ).toBeTruthy();
     expect(target('Your second factor')).toBe('/account/second-factor');
     await choose(user, /^Everybody/);
     await press(user, 'Save');
@@ -370,6 +375,9 @@ describe('the page of the admin area', () => {
     const told =
       '2 accounts have to set one up first. 1 account without a password is left to the sign-in provider.';
     expect(screen.getByText(told)).toBeTruthy();
+    expect(
+      screen.getByText('It counts at once, also for people who are signed in. Tell them before.'),
+    ).toBeTruthy();
     expect(writes(server)).toEqual([]);
     await press(user, 'Save');
     await waitFor(() => {

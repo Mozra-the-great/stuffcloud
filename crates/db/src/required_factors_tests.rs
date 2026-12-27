@@ -10,9 +10,10 @@ use stuffcloud_core::token::Token;
 use stuffcloud_core::totp::{Secret, code_at, step_at};
 
 use super::*;
+use crate::passkeys::second_step_on;
 use crate::store::{Preconditions, PutOutcome, WriteContext, Written};
 use crate::{
-    ActingSession, ActingToken, Change, Confirmation, Credential, Database, Disabling,
+    ActingSession, ActingToken, Change, Confirmation, Credential, CredentialKind, Database, Disabling,
     IssuedSecret, Lost, NewPasskey, NewSession, PasskeyAddition, Rotation, Session, SessionLookup,
     TokenFields, TokenHash, TokenLookup, TokenWrite, recovery_entry, token_hash,
 };
@@ -178,7 +179,8 @@ fn lacks(db: &Database, id: i64) -> bool {
     lacks_factor(&db.lock().unwrap(), id).unwrap()
 }
 
-/// The SQL and the rule of core with the ways to log in are the same rule, for every combination.
+/// The SQL and the rule of core with the ways to log in are the same rule, for every combination. So is the rule of the
+/// login ([`second_step_on`]): whoever is let go on is asked for a second step when only the password is given.
 #[test]
 fn the_query_is_the_rule() {
     let (_dir, db) = db();
@@ -206,6 +208,12 @@ fn the_query_is_the_rule() {
             let none = !has.app && !has.passkey;
             let expected = asked && none && has.password;
             assert_eq!(lacks(&db, *id), expected, "{rule:?} {role:?} {has:?}");
+            let login_asks = second_step_on(&db.lock().unwrap(), *id).unwrap();
+            assert_eq!(
+                lacks(&db, *id),
+                asked && has.password && !login_asks,
+                "the login: {rule:?} {role:?} {has:?}"
+            );
             assert_eq!(
                 needs_factor(&db.lock().unwrap(), *id).unwrap(),
                 asked && has.password,
@@ -360,10 +368,16 @@ fn a_write_under_way_is_refused_when_the_account_lacks_one_by_then() {
         assert!(attempt(credential, true).0.is_ok());
     }
     let _ = written(put(&db, RequiredFor::Everybody, false));
-    for credential in [acting(&begun), by_token(false)] {
+    for (credential, kind) in [
+        (acting(&begun), CredentialKind::Session),
+        (by_token(false), CredentialKind::Token),
+    ] {
         for dry_run in [true, false] {
             let (result, lost) = attempt(credential.clone(), dry_run);
-            assert!(matches!(result, Err(DbError::SecondFactorMissing)));
+            assert!(
+                matches!(result, Err(DbError::SecondFactorMissing(told)) if told == kind),
+                "{kind:?}"
+            );
             assert_eq!(lost, Some(Lost::SecondFactor));
         }
     }

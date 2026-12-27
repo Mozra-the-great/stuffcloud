@@ -119,7 +119,7 @@ impl Acting {
                 let lacks_factor = session_lacks_factor(conn, session.id, &session.token_hash[..])?
                     .filter(|_lacks| self.now < session.expires_at)
                     .ok_or(DbError::CredentialEnded(CredentialKind::Session))?;
-                self.check_factor(lacks_factor, session.lacked_factor)
+                self.check_factor(CredentialKind::Session, lacks_factor, session.lacked_factor)
             }
             Credential::EditLink(link) => {
                 if still_opens(conn, link, self.now)? {
@@ -140,16 +140,16 @@ impl Acting {
                     let _first = self.lost.get_or_init(|| Lost::Permissions);
                     return Err(DbError::PermissionsReduced);
                 }
-                self.check_factor(row.owner_lacks_factor, *lacked_factor)
+                self.check_factor(CredentialKind::Token, row.owner_lacks_factor, *lacked_factor)
             }
         }
     }
 
     /// Refuses when the account lacks the factor it needs now and did not `then`.
-    fn check_factor(&self, now: bool, then: bool) -> Result<(), DbError> {
+    fn check_factor(&self, kind: CredentialKind, now: bool, then: bool) -> Result<(), DbError> {
         if now && !then {
             let _first = self.lost.get_or_init(|| Lost::SecondFactor);
-            return Err(DbError::SecondFactorMissing);
+            return Err(DbError::SecondFactorMissing(kind));
         }
         Ok(())
     }

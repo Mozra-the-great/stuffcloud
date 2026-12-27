@@ -36,6 +36,15 @@ const PASSKEYS: &str = "/api/v1/account/passkeys";
 const CLOSED: &str = "/api/v1/tokens";
 
 const SETUP: &str = "second-factor-setup-required";
+/// What only a browser session of the account reads.
+const HAS_NONE: &str = "and it has none";
+
+/// The text for an API token does not say that the account has no factor: whoever found the token would know that the password
+/// alone opens it.
+fn assert_told_less(answer: &str) {
+    assert!(answer.contains("this API token waits"), "{answer}");
+    assert!(!answer.contains(HAS_NONE), "{answer}");
+}
 
 /// The setting as the host or the first start writes it: nobody is asked for a factor of their own.
 pub(crate) fn ask(app: &TestApp, whom: &str) {
@@ -326,8 +335,13 @@ async fn the_tokens_of_the_account_wait_for_the_factor() {
     ask(&app, "everybody");
     let with = async |path: &str| app.call(Method::GET, path, &[bearer(&secret)], None).await;
     for path in [CLOSED, ACCOUNT, STATE] {
-        with(path).await.assert_problem(403, SETUP);
+        let reply = with(path).await;
+        reply.assert_problem(403, SETUP);
+        assert_told_less(&reply.text());
     }
+    // Its owner is told what to do.
+    let own = browser.get(&app, CLOSED).await.text();
+    assert!(own.contains(HAS_NONE), "{own}");
     assert_eq!(with("/api/v1/features").await.status, 200);
     // A service account has nobody who could set one up.
     let reply = app
@@ -354,12 +368,17 @@ async fn a_write_that_runs_when_it_begins_is_refused() {
     with_token.push(bearer(&secret));
     let on = "INSERT INTO resources (kind, key, body, etag, created_at, updated_at)
               VALUES ('settings', 'second-factor', '{\"required_for\":\"everybody\"}', 'x', 0, 0)";
-    for headers in [browser.write_headers(), with_token] {
+    for (headers, by_token) in [(browser.write_headers(), false), (with_token, true)] {
         app.sql("DELETE FROM resources WHERE key = 'second-factor'");
         let request = json_request(Method::PUT, "/api/v1/tokens/new", &headers, &body);
         let (status, text) = while_waiting_to_write(&app, request, on).await;
         assert_eq!(status, 403, "{text}");
         assert!(text.contains(SETUP), "{text}");
+        if by_token {
+            assert_told_less(&text);
+        } else {
+            assert!(text.contains(HAS_NONE), "{text}");
+        }
         assert_eq!(app.db.token(user.id, "new", EPOCH).unwrap(), None);
     }
     let denied: Vec<(String, String)> = app

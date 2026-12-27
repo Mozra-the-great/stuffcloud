@@ -80,6 +80,7 @@ pub mod client_ip;
 pub mod content_type;
 pub mod cookie;
 pub mod csrf;
+pub mod easy_password;
 pub mod etag;
 pub mod field;
 pub mod headers;

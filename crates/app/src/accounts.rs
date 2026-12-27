@@ -40,7 +40,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use stuffcloud_core::account::{
     Email, Identifier, Login, LoginRequest, PasswordChangeRequest, PasswordContext,
-    PasswordResetRequest, RegisterRequest,
+    PasswordProblem, PasswordResetRequest, RegisterRequest,
 };
 use stuffcloud_core::body::{Action, BodyError, parse_action};
 use stuffcloud_core::client_ip::{Bucket, ProxyList, client_address, unlisted_proxy};
@@ -60,7 +60,7 @@ use crate::auth::{
     Authentication, IssuedTokens, new_session, new_token, note_rejection, start_session,
 };
 use crate::passkeys::is_usable;
-use crate::password::Passwords;
+use crate::password::{PasswordOf, Passwords};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{read_body, require_json, rfc3339};
 use crate::sampler::{KeyedLimiter, LogSampler};
@@ -300,24 +300,32 @@ pub(crate) fn field(name: &str, code: FieldErrorCode, detail: &str) -> Problem {
     )])
 }
 
-/// The password policy's verdict on a new password, as field errors at `pointer`.
-fn policy_errors(
+/// The verdict on a new password, as field errors at `pointer`: the policy, and when that holds whether the password is easy to
+/// guess for somebody who knows the account.
+async fn check_new_password(
     passwords: &Passwords,
     password: &str,
     context: &PasswordContext<'_>,
     pointer: &str,
 ) -> Result<(), Problem> {
-    let errors = passwords.policy().field_errors(
-        password,
-        context,
-        passwords.breached(password),
-        &JsonPointer::root().key(pointer),
-    );
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(Problem::validation(errors))
+    let pointer = JsonPointer::root().key(pointer);
+    let errors =
+        passwords
+            .policy()
+            .field_errors(password, context, passwords.breached(password), &pointer);
+    if !errors.is_empty() {
+        return Err(Problem::validation(errors));
     }
+    let names = [context.login, context.email.unwrap_or_default()];
+    if passwords
+        .easy(password, &names, PasswordOf::Account)
+        .await?
+    {
+        return Err(Problem::validation(vec![
+            PasswordProblem::Easy.field_error(&pointer),
+        ]));
+    }
+    Ok(())
 }
 
 /// The answer to a started session: the session state with the new CSRF token, and both
@@ -621,7 +629,7 @@ async fn register_inner(state: &AppState, request: Request<Body>) -> Result<Resp
         return Err(throttled(state, wait, method));
     }
     let passwords = state.accounts().passwords();
-    policy_errors(
+    check_new_password(
         passwords,
         &form.password,
         &PasswordContext {
@@ -629,7 +637,8 @@ async fn register_inner(state: &AppState, request: Request<Body>) -> Result<Resp
             email: Some(email.as_str()),
         },
         "password",
-    )?;
+    )
+    .await?;
     let hash = passwords.hash(&form.password).await?;
     let now = state.now_millis();
     let registration = state
@@ -740,7 +749,7 @@ async fn reset_inner(state: &AppState, request: Request<Body>) -> Result<Respons
     // A valid token is no guess: nothing counts against the address.
     reservation.refund();
     let passwords = state.accounts().passwords();
-    policy_errors(
+    check_new_password(
         passwords,
         &form.password,
         &PasswordContext {
@@ -748,7 +757,8 @@ async fn reset_inner(state: &AppState, request: Request<Body>) -> Result<Respons
             email: profile.email.as_deref(),
         },
         "password",
-    )?;
+    )
+    .await?;
     let new_hash = passwords.hash(&form.password).await?;
     let end_edit_links = form.end_edit_links;
     let now = state.now_millis();
@@ -908,7 +918,7 @@ async fn change_inner(state: &AppState, request: Request<Body>) -> Result<Respon
     // cancelled after it has guessed nothing.
     reservation.refund();
     let passwords = state.accounts().passwords();
-    policy_errors(
+    check_new_password(
         passwords,
         &form.new_password,
         &PasswordContext {
@@ -916,7 +926,8 @@ async fn change_inner(state: &AppState, request: Request<Body>) -> Result<Respon
             email: profile.email.as_deref(),
         },
         "new_password",
-    )?;
+    )
+    .await?;
     let hash = passwords.hash(&form.new_password).await?;
     let keep = authentication.session().map(|session| session.id);
     let now = state.now_millis();

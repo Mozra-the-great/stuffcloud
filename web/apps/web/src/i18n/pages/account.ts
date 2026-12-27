@@ -148,7 +148,7 @@ export const en = {
   'password.newHint': 'A long one is a good one.',
   'password.newMissing': 'Enter a new password.',
   'password.newInvalid':
-    'This password is not accepted. It is too short or too long, it is the login name or the e-mail address, it repeats one character, or it is on a list of known passwords.',
+    'This password is not accepted. It is too short or too long, it is the login name or the e-mail address, it repeats one character, it is easy to guess, or it is on a list of known passwords. What is easy to guess gets better with another word or two that have nothing to do with it.',
   'password.repeat': 'Repeat the new password',
   'password.repeatWrong': 'The two passwords are not the same.',
   'password.submit': 'Set the new password',
@@ -405,7 +405,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'password.newHint': 'Ein langes ist ein gutes.',
   'password.newMissing': 'Gib ein neues Passwort ein.',
   'password.newInvalid':
-    'Dieses Passwort wird nicht angenommen. Es ist zu kurz oder zu lang, es ist der Anmeldename oder die E-Mail-Adresse, es wiederholt ein einziges Zeichen, oder es steht auf einer Liste bekannter Passwörter.',
+    'Dieses Passwort wird nicht angenommen. Es ist zu kurz oder zu lang, es ist der Anmeldename oder die E-Mail-Adresse, es wiederholt ein einziges Zeichen, es ist leicht zu erraten, oder es steht auf einer Liste bekannter Passwörter. Was leicht zu erraten ist, wird mit ein oder zwei Wörtern besser, die nichts damit zu tun haben.',
   'password.repeat': 'Neues Passwort wiederholen',
   'password.repeatWrong': 'Die beiden Passwörter sind nicht gleich.',
   'password.submit': 'Neues Passwort setzen',

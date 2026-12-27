@@ -242,7 +242,7 @@ async fn the_rule_for_a_password() {
         "the password must not be the name or the address of the site"
     );
     assert_eq!(sites(&hosted), []);
-    assert_eq!(has_password(&set(&hosted, GARDEN, "tomatoes").await), true);
+    assert_eq!(has_password(&set(&hosted, GARDEN, "marmalad").await), true);
     let hosting = hosted.get("/api/v1/hosting").await.json();
     assert_eq!(
         (

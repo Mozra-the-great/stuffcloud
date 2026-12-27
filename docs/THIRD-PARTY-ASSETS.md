@@ -25,6 +25,9 @@ recorded here by hand, with the license checked at adoption (`docs/SPEC.md`, sec
 - Original artwork (pixel-art stickers, mascots, easter eggs, `docs/design/`) is ours and
   GPL-3.0-or-later like the code (SPEC, section 12); it is not listed. The app now serves its copy
   from the kern package (`assets/code`, same licence; ADR 0014), so it is not an asset of its own.
+- No list of common or leaked passwords is shipped. The words in `crates/core/src/easy_password.rs` were chosen
+  for stuffcloud and are GPL-3.0-or-later like the code. Part of them was added after a look at what the rules missed on two
+  public lists; ADR 0076 says how, and why none of these lists is used.
 
 ## Register
 

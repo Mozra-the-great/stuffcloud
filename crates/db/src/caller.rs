@@ -140,7 +140,11 @@ impl Acting {
                     let _first = self.lost.get_or_init(|| Lost::Permissions);
                     return Err(DbError::PermissionsReduced);
                 }
-                self.check_factor(CredentialKind::Token, row.owner_lacks_factor, *lacked_factor)
+                self.check_factor(
+                    CredentialKind::Token,
+                    row.owner_lacks_factor,
+                    *lacked_factor,
+                )
             }
         }
     }

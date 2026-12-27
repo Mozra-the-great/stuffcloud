@@ -94,6 +94,13 @@ fn visit(instance: &Instance, name: &str) -> Option<ReadId> {
     (first && once() == Some(Once::Unread(id))).then_some(id)
 }
 
+/// What the file of `edge` says about the text of a site.
+fn shown(instance: &Instance, name: &str) -> Option<Once> {
+    let host = format!("{name}.example.org");
+    let found = find(&instance.edge(), Side::Internet, &host);
+    found.unwrap().unwrap().once
+}
+
 /// A published text that can be read once, and a pass that tells `edge`.
 fn told(byte: u8) -> (Instance, i64) {
     let instance = Instance::new();
@@ -700,6 +707,7 @@ fn a_lost_file_of_edge_costs_no_text() {
     std::fs::remove_file(instance.edge().join(FILE_NAME)).unwrap();
     assert_eq!(pass(&instance, Fault::None).0.unknown_texts, 1);
     assert_eq!(visit(&instance, "garden"), None);
+    assert_eq!(shown(&instance, "garden"), Some(Once::Unknown));
     let warns = |expected| {
         logged(|| assert_eq!(crate::cli::warn_about_unknown_texts(&instance.db), expected))
     };
@@ -722,6 +730,80 @@ fn a_lost_file_of_edge_costs_no_text() {
     assert_eq!(pass(&instance, Fault::None).0, Standing::default());
     assert!(read(false)(instance.read_of(garden)));
     assert_eq!(confirm_unread(&instance.db, &CTX).unwrap().texts, 0);
+}
+
+/// `edge` learns what the operator says, and until then nobody is told that the text was opened.
+#[test]
+fn a_locked_text_is_what_the_operator_says() {
+    let locked = || {
+        let (instance, garden) = told(1);
+        let shed = instance.site("shed", Visibility::Public);
+        instance.set(shed, 1);
+        std::fs::remove_file(instance.edge().join(FILE_NAME)).unwrap();
+        assert_eq!(pass(&instance, Fault::None).0.unknown_texts, 1);
+        assert_eq!(shown(&instance, "garden"), Some(Once::Unknown));
+        (instance, garden)
+    };
+    let (instance, garden) = locked();
+    let _done = presume_read(&instance.db, &CTX).unwrap();
+    // On a full disk the old file stays: it shows nobody the text either, and the other sites need it.
+    let (standing, _steps) = pass(&instance, Fault::From(0));
+    assert!(standing.failed() && !standing.is_unsafe());
+    assert_eq!(shown(&instance, "garden"), Some(Once::Unknown));
+    assert_eq!(pass(&instance, Fault::None).0, Standing::default());
+    assert_eq!(shown(&instance, "garden"), Some(Once::Read));
+    assert!(read(true)(instance.read_of(garden)));
+
+    let (instance, _garden) = locked();
+    let _done = confirm_unread(&instance.db, &CTX).unwrap();
+    assert_eq!(pass(&instance, Fault::None).0, Standing::default());
+    assert_eq!(shown(&instance, "garden"), Some(Once::Unread(id(1))));
+    assert_eq!(visit(&instance, "garden"), Some(id(1)));
+}
+
+/// An update and the way back: the file has the format of another build. That alone says nothing about a text, also when the process ends at any
+/// step of it, and changes none of the three states.
+#[test]
+fn a_file_of_another_format_changes_nothing_about_a_text() {
+    for format in [
+        stuffcloud_edge_db::FORMAT - 1,
+        stuffcloud_edge_db::FORMAT + 1,
+    ] {
+        for step in 0..=12 {
+            let instance = Instance::new();
+            let sites = [("locked", 1), ("gone", 2), ("unread", 3)].map(|(name, byte)| {
+                let site = instance.draft(name, Visibility::Public);
+                if name == "locked" {
+                    instance.text(site, byte, true);
+                    let _doubt = pass(&instance, Fault::None);
+                    std::fs::remove_file(instance.edge().join(FILE_NAME)).unwrap();
+                    assert_eq!(pass(&instance, Fault::None).0.unknown_texts, 1);
+                } else {
+                    instance.text(site, byte, true);
+                }
+                site
+            });
+            let clean = Standing {
+                unknown_texts: 1,
+                ..Standing::default()
+            };
+            assert_eq!(pass(&instance, Fault::None).0, clean);
+            assert_eq!(visit(&instance, "gone"), Some(id(2)));
+            assert_eq!(pass(&instance, Fault::None).0, clean);
+
+            let conn = rusqlite::Connection::open(instance.edge().join(FILE_NAME)).unwrap();
+            conn.execute_batch("DROP TABLE protected_sites;").unwrap();
+            conn.pragma_update(None, "user_version", format).unwrap();
+            drop(conn);
+            let _cut_off = pass(&instance, Fault::From(step));
+            assert_eq!(pass(&instance, Fault::None).0, clean, "{format} {step}");
+            assert_eq!(instance.read_of(sites[0]), Some(ReadOnce::Unknown(id(1))));
+            assert!(read(false)(instance.read_of(sites[1])));
+            assert_eq!(instance.read_of(sites[2]), Some(ReadOnce::Unread(id(3))));
+            let told = ["locked", "gone", "unread"].map(|name| shown(&instance, name).unwrap());
+            assert_eq!(told, [Once::Unknown, Once::Read, Once::Unread(id(3))]);
+        }
+    }
 }
 
 /// The older copy of the database was made while the text was being published. The start finishes that after the first pass.

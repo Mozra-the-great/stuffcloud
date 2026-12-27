@@ -23,7 +23,10 @@
 //!   parameters ([`Passwords::verify`] with `None`), so the answer takes as long as for a known
 //!   account: the timing does not tell whether an account exists. [`Passwords::verifications`]
 //!   counts every check, which lets the tests prove that each login path hashes exactly once.
-//! - The breached-password check is an offline list the operator supplies
+//! - A new password must not be easy to guess ([`Passwords::easy`]): the rules of
+//!   [`stuffcloud_core::easy_password`] always hold, with the names of the account and the host
+//!   of the app address (#513, ADR 0076). A password that is only checked is never asked for this.
+//! - The breached-password check adds an offline list the operator supplies
 //!   (`STUFFCLOUD_PASSWORD_BLOCKLIST_FILE`, one password per line, for example a download of a
 //!   breached-password corpus); no request ever leaves the host. It is kept in memory as the
 //!   first 8 bytes of the SHA-256 of each normalised line, sorted.
@@ -39,6 +42,7 @@ use argon2::{
 };
 use sha2::{Digest, Sha256};
 use stuffcloud_core::account::{PasswordPolicy, normalize_password};
+use stuffcloud_core::easy_password::easy_to_guess;
 use stuffcloud_core::token::Token;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
 
@@ -180,6 +184,15 @@ pub struct Verified {
     pub rehash: Option<String>,
 }
 
+/// Whose password it is. All sites together have one place in the queue of the hashes at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasswordOf {
+    /// Of an account.
+    Account,
+    /// Of a site.
+    Site,
+}
+
 /// Hashing, checking and the policy of passwords.
 #[derive(Debug)]
 pub struct Passwords {
@@ -187,6 +200,8 @@ pub struct Passwords {
     dummy: String,
     policy: PasswordPolicy,
     blocklist: Blocklist,
+    /// The host of the app address: the name of this instance.
+    host: String,
     slots: Gate,
     /// Those for the passwords of sites: one at a time, which then waits for a slot like everybody else.
     sites: Gate,
@@ -334,6 +349,7 @@ impl Passwords {
             dummy,
             policy,
             blocklist,
+            host: String::new(),
             slots: Gate::new(concurrency, concurrency.saturating_mul(QUEUE_PER_SLOT)),
             sites: Gate::new(1, QUEUE_PER_SLOT),
             concurrency,
@@ -341,6 +357,13 @@ impl Passwords {
             verifications: AtomicU64::new(0),
             calibration_ms,
         })
+    }
+
+    /// The same for the instance at this host, whose name is then easy to guess.
+    #[must_use]
+    pub fn for_host(mut self, host: &str) -> Self {
+        host.clone_into(&mut self.host);
+        self
     }
 
     /// The same with another bound of the queue: at most `queue` requests wait for a slot, each
@@ -368,6 +391,39 @@ impl Passwords {
     #[must_use]
     pub fn breached(&self, password: &str) -> bool {
         self.blocklist.contains(password)
+    }
+
+    /// Whether a new password is easy to guess for somebody who knows this instance and `names`. On the calling thread, for the
+    /// commands of the host; ask when every other rule holds.
+    #[must_use]
+    pub fn easy_now(&self, password: &str, names: &[&str]) -> bool {
+        easy_to_guess(password, &[names, &[self.host.as_str()]].concat())
+    }
+
+    /// [`Passwords::easy_now`] for a request: with a place like a hash and on the blocking pool, because a long password with many
+    /// names takes milliseconds.
+    ///
+    /// # Errors
+    ///
+    /// [`Problem::busy`] when the queue is full.
+    pub async fn easy(
+        &self,
+        password: &str,
+        names: &[&str],
+        whose: PasswordOf,
+    ) -> Result<bool, Problem> {
+        let password = password.to_owned();
+        let names: Vec<String> = names
+            .iter()
+            .chain([&self.host.as_str()])
+            .map(|name| (*name).to_owned())
+            .collect();
+        let place = self.place(whose).await?;
+        Self::blocking(place, move || {
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            Ok(easy_to_guess(&password, &names))
+        })
+        .await
     }
 
     /// How many hashes may run at once.
@@ -408,6 +464,18 @@ impl Passwords {
         self.slots.enter(self.max_wait).await
     }
 
+    /// A hashing slot for the password of an account, or of a site: those have one at a time all together.
+    async fn place(
+        &self,
+        whose: PasswordOf,
+    ) -> Result<(Option<OwnedSemaphorePermit>, OwnedSemaphorePermit), Problem> {
+        let turn = match whose {
+            PasswordOf::Account => None,
+            PasswordOf::Site => Some(self.sites.enter(self.max_wait).await?),
+        };
+        Ok((turn, self.slot().await?))
+    }
+
     /// Runs `work` on the blocking pool with the hashing slot `slot`. The slot moves into the
     /// job and is given back when the job ends, not when the caller stops waiting: a dropped
     /// request cannot free it while its hash still runs (#307).
@@ -445,9 +513,8 @@ impl Passwords {
     pub async fn hash_for_site(&self, password: &str) -> Result<String, Problem> {
         let params = self.params.clone();
         let password = password.to_owned();
-        let turn = self.sites.enter(self.max_wait).await?;
-        let slot = self.slot().await?;
-        Self::blocking((turn, slot), move || hash_blocking(&params, &password)).await
+        let place = self.place(PasswordOf::Site).await?;
+        Self::blocking(place, move || hash_blocking(&params, &password)).await
     }
 
     /// [`Passwords::hash`] on the calling thread, outside the runtime (the first admin at
@@ -978,6 +1045,61 @@ mod tests {
         assert!(waiter.await.unwrap_err().is_cancelled());
         assert_eq!(passwords.waiting(), 0);
         assert_eq!(passwords.verifications(), 1);
+    }
+
+    /// Whatever is on the list, and with the names of whoever sets it and of the instance.
+    #[tokio::test]
+    async fn what_is_easy_to_guess() {
+        let names = ["quokka", "lichen@example.com"];
+        let here = cheap().for_host("pelican.example.org");
+        // The message says which one it was by its number: no password belongs into an output, not even one of a test.
+        for (number, (password, easy)) in [
+            ("password1234", true),
+            ("quokka123456", true),
+            ("lichen123456", true),
+            ("pelican12345", true),
+            ("marmalade123", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(here.easy_now(password, &names), easy, "number {number}");
+            for whose in [PasswordOf::Account, PasswordOf::Site] {
+                let asked = here.easy(password, &names, whose).await;
+                assert_eq!(asked.unwrap(), easy, "number {number}");
+            }
+        }
+        assert!(!cheap().easy_now("pelican12345", &names));
+    }
+
+    /// The question costs time, so it waits like a hash, and that of a site for the other sites too.
+    #[tokio::test]
+    async fn the_question_has_a_place_in_the_queue() {
+        let passwords = cheap().with_queue(0, Duration::from_millis(10));
+        {
+            let _slots = passwords.hold_slots();
+            for whose in [PasswordOf::Account, PasswordOf::Site] {
+                let busy = passwords.easy("password1234", &[], whose).await;
+                assert_eq!(
+                    busy.unwrap_err().kind(),
+                    crate::problem::ProblemKind::TooManyRequests
+                );
+            }
+        }
+        let _turn = Arc::clone(&passwords.sites.permits)
+            .try_acquire_owned()
+            .unwrap();
+        assert!(
+            passwords
+                .easy("password1234", &[], PasswordOf::Account)
+                .await
+                .unwrap()
+        );
+        let busy = passwords.easy("password1234", &[], PasswordOf::Site).await;
+        assert_eq!(
+            busy.unwrap_err().kind(),
+            crate::problem::ProblemKind::TooManyRequests
+        );
     }
 
     #[test]

@@ -340,7 +340,7 @@ async fn the_tokens_of_the_account_wait_for_the_factor() {
         assert_told_less(&reply.text());
     }
     // Its owner is told what to do.
-    let own = browser.get(&app, CLOSED).await.text();
+    let own = read(&app, &browser, CLOSED).await.text();
     assert!(own.contains(HAS_NONE), "{own}");
     assert_eq!(with("/api/v1/features").await.status, 200);
     // A service account has nobody who could set one up.

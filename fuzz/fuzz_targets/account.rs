@@ -4,7 +4,7 @@
 //! accepted e-mail address is the lowercase input with exactly one `@` and parses to itself; the
 //! login form's identifier does not depend on case or surrounding whitespace; the policy counts
 //! characters after NFKC (which is idempotent) and reports a short password exactly when it is
-//! short.
+//! short. Taking a password apart into easy pieces ends, whatever the text is, and a name only makes more passwords easy.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -13,6 +13,7 @@ use stuffcloud_core::account::{
     MIN_LOGIN_LEN, PasswordContext, PasswordPolicy, PasswordProblem, normalize_identifier,
     normalize_password,
 };
+use stuffcloud_core::easy_password::easy_to_guess;
 
 fn login_byte(byte: u8) -> bool {
     byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
@@ -82,4 +83,9 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(problems, [PasswordProblem::TooLong]);
     }
     assert!(!problems.contains(&PasswordProblem::Breached));
+    // Taking a password apart ends, and a name can only make more of them easy. A second verdict is the same.
+    let easy = easy_to_guess(text, &[]);
+    assert_eq!(easy, easy_to_guess(&normalized, &[]));
+    let (name, rest) = text.split_once('\n').unwrap_or((text, text));
+    assert!(!easy_to_guess(rest, &[]) || easy_to_guess(rest, &[name]));
 });

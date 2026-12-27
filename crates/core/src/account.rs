@@ -15,7 +15,8 @@
 //!   policy ([`PasswordPolicy`]) is length based: at least `min_chars` characters (default 12,
 //!   never below 8), at most [`MAX_PASSWORD_CHARS`]; not the login name or the e-mail address
 //!   (or its local part), not one character repeated. The breached-password check is an
-//!   offline list the operator may configure (`app`); this crate only reports the verdict.
+//!   offline list the operator may configure (`app`); this crate only reports the verdict. When all of this holds, the
+//!   caller asks [`crate::easy_password`] too, which costs more.
 //!
 //! Nothing here touches a network, a clock or a random source.
 
@@ -329,6 +330,21 @@ pub enum PasswordProblem {
     OneCharacter,
     /// On the operator's list of breached or common passwords.
     Breached,
+    /// Easy to guess ([`crate::easy_password`]). [`PasswordPolicy::check`] does not find this out: it is the last question, on a
+    /// thread that may be busy for a moment.
+    Easy,
+}
+
+impl PasswordProblem {
+    /// This rule as the error of the field at `pointer`.
+    #[must_use]
+    pub fn field_error(self, pointer: &JsonPointer) -> FieldError {
+        FieldError::new(
+            pointer.clone(),
+            FieldErrorCode::InvalidValue,
+            self.to_string(),
+        )
+    }
 }
 
 impl fmt::Display for PasswordProblem {
@@ -347,6 +363,9 @@ impl fmt::Display for PasswordProblem {
             Self::OneCharacter => f.write_str("the password must not be one repeated character"),
             Self::Breached => f.write_str(
                 "this password is on the list of breached or common passwords; choose another",
+            ),
+            Self::Easy => f.write_str(
+                "this password is easy to guess: it has nothing but a common word or a name, rows of keys, repetitions, dates and a few more characters; add another word or two that have nothing to do with it",
             ),
         }
     }
@@ -449,13 +468,7 @@ impl PasswordPolicy {
     ) -> Vec<FieldError> {
         self.check(password, context, breached)
             .into_iter()
-            .map(|problem| {
-                FieldError::new(
-                    pointer.clone(),
-                    FieldErrorCode::InvalidValue,
-                    problem.to_string(),
-                )
-            })
+            .map(|problem| problem.field_error(pointer))
             .collect()
     }
 }
@@ -1002,6 +1015,10 @@ mod tests {
         assert_eq!(
             PasswordProblem::SameAsEmail.to_string(),
             "the password must not be the e-mail address"
+        );
+        assert_eq!(
+            PasswordProblem::Easy.to_string(),
+            "this password is easy to guess: it has nothing but a common word or a name, rows of keys, repetitions, dates and a few more characters; add another word or two that have nothing to do with it"
         );
     }
 

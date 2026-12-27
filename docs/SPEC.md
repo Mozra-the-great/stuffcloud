@@ -412,8 +412,10 @@ Authentication
   start-up log reports the time of one hash for calibration) in their NFKC form, at most as many
   at once as the host has cores. Policy: length based (at least 12 characters by default,
   configurable down to 8, at most 256), not the login name or the address, not one repeated
-  character, and not on the operator's optional offline list of breached passwords
-  (`STUFFCLOUD_PASSWORD_BLOCKLIST_FILE`; stuffcloud never sends a password or its hash anywhere).
+  character, not easy to guess (only a common word, a name of the account or the instance, rows of
+  keys, repetitions, dates and a few more characters; ADR 0076), and not on the operator's optional
+  offline list of breached passwords (`STUFFCLOUD_PASSWORD_BLOCKLIST_FILE`; stuffcloud never sends a
+  password or its hash anywhere). The same holds for the password of a site, which needs 8 characters.
 - Account enumeration: an unknown login name or address, a service account, a disabled account and a wrong password
   get the same answer after the same work (one Argon2id check against a dummy hash). Login
   attempts are throttled in memory (never stored or logged): per client address (behind the
@@ -663,7 +665,7 @@ Rules
 - Unlisted by default: unguessable name, `X-Robots-Tag: noindex`.
 - **Burn after reading** (view once), for text pastes only; enforced by `edge`. The site shows a page that asks. Only its form reads the text, so a program that makes a preview does not. The first one gets it, also while `app` is
   stopped, and it counts as read before its first byte is sent. No path leads to its files, it has no edit link, and with a password that comes first. The owner sees when it was read and nothing about who; the content is off the disk about
-  two minutes later. After a restore from a backup nobody gets the unread texts until the operator says what they are, and nothing is deleted before that ([ADR 0074](adr/0074-a-text-that-can-be-read-once.md)).
+  two minutes later. After a restore from a backup nobody gets the unread texts until the operator says what they are: visitors see that the text is locked at the moment, and nothing is deleted before that ([ADR 0074](adr/0074-a-text-that-can-be-read-once.md)).
 
 ### 8.4 Quotas (admin-adjustable defaults)
 | | Anonymous | Account |

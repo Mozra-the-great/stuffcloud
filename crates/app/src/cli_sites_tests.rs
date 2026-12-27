@@ -390,6 +390,24 @@ fn a_password_that_cannot_be_is_refused_on_the_host() {
             &br#"{"password": "potatoes in may"}"#[..],
             "on the list of breached or common passwords",
         ),
+        // Without the list, and with what belongs to the instance and the site.
+        (
+            br#"{"password": "sunshine1"}"#,
+            "this password is easy to guess",
+        ),
+        (
+            br#"{"password": "stuff example"}"#,
+            "this password is easy to guess",
+        ),
+        // Two ordinary words, of which one is the name of the site or its owner.
+        (
+            br#"{"password": "garden-monkey"}"#,
+            "this password is easy to guess",
+        ),
+        (
+            br#"{"password": "alice-monkey"}"#,
+            "this password is easy to guess",
+        ),
         (&b"tomatoes in may"[..], "the body is not valid JSON"),
         (br#"{"password": "short"}"#, "/password"),
         (b"{}", "/password"),

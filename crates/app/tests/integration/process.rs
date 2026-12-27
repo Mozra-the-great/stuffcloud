@@ -440,6 +440,13 @@ Connection: close
                 "{expected:?} missing in {first:?}"
             );
         }
+        // What holds for new passwords, also without a list of the operator.
+        let hashing = lines
+            .iter()
+            .find(|line| !line["fields"]["easy_passwords"].is_null())
+            .unwrap();
+        assert_eq!(hashing["fields"]["easy_passwords"], "refused");
+        assert_eq!(hashing["fields"]["breached_list"], "none");
 
         // Second start with a different file: ignored with a log line, data unchanged.
         std::fs::write(
@@ -447,7 +454,9 @@ Connection: close
             r#"{"version":1,"settings":{"reserved-names":{"names":["other"]}}}"#,
         )
         .unwrap();
-        let app = start(&data, &bootstrap, &[]);
+        // The first admin is there, so its password is not looked at any more: also one that no new account may have (#513).
+        let easy = [("STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD", "password1234")];
+        let app = start(&data, &bootstrap, &easy);
         let address = app.address;
         let answer = raw_http(
             address,

@@ -96,3 +96,16 @@ While `app` is stopped the content stays on the disk, and nobody gets to it. The
 
 - SPEC sections 8.3 and 16, [hosting.md](../security/hosting.md) (HT-10, HT-11), [EDGE.md](../EDGE.md), [ADR 0060](0060-the-edge-process-and-its-file.md),
   [ADR 0063](0063-the-password-of-a-site.md), [ADR 0067](0067-texts-as-sites.md), [ADR 0069](0069-edit-links-of-texts.md)
+
+## Addendum: a page of its own while nobody can know (2026-12-27)
+
+Decision 12 gave visitors the page of a text that was opened, also when nobody knew that. The owner of the project decided otherwise: that page can be wrong, and whoever got the address then believes that somebody else has read the text.
+
+- **The page says that the text is locked at the moment, and to ask the person who sent it.** It does not say that the text was opened, and does not promise that it comes back. After `settle-texts read` the page for an opened text follows, after `settle-texts unread` the one that asks.
+- **The status is `423` (Locked).** `410` says for good, and caches and search engines may act on that; this is not for good. `503` says that the server has a fault and that it is worth trying again soon, but only a person can end this. `403` is the answer to a wrong password here,
+  and `409` that to a form for another version of the text. `423` is not one of the statuses that a cache may keep by itself, and the page has `no-store` like all of them.
+- **The file of `edge` has a third state for it, without the id of the text.** So `edge` cannot make a mark for such a text, whatever a visitor sends, and a taken-over `edge` does not learn the id. `GET`, `HEAD` and `POST` get the same page. A password still comes first, and an
+  internal text still looks like an unknown name from the internet.
+- **That is a new format of the file (4).** Decision 3 of [ADR 0060](0060-the-edge-process-and-its-file.md) holds: until `app` and `edge` are of the same format, `edge` answers `503` for every site that it decides about, opens nothing and makes no mark. The order does not matter for that.
+  `app` recognises its file by the random number, which is in every format, so an update or the way back never makes a text one that nobody knows about, wherever the process ends. The keys for the cookies are not taken from a file of another format, so visitors give the password of a site again.
+- When the disk is full after `settle-texts read`, the old file stays although it still says "locked": it shows nobody the text, and without the file the sites with a password would be closed.

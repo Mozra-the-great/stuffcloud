@@ -128,8 +128,16 @@ struct SiteRow {
     /// Whether it is a text, and then whether its page may load pictures.
     text: Option<bool>,
     password: Option<SitePassword>,
-    /// A text that can be read once: its id, and whether nobody gets it any more: somebody has read it, or may have.
-    once: Option<(String, bool)>,
+    /// Set for a text that can be read once.
+    once: Option<OnceRow>,
+}
+
+struct OnceRow {
+    id: String,
+    /// Whether somebody has read it.
+    read: bool,
+    /// Whether nobody knows that.
+    unknown: bool,
 }
 
 /// The name of a site and the kind of its route. A row that this build cannot read has none: what it means is not
@@ -148,8 +156,9 @@ fn route_of(site: &SiteRow, public_sites: bool) -> Option<Route> {
     };
     let once = match &site.once {
         None => None,
-        Some((_id, true)) => Some(GuardedText::Read),
-        Some((id, false)) => Some(GuardedText::Unread(ReadId::parse(id).ok()?)),
+        Some(text) if text.read => Some(GuardedText::Read),
+        Some(text) if text.unknown => Some(GuardedText::Unknown),
+        Some(text) => Some(GuardedText::Unread(ReadId::parse(&text.id).ok()?)),
     };
     let guard = match (once, &site.password) {
         (Some(_), _) => Guard::Once,
@@ -181,7 +190,7 @@ struct Route {
 const SERVED: &str = "SELECT zones.site_base, zones.interstitial, zones.public_sites,
             sites.name, sites.visibility, sites.owner_id IS NOT NULL, sites.password_hash, sites.password_version,
             CASE WHEN site_texts.site_id IS NOT NULL THEN site_texts.pictures AND ?2 END,
-            site_texts.read_id, site_texts.read_at IS NOT NULL OR site_texts.read_unknown
+            site_texts.read_id, site_texts.read_at IS NOT NULL, site_texts.read_unknown
      FROM zones LEFT JOIN sites ON sites.zone_id = zones.id AND sites.state = 'published'
           AND NOT EXISTS (
               SELECT 1 FROM users WHERE users.id = sites.owner_id AND users.disabled_at IS NOT NULL)
@@ -201,10 +210,14 @@ fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
                 owned: row.get(5)?,
                 password: password_of(row.get(6)?, row.get(7)?),
                 text: row.get(8)?,
-                once: row
-                    .get::<_, Option<String>>(9)?
-                    .map(|id| row.get(10).map(|read| (id, read)))
-                    .transpose()?,
+                once: match row.get(9)? {
+                    Some(id) => Some(OnceRow {
+                        id,
+                        read: row.get(10)?,
+                        unknown: row.get(11)?,
+                    }),
+                    None => None,
+                },
             }),
             None => None,
         },

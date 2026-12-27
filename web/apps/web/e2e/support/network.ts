@@ -143,6 +143,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/admin',
   '/admin/users',
   '/admin/sign-up',
+  '/admin/second-factor',
   '/admin/single-sign-on',
   '/admin/invitations',
   '/admin/reset-link',

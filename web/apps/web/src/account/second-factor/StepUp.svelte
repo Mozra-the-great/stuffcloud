@@ -134,7 +134,8 @@
         return;
       }
       if (result.kind === 'leave') {
-        if (keepTrip({ purpose: 'step-up', next: window.location.pathname })) {
+        const { pathname, search } = window.location;
+        if (keepTrip({ purpose: 'step-up', next: pathname + search })) {
           navigate(result.address);
           return;
         }

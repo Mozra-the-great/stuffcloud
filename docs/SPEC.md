@@ -357,10 +357,19 @@ Authentication
   of an authenticator and switching it off give the session new tokens (the old ones are dead, the
   new CSRF token is in the answer). **Step-up**: a route declared
   with `StepUp` (managing the second factor, changing the password, an admin's reset link, a person's role and state, writing
-  the `smtp` and `signup` settings groups) needs a session that logged in
+  the `smtp`, `signup` and `second-factor` settings groups) needs a session that logged in
   or confirmed its password (and code) with `POST /api/v1/auth/step-up`, or a passkey, in the last 5 minutes;
   otherwise `403 step-up-required`; a token never passes. The operator's way back in is `stuffcloud-app
   2fa-reset <login>` (and `2fa-status <login>`, which shows the counts of wrong codes) on the host.
+- **A second factor that the instance asks for** (#514, ADR 0077): the settings group `second-factor` has `required_for`: `nobody` (the
+  default), `administrators` or `everybody`. An account that it names, that has a password, and that has neither an active
+  authenticator app nor a passkey can only read its own account and factors, confirm itself, set one up, log out and delete itself.
+  Everything else that needs an account answers `403 second-factor-setup-required`, its API tokens reach public routes only (they
+  work again afterwards), and the web page leads to `/account/second-factor`. It is read with every request and in every write, so
+  it counts at once for whoever is logged in. Service accounts, visitors of sites and edit links are not concerned, and accounts
+  without a password here are left to the provider (`amr` and `acr` are not read). Nobody turns it on for the own account without
+  having a factor (`409 own-second-factor-missing`); the host may. Every write and dry run says how many accounts have to set one up
+  (`factor_demand`).
 - **Passkeys** (A-04, ADR 0031; API, host CLI and web pages): user verification is always
   required, so a passkey is two factors in one. It **logs in alone**, without a login name and without a
   code (`POST /api/v1/auth/passkey/options`, then `POST /api/v1/auth/passkey`), completes the second
@@ -758,7 +767,7 @@ configuration can be managed as code.
 - Every configurable object is a resource with a stable natural key: zone by domain, site by
   zone and name, user by login name, passkey by account and id, role by name (the four roles are read-only),
   token by owner and name, blocklist entry by hash or pattern, settings
-  groups by name (`signup`, `oidc`, `smtp`, `quotas`, `lifetimes`, `texts`, `archives`, `tools`, `reserved-names`, `legal`,
+  groups by name (`signup`, `second-factor`, `oidc`, `smtp`, `quotas`, `lifetimes`, `texts`, `archives`, `tools`, `reserved-names`, `legal`,
   `appearance`).
   Keys are immutable (a rename is an explicit action); internal IDs are returned but never
   needed.
@@ -824,7 +833,7 @@ configuration can be managed as code.
   account that is deleted leaves the lists. The lists are sets: another order is no change.
 - A site's visibility is a field of the site resource and passes the same `core` policy as
   in the UI; anonymous sites stay internal (section 5.3).
-- Instance-wide settings (sign-up mode, OIDC, SMTP, quota defaults, lifetimes of sites, limits and pictures of texts, limits of archives, tool toggles, reserved
+- Instance-wide settings (sign-up mode, who needs a second factor, OIDC, SMTP, quota defaults, lifetimes of sites, limits and pictures of texts, limits of archives, tool toggles, reserved
   names, legal and abuse contact) are the settings groups of section 10.2.
 
 ### 10.4 Tokens and service accounts

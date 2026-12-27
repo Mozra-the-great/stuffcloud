@@ -32,6 +32,10 @@
 //!   ([`effective`]). It never exceeds its owner, and an admin scope stops working the moment
 //!   the owner is no longer an admin, because the role is read at every request.
 //! - Anonymous clients have the permissions with `anonymous` set, nothing else.
+//! - A person who needs a second factor and has none (#514, ADR 0077) does nothing but set one up:
+//!   [`admit`], which decides for a route, refuses what [`decide`] would allow unless the route says
+//!   that it is open for that ([`Access::while_setting_up`]). A route that says nothing is closed, and
+//!   an API token passes none of them.
 //!
 //! The function is pure, so property tests and the matrix test of `app` reach every
 //! combination without a server.
@@ -182,6 +186,37 @@ impl Requirement {
     }
 }
 
+/// What a route declares: what it needs, and whether an account can use it that still has to set up the
+/// second factor the instance asks of it. A [`Requirement`] alone is closed for such an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Access {
+    /// What the route needs.
+    pub requirement: Requirement,
+    /// Whether it stays open to a session of an account without the second factor it needs.
+    pub while_setting_up: bool,
+}
+
+impl From<Requirement> for Access {
+    fn from(requirement: Requirement) -> Self {
+        Self {
+            requirement,
+            while_setting_up: false,
+        }
+    }
+}
+
+impl Requirement {
+    /// The same requirement for a route that somebody needs to set up a second factor, to log out or to
+    /// leave (ADR 0077). Nothing else belongs here: whoever knows no more than the password gets this far.
+    #[must_use]
+    pub const fn while_setting_up(self) -> Access {
+        Access {
+            requirement: self,
+            while_setting_up: true,
+        }
+    }
+}
+
 /// Why a request is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Denial {
@@ -198,6 +233,8 @@ pub enum Denial {
     /// The route needs a recent step-up and the session has none (A-05): answer 403, the client
     /// steps up and repeats the request.
     StepUpRequired,
+    /// The account needs a second factor and has none (ADR 0077): answer 403, the person sets one up.
+    SecondFactorMissing,
 }
 
 impl Denial {
@@ -211,6 +248,7 @@ impl Denial {
             Self::ServiceSession => "service_session",
             Self::SessionRequired => "session_required",
             Self::StepUpRequired => "step_up_required",
+            Self::SecondFactorMissing => "second_factor_missing",
         }
     }
 
@@ -305,6 +343,30 @@ pub fn decide(subject: &Subject<'_>, requirement: Requirement) -> Decision {
             Subject::Token { .. } | Subject::FreshSession(_) => permit(subject, permission),
             Subject::Session(_) => stale(subject, permission),
         },
+    }
+}
+
+/// The decision for a route: [`decide`], and what is left to an account that needs a second factor and
+/// has none (`lacks_second_factor`, as stored now).
+///
+/// Such an account passes only a public route and, with a session, one that is open
+/// [`Requirement::while_setting_up`]. A refusal that a second factor would not change stays what it is,
+/// so that nobody sets one up in vain; a missing step-up does not, because it alone would not help.
+#[must_use]
+pub fn admit(subject: &Subject<'_>, access: Access, lacks_second_factor: bool) -> Decision {
+    let decision = decide(subject, access.requirement);
+    let is_session = matches!(subject, Subject::Session(_) | Subject::FreshSession(_));
+    if !lacks_second_factor
+        || access.requirement == Requirement::Public
+        || (access.while_setting_up && is_session)
+    {
+        return decision;
+    }
+    match decision {
+        Decision::Allow | Decision::Deny(Denial::StepUpRequired) => {
+            Decision::Deny(Denial::SecondFactorMissing)
+        }
+        refused @ Decision::Deny(_) => refused,
     }
 }
 
@@ -457,6 +519,76 @@ mod tests {
             Requirement::Issue(p("tokens:write")).label(),
             "tokens:write (step-up for a session)"
         );
+    }
+
+    /// ADR 0077: without the factor an account needs, a route is closed unless it says otherwise.
+    #[test]
+    fn an_account_without_the_factor_it_needs_only_sets_one_up() {
+        let admin = person(Role::Admin);
+        let all = Scopes::of(Permission::all());
+        let sessions = [Subject::Session(admin), Subject::FreshSession(admin)];
+        let token = Subject::Token {
+            owner: admin,
+            scopes: &all,
+        };
+        let missing = Decision::Deny(Denial::SecondFactorMissing);
+        let write = p("admin:settings:write");
+        for requirement in [
+            Requirement::Session,
+            Requirement::Permit(write),
+            Requirement::Account(write),
+            Requirement::StepUp(write),
+            Requirement::Issue(write),
+        ] {
+            let open = requirement.while_setting_up();
+            for subject in &sessions {
+                assert_eq!(admit(subject, requirement.into(), true), missing);
+                let usual = decide(subject, requirement);
+                assert_eq!(admit(subject, open, true), usual);
+                assert_eq!(admit(subject, requirement.into(), false), usual);
+                assert_eq!(admit(subject, open, false), usual);
+            }
+            // A token sets nothing up, so nothing is open to it.
+            let usual = decide(&token, requirement);
+            assert_eq!(admit(&token, open, false), usual);
+            let refused = if usual.is_allowed() { missing } else { usual };
+            assert_eq!(admit(&token, open, true), refused);
+            assert_eq!(admit(&token, requirement.into(), true), refused);
+        }
+        for subject in sessions.iter().chain([&token]) {
+            let public = Requirement::Public.into();
+            assert_eq!(admit(subject, public, true), Decision::Allow);
+        }
+    }
+
+    /// Setting one up would not help here, so the answer does not send anybody to do it.
+    #[test]
+    fn a_refusal_that_a_second_factor_does_not_change_stays() {
+        let user = Subject::Session(person(Role::User));
+        let requirement = Requirement::StepUp(p("admin:users:write"));
+        assert_eq!(
+            admit(&user, requirement.into(), true),
+            Decision::Deny(Denial::InsufficientRole)
+        );
+        let scopes = Scopes::none();
+        let token = Subject::Token {
+            owner: person(Role::Admin),
+            scopes: &scopes,
+        };
+        assert_eq!(
+            admit(&token, Requirement::Permit(p("sites:read")).into(), true),
+            Decision::Deny(Denial::MissingScope)
+        );
+    }
+
+    #[test]
+    fn a_requirement_alone_is_closed_while_setting_up() {
+        let access = Access::from(Requirement::Session);
+        assert_eq!(access.requirement, Requirement::Session);
+        assert!(!access.while_setting_up);
+        let open = Requirement::Session.while_setting_up();
+        assert_eq!(open.requirement, Requirement::Session);
+        assert!(open.while_setting_up);
     }
 
     #[test]
@@ -892,6 +1024,7 @@ mod tests {
             (Denial::ServiceSession, "service_session", false),
             (Denial::SessionRequired, "session_required", false),
             (Denial::StepUpRequired, "step_up_required", false),
+            (Denial::SecondFactorMissing, "second_factor_missing", false),
         ];
         for (denial, code, unauthenticated) in all {
             assert_eq!(denial.code(), code);

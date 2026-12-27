@@ -6,6 +6,7 @@ import {
   lifetimes,
   quotas,
   reservedNames,
+  requiredFactor,
   signup,
   texts,
   tokenLimits,
@@ -259,6 +260,7 @@ describe('the requests of the groups', () => {
     ['texts', texts, { max_files: 5, file_kilobytes: 6, text_kilobytes: 7, pictures: false }],
     ['appearance', appearance, { season: 'winter' }],
     ['signup', signup, { mode: 'open' }],
+    ['second-factor', requiredFactor, { required_for: 'administrators' }],
     [
       'smtp',
       smtp,

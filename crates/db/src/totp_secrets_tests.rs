@@ -947,6 +947,7 @@ fn every_handle_has_the_keys() {
             id: session.id,
             token_hash: new.token_hash,
             expires_at: NOW + 1,
+            lacked_factor: false,
         }),
         NOW,
     );

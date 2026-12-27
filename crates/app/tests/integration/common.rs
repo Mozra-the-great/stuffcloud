@@ -26,7 +26,7 @@ use stuffcloud_core::api_token::ApiSecret;
 use stuffcloud_core::csrf::Origin;
 use stuffcloud_core::keyring::{KEY_BYTES, key_line};
 use stuffcloud_core::lifetime::{Lifetime, Preset};
-use stuffcloud_core::policy::{Decision, Requirement, Subject};
+use stuffcloud_core::policy::{Access, Decision, Subject};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::second_factor::SecondFactor;
 use stuffcloud_core::session::{Role, Timeouts, UserKind};
@@ -45,7 +45,12 @@ use tower::ServiceExt;
 pub(crate) struct AllowAll;
 
 impl AccessPolicy for AllowAll {
-    fn decide(&self, _subject: &Subject<'_>, _requirement: Requirement) -> Decision {
+    fn decide(
+        &self,
+        _subject: &Subject<'_>,
+        _access: Access,
+        _lacks_second_factor: bool,
+    ) -> Decision {
         Decision::Allow
     }
 }

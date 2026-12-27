@@ -315,6 +315,7 @@ fn settings_document(path: &str) -> Value {
         }),
         "/api/v1/settings/tools" => json!({"disabled": ["jwt"]}),
         "/api/v1/settings/reserved-names" => json!({"names": ["intranet"]}),
+        "/api/v1/settings/second-factor" => json!({"required_for": "nobody"}),
         "/api/v1/settings/signup" => json!({"mode": "open"}),
         "/api/v1/settings/smtp" => json!({
             "host": "smtp.example.com",
@@ -532,6 +533,7 @@ fn acting_token(scene: &Scene, scopes: &[&str], expires_at: Option<i64>) -> Auth
         token_id: token.id,
         expires_at: token.expires_at,
         token_hash: hash,
+        owner_lacks_factor: token.owner_lacks_factor,
     })
 }
 

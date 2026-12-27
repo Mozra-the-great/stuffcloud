@@ -19,6 +19,7 @@ use stuffcloud_core::etag::{Condition, EntityTag};
 
 use crate::identities::{LostLogins, lost_logins};
 use crate::migrate::hex;
+use crate::required_factors::{FactorDemand, factor_demand};
 use crate::routes::moves_routes;
 use crate::secrets::{self, SecretEffect, SecretRefusal, SecretWrite, StoredSecret};
 use crate::sites::{self, StrandedSites};
@@ -148,6 +149,8 @@ pub struct Written {
     pub repaired: bool,
     /// The accounts that can no longer log in through the provider (settings group `oidc` only).
     pub lost_logins: Option<LostLogins>,
+    /// How many accounts the settings ask a second factor of (settings group `second-factor` only).
+    pub factor_demand: Option<FactorDemand>,
 }
 
 /// Result of [`Database::put`].
@@ -164,6 +167,9 @@ pub enum PutOutcome {
     SecretRefused(SecretRefusal),
     /// Sites already have names that the group `reserved-names` would reserve; nothing was written.
     Stranded(StrandedSites),
+    /// The group `second-factor` would ask a second factor of whoever writes it, and that person has none;
+    /// nothing was written.
+    OwnFactorMissing,
 }
 
 /// Result of [`Database::delete`].
@@ -377,6 +383,7 @@ pub(crate) fn put_in(
     Ok(PutOutcome::Written(Written {
         repaired: foreign,
         lost_logins: lost_logins(tx, (kind, key), before, Some(body))?,
+        factor_demand: factor_demand(tx, (kind, key))?,
         change,
         previous,
         current,

@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { pathAfterSignIn } from '../src/account/factor-needed/path.ts';
 import {
   ACCOUNT_PATH,
   isAccountArea,
   LOGIN_PATH,
   loginPath,
   returnPath,
+  withNext,
 } from '../src/account/paths.ts';
 import { random, whole } from './raster-helpers.ts';
 
@@ -62,6 +64,32 @@ describe('the addresses of the account pages', () => {
     expect(url.pathname).toBe('/login');
     expect(url.hash).toBe('');
     expect(returnPath(url.searchParams)).toBe('/tools?category=pdf&x=1');
+  });
+});
+
+describe('pathAfterSignIn', () => {
+  const held = { kind: 'factor-missing' };
+
+  it('is where they wanted to go, for an account that needs nothing first', () => {
+    expect(pathAfterSignIn({ kind: 'signed-in' }, '/admin/users')).toBe('/admin/users');
+    expect(pathAfterSignIn({ kind: 'signed-out' }, '/account')).toBe('/account');
+  });
+
+  it('is the set-up of the second factor for an account that needs one, and leads on', () => {
+    const path = pathAfterSignIn(held, '/tools?category=pdf&x=1');
+    expect(path).toBe('/account/second-factor?next=%2Ftools%3Fcategory%3Dpdf%26x%3D1');
+    expect(path).toBe(withNext('/account/second-factor', '/tools?category=pdf&x=1'));
+    expect(returnPath(new URL(path, ORIGIN).searchParams)).toBe('/tools?category=pdf&x=1');
+  });
+
+  it.each([
+    '/account/second-factor',
+    '/account/second-factor?next=%2Fadmin',
+    '/account/passkeys',
+    '/account/passkeys/',
+    '/account/data',
+  ])('is %s itself, which works without a second factor', (path) => {
+    expect(pathAfterSignIn(held, path)).toBe(path);
   });
 });
 

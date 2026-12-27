@@ -30,7 +30,7 @@ use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, on};
 use serde_json::Value;
-use stuffcloud_core::policy::{self, Decision, Denial, Requirement, Subject, grant};
+use stuffcloud_core::policy::{self, Access, Decision, Denial, Requirement, Subject, grant};
 use stuffcloud_core::scope::Permission;
 use stuffcloud_core::session::Role;
 use stuffcloud_db::auth::{ACCESS_DENIED, USER_KIND, actor, token_actor};
@@ -50,8 +50,8 @@ use crate::state::AppState;
 /// policy; tests of other features may use one that allows everything, which is why the state
 /// holds a trait object. Nothing else in the application decides.
 pub trait AccessPolicy: Send + Sync + fmt::Debug {
-    /// The decision for one request.
-    fn decide(&self, subject: &Subject<'_>, requirement: Requirement) -> Decision;
+    /// The decision for one request; `lacks_second_factor`: its account has to set one up first (ADR 0077).
+    fn decide(&self, subject: &Subject<'_>, access: Access, lacks_second_factor: bool) -> Decision;
 }
 
 /// The permission matrix of `stuffcloud_core::policy`.
@@ -59,8 +59,8 @@ pub trait AccessPolicy: Send + Sync + fmt::Debug {
 pub struct MatrixPolicy;
 
 impl AccessPolicy for MatrixPolicy {
-    fn decide(&self, subject: &Subject<'_>, requirement: Requirement) -> Decision {
-        policy::decide(subject, requirement)
+    fn decide(&self, subject: &Subject<'_>, access: Access, lacks_second_factor: bool) -> Decision {
+        policy::admit(subject, access, lacks_second_factor)
     }
 }
 
@@ -78,6 +78,8 @@ pub struct Declared {
     pub path: String,
     /// What the route needs.
     pub requirement: Requirement,
+    /// Whether it is open to an account that has to set up a second factor first (ADR 0077).
+    pub while_setting_up: bool,
     /// What it takes as its body.
     pub takes: Takes,
 }
@@ -96,7 +98,7 @@ pub struct Endpoints {
 #[derive(Debug, Clone)]
 struct Guard {
     state: AppState,
-    requirement: Requirement,
+    access: Access,
     takes: Takes,
     /// It tells the operator how the app is.
     probe: bool,
@@ -145,65 +147,65 @@ impl Endpoints {
 
     /// Adds a `GET` route, which takes no body.
     #[must_use]
-    pub fn get<H, T>(self, path: &str, requirement: Requirement, handler: H) -> Self
+    pub fn get<H, T>(self, path: &str, access: impl Into<Access>, handler: H) -> Self
     where
         H: Handler<T, AppState>,
         T: 'static,
     {
         let route = (Method::GET, MethodFilter::GET);
-        self.add(route, path, requirement, Takes::Nothing, handler)
+        self.add(route, path, access.into(), Takes::Nothing, handler)
     }
 
     /// Adds a `PUT` route.
     #[must_use]
-    pub fn put<H, T>(self, path: &str, requirement: Requirement, takes: Takes, handler: H) -> Self
+    pub fn put<H, T>(self, path: &str, access: impl Into<Access>, takes: Takes, handler: H) -> Self
     where
         H: Handler<T, AppState>,
         T: 'static,
     {
         let route = (Method::PUT, MethodFilter::PUT);
-        self.add(route, path, requirement, takes, handler)
+        self.add(route, path, access.into(), takes, handler)
     }
 
     /// Adds a `POST` route (actions, SPEC 10.2).
     #[must_use]
-    pub fn post<H, T>(self, path: &str, requirement: Requirement, takes: Takes, handler: H) -> Self
+    pub fn post<H, T>(self, path: &str, access: impl Into<Access>, takes: Takes, handler: H) -> Self
     where
         H: Handler<T, AppState>,
         T: 'static,
     {
         let route = (Method::POST, MethodFilter::POST);
-        self.add(route, path, requirement, takes, handler)
+        self.add(route, path, access.into(), takes, handler)
     }
 
     /// Adds a `DELETE` route, which takes no body.
     #[must_use]
-    pub fn delete<H, T>(self, path: &str, requirement: Requirement, handler: H) -> Self
+    pub fn delete<H, T>(self, path: &str, access: impl Into<Access>, handler: H) -> Self
     where
         H: Handler<T, AppState>,
         T: 'static,
     {
         let route = (Method::DELETE, MethodFilter::DELETE);
-        self.add(route, path, requirement, Takes::Nothing, handler)
+        self.add(route, path, access.into(), Takes::Nothing, handler)
     }
 
     /// Adds a `DELETE` route with which somebody signs out or withdraws what others use for the own account. It has places that nothing else can take
     /// ([`crate::request_places::KeptPlaces`]), and never waits for the client, because it takes no body.
     #[must_use]
-    pub fn revoke<H, T>(self, path: &str, requirement: Requirement, handler: H) -> Self
+    pub fn revoke<H, T>(self, path: &str, access: impl Into<Access>, handler: H) -> Self
     where
         H: Handler<T, AppState>,
         T: 'static,
     {
         let route = (Method::DELETE, MethodFilter::DELETE);
-        self.add_with(route, path, requirement, (Takes::Nothing, true), handler)
+        self.add_with(route, path, access.into(), (Takes::Nothing, true), handler)
     }
 
     fn add<H, T>(
         self,
         route: (Method, MethodFilter),
         path: &str,
-        requirement: Requirement,
+        access: Access,
         takes: Takes,
         handler: H,
     ) -> Self
@@ -211,14 +213,14 @@ impl Endpoints {
         H: Handler<T, AppState>,
         T: 'static,
     {
-        self.add_with(route, path, requirement, (takes, false), handler)
+        self.add_with(route, path, access, (takes, false), handler)
     }
 
     fn add_with<H, T>(
         mut self,
         (method, filter): (Method, MethodFilter),
         path: &str,
-        requirement: Requirement,
+        access: Access,
         (takes, revokes): (Takes, bool),
         handler: H,
     ) -> Self
@@ -231,11 +233,11 @@ impl Endpoints {
             Some(state) => route.route_layer(from_fn_with_state(
                 Guard {
                     state: state.clone(),
-                    requirement,
+                    access,
                     takes,
                     probe: !path.starts_with("/api/"),
                     revokes,
-                    way_in: requirement == Requirement::Public && method == Method::POST,
+                    way_in: access.requirement == Requirement::Public && method == Method::POST,
                 },
                 enforce,
             )),
@@ -246,7 +248,8 @@ impl Endpoints {
             method,
             // The document has no name for a part that goes over several segments.
             path: path.replace("{*", "{"),
-            requirement,
+            requirement: access.requirement,
+            while_setting_up: access.while_setting_up,
             takes,
         });
         self
@@ -269,7 +272,8 @@ async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Re
         (
             guard.state.policy().decide(
                 &authentication.subject(guard.state.now_millis()),
-                guard.requirement,
+                guard.access,
+                authentication.lacks_factor(),
             ),
             Refused::of(authentication),
             who(authentication),
@@ -300,7 +304,7 @@ async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Re
             refuse(
                 &guard.state,
                 refused,
-                guard.requirement,
+                guard.access.requirement,
                 denial,
                 request.method().as_str(),
             )
@@ -317,6 +321,8 @@ pub(crate) struct Refused {
     /// The actor of the row: an API token is named (`user:<id>/token:<token id>`), so that its owner
     /// knows which one to revoke (#383); a session is its account (`user:<id>`).
     actor: String,
+    /// Whether an API token sent the request.
+    by_token: bool,
 }
 
 impl Refused {
@@ -329,7 +335,12 @@ impl Refused {
             | Authentication::Anonymous
             | Authentication::EditLink(_) => actor(user_id),
         };
-        Some(Self { user_id, actor })
+        let by_token = matches!(authentication, Authentication::Token(_));
+        Some(Self {
+            user_id,
+            actor,
+            by_token,
+        })
     }
 }
 
@@ -342,10 +353,11 @@ async fn refuse(
     method: &str,
 ) -> Response {
     note_rejection(state, denial.code(), method);
+    let by_token = refused.as_ref().is_some_and(|refused| refused.by_token);
     if let (false, Some(refused)) = (denial.is_unauthenticated(), refused) {
         audit_denial(state, refused, requirement, denial).await;
     }
-    problem_for(denial, requirement).into_response()
+    problem_for(denial, requirement, by_token).into_response()
 }
 
 /// The audit `kind` and the level text of a refused requirement.
@@ -561,6 +573,10 @@ fn write_denial(state: &AppState, db: &Database, key: &DenialKey, row: &Row) {
 /// while the request ran (`DbError::PermissionsReduced`, #334).
 pub const PERMISSIONS_REDUCED: &str = "permissions_reduced";
 
+/// The rule name of a write that was refused because its account had to set up a second factor by then
+/// (`DbError::SecondFactorMissing`, ADR 0077): the same as when the guard refuses.
+pub const SECOND_FACTOR_MISSING: &str = Denial::SecondFactorMissing.code();
+
 /// The rule name of a change or rotation of a token that the requesting token did not make (#317).
 pub const FOREIGN_TOKEN: &str = "foreign_token";
 
@@ -585,6 +601,8 @@ pub const OWN_ACCOUNT: &str = "own_account";
 fn refused_subject(rule: &str) -> (&'static str, &'static str) {
     if [LAST_ADMIN, OWN_ACCOUNT].contains(&rule) {
         ("admin:users", "write")
+    } else if rule == SECOND_FACTOR_MISSING {
+        ("account", "use")
     } else {
         ("token", "use")
     }
@@ -617,9 +635,10 @@ pub(crate) fn note_refused_write(
 }
 
 /// The problem document for a refusal. The detail names the permission, which is public
-/// (`docs/api/permissions.md`), never anything about the account.
+/// (`docs/api/permissions.md`), never anything about the account, except to a browser session
+/// that has to set up a second factor (`by_token`: an API token sent the request).
 #[must_use]
-pub fn problem_for(denial: Denial, requirement: Requirement) -> Problem {
+pub fn problem_for(denial: Denial, requirement: Requirement, by_token: bool) -> Problem {
     let needed = requirement.label();
     match denial {
         Denial::Unauthenticated if requirement == Requirement::EditLink => Problem::with_detail(
@@ -652,6 +671,7 @@ pub fn problem_for(denial: Denial, requirement: Requirement) -> Problem {
                 "this needs a recent confirmation of your password or a passkey: POST /api/v1/auth/step-up or /api/v1/auth/step-up/passkey first ({needed})"
             ),
         ),
+        Denial::SecondFactorMissing => Problem::factor_missing(by_token),
     }
 }
 
@@ -777,8 +797,12 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
          `STUFFCLOUD_MAX_BODY_BYTES` can only lower it. `its own`: files, archives and texts of sites, which have\n\
          limits of their own (`GET /api/v1/hosting`, ADR 0057, ADR 0065, ADR 0067). `none`: a body is not read.\n\
          \n\
-         | Method | Path | Requirement | Body |\n\
-         |---|---|---|---|\n",
+         `Without the factor`: whether the route stays open to a browser session whose account needs a second factor and\n\
+         has none (settings group `second-factor`, ADR 0077). Every other route answers 403 `second-factor-setup-required`\n\
+         then, and an API token of such an account passes public routes only.\n\
+         \n\
+         | Method | Path | Requirement | Body | Without the factor |\n\
+         |---|---|---|---|---|\n",
     );
     let mut routes: Vec<&Declared> = declared.iter().collect();
     routes.sort_by(|a, b| {
@@ -796,10 +820,11 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
         };
         let _line = writeln!(
             out,
-            "| {} | `{}` | {requirement} | {} |",
+            "| {} | `{}` | {requirement} | {} | {} |",
             route.method,
             route.path,
-            route.takes.label()
+            route.takes.label(),
+            yes_no(route.while_setting_up || route.requirement == Requirement::Public)
         );
     }
     out
@@ -818,6 +843,7 @@ mod tests {
             // The document has no name for a part that goes over several segments.
             path: path.replace("{*", "{"),
             requirement,
+            while_setting_up: false,
             takes: Takes::Nothing,
         }
     }
@@ -832,6 +858,7 @@ mod tests {
         for rule in [LAST_ADMIN, OWN_ACCOUNT] {
             assert_eq!(refused_subject(rule), audit_subject(accounts), "{rule}");
         }
+        assert_eq!(refused_subject(SECOND_FACTOR_MISSING), ("account", "use"));
         for rule in [
             PERMISSIONS_REDUCED,
             FOREIGN_TOKEN,
@@ -851,11 +878,15 @@ mod tests {
             role: Role::Admin,
         };
         assert_eq!(
-            MatrixPolicy.decide(&Subject::Session(admin), write_settings()),
+            MatrixPolicy.decide(&Subject::Session(admin), write_settings().into(), false),
             Decision::Allow
         );
         assert_eq!(
-            MatrixPolicy.decide(&Subject::Anonymous, write_settings()),
+            MatrixPolicy.decide(&Subject::Session(admin), write_settings().into(), true),
+            Decision::Deny(Denial::SecondFactorMissing)
+        );
+        assert_eq!(
+            MatrixPolicy.decide(&Subject::Anonymous, write_settings().into(), true),
             Decision::Deny(Denial::Unauthenticated)
         );
     }
@@ -910,6 +941,7 @@ mod tests {
             let refused = Refused {
                 user_id,
                 actor: actor(user_id),
+                by_token: false,
             };
             note_refused_write(&state, &db, &refused, FOREIGN_TOKEN);
         };
@@ -971,6 +1003,7 @@ mod tests {
             let refused = Refused {
                 user_id: 7,
                 actor: token_actor(7, token_id),
+                by_token: false,
             };
             note_refused_write(&state, &db, &refused, FOREIGN_TOKEN);
         };
@@ -1088,12 +1121,12 @@ mod tests {
             ),
         ];
         for (denial, kind, detail) in cases {
-            let problem = problem_for(denial, needed);
+            let problem = problem_for(denial, needed, false);
             assert_eq!(problem.kind(), kind, "{denial:?}");
             assert_eq!(problem.body().detail.as_deref(), Some(detail), "{denial:?}");
         }
         assert_eq!(
-            problem_for(Denial::Unauthenticated, Requirement::Session)
+            problem_for(Denial::Unauthenticated, Requirement::Session, false)
                 .body()
                 .detail
                 .as_deref(),
@@ -1202,7 +1235,10 @@ mod tests {
                 ..declared(Method::PUT, "/b", write_settings())
             },
             declared(Method::GET, "/b", Requirement::Public),
-            declared(Method::DELETE, "/a", Requirement::Session),
+            Declared {
+                while_setting_up: true,
+                ..declared(Method::DELETE, "/a", Requirement::Session)
+            },
             declared(
                 Method::POST,
                 "/c",
@@ -1221,12 +1257,12 @@ mod tests {
         assert!(text.contains("| `admin:settings:write` | no | no | no | yes |\n"));
         assert!(text.contains("| `moderation:read` | no | no | yes | yes |\n"));
         assert!(text.ends_with(
-            "| Method | Path | Requirement | Body |\n|---|---|---|---|\n\
-             | DELETE | `/a` | session | none |\n\
-             | GET | `/b` | public | none |\n\
-             | PUT | `/b` | `admin:settings:write` | 16 KiB |\n\
-             | POST | `/c` | `account:write` with step-up | none |\n\
-             | PUT | `/d` | `tokens:write`, with step-up for a session | none |\n"
+            "| Method | Path | Requirement | Body | Without the factor |\n|---|---|---|---|---|\n\
+             | DELETE | `/a` | session | none | yes |\n\
+             | GET | `/b` | public | none | yes |\n\
+             | PUT | `/b` | `admin:settings:write` | 16 KiB | no |\n\
+             | POST | `/c` | `account:write` with step-up | none | no |\n\
+             | PUT | `/d` | `tokens:write`, with step-up for a session | none | no |\n"
         ));
         assert_eq!(text.matches("\n| `").count(), 20);
     }

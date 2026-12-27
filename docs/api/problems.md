@@ -102,6 +102,17 @@ Creating, changing and rotating an API token (ADR 0023) also need a confirmed se
 browser session sends them; an API token with the scope `tokens:write` (or `admin:tokens:write`)
 needs none, but it never grants more than it has.
 
+<a id="second-factor-setup-required"></a>
+## second-factor-setup-required (403)
+
+This instance asks a second factor of the account (settings group `second-factor`, ADR 0077), its password alone
+logs in, and it has neither an authenticator app nor a passkey. Set one up in a browser session
+(`POST /api/v1/account/totp` and `.../confirm`, or `POST /api/v1/account/passkeys/options` and
+`POST /api/v1/account/passkeys`), then repeat the request; nothing was changed. Until then the account can read its
+own state, confirm its password, log out and delete itself, and its API tokens reach public routes only; they work
+again afterwards. [permissions.md](permissions.md) lists the routes that stay open. `GET /api/v1/auth/session` says it
+beforehand (`second_factor_setup_required`). The `detail` for an API token only says that its owner has to log in in a browser.
+
 <a id="second-factor-locked"></a>
 ## second-factor-locked (403)
 
@@ -251,6 +262,13 @@ without one) or add another passkey, then remove this one.
 The authenticator app or passkey is the last second factor that works, no recovery code is left, and a passkey
 that cannot be used at this address keeps the second step on (ADR 0042). Without it nobody could pass that
 step. Renew the recovery codes or remove the passkey that cannot be used, then try again.
+
+<a id="own-second-factor-missing"></a>
+## own-second-factor-missing (409)
+
+The write of the settings group `second-factor` would ask a second factor of the account that sends it, and that
+account has none: it would lock itself out of everything but the set-up. Set up an authenticator app or a passkey
+first. A dry run answers the same. `stuffcloud-app settings put second-factor` on the host asks nobody (ADR 0077).
 
 <a id="passkeys-unavailable"></a>
 ## passkeys-unavailable (409)

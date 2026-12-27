@@ -21,15 +21,20 @@
 //! `role: admin` for itself, hold the request open while it is demoted, and undo the demotion. A
 //! session needs no such list: a change of the role ends every session of the account in the same
 //! transaction ([`Database::set_role`]).
+//!
+//! Both also carry whether their account lacked the second factor it needs ([`crate::required_factors`],
+//! ADR 0077). One that lacks it now and did not then may write nothing any more
+//! ([`DbError::SecondFactorMissing`]); one that lacked it then came in through a route that is open for that.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use stuffcloud_core::scope::{Scopes, beyond};
 use stuffcloud_core::session::UserKind;
 
 use crate::auth::User;
 use crate::edit_links::{ActingLink, still_opens};
+use crate::required_factors::session_lacks_factor;
 use crate::tokens::{ActingToken, acting_row, effective_scopes};
 use crate::{Database, DbError, TokenHash};
 
@@ -42,6 +47,8 @@ pub struct ActingSession {
     pub token_hash: TokenHash,
     /// When the session ends at the latest (its absolute timeout, Unix milliseconds).
     pub expires_at: i64,
+    /// Whether its account lacked the second factor it needs when the request was authenticated.
+    pub lacked_factor: bool,
 }
 
 /// What a request authenticated with.
@@ -56,6 +63,8 @@ pub enum Credential {
         /// What the token was allowed to do when the request was authenticated: its scopes within
         /// the role of its account.
         permissions: Scopes,
+        /// As in [`ActingSession::lacked_factor`], for the owner of the token.
+        lacked_factor: bool,
     },
     /// The edit link of a text (ADR 0069).
     EditLink(ActingLink),
@@ -84,13 +93,22 @@ impl CredentialKind {
     }
 }
 
+/// What the caller of a handle lost while its request ran, although its credential is still there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lost {
+    /// The API token may do less ([`DbError::PermissionsReduced`]).
+    Permissions,
+    /// The account has to set up a second factor first ([`DbError::SecondFactorMissing`]).
+    SecondFactor,
+}
+
 /// The caller of a handle and the time of its write.
 #[derive(Debug)]
 pub(crate) struct Acting {
     credential: Credential,
     now: i64,
-    /// Whether a check found that the token may do less ([`Database::lost_permissions`]).
-    reduced: AtomicBool,
+    /// What a check found first ([`Database::lost`]).
+    lost: OnceLock<Lost>,
 }
 
 impl Acting {
@@ -98,20 +116,10 @@ impl Acting {
     fn check(&self, conn: &Connection) -> Result<(), DbError> {
         match &self.credential {
             Credential::Session(session) => {
-                let holds = self.now < session.expires_at
-                    && conn
-                        .query_row(
-                            "SELECT 1 FROM sessions WHERE id = ?1 AND token_hash = ?2",
-                            params![session.id, &session.token_hash[..]],
-                            |_row| Ok(()),
-                        )
-                        .optional()?
-                        .is_some();
-                if holds {
-                    Ok(())
-                } else {
-                    Err(DbError::CredentialEnded(CredentialKind::Session))
-                }
+                let lacks_factor = session_lacks_factor(conn, session.id, &session.token_hash[..])?
+                    .filter(|_lacks| self.now < session.expires_at)
+                    .ok_or(DbError::CredentialEnded(CredentialKind::Session))?;
+                self.check_factor(CredentialKind::Session, lacks_factor, session.lacked_factor)
             }
             Credential::EditLink(link) => {
                 if still_opens(conn, link, self.now)? {
@@ -120,18 +128,34 @@ impl Acting {
                     Err(DbError::CredentialEnded(CredentialKind::EditLink))
                 }
             }
-            Credential::Token { token, permissions } => {
+            Credential::Token {
+                token,
+                permissions,
+                lacked_factor,
+            } => {
                 let row = acting_row(conn, token, self.now)?
                     .ok_or(DbError::CredentialEnded(CredentialKind::Token))?;
                 let may = effective_scopes(&row.owner, &row.scopes);
-                if beyond(may.as_set(), permissions.iter()).is_empty() {
-                    Ok(())
-                } else {
-                    self.reduced.store(true, Ordering::Relaxed);
-                    Err(DbError::PermissionsReduced)
+                if !beyond(may.as_set(), permissions.iter()).is_empty() {
+                    let _first = self.lost.get_or_init(|| Lost::Permissions);
+                    return Err(DbError::PermissionsReduced);
                 }
+                self.check_factor(
+                    CredentialKind::Token,
+                    row.owner_lacks_factor,
+                    *lacked_factor,
+                )
             }
         }
+    }
+
+    /// Refuses when the account lacks the factor it needs now and did not `then`.
+    fn check_factor(&self, kind: CredentialKind, now: bool, then: bool) -> Result<(), DbError> {
+        if now && !then {
+            let _first = self.lost.get_or_init(|| Lost::SecondFactor);
+            return Err(DbError::SecondFactorMissing(kind));
+        }
+        Ok(())
     }
 }
 
@@ -139,7 +163,8 @@ impl Database {
     /// The same database for the writes of a request that `credential` authenticated, at `now`:
     /// each of them is refused with [`DbError::CredentialEnded`], and changes nothing, when the
     /// credential has ended by then, and with [`DbError::PermissionsReduced`] when it is a token
-    /// that may do less than it did (see the module documentation). Reads are not checked.
+    /// that may do less than it did, or [`DbError::SecondFactorMissing`] when its account has to set up
+    /// a second factor since (see the module documentation). Reads are not checked.
     #[must_use]
     pub fn acting_as(&self, credential: Credential, now: i64) -> Self {
         Self {
@@ -147,7 +172,7 @@ impl Database {
             acting: Some(Acting {
                 credential,
                 now,
-                reduced: AtomicBool::new(false),
+                lost: OnceLock::new(),
             }),
             cipher: std::sync::Arc::clone(&self.cipher),
         }
@@ -159,8 +184,8 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`DbError::CredentialEnded`], [`DbError::PermissionsReduced`], [`DbError::Sqlite`],
-    /// [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    /// [`DbError::CredentialEnded`], [`DbError::PermissionsReduced`], [`DbError::SecondFactorMissing`],
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
     pub fn check_caller(&self) -> Result<(), DbError> {
         let conn = self.lock()?;
         self.acting
@@ -168,15 +193,13 @@ impl Database {
             .map_or(Ok(()), |acting| acting.check(&conn))
     }
 
-    /// Whether something this handle was asked to do was refused with
-    /// [`DbError::PermissionsReduced`]. Whoever records such refusals asks the handle, because the
-    /// operation may have turned the error into one of its own (#354). Never for a handle without
+    /// Why something this handle was asked to do was refused with [`DbError::PermissionsReduced`] or
+    /// [`DbError::SecondFactorMissing`]. Whoever records such refusals asks the handle, because the
+    /// operation may have turned the error into one of its own (#354). `None` for a handle without
     /// a caller.
     #[must_use]
-    pub fn lost_permissions(&self) -> bool {
-        self.acting
-            .as_ref()
-            .is_some_and(|acting| acting.reduced.load(Ordering::Relaxed))
+    pub fn lost(&self) -> Option<Lost> {
+        self.acting.as_ref()?.lost.get().copied()
     }
 
     /// Opens a write transaction: the only way the operations of this crate do it, because it is

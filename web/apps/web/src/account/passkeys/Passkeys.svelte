@@ -5,19 +5,28 @@
   import { getNavigate } from '../../app/context.ts';
   import ErrorState from '../../app/ErrorState.svelte';
   import { MASCOT_URLS } from '../../app/mascots.ts';
+  import type { RouteProps } from '../../app/router/router.svelte.ts';
   import { i18n } from '../../i18n/index.ts';
   import { t, type PasskeysKey } from '../../i18n/pages/passkeys.ts';
   import type { PasskeyTrouble } from '../ceremony.ts';
+  import Needed from '../factor-needed/Needed.svelte';
   import { failureText } from '../failure.ts';
   import { keepingFocus } from '../focus.ts';
   import { readFeatures } from '../offers.ts';
   import AccountForm from '../pages/AccountForm.svelte';
   import { passkeyText } from '../passkey-text.ts';
-  import { ACCOUNT_PATH, loginPath, PASSKEYS_PATH, SECOND_FACTOR_PATH } from '../paths.ts';
+  import {
+    ACCOUNT_PATH,
+    loginPath,
+    PASSKEYS_PATH,
+    returnPath,
+    SECOND_FACTOR_PATH,
+    withNext,
+  } from '../paths.ts';
   import Codes from '../second-factor/Codes.svelte';
   import { readSecondFactor, type Refused } from '../second-factor/second-factor.ts';
   import StepUp from '../second-factor/StepUp.svelte';
-  import { sharedSession, type SessionStore } from '../session.ts';
+  import { loginOf, sharedSession, type SessionStore } from '../session.ts';
   import { passkeyObstacle } from '../webauthn.ts';
   import {
     addPasskey,
@@ -31,11 +40,11 @@
     type Registration,
   } from './passkeys.ts';
 
-  interface Props {
+  interface Props extends RouteProps {
     session?: SessionStore;
   }
 
-  let { session = sharedSession() }: Props = $props();
+  let { query, session = sharedSession() }: Props = $props();
 
   /** What may need a confirmed session first. */
   type Action =
@@ -57,6 +66,10 @@
   let passkeys = $state.raw<readonly Passkey[] | undefined>();
   /** Whether the account has an authenticator app: then a passkey is not its only second factor. */
   let app = $state(false);
+  /** The server asks a second factor of this account (ADR 0077). */
+  let required = $state(false);
+  /** It has none, so a passkey is what it needs to go on. */
+  let held = $state(false);
   /** Whether the instance can have passkeys at its address; `true` until it says no. */
   let possible = $state(true);
   let phase = $state.raw<Phase>({ kind: 'overview' });
@@ -110,7 +123,8 @@
     if (view === undefined) {
       return 'silent';
     }
-    if (view.kind !== 'signed-in') {
+    const signedIn = loginOf(view);
+    if (signedIn === undefined) {
       if (signedOut !== undefined) {
         toast.warn(t(signedOut), { duration: 0 });
       }
@@ -124,7 +138,9 @@
     if (found === undefined || factor === undefined) {
       return 'silent';
     }
-    login = view.login;
+    login = signedIn;
+    held = view.kind === 'factor-missing';
+    required = factor.required;
     passkeys = found;
     app = factor.status === 'active';
     return 'known';
@@ -431,6 +447,15 @@
     await backToOverview();
   }
 
+  /** The codes are saved. Whoever came here because of the demand goes on to where they wanted to go. */
+  function codesSaved(): void {
+    if (held) {
+      navigate(returnPath(query), { replace: true });
+    } else {
+      void cancel();
+    }
+  }
+
   /** A page that goes into the back/forward cache comes back as it was: without the codes and without a prompt. */
   function forget(): void {
     closePrompt();
@@ -531,13 +556,17 @@
       {@render cancelButton()}
     {:else if phase.kind === 'codes'}
       <h2 tabindex="-1" bind:this={heading}>{t('factor.codesTitle')}</h2>
-      <Codes codes={phase.codes} {login} ondone={() => void cancel()} />
+      <Codes codes={phase.codes} {login} ondone={codesSaved} />
     {:else if phase.kind === 'ask'}
       {@const { passkey } = phase}
       <h2 tabindex="-1" bind:this={heading}>{t('passkeys.askRemove', { name: passkey.name })}</h2>
       <p>{t('passkeys.askRemoveWhat')}</p>
       {#if !app && passkeys?.length === 1}
-        <p>{t('passkeys.askRemoveLast')}</p>
+        {#if required}
+          <Needed after />
+        {:else}
+          <p>{t('passkeys.askRemoveLast')}</p>
+        {/if}
       {/if}
       <div class="actions">
         <Button
@@ -557,6 +586,9 @@
       <h2 id={headingId} tabindex="-1" bind:this={heading}>
         {t(passkeys.length === 0 ? 'passkeys.none' : 'passkeys.yours')}
       </h2>
+      {#if held}
+        <Needed />
+      {/if}
       <p>{t('passkeys.what')}</p>
       {#if passkeys.length > 0}
         <ul aria-labelledby={headingId}>
@@ -605,8 +637,14 @@
       {/if}
     {/if}
     <StatusMessage kind="alert" {message} />
-    <p><a href={SECOND_FACTOR_PATH}>{t('passkeys.toFactor')}</a></p>
-    <p><a href={ACCOUNT_PATH}>{t('password.back')}</a></p>
+    {#if held}
+      <p>
+        <a href={withNext(SECOND_FACTOR_PATH, returnPath(query))}>{t('passkeys.toFactor')}</a>
+      </p>
+    {:else}
+      <p><a href={SECOND_FACTOR_PATH}>{t('passkeys.toFactor')}</a></p>
+      <p><a href={ACCOUNT_PATH}>{t('password.back')}</a></p>
+    {/if}
   </section>
 {/if}
 

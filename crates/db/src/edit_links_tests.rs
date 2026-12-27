@@ -416,7 +416,7 @@ fn every_write_looks_at_the_link_again() {
         version.stage,
         stuffcloud_core::site_state::Version::Draft
     ));
-    assert!(!acting.lost_permissions());
+    assert_eq!(acting.lost(), None);
 
     // One for another site is none for this one, whatever its secret is.
     let mixed = Credential::EditLink(ActingLink {

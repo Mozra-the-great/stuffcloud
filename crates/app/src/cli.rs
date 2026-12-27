@@ -160,7 +160,7 @@ use stuffcloud_core::csrf::Origin;
 use stuffcloud_core::second_factor::{CAP_WRONG_CODES, Standing, Window, standing};
 use stuffcloud_core::session::Role;
 use stuffcloud_db::files::{exposed_file, exposed_files};
-use stuffcloud_db::{NewAccount, Preconditions, TotpState, WriteContext};
+use stuffcloud_db::{NewAccount, Preconditions, SecondFactorStatus, TotpState, WriteContext};
 use stuffcloud_mail::SmtpTransport;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -889,10 +889,11 @@ fn second_factor<E: Environment + ?Sized>(
                 .wrong_codes_in_window(user.id, SystemClock.now_millis())
                 .map_err(|error| error.to_string())?;
             Ok(format!(
-                "authenticator: {totp}\npasskeys: {}\nrecovery codes left: {}\n{wrong}{}",
+                "authenticator: {totp}\npasskeys: {}\nrecovery codes left: {}\n{wrong}{}{}",
                 status.passkeys,
                 status.recovery_codes_remaining,
-                window_line(window).map_or_else(String::new, |line| format!("\n{line}"))
+                window_line(window).map_or_else(String::new, |line| format!("\n{line}")),
+                required_line(&status).map_or_else(String::new, |line| format!("\n{line}"))
             ))
         }
         SecondFactorAction::Reset => {
@@ -913,6 +914,20 @@ fn second_factor<E: Environment + ?Sized>(
                 ))
             }
         }
+    }
+}
+
+/// The line of `2fa-status` for an account that the settings ask a second factor of (ADR 0077).
+fn required_line(status: &SecondFactorStatus) -> Option<&'static str> {
+    let has_one = status.totp == TotpState::Active || status.passkeys > 0;
+    match (status.required, has_one) {
+        (false, _) => None,
+        (true, true) => {
+            Some("this instance asks a second factor of the account (settings get second-factor)")
+        }
+        (true, false) => Some(
+            "this instance asks a second factor of the account, and it has none: after the login it can only set one up, log out or delete itself, and its API tokens do nothing (settings get second-factor)",
+        ),
     }
 }
 
@@ -1981,6 +1996,37 @@ mod tests {
         let _outcome = db
             .complete_second_step(challenge, factor, &session, &timeouts, at)
             .unwrap();
+    }
+
+    #[test]
+    fn the_status_says_when_the_instance_asks_for_a_factor() {
+        let status = |required, totp, passkeys| SecondFactorStatus {
+            required,
+            totp,
+            passkeys,
+            enabled_at: None,
+            recovery_codes_remaining: 0,
+            recovery_codes_generated_at: None,
+            failed_attempts: 0,
+            last_failed_at: None,
+        };
+        let line = |required, totp, passkeys| required_line(&status(required, totp, passkeys));
+        for (totp, passkeys) in [
+            (TotpState::Off, 0),
+            (TotpState::Active, 0),
+            (TotpState::Off, 1),
+        ] {
+            assert_eq!(line(false, totp, passkeys), None);
+        }
+        let asks =
+            Some("this instance asks a second factor of the account (settings get second-factor)");
+        assert_eq!(line(true, TotpState::Active, 0), asks);
+        assert_eq!(line(true, TotpState::Off, 1), asks);
+        assert_eq!(line(true, TotpState::Pending, 1), asks);
+        for totp in [TotpState::Off, TotpState::Pending] {
+            let missing = line(true, totp, 0).unwrap();
+            assert!(missing.contains("and it has none: after the login it can only set one up"));
+        }
     }
 
     /// `2fa-status` after wrong codes in a row: a few are free, then the app is paused, then

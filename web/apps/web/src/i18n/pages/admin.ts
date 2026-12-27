@@ -70,6 +70,35 @@ export const en = {
   'admin.signup.oidcHint': 'No registration with a password, not even with an invitation.',
   'admin.signup.reset':
     'Then only people with an invitation can register. Accounts that exist stay.',
+  'admin.factor.title': 'Second factor for everybody',
+  'admin.factor.about': 'Who has to have an authenticator app or a passkey.',
+  'admin.factor.who': 'Who needs a second factor',
+  'admin.factor.nobody': 'Nobody',
+  'admin.factor.nobodyHint': 'The default. Everybody can set one up on their own account page.',
+  'admin.factor.admins': 'Admins',
+  'admin.factor.adminsHint': 'Everybody with the role admin, not moderators.',
+  'admin.factor.everybody': 'Everybody',
+  'admin.factor.everybodyHint':
+    'All people with an account. Service accounts have none; their API tokens go on working, so look through them.',
+  'admin.factor.what':
+    'Whoever needs one and has none can only set one up, sign out or delete the account, starting with the next request. Their API tokens do nothing until then. Sites stay online.',
+  'admin.factor.provider':
+    'Accounts without a password here sign in through the sign-in provider. Ask for the second factor there: this server does not check how the provider let somebody in.',
+  'admin.factor.own': 'You need a second factor yourself before you can ask others for one.',
+  'admin.factor.toOwn': 'Your second factor',
+  'admin.factor.ownMissing':
+    'Nothing was saved: your own account has no second factor, so you would shut yourself out. Set one up first.',
+  'admin.factor.ask': 'Ask for a second factor?',
+  'admin.factor.askWhat': 'It counts at once, also for people who are signed in. Tell them before.',
+  'admin.factor.reset': 'Then nobody needs a second factor any more. Those that exist stay on.',
+  'admin.factor.toSetUp': {
+    one: '{count} account has to set one up first.',
+    other: '{count} accounts have to set one up first.',
+  },
+  'admin.factor.toProvider': {
+    one: '{count} account without a password is left to the sign-in provider.',
+    other: '{count} accounts without a password are left to the sign-in provider.',
+  },
   'admin.names.title': 'Reserved names',
   'admin.names.about': 'Site names nobody can take, besides the ones stuffcloud reserves itself.',
   'admin.names.list': 'Reserved names',
@@ -707,6 +736,38 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.signup.oidcHint': 'Keine Registrierung mit Passwort, auch nicht mit einer Einladung.',
   'admin.signup.reset':
     'Dann kann sich nur noch registrieren, wer eine Einladung hat. Bestehende Konten bleiben.',
+  'admin.factor.title': 'Zweiter Faktor für alle',
+  'admin.factor.about': 'Wer eine Authenticator-App oder einen Passkey haben muss.',
+  'admin.factor.who': 'Wer einen zweiten Faktor braucht',
+  'admin.factor.nobody': 'Niemand',
+  'admin.factor.nobodyHint': 'Die Vorgabe. Alle können ihn auf ihrer Kontoseite selbst einrichten.',
+  'admin.factor.admins': 'Admins',
+  'admin.factor.adminsHint': 'Alle mit der Rolle Admin, nicht die Moderatoren.',
+  'admin.factor.everybody': 'Alle',
+  'admin.factor.everybodyHint':
+    'Alle Personen mit einem Konto. Dienstkonten haben keinen; ihre API-Tokens gelten weiter, also sieh sie durch.',
+  'admin.factor.what':
+    'Wer einen braucht und keinen hat, kann ab der nächsten Anfrage nur noch einen einrichten, sich abmelden oder das Konto löschen. Die eigenen API-Tokens tun bis dahin nichts. Seiten bleiben online.',
+  'admin.factor.provider':
+    'Konten ohne Passwort hier melden sich über den Anmeldeanbieter an. Verlange den zweiten Faktor dort: Dieser Server prüft nicht, wie der Anbieter jemanden hereingelassen hat.',
+  'admin.factor.own':
+    'Du brauchst selbst einen zweiten Faktor, bevor du ihn von anderen verlangen kannst.',
+  'admin.factor.toOwn': 'Dein zweiter Faktor',
+  'admin.factor.ownMissing':
+    'Es wurde nichts gespeichert: Dein eigenes Konto hat keinen zweiten Faktor, du würdest dich also aussperren. Richte zuerst einen ein.',
+  'admin.factor.ask': 'Einen zweiten Faktor verlangen?',
+  'admin.factor.askWhat':
+    'Das gilt sofort, auch für alle, die gerade angemeldet sind. Sag ihnen vorher Bescheid.',
+  'admin.factor.reset':
+    'Dann braucht niemand mehr einen zweiten Faktor. Die eingerichteten bleiben an.',
+  'admin.factor.toSetUp': {
+    one: '{count} Konto muss erst einen einrichten.',
+    other: '{count} Konten müssen erst einen einrichten.',
+  },
+  'admin.factor.toProvider': {
+    one: '{count} Konto ohne Passwort bleibt dem Anmeldeanbieter überlassen.',
+    other: '{count} Konten ohne Passwort bleiben dem Anmeldeanbieter überlassen.',
+  },
   'admin.names.title': 'Reservierte Namen',
   'admin.names.about':
     'Seitennamen, die niemand nehmen kann, zusätzlich zu denen, die stuffcloud selbst reserviert.',

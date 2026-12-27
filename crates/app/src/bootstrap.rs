@@ -13,7 +13,7 @@
 //! ```
 //!
 //! Only the resources that exist so far are accepted (the settings groups `reserved-names`,
-//! `signup`, `smtp`, `oidc`, `appearance`, `legal`, `tokens`, `quotas`, `lifetimes`, `texts`, `archives` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
+//! `signup`, `second-factor`, `smtp`, `oidc`, `appearance`, `legal`, `tokens`, `quotas`, `lifetimes`, `texts`, `archives` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
 //! the app refuses to start. The file never holds secrets (ADR 0010 decision 4). YAML
 //! arrives with the CLI's `validate`/`plan`/`apply` (H-13, #57), which shares this format.
 //! The first admin (`STUFFCLOUD_BOOTSTRAP_ADMIN_*`, the local break-glass admin) is created in
@@ -36,6 +36,7 @@ use stuffcloud_core::field::{FieldError, FieldErrorCode, JsonPointer};
 use stuffcloud_core::legal::Legal;
 use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::oidc::Oidc;
+use stuffcloud_core::required_factor::RequiredFactor;
 use stuffcloud_core::scope::Permission;
 use stuffcloud_core::secret::{stored_in, values_in};
 use stuffcloud_core::session::Role;
@@ -163,6 +164,64 @@ fn expect_object(
     }
 }
 
+/// The settings group `group` of the file, checked; `None` when there is none of that name.
+fn parse_group(
+    group: &str,
+    document: Value,
+    at: &JsonPointer,
+) -> Option<(&'static str, Result<String, Vec<FieldError>>)> {
+    if group == ReservedNames::GROUP {
+        Some((
+            ReservedNames::GROUP,
+            parse_resource::<ReservedNames>(document, at),
+        ))
+    } else if group == RequiredFactor::GROUP {
+        Some((
+            RequiredFactor::GROUP,
+            parse_resource::<RequiredFactor>(document, at),
+        ))
+    } else if group == Signup::GROUP {
+        Some((Signup::GROUP, parse_resource::<Signup>(document, at)))
+    } else if group == Smtp::GROUP {
+        Some((Smtp::GROUP, parse_resource::<Smtp>(document, at)))
+    } else if group == Oidc::GROUP {
+        Some((Oidc::GROUP, parse_resource::<Oidc>(document, at)))
+    } else if group == Appearance::GROUP {
+        Some((
+            Appearance::GROUP,
+            parse_resource::<Appearance>(document, at),
+        ))
+    } else if group == TokenLimits::GROUP {
+        Some((
+            TokenLimits::GROUP,
+            parse_resource::<TokenLimits>(document, at),
+        ))
+    } else if group == Lifetimes::GROUP {
+        Some((Lifetimes::GROUP, parse_resource::<Lifetimes>(document, at)))
+    } else if group == TextSettings::GROUP {
+        Some((
+            TextSettings::GROUP,
+            parse_resource::<TextSettings>(document, at),
+        ))
+    } else if group == ArchiveSettings::GROUP {
+        Some((
+            ArchiveSettings::GROUP,
+            parse_resource::<ArchiveSettings>(document, at),
+        ))
+    } else if group == Quotas::GROUP {
+        Some((Quotas::GROUP, parse_resource::<Quotas>(document, at)))
+    } else if group == ToolSwitches::GROUP {
+        Some((
+            ToolSwitches::GROUP,
+            parse_resource::<ToolSwitches>(document, at),
+        ))
+    } else if group == Legal::GROUP {
+        Some((Legal::GROUP, parse_resource::<Legal>(document, at)))
+    } else {
+        None
+    }
+}
+
 /// Parses a bootstrap file into the writes it asks for, reporting every problem.
 ///
 /// # Errors
@@ -194,55 +253,7 @@ pub fn parse_file(bytes: &[u8]) -> Result<Vec<BootstrapWrite>, BootstrapError> {
                 };
                 for (group, document) in groups {
                     let group_at = at.key(&group);
-                    let parsed = if group == ReservedNames::GROUP {
-                        Some((
-                            ReservedNames::GROUP,
-                            parse_resource::<ReservedNames>(document, &group_at),
-                        ))
-                    } else if group == Signup::GROUP {
-                        Some((Signup::GROUP, parse_resource::<Signup>(document, &group_at)))
-                    } else if group == Smtp::GROUP {
-                        Some((Smtp::GROUP, parse_resource::<Smtp>(document, &group_at)))
-                    } else if group == Oidc::GROUP {
-                        Some((Oidc::GROUP, parse_resource::<Oidc>(document, &group_at)))
-                    } else if group == Appearance::GROUP {
-                        Some((
-                            Appearance::GROUP,
-                            parse_resource::<Appearance>(document, &group_at),
-                        ))
-                    } else if group == TokenLimits::GROUP {
-                        Some((
-                            TokenLimits::GROUP,
-                            parse_resource::<TokenLimits>(document, &group_at),
-                        ))
-                    } else if group == Lifetimes::GROUP {
-                        Some((
-                            Lifetimes::GROUP,
-                            parse_resource::<Lifetimes>(document, &group_at),
-                        ))
-                    } else if group == TextSettings::GROUP {
-                        Some((
-                            TextSettings::GROUP,
-                            parse_resource::<TextSettings>(document, &group_at),
-                        ))
-                    } else if group == ArchiveSettings::GROUP {
-                        Some((
-                            ArchiveSettings::GROUP,
-                            parse_resource::<ArchiveSettings>(document, &group_at),
-                        ))
-                    } else if group == Quotas::GROUP {
-                        Some((Quotas::GROUP, parse_resource::<Quotas>(document, &group_at)))
-                    } else if group == ToolSwitches::GROUP {
-                        Some((
-                            ToolSwitches::GROUP,
-                            parse_resource::<ToolSwitches>(document, &group_at),
-                        ))
-                    } else if group == Legal::GROUP {
-                        Some((Legal::GROUP, parse_resource::<Legal>(document, &group_at)))
-                    } else {
-                        None
-                    };
-                    if let Some((name, result)) = parsed {
+                    if let Some((name, result)) = parse_group(&group, document, &group_at) {
                         match result {
                             Ok(body) => writes.push((KIND, name, body)),
                             Err(found) => errors.extend(found),

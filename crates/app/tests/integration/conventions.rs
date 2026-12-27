@@ -576,6 +576,10 @@ fn two_documents(group: &str) -> (Value, Value) {
             (texts(10), texts(11))
         }
         "reserved-names" => (json!({"names": ["intranet"]}), json!({"names": ["wiki"]})),
+        "second-factor" => (
+            json!({"required_for": "nobody"}),
+            json!({"required_for": "administrators"}),
+        ),
         "signup" => (json!({"mode": "open"}), json!({"mode": "invite-only"})),
         "smtp" => (smtp(25), smtp(2525)),
         "tokens" => (json!({"admin_max_days": 30}), json!({"admin_max_days": 31})),

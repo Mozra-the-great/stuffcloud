@@ -59,6 +59,14 @@ export interface LostLogins {
   readonly alone: number;
 }
 
+/** The accounts that a demand for a second factor is about (ADR 0077). */
+export interface FactorDemand {
+  /** How many have to set one up before they can do anything else. */
+  readonly toSetUp: number;
+  /** How many have no password here, and are left to the sign-in provider. */
+  readonly toProvider: number;
+}
+
 export type WriteResult<Value> =
   | {
       readonly kind: 'written';
@@ -68,11 +76,14 @@ export type WriteResult<Value> =
       /** The mark "managed as code" as the write left it; `undefined` when it did not change it. */
       readonly marked: boolean | undefined;
       readonly lost: LostLogins | undefined;
+      readonly demand: FactorDemand | undefined;
     }
   /** The group is no longer the version the write was based on. */
   | { readonly kind: 'conflict' }
   /** The session has not confirmed its password lately. */
   | { readonly kind: 'step-up-needed' }
+  /** It would ask a second factor of the own account, which has none (ADR 0077). */
+  | { readonly kind: 'own-factor-missing' }
   /** The server cannot do that with the secret of the group (docs/api/problems.md). */
   | { readonly kind: 'secret'; readonly problem: SecretProblem }
   | SignedOut
@@ -109,6 +120,14 @@ function lostOf(data: unknown): LostLogins | undefined {
     typeof data['accounts'] === 'number' &&
     typeof data['without_other_login'] === 'number'
     ? { accounts: data['accounts'], alone: data['without_other_login'] }
+    : undefined;
+}
+
+function demandOf(data: unknown): FactorDemand | undefined {
+  return isRecord(data) &&
+    typeof data['to_set_up'] === 'number' &&
+    typeof data['without_password'] === 'number'
+    ? { toSetUp: data['to_set_up'], toProvider: data['without_password'] }
     : undefined;
 }
 
@@ -171,6 +190,7 @@ export async function writeSettings<Value>(
       version: base,
       marked: undefined,
       lost: undefined,
+      demand: undefined,
     };
   }
   if (isProblem(reply?.error, 'step-up-required')) {
@@ -179,6 +199,9 @@ export async function writeSettings<Value>(
   // Something to reset that is not there (any more) is a change of somebody else, too.
   if (reply?.response.status === 412 || isProblem(reply?.error, 'not-found')) {
     return { kind: 'conflict' };
+  }
+  if (isProblem(reply?.error, 'own-second-factor-missing')) {
+    return { kind: 'own-factor-missing' };
   }
   const problem = SECRET_PROBLEMS.find((marker) => isProblem(reply?.error, marker));
   if (problem !== undefined) {
@@ -195,6 +218,7 @@ export async function writeSettings<Value>(
         version,
         marked: markOf(data['diff']),
         lost: lostOf(data['lost_logins']),
+        demand: demandOf(data['factor_demand']),
       };
     }
   }

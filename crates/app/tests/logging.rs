@@ -27,7 +27,7 @@ use stuffcloud_app::server::router;
 use stuffcloud_app::state::{AppState, SystemClock};
 use stuffcloud_app::telemetry::targets;
 use stuffcloud_core::api_token::{ApiSecret, secret_from};
-use stuffcloud_core::policy::{Decision, Requirement, Subject};
+use stuffcloud_core::policy::{Access, Decision, Subject};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_db::{Database, Preconditions, TokenFields, WriteContext};
@@ -68,7 +68,12 @@ impl Buffer {
 struct AllowAll;
 
 impl AccessPolicy for AllowAll {
-    fn decide(&self, _subject: &Subject<'_>, _requirement: Requirement) -> Decision {
+    fn decide(
+        &self,
+        _subject: &Subject<'_>,
+        _access: Access,
+        _lacks_second_factor: bool,
+    ) -> Decision {
         Decision::Allow
     }
 }

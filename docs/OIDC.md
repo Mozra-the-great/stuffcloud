@@ -87,6 +87,9 @@ the application.
   by default since 2025.10; a scope mapping of your own changes that, if you do check addresses.
 - No second factor is asked for here after a login through the provider: demand it there. That holds for everybody who has a link, also
   when they turn on a second factor here, and the app does not check how the provider let somebody in (`acr`, `amr`).
+- The setting that asks for a second factor (`/admin/second-factor`, ADR 0077) does not reach accounts that have no password here: demand the
+  factor at the provider for them. An account that has a password as well needs one here, however it logs in. The answer to a
+  change of the setting says how many accounts are left to the provider.
 - Deleting an account does not lock the person out: with `create`, the next login through the provider makes a new, empty
   account. To keep somebody out, take them out of the application at the provider, or disable the account instead.
 - `stuffcloud-app identity list <login>` and `identity unlink <login> <id>` show and remove links. **A new password removes no link**:

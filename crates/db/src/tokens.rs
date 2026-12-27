@@ -75,6 +75,7 @@ use crate::admin_accounts::{is_disabled, revoke_own_invitations};
 use crate::auth::{
     USER_KIND, User, audit, audit_role, read_user, token_actor, touch_due, user_from,
 };
+use crate::required_factors::{lacks_factor, lacks_factor_column};
 use crate::sessions::sign_out_in;
 use crate::sign_in_changes::record as record_change;
 use crate::site_life::restart_grace_of_account;
@@ -125,6 +126,9 @@ pub struct ApiToken {
     /// the bootstrap made it, or it was made before the provenance was recorded). Its
     /// revocation, rotation or narrowing revokes this token.
     pub issued_by: Option<i64>,
+    /// Whether its owner lacks the second factor it needs, as stored now ([`crate::required_factors`]):
+    /// the token does nothing until there is one, and is not revoked.
+    pub owner_lacks_factor: bool,
 }
 
 impl ApiToken {
@@ -395,10 +399,13 @@ pub fn service_account_etag(account: &User) -> String {
 }
 
 /// The columns every token read selects, and the join with the owner.
-const SELECT_TOKEN: &str = "SELECT t.id, t.name, t.prefix, t.scopes, t.expires_at, t.created_at,
+const SELECT_TOKEN: &str = concat!(
+    "SELECT t.id, t.name, t.prefix, t.scopes, t.expires_at, t.created_at,
             t.updated_at, t.last_used_at, u.id, u.login, u.kind, u.role, u.created_at,
-            t.issued_by_token_id
-     FROM api_tokens t JOIN users u ON u.id = t.user_id";
+            t.issued_by_token_id, ",
+    lacks_factor_column!(),
+    " FROM api_tokens t JOIN users u ON u.id = t.user_id"
+);
 
 /// The condition for the tokens made by the token `?1`, directly or through others (not `?1`
 /// itself). `UNION` makes the walk stop even where a damaged file had a loop.
@@ -432,6 +439,7 @@ struct RawToken {
     role: String,
     user_created_at: i64,
     issued_by: Option<i64>,
+    owner_lacks_factor: bool,
 }
 
 /// Reads the columns of [`SELECT_TOKEN`].
@@ -451,6 +459,7 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawToken> {
         role: row.get(11)?,
         user_created_at: row.get(12)?,
         issued_by: row.get(13)?,
+        owner_lacks_factor: row.get(14)?,
     })
 }
 
@@ -476,6 +485,7 @@ impl RawToken {
             updated_at: self.updated_at,
             last_used_at: self.last_used_at,
             issued_by: self.issued_by,
+            owner_lacks_factor: self.owner_lacks_factor,
         })
     }
 }
@@ -1023,6 +1033,7 @@ fn insert_token(
         updated_at: now,
         last_used_at: None,
         issued_by: fields.issued_by.map(|by| by.id),
+        owner_lacks_factor: lacks_factor(conn, owner.id)?,
     })
 }
 

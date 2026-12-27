@@ -1,6 +1,12 @@
 import { toast, toasts } from '@mozra-the-great/kern';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SessionStore, sharedSession, SIGN_OUT_ATTEMPTS } from '../src/account/session.ts';
+import {
+  loginOf,
+  SessionStore,
+  sharedSession,
+  SIGN_OUT_ATTEMPTS,
+  tokenParams,
+} from '../src/account/session.ts';
 import {
   challenged,
   fakeServer,
@@ -20,6 +26,7 @@ const LOGIN = 'POST /auth/login';
 const CONFIRM = 'POST /auth/login/second-factor';
 const LEAVE = 'DELETE /auth/session';
 const LEAVE_ALL = 'DELETE /auth/sessions';
+const SET_UP = 'POST /account/totp';
 
 const ALICE = { kind: 'signed-in', login: 'alice', since: new Date('2026-12-22T09:30:00Z') };
 const CHALLENGE = { challenge: 'c'.repeat(64), methods: ['totp', 'recovery_code'] } as const;
@@ -647,6 +654,101 @@ describe('what is said about the account that is signed in (#493)', () => {
     session.left();
     session.tell('linked with alice-there');
     expect(shown()).toEqual([]);
+  });
+});
+
+describe('a session that needs a second factor first (ADR 0077)', () => {
+  const held = (token: string = TOKENS.second): Response =>
+    signedIn(token, { second_factor_setup_required: true });
+  const HELD = { kind: 'factor-missing', login: 'alice' };
+  const demand = (): Response => problem(403, 'second-factor-setup-required');
+  const SAID = 'Nothing was changed: this server now asks for a second factor';
+
+  beforeEach(() => {
+    toast.clear();
+  });
+
+  afterEach(() => {
+    toast.clear();
+  });
+
+  it('is one of its own, only when the server says so', async () => {
+    const { server, session } = setup();
+    server.on(READ, held());
+    await expect(session.read()).resolves.toEqual(HELD);
+    expect(session.view).toEqual(HELD);
+    server.on(READ, signedIn(TOKENS.first, { second_factor_setup_required: false }));
+    await expect(session.read()).resolves.toEqual(ALICE);
+    expect([loginOf({ kind: 'factor-missing', login: 'x' }), loginOf(session.view)]).toEqual([
+      'x',
+      'alice',
+    ]);
+    expect(loginOf({ kind: 'signed-out' })).toBeUndefined();
+  });
+
+  it('is what a login ends in', async () => {
+    const { server, session } = setup();
+    server.on(READ, signedOut());
+    server.on(LOGIN, held());
+    await expect(session.signIn('alice', PASSWORD)).resolves.toEqual({ kind: 'signed-in' });
+    expect(session.view).toEqual(HELD);
+  });
+
+  it('repeats a write with the new token, and signs out', async () => {
+    const { server, session } = setup();
+    server.on(READ, held(TOKENS.first), held(TOKENS.second));
+    await session.read();
+    server.on(LEAVE, problem(401, 'unauthenticated'), new Response(null, { status: 204 }));
+    await expect(session.signOut('here')).resolves.toEqual({
+      kind: 'signed-out',
+      ended: undefined,
+    });
+    expect(
+      server.seen.filter(({ operation }) => operation === LEAVE).map(({ token }) => token),
+    ).toEqual([TOKENS.first, TOKENS.second]);
+  });
+
+  it('keeps the account it is of when it renews a token', async () => {
+    const { server, session } = await inside();
+    server.on(READ, held(TOKENS.second));
+    server.on(SET_UP, REFUSED, json({}));
+    const reply = await session.write((client, token) =>
+      client.POST('/api/v1/account/totp', { params: tokenParams(token) }),
+    );
+    expect(reply?.response.status).toBe(200);
+    expect(session.view).toEqual(HELD);
+  });
+
+  it('says once that the demand began, and opens the set-up in a tab of its own', async () => {
+    const { server, session } = await inside();
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+    server.on('GET /account', demand());
+    const ask = (): Promise<unknown> => session.ask((client) => client.GET('/api/v1/account'));
+    expect(await ask()).toMatchObject({ response: { status: 403 } });
+    await ask();
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]?.message).toContain(SAID);
+    expect(toasts[0]?.duration).toBe(0);
+    expect(toasts[0]?.key).toBe('second-factor');
+    expect(toasts[0]?.action?.label).toBe('Manage the second factor');
+    toasts[0]?.action?.onclick();
+    expect(opened.mock.calls).toEqual([['/account/second-factor', '_blank', 'noopener']]);
+    // It is about this account.
+    session.left();
+    expect(toasts).toHaveLength(0);
+  });
+
+  it('says it for a write too, and for no other refusal', async () => {
+    const { server, session } = await inside();
+    server.on(SET_UP, problem(403, 'step-up-required'), demand());
+    const write = (): Promise<unknown> =>
+      session.write((client, token) =>
+        client.POST('/api/v1/account/totp', { params: tokenParams(token) }),
+      );
+    await write();
+    expect(toasts).toHaveLength(0);
+    await write();
+    expect(toasts.map(({ message }) => message.startsWith(SAID))).toEqual([true]);
   });
 });
 

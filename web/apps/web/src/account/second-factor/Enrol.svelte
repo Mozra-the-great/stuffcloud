@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button, CodeField } from '@mozra-the-great/kern';
   import CopyButton from '../../app/CopyButton.svelte';
-  import { t } from '../../i18n/pages/second-factor.ts';
+  import { t } from '../../i18n/pages/factor-page.ts';
   import { readCode } from '../code.ts';
   import { layerPath } from '../../tools/qr/render.ts';
   import AccountForm from '../pages/AccountForm.svelte';

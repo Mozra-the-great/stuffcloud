@@ -19,6 +19,7 @@
 //!   readable by others (#284).
 //! - [`second_factor`] holds the second factor (A-05): the TOTP credential and its replay
 //!   protection, recovery codes, sign-in challenges and step-up.
+//! - [`required_factors`] says which accounts still lack the second factor that the settings ask of them (ADR 0077).
 //! - [`passkeys`] holds passkeys (A-04): what is kept of them, logins and step-ups with one, and
 //!   the rule that the last way to log in stays.
 //! - [`identities`] holds the accounts of a provider that log in here (A-06): the login, the role the
@@ -59,6 +60,7 @@ pub mod held_names;
 pub mod identities;
 pub mod migrate;
 pub mod passkeys;
+pub mod required_factors;
 pub mod routes;
 pub mod second_factor;
 pub mod secrets;
@@ -104,7 +106,7 @@ pub use auth::{
     NewSession, PresentedSession, RoleChange, Rotation, Session, SessionLookup, TOUCH_INTERVAL_MS,
     TokenHash, User, token_hash,
 };
-pub use caller::{ActingSession, Credential, CredentialKind};
+pub use caller::{ActingSession, Credential, CredentialKind, Lost};
 pub use edit_links::{ActingLink, EDIT_LINK_REMOVED, EDIT_LINK_SET, EditLink, edit_link_actor};
 pub use held_names::{
     APP_ADDRESS_KIND, HELD_NAME_KIND, HeldNamePage, NameRelease, NameReleased, OwnedHold, RELEASED,
@@ -119,6 +121,7 @@ pub use passkeys::{
     IsUsable, NewPasskey, PASSKEY_COUNTER_REGRESSED, PASSKEY_KIND, Passkey, PasskeyAddition,
     PasskeyRemoval, PasskeyRename, PasskeyUse, PasskeyUseOutcome,
 };
+pub use required_factors::FactorDemand;
 pub use routes::{Served, Serving, served};
 pub use second_factor::{
     Blocked, Confirmation, Disabling, Enrolment, FactorOutcome, Failure,
@@ -240,6 +243,11 @@ pub enum DbError {
     /// or the role of its account was lowered ([`caller`]); nothing was written.
     #[error("the API token of the request may do less than when the request was sent")]
     PermissionsReduced,
+    /// The account of the caller has to set up a second factor since the request was sent: the settings
+    /// ask one of it now, or it lost the one it had ([`required_factors`]); nothing was written. With the kind of
+    /// credential, because an API token is told less than its owner (ADR 0077).
+    #[error("the account of the request has to set up a second factor first")]
+    SecondFactorMissing(CredentialKind),
     /// A secret could not be encrypted although there is a key; nothing was written.
     #[error("a secret could not be encrypted: {0}")]
     Cipher(String),
@@ -690,6 +698,10 @@ pub(crate) mod tests {
         assert_eq!(
             DbError::PermissionsReduced.to_string(),
             "the API token of the request may do less than when the request was sent"
+        );
+        assert_eq!(
+            DbError::SecondFactorMissing(CredentialKind::Session).to_string(),
+            "the account of the request has to set up a second factor first"
         );
         assert_eq!(
             DbError::Corrupt("unknown role").to_string(),

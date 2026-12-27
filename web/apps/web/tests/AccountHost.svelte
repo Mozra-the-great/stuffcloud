@@ -79,9 +79,9 @@
   {:else if page === 'password'}
     <Password {session} />
   {:else if page === 'factor'}
-    <SecondFactor {session} />
+    <SecondFactor {session} params={{}} query={new URLSearchParams(query)} />
   {:else if page === 'passkeys'}
-    <Passkeys {session} />
+    <Passkeys {session} params={{}} query={new URLSearchParams(query)} />
   {:else if page === 'sessions'}
     <Sessions {session} />
   {:else if page === 'tokens'}

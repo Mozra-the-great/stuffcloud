@@ -37,7 +37,7 @@
 //!
 //! The second factor (A-05) adds TOTP ([`totp`], with [`base32`]), recovery codes ([`recovery`])
 //! and what a login, a confirmation and a step-up take and how long they count
-//! ([`second_factor`]).
+//! ([`second_factor`]). The settings group that says who needs one is [`required_factor`] (#514, ADR 0077).
 //!
 //! Passkeys (A-04) add the relying party of the app address, the passkey resource and the request
 //! documents of the ceremonies ([`passkey`]); the signatures are checked in the `passkey` crate.
@@ -103,6 +103,7 @@ pub mod policy;
 pub mod query;
 pub mod read_once;
 pub mod recovery;
+pub mod required_factor;
 pub mod scope;
 pub mod second_factor;
 pub mod secret;

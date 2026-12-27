@@ -50,6 +50,7 @@ describe('readSecondFactor', () => {
       codesLeft: 3,
       failedAttempts: 2,
       passkeys: 0,
+      required: false,
     });
     for (const status of ['off', 'pending'] as const) {
       server.on(STATE, factor(status, { enabled_at: undefined, failed_attempts: undefined }));
@@ -59,8 +60,11 @@ describe('readSecondFactor', () => {
         codesLeft: 0,
         failedAttempts: 0,
         passkeys: 0,
+        required: false,
       });
     }
+    server.on(STATE, factor('off', { required: true }));
+    await expect(readSecondFactor(session)).resolves.toMatchObject({ required: true });
   });
 
   it('takes nothing else for a state', async () => {

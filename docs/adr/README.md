@@ -83,6 +83,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0074](0074-a-text-that-can-be-read-once.md) | A text that can be read once: `edge` notes it with an empty file that can exist only once, Caddy sends the page only then, `app` follows and deletes; when nobody can know, nobody gets a text until the operator says what it is; no edit link next to it | Accepted (a page of its own while nobody can know: addendum 2026-12-27) | 2026-12-26 |
 | [0075](0075-seeing-and-ending-single-sessions.md) | The owner sees the own sessions with times and the way of the login, and without a device or an address; ending a single one needs a step-up, signing out everywhere none; an admin ends all sessions of a person without disabling the account | Accepted | 2026-12-26 |
 | [0076](0076-passwords-that-are-easy-to-guess.md) | A new password that is easy to guess is refused by rules of our own, without a list of leaked ones; passphrases pass, existing passwords go on working | Accepted | 2026-12-26 |
+| [0077](0077-a-second-factor-that-the-instance-asks-for.md) | A setting asks admins or everybody for a second factor: without one an account sets one up, logs out or deletes itself, and nothing else; a passkey counts, what the provider says about its login does not; whoever turns it on needs one | Accepted | 2026-12-27 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

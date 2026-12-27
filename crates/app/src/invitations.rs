@@ -621,6 +621,7 @@ mod tests {
             created_at: 0,
             last_seen_at: 0,
             stepped_up_at: None,
+            lacks_factor: false,
         }));
         assert_eq!(
             admin_actor(&parts).unwrap(),
@@ -632,6 +633,7 @@ mod tests {
             token_id: 9,
             expires_at: None,
             token_hash: [0; 32].into(),
+            owner_lacks_factor: false,
         }));
         assert_eq!(
             admin_actor(&parts).unwrap(),

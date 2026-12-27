@@ -1230,6 +1230,7 @@ fn scope_text_and_tags() {
         updated_at: 0,
         last_used_at: None,
         issued_by: None,
+        owner_lacks_factor: false,
     };
     assert_eq!(token.entity_tag().unwrap().opaque(), token.etag());
     assert!(!token.is_expired(9));
@@ -3938,6 +3939,7 @@ fn session_of(db: &Database, user: &User) -> crate::Credential {
         id: session.id,
         token_hash,
         expires_at: NOW + 10_000,
+        lacked_factor: false,
     })
 }
 
@@ -4020,6 +4022,7 @@ fn whose_session_made_the_token_is_told_and_a_token_tells_nobody() {
         crate::Credential::Token {
             token: itself,
             permissions: read.scopes.clone(),
+            lacked_factor: false,
         },
         NOW,
     );
@@ -4089,6 +4092,7 @@ fn who_wakes_the_tokens_of_a_service_account_is_told() {
                     hash: secret(byte).hash,
                 },
                 permissions: users.scopes,
+                lacked_factor: false,
             },
             NOW,
         )

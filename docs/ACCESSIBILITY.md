@@ -128,6 +128,10 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
   to the password or the code. The questions are part of the page, not dialogs of the browser. The QR code has a text
   alternative that points to the same secret as text, in groups of four, with a copy button. Copying says what was copied, never
   the secret itself.
+- **Second factor asked for by the server** (ADR 0077): the page says why the visitor is there in the text above the button, and
+  offers every other thing that works (a passkey, signing out, deleting the account). When the demand begins while another page is
+  open, that page and what was typed into it stay; a message in the notifications says what to do and stays until it is closed, and
+  its button opens the set-up in a new tab.
 - **Passkeys** (`/account/passkeys`, the sign-in and the confirmation of a session): the prompt belongs to the browser and opens
   only when a button is pressed, never by itself. While it is open the button says "Waiting for your passkey" in a status text, and
   the other ways (the password, a recovery code, "Cancel") can still be used; they close the prompt and take the focus. Afterwards the focus is back on the

@@ -242,7 +242,9 @@ async fn the_enrolment_shows_the_secret_and_the_codes_once() {
         .await;
     assert_eq!(
         state.json(),
-        json!({"totp": "off", "passkeys": 0, "recovery_codes_remaining": 0, "failed_attempts": 0})
+        json!({
+            "totp": "off", "passkeys": 0, "recovery_codes_remaining": 0, "failed_attempts": 0, "required": false,
+        })
     );
     // Start: the answer carries the secret, its URI and the parameters of the code.
     let begun = post(&app, TOTP, &browser.write_headers(), None).await;
@@ -270,7 +272,9 @@ async fn the_enrolment_shows_the_secret_and_the_codes_once() {
         .await;
     assert_eq!(
         state.json(),
-        json!({"totp": "pending", "passkeys": 0, "recovery_codes_remaining": 0, "failed_attempts": 0})
+        json!({
+            "totp": "pending", "passkeys": 0, "recovery_codes_remaining": 0, "failed_attempts": 0, "required": false,
+        })
     );
     assert!(!state.text().contains(secret_text));
     assert_eq!(login(&app, "alice", PASSPHRASE).await.status.as_u16(), 200);
@@ -1075,7 +1079,9 @@ async fn switching_the_second_factor_off_ends_the_other_sessions_and_the_login_n
         .await;
     assert_eq!(
         state.json(),
-        json!({"totp": "off", "passkeys": 0, "recovery_codes_remaining": 0, "failed_attempts": 0})
+        json!({
+            "totp": "off", "passkeys": 0, "recovery_codes_remaining": 0, "failed_attempts": 0, "required": false,
+        })
     );
     // Back to the password alone, and the old recovery codes are gone.
     assert_eq!(login(&app, "alice", PASSPHRASE).await.status.as_u16(), 200);

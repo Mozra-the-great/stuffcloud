@@ -262,6 +262,11 @@ without disabling the account (with `--revoke-tokens` and `--end-edit-links` tho
 Only that also forgets the wrong confirmations that were tried in these sessions: a command on the host does not reach the memory of the running server.
 An account that was an admin keeps getting reset links only from the host; `stuffcloud-app user
 allow-reset-links <login>` ends that (ADR 0037).
+An admin asks admins or everybody for a second factor at `/admin/second-factor` (off by default, ADR 0077): whoever has none sets one up after the next login and does nothing else before. The admin needs one first; on the host
+`echo '{"required_for": "everybody"}' | stuffcloud-app settings put second-factor` works without, and `stuffcloud-app settings delete second-factor` takes it back.
+Look at `stuffcloud-app secrets status` before: with a secrets key that is configured but not usable nobody can set up an authenticator app, and where the app address
+cannot have passkeys either (an IP address, or `http://`), everybody without a factor is held. Then repair the key file and restart, or delete the setting on the host.
+
 An admin switches tools off at `/admin/tools`. On the host, settings groups are read and written with `stuffcloud-app settings get|put|delete <group>`; `put` reads the
 JSON document of the API from stdin, for example `echo '{"disabled": ["jwt"]}' | stuffcloud-app settings put
 tools` for the same (ADR 0038). When a script or playbook writes a group, add `--managed true` (in the

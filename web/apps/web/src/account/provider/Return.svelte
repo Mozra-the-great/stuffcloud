@@ -8,8 +8,9 @@
   import { t, type ProviderKey } from '../../i18n/pages/provider.ts';
   import { failureText } from '../failure.ts';
   import AccountForm from '../pages/AccountForm.svelte';
+  import { pathAfterSignIn } from '../factor-needed/path.ts';
   import { ACCOUNT_PATH, loginPath } from '../paths.ts';
-  import { sharedSession, type SessionStore } from '../session.ts';
+  import { loginOf, sharedSession, type SessionStore } from '../session.ts';
   import {
     chooseName,
     finishLink,
@@ -73,7 +74,7 @@
   const message = $derived(notice?.() ?? '');
 
   function leave(): void {
-    navigate(next, { replace: true });
+    navigate(pathAfterSignIn(session.view, next), { replace: true });
   }
 
   function stop(text: () => string, again = false): void {
@@ -87,7 +88,7 @@
     if (closed()) {
       return true;
     }
-    if (view?.kind === 'signed-in') {
+    if (view !== undefined && loginOf(view) !== undefined) {
       leave();
       return true;
     }

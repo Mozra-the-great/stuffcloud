@@ -33,6 +33,7 @@ use stuffcloud_core::session::{
 use stuffcloud_core::token::Token;
 
 use crate::admin_accounts::{is_disabled, revoke_own_invitations};
+use crate::required_factors::{lacks_factor, lacks_factor_column};
 use crate::second_factor::forget_challenges;
 use crate::site_life::restart_grace_of_account;
 use crate::tokens::{ApiToken, narrow_account_tokens, revoke_own_beyond};
@@ -150,6 +151,8 @@ pub struct Session {
     /// `stuffcloud_core::second_factor::step_up_active`; `NO_PROOF` (same module) when a lookup
     /// found the login or the step-up in the future and withdrew it (#331).
     pub stepped_up_at: Option<i64>,
+    /// Whether the account lacks the second factor it needs, as stored now ([`crate::required_factors`]).
+    pub lacks_factor: bool,
 }
 
 /// Result of [`Database::find_session`].
@@ -222,6 +225,7 @@ type SessionRow = (
     String,
     String,
     i64,
+    bool,
     Option<i64>,
 );
 
@@ -379,10 +383,14 @@ pub(crate) fn read_user(conn: &Connection, id: i64) -> Result<Option<User>, DbEr
 fn read_session_row(conn: &Connection, hash: &TokenHash) -> Result<Option<SessionRow>, DbError> {
     Ok(conn
         .query_row(
-            "SELECT s.id, s.csrf_hash, s.created_at, s.last_seen_at,
-                    u.id, u.login, u.kind, u.role, u.created_at, s.stepped_up_at
-             FROM sessions s JOIN users u ON u.id = s.user_id
-             WHERE s.token_hash = ?1",
+            concat!(
+                "SELECT s.id, s.csrf_hash, s.created_at, s.last_seen_at,
+                        u.id, u.login, u.kind, u.role, u.created_at, ",
+                lacks_factor_column!(),
+                ", s.stepped_up_at
+                 FROM sessions s JOIN users u ON u.id = s.user_id
+                 WHERE s.token_hash = ?1"
+            ),
             [&hash[..]],
             |row| {
                 Ok((
@@ -396,6 +404,7 @@ fn read_session_row(conn: &Connection, hash: &TokenHash) -> Result<Option<Sessio
                     row.get(7)?,
                     row.get(8)?,
                     row.get(9)?,
+                    row.get(10)?,
                 ))
             },
         )
@@ -427,8 +436,19 @@ fn session_needs_write(row: &SessionRow, timeouts: &Timeouts, now: i64) -> bool 
 
 /// The session of a stored row.
 fn session_from(row: SessionRow, hash: &TokenHash) -> Result<Session, DbError> {
-    let (id, csrf, created_at, last_seen_at, user_id, login, kind, role, user_created, stepped_up) =
-        row;
+    let (
+        id,
+        csrf,
+        created_at,
+        last_seen_at,
+        user_id,
+        login,
+        kind,
+        role,
+        user_created,
+        lacks_factor,
+        stepped_up,
+    ) = row;
     Ok(Session {
         id,
         user: user_from(user_id, login, &kind, &role, user_created)?,
@@ -437,6 +457,7 @@ fn session_from(row: SessionRow, hash: &TokenHash) -> Result<Session, DbError> {
         created_at,
         last_seen_at,
         stepped_up_at: stepped_up,
+        lacks_factor,
     })
 }
 
@@ -679,6 +700,7 @@ pub(crate) fn insert_session(
         created_at: now,
         last_seen_at: now,
         stepped_up_at: None,
+        lacks_factor: lacks_factor(tx, new.user_id)?,
     })
 }
 

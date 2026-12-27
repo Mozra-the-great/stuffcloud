@@ -25,9 +25,11 @@ use rusqlite::{Connection, Row, Transaction, TransactionBehavior, params};
 use stuffcloud_core::keyring::{Place, Sealed};
 use stuffcloud_core::secret::{binding_of, bound_values, changed_binding};
 
+use crate::required_factors::lacks_factor;
 use crate::routes::moves_routes;
 use crate::store::{
-    Change, Document, Preconditions, PutOutcome, Stored, WriteContext, audit, finish, put_in, read,
+    Change, Document, Preconditions, PutOutcome, Stored, WriteContext, Written, audit, finish,
+    put_in, read,
 };
 use crate::{Database, DbError};
 
@@ -352,6 +354,16 @@ impl Database {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let outcome = put_in(&tx, kind, key, document, preconditions, ctx)?;
+        // Asked of the group as it is written now, before it counts: nobody locks themselves out (ADR 0077).
+        if let PutOutcome::Written(Written {
+            factor_demand: Some(_),
+            ..
+        }) = &outcome
+            && let Some(person) = self.person_acting(&tx)?
+            && lacks_factor(&tx, person)?
+        {
+            return Ok(PutOutcome::OwnFactorMissing);
+        }
         finish(tx, ctx.dry_run)?;
         if let PutOutcome::Written(written) = &outcome {
             moves_routes((kind, key), written.change != Change::Unchanged, ctx);

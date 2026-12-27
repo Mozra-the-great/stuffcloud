@@ -190,6 +190,11 @@ pub struct SecondFactorState {
     /// When the latest wrong code was given (RFC 3339, UTC); only while `failed_attempts` is above 0.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_failed_at: Option<String>,
+    /// Whether the account needs a second factor, whether it has one or not (settings group `second-factor`,
+    /// ADR 0077): without its last one it can only set up another.
+    /// Always sent; optional in the schema because it came later (a client reads a missing one as `false`).
+    #[schema(required = false)]
+    pub required: bool,
 }
 
 /// `POST /api/v1/account/totp`: the one time the secret is shown.
@@ -501,6 +506,7 @@ pub(crate) fn describe_state(status: SecondFactorStatus) -> Result<SecondFactorS
             .transpose()?,
         failed_attempts: status.failed_attempts,
         last_failed_at: status.last_failed_at.map(rfc3339).transpose()?,
+        required: status.required,
     })
 }
 

@@ -465,6 +465,7 @@ fn the_grantor_of_a_request() {
         created_at: NOW,
         last_seen_at: NOW,
         stepped_up_at: None,
+        lacks_factor: false,
     });
     assert_eq!(
         Grantor::of(&session, NOW),
@@ -477,6 +478,7 @@ fn the_grantor_of_a_request() {
         token_id: 9,
         expires_at: Some(NOW + 5),
         token_hash: [7; 32].into(),
+        owner_lacks_factor: false,
     });
     let grantor = Grantor::of(&token, NOW);
     assert_eq!(

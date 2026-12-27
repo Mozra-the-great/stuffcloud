@@ -16,6 +16,8 @@ export interface SecondFactor {
   readonly failedAttempts: number;
   /** How many passkeys the account has: each is a second factor too (ADR 0031). */
   readonly passkeys: number;
+  /** The server asks a second factor of this account, whether it has one or not (ADR 0077). */
+  readonly required: boolean;
 }
 
 const STATUSES: readonly unknown[] = [
@@ -46,6 +48,7 @@ export async function readSecondFactor(session: SessionStore): Promise<SecondFac
     codesLeft: data['recovery_codes_remaining'],
     failedAttempts: Number(data['failed_attempts'] ?? 0),
     passkeys: Number(data['passkeys'] ?? 0),
+    required: data['required'] === true,
   };
 }
 

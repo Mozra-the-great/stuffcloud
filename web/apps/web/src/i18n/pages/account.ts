@@ -254,6 +254,8 @@ export const en = {
   'passkey.again': 'Try again.',
   'passkey.otherDevice': 'Use another device or browser.',
   'account.admin': 'Admin area',
+  'account.factorNow':
+    'Nothing was changed: this server now asks for a second factor. Set one up, then try again here.',
 } as const satisfies Readonly<Record<string, Message>>;
 
 /** German texts: exactly the keys of `en` (a missing or an extra key does not compile). */
@@ -514,6 +516,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'passkey.again': 'Versuche es noch einmal.',
   'passkey.otherDevice': 'Verwende ein anderes Gerät oder einen anderen Browser.',
   'account.admin': 'Admin-Bereich',
+  'account.factorNow':
+    'Es wurde nichts geändert: Dieser Server verlangt jetzt einen zweiten Faktor. Richte einen ein und versuch es hier noch einmal.',
 };
 
 export const messages = defineMessages(en, de);

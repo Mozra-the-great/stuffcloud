@@ -304,6 +304,7 @@ async fn browser_of(app: &TestApp, reply: &Reply) -> Browser {
             created_at: 0,
             last_seen_at: 0,
             stepped_up_at: None,
+            lacks_factor: false,
         },
         token,
         csrf: value("__Host-stuffcloud-csrf"),
@@ -1540,6 +1541,37 @@ async fn a_step_up_needs_a_new_login_at_the_provider() {
     post(&sso.app, STEP_UP_OPTIONS, &his.write_headers(), None)
         .await
         .assert_problem(409, "conflict");
+}
+
+/// ADR 0077: whoever has no password here is the business of the provider; whoever has one needs a second factor here,
+/// also after a login through the provider, whatever that says about it (`amr`, `acr`).
+#[tokio::test]
+async fn the_demand_for_a_second_factor_is_for_accounts_with_a_password() {
+    let sso = Sso::new().await;
+    let _linked = sso.linked("bob", Role::User, "bob").await;
+    crate::required_factor::ask(&sso.app, "everybody");
+    let tokens = async |browser: &Browser| {
+        let headers = browser.read_headers();
+        let reply = sso.app.call(Method::GET, "/api/v1/tokens", &headers, None);
+        reply.await
+    };
+    for (claims, held) in [
+        (json!({"preferred_username": "alice"}), false),
+        (json!({"sub": "bob"}), true),
+        (
+            json!({"sub": "bob", "amr": ["pwd", "otp", "mfa"], "acr": "2"}),
+            true,
+        ),
+    ] {
+        let (_begun, reply) = sso.log_in(&claims).await;
+        assert_eq!(reply.json()["second_factor_setup_required"], held);
+        let answer = tokens(&browser_of(&sso.app, &reply).await).await;
+        if held {
+            answer.assert_problem(403, "second-factor-setup-required");
+        } else {
+            assert_eq!(answer.status, 200, "{}", answer.text());
+        }
+    }
 }
 
 /// Somebody else may still be logged in at the provider in this browser: a link needs a new login there, and says

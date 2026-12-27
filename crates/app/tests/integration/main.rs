@@ -43,6 +43,7 @@ mod passkeys;
 mod process;
 #[path = "../../../oidc/tests/provider/mod.rs"]
 mod provider;
+mod required_factor;
 mod second_factor;
 mod secrets;
 mod session_cookies;

@@ -52,9 +52,14 @@ export function isAccountArea(path: string): boolean {
   );
 }
 
+/** `page` of this app, which leads on to `next` when it is done. */
+export function withNext(page: string, next: string): string {
+  return `${page}?${NEXT}=${encodeURIComponent(next)}`;
+}
+
 /** The login page that leads back to `path` of this app. */
 export function loginPath(path: string): string {
-  return `${LOGIN_PATH}?${NEXT}=${encodeURIComponent(path)}`;
+  return withNext(LOGIN_PATH, path);
 }
 
 /**

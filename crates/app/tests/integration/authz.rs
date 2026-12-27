@@ -22,10 +22,11 @@ use stuffcloud_app::request_body::Takes;
 use stuffcloud_app::server::{declared_routes, endpoints};
 use stuffcloud_app::state::Clock;
 use stuffcloud_app::tokens::issued;
+use stuffcloud_core::account::Login;
 use stuffcloud_core::policy::Requirement;
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::{Role, UserKind};
-use stuffcloud_db::{Session, User, WriteContext};
+use stuffcloud_db::{NewAccount, Registration, Session, TokenLookup, User, WriteContext};
 use tower::ServiceExt;
 
 use crate::common::{EPOCH, Policy, TestApp, bearer, csrf_headers};
@@ -267,6 +268,7 @@ fn authentication(caller: &Caller, id: i64, now: i64) -> Authentication {
             created_at: if *fresh { now } else { 0 },
             last_seen_at: 0,
             stepped_up_at: None,
+            lacks_factor: false,
         }),
         Caller::Token { role, kind, scopes } => Authentication::Token(ApiCaller {
             owner: user(id, *role, *kind),
@@ -274,6 +276,7 @@ fn authentication(caller: &Caller, id: i64, now: i64) -> Authentication {
             token_id: id,
             expires_at: None,
             token_hash: [0; 32].into(),
+            owner_lacks_factor: false,
         }),
         Caller::EditLink => Authentication::EditLink(EditCaller {
             site: 1,
@@ -303,13 +306,16 @@ fn real_authentication(app: &TestApp, caller: &Caller, user: &User) -> Authentic
             };
             let _ = app.db.revoke_all_tokens(user.id, &context).unwrap();
             let hash = issued(&app.token_for(user.id, "matrix", scopes, None)).hash;
-            let token = app.db.token(user.id, "matrix", EPOCH).unwrap().unwrap();
+            let TokenLookup::Active(token) = app.db.find_token(&hash, EPOCH).unwrap() else {
+                panic!("the token was just made");
+            };
             Authentication::Token(ApiCaller {
                 owner: user.clone(),
                 scopes: token.scopes,
                 token_id: token.id,
                 expires_at: None,
                 token_hash: hash,
+                owner_lacks_factor: token.owner_lacks_factor,
             })
         }
         other => authentication(other, user.id, EPOCH),
@@ -363,7 +369,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 154] = [
+const REQUIREMENTS: [(&str, &str, &str); 157] = [
     ("/api/v1/hosting", "GET", "sites:read"),
     ("/api/v1/sites", "GET", "sites:read"),
     // The matrix gives `sites:write` to everyone for the sites of #54; these belong to an account.
@@ -682,6 +688,21 @@ const REQUIREMENTS: [(&str, &str, &str); 154] = [
     ("/api/v1/settings/quotas", "DELETE", "admin:settings:write"),
     ("/api/v1/settings/quotas", "GET", "admin:settings:read"),
     ("/api/v1/settings/quotas", "PUT", "admin:settings:write"),
+    (
+        "/api/v1/settings/second-factor",
+        "GET",
+        "admin:settings:read",
+    ),
+    (
+        "/api/v1/settings/second-factor",
+        "PUT",
+        "admin:settings:write (step-up)",
+    ),
+    (
+        "/api/v1/settings/second-factor",
+        "DELETE",
+        "admin:settings:write (step-up)",
+    ),
     ("/api/v1/settings/tools", "DELETE", "admin:settings:write"),
     ("/api/v1/settings/tools", "GET", "public"),
     ("/api/v1/settings/tools", "PUT", "admin:settings:write"),
@@ -882,6 +903,116 @@ async fn the_matrix_every_caller_against_every_route() {
     assert!(refused > 100, "only {refused} refusals");
 }
 
+/// What an account still reaches with a session while it lacks the second factor it needs (ADR 0077), written down
+/// by hand: a route is on this list because somebody needs it to set one up, to log out or to leave. Whoever knows
+/// only the password gets this far.
+const OPEN_WHILE_SETTING_UP: [(&str, &str); 14] = [
+    ("DELETE", "/api/v1/account"),
+    ("DELETE", "/api/v1/auth/session"),
+    ("DELETE", "/api/v1/auth/sessions"),
+    ("GET", "/api/v1/account"),
+    ("GET", "/api/v1/account/identities"),
+    ("GET", "/api/v1/account/passkeys"),
+    ("GET", "/api/v1/account/second-factor"),
+    ("POST", "/api/v1/account/passkeys"),
+    ("POST", "/api/v1/account/passkeys/options"),
+    ("POST", "/api/v1/account/totp"),
+    ("POST", "/api/v1/account/totp/confirm"),
+    ("POST", "/api/v1/auth/step-up"),
+    ("POST", "/api/v1/auth/step-up/oidc"),
+    ("POST", "/api/v1/auth/step-up/oidc/options"),
+];
+
+#[test]
+fn the_routes_open_while_setting_up_are_the_listed_ones() {
+    let mut open: Vec<(String, String)> = declared_routes()
+        .into_iter()
+        .filter(|route| route.while_setting_up)
+        .map(|route| (route.method.to_string(), route.path))
+        .collect();
+    open.sort();
+    let listed: Vec<(String, String)> = OPEN_WHILE_SETTING_UP
+        .iter()
+        .map(|(method, path)| ((*method).to_owned(), (*path).to_owned()))
+        .collect();
+    assert_eq!(open, listed);
+}
+
+/// The matrix once more, for accounts without the second factor they need: every route that is not public and not on
+/// the list answers `second-factor-setup-required`, where the account could otherwise go on.
+#[tokio::test]
+async fn the_matrix_of_an_account_without_the_factor_it_needs() {
+    let app = TestApp::frozen(Policy::Production);
+    app.sql(
+        "INSERT INTO resources (kind, key, body, etag, created_at, updated_at)
+         VALUES ('settings', 'second-factor', '{\"required_for\":\"everybody\"}', 'x', 0, 0)",
+    );
+    let declared = declared_routes();
+    let (mut held, mut open) = (0, 0);
+    for (index, (name, caller)) in callers().into_iter().enumerate() {
+        let (role, is_token) = match &caller {
+            Caller::Session {
+                role,
+                kind: UserKind::Person,
+                ..
+            } => (*role, false),
+            Caller::Token {
+                role,
+                kind: UserKind::Person,
+                ..
+            } => (*role, true),
+            _ => continue,
+        };
+        let login = Login::parse(&format!("held{index}")).unwrap();
+        let account = NewAccount {
+            login: &login,
+            email: None,
+            role,
+            password_hash: "not a hash",
+        };
+        let Registration::Created(created) = app.db.register(&account, None, EPOCH).unwrap() else {
+            panic!("{login:?} exists");
+        };
+        for route in &declared {
+            // Anew each time: a logout ends the session.
+            let router = router_for(&app, real_authentication(&app, &caller, &created));
+            let reply = router.oneshot(request_for(route)).await.unwrap();
+            let status = reply.status().as_u16();
+            let what = format!("{name}: {} {} answered {status}", route.method, route.path);
+            let listed =
+                OPEN_WHILE_SETTING_UP.contains(&(route.method.as_str(), route.path.as_str()));
+            let usual = expected(&caller, route.requirement);
+            let passes = route.requirement == Requirement::Public || (listed && !is_token);
+            let slug = match usual {
+                Expected::Allowed if passes => {
+                    assert!(status != 401 && status != 403, "{what}");
+                    open += 1;
+                    continue;
+                }
+                Expected::StepUp if passes => "step-up-required",
+                Expected::Allowed | Expected::StepUp => {
+                    held += 1;
+                    "second-factor-setup-required"
+                }
+                Expected::Status(401) => "unauthenticated",
+                Expected::Status(_) => "forbidden",
+            };
+            assert_eq!(
+                status,
+                if slug == "unauthenticated" { 401 } else { 403 },
+                "{what}"
+            );
+            let body = axum::body::to_bytes(reply.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let wanted = format!("{}{slug}", stuffcloud_app::problem::TYPE_BASE);
+            assert_eq!(problem["type"], wanted, "{what}");
+        }
+    }
+    assert!(held > 500 && open > 100, "{held} held, {open} open");
+}
+
 #[tokio::test]
 async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
     let app = TestApp::new(Policy::Production);
@@ -905,6 +1036,7 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
                 method,
                 path: SETTINGS.to_owned(),
                 requirement: Requirement::Public,
+                while_setting_up: false,
                 takes: Takes::Nothing,
             };
             let reply = router.clone().oneshot(request_for(&route)).await.unwrap();
@@ -931,6 +1063,7 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
         method: Method::PUT,
         path: SETTINGS.to_owned(),
         requirement: Requirement::Public,
+        while_setting_up: false,
         takes: Takes::Nothing,
     };
     let reply = router.oneshot(request_for(&put)).await.unwrap();
@@ -967,6 +1100,7 @@ async fn without_the_authentication_middleware_everything_is_anonymous() {
         method: Method::PUT,
         path: SETTINGS.to_owned(),
         requirement: Requirement::Public,
+        while_setting_up: false,
         takes: Takes::Nothing,
     };
     let reply = router.clone().oneshot(request_for(&put)).await.unwrap();
@@ -975,6 +1109,7 @@ async fn without_the_authentication_middleware_everything_is_anonymous() {
         method: Method::GET,
         path: "/healthz".to_owned(),
         requirement: Requirement::Public,
+        while_setting_up: false,
         takes: Takes::Nothing,
     };
     let reply = router.oneshot(request_for(&get)).await.unwrap();

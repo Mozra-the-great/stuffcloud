@@ -59,14 +59,15 @@ use crate::session_list::{
 use crate::sessions::{SESSION_PATH, SESSIONS_PATH, delete_session, delete_sessions, get_session};
 use crate::settings::{
     APPEARANCE_PATH, ARCHIVES_PATH, LEGAL_PATH, LIFETIMES_PATH, OIDC_PATH, QUOTAS_PATH,
-    RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH, TEXTS_PATH, TOKENS_SETTINGS_PATH,
-    TOOL_SWITCHES_PATH, delete_appearance, delete_archive_settings, delete_legal, delete_lifetimes,
-    delete_oidc, delete_quotas, delete_reserved_names, delete_signup, delete_smtp,
-    delete_text_settings, delete_token_settings, delete_tool_switches, get_appearance,
-    get_archive_settings, get_legal, get_lifetimes, get_oidc, get_quotas, get_reserved_names,
-    get_signup, get_smtp, get_text_settings, get_token_settings, get_tool_switches, put_appearance,
-    put_archive_settings, put_legal, put_lifetimes, put_oidc, put_quotas, put_reserved_names,
-    put_signup, put_smtp, put_text_settings, put_token_settings, put_tool_switches,
+    REQUIRED_FACTOR_PATH, RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH, TEXTS_PATH,
+    TOKENS_SETTINGS_PATH, TOOL_SWITCHES_PATH, delete_appearance, delete_archive_settings,
+    delete_legal, delete_lifetimes, delete_oidc, delete_quotas, delete_required_factor,
+    delete_reserved_names, delete_signup, delete_smtp, delete_text_settings, delete_token_settings,
+    delete_tool_switches, get_appearance, get_archive_settings, get_legal, get_lifetimes, get_oidc,
+    get_quotas, get_required_factor, get_reserved_names, get_signup, get_smtp, get_text_settings,
+    get_token_settings, get_tool_switches, put_appearance, put_archive_settings, put_legal,
+    put_lifetimes, put_oidc, put_quotas, put_required_factor, put_reserved_names, put_signup,
+    put_smtp, put_text_settings, put_token_settings, put_tool_switches,
 };
 use crate::sign_in_changes::{SIGN_IN_CHANGES_PATH, list_sign_in_changes};
 use crate::site_archive::{ARCHIVE_PATH, start_site_version_from_archive};
@@ -150,8 +151,13 @@ fn v1(path: &str) -> String {
 /// For the same reason every write of the settings groups `smtp` and `signup` is
 /// `Requirement::StepUp(admin:settings:write)` (#320, ADR 0026), and so is one of `oidc` ([`oidc_table`]): the `smtp` group decides where
 /// the reset mail goes (a server of one's own receives every reset link), the `signup` group
-/// whether anyone may register a lasting account. The other settings groups turn nobody into a
-/// session or an account and stay `admin:settings:write`.
+/// whether anyone may register a lasting account. Every write of `second-factor` needs the step-up too
+/// ([`factor_table`], ADR 0077): a token could otherwise take away the rule that it is subject to itself. The other
+/// settings groups turn nobody into a session or an account and stay `admin:settings:write`.
+///
+/// An account that needs a second factor and has none passes the public routes and those marked
+/// `while_setting_up` (ADR 0077): what it takes to set one up, to log out and to delete the account. A route
+/// without the mark is closed to it, so a new one is closed until somebody decides otherwise.
 ///
 /// Setting, replacing and clearing a write-only secret (#152) is a write of its group and has the
 /// requirement of that group. Encrypting the stored secrets again under a new key
@@ -168,8 +174,12 @@ fn table(endpoints: Endpoints) -> Endpoints {
             Requirement::Public,
             openapi::openapi_json,
         );
-    let endpoints = bounds_table(settings_table(users_table(own_table(endpoints))));
-    limits_table(token_table(oidc_table(passkey_table(endpoints))))
+    let endpoints = bounds_table(settings_table(users_table(second_factor_table(own_table(
+        endpoints,
+    )))));
+    factor_table(limits_table(token_table(oidc_table(passkey_table(
+        endpoints,
+    )))))
 }
 
 /// The routes of the login and of the own account.
@@ -179,8 +189,16 @@ fn own_table(endpoints: Endpoints) -> Endpoints {
     let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));
     endpoints
         .get(&v1(SESSION_PATH), Requirement::Public, get_session)
-        .revoke(&v1(SESSION_PATH), Requirement::Session, delete_session)
-        .revoke(&v1(SESSIONS_PATH), Requirement::Session, delete_sessions)
+        .revoke(
+            &v1(SESSION_PATH),
+            Requirement::Session.while_setting_up(),
+            delete_session,
+        )
+        .revoke(
+            &v1(SESSIONS_PATH),
+            Requirement::Session.while_setting_up(),
+            delete_sessions,
+        )
         .get(&v1(OWN_SESSIONS_PATH), Requirement::Session, list_sessions)
         // With a confirmed session only: a thief must not end the owner's new ones one by one (ADR 0075).
         .revoke(&v1(OWN_SESSION_PATH), step_up_account, end_one_session)
@@ -209,9 +227,17 @@ fn own_table(endpoints: Endpoints) -> Endpoints {
             request_password_reset,
         )
         .get(&v1(FEATURES_PATH), Requirement::Public, get_features)
-        .get(&v1(ACCOUNT_PATH), read_account, get_account)
+        .get(
+            &v1(ACCOUNT_PATH),
+            read_account.while_setting_up(),
+            get_account,
+        )
         // Neither can be undone, so both ask for a confirmed session (A-11, ADR 0045).
-        .delete(&v1(ACCOUNT_PATH), step_up_account, delete_account)
+        .delete(
+            &v1(ACCOUNT_PATH),
+            step_up_account.while_setting_up(),
+            delete_account,
+        )
         .post(
             &v1(EXPORT_PATH),
             step_up_account,
@@ -224,16 +250,32 @@ fn own_table(endpoints: Endpoints) -> Endpoints {
             Takes::Json(SMALL),
             change_password,
         )
-        .get(&v1(SECOND_FACTOR_PATH), read_account, get_second_factor)
         .get(
             &v1(SIGN_IN_CHANGES_PATH),
             read_account,
             list_sign_in_changes,
         )
-        .post(&v1(TOTP_PATH), step_up_account, Takes::Nothing, begin_totp)
+}
+
+/// The routes of the authenticator app, of the recovery codes and of the confirmation of a session.
+fn second_factor_table(endpoints: Endpoints) -> Endpoints {
+    let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));
+    let step_up_account = Requirement::StepUp(Permission::new(Area::Account, Level::Write));
+    endpoints
+        .get(
+            &v1(SECOND_FACTOR_PATH),
+            read_account.while_setting_up(),
+            get_second_factor,
+        )
+        .post(
+            &v1(TOTP_PATH),
+            step_up_account.while_setting_up(),
+            Takes::Nothing,
+            begin_totp,
+        )
         .post(
             &v1(TOTP_CONFIRM_PATH),
-            Requirement::Session,
+            Requirement::Session.while_setting_up(),
             Takes::Json(SMALL),
             confirm_totp,
         )
@@ -252,7 +294,7 @@ fn own_table(endpoints: Endpoints) -> Endpoints {
         )
         .post(
             &v1(STEP_UP_PATH),
-            Requirement::Session,
+            Requirement::Session.while_setting_up(),
             Takes::Json(SMALL),
             step_up,
         )
@@ -421,6 +463,30 @@ fn bounds_table(endpoints: Endpoints) -> Endpoints {
         .delete(&v1(QUOTAS_PATH), write_settings, delete_quotas)
 }
 
+/// The settings group that says who needs a second factor (ADR 0077). Every write needs a step-up like one of `signup`:
+/// a token could otherwise take the rule away that it is subject to itself.
+fn factor_table(endpoints: Endpoints) -> Endpoints {
+    let read_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Read));
+    let step_up_settings = Requirement::StepUp(Permission::new(Area::AdminSettings, Level::Write));
+    endpoints
+        .get(
+            &v1(REQUIRED_FACTOR_PATH),
+            read_settings,
+            get_required_factor,
+        )
+        .put(
+            &v1(REQUIRED_FACTOR_PATH),
+            step_up_settings,
+            Takes::Json(SMALL),
+            put_required_factor,
+        )
+        .delete(
+            &v1(REQUIRED_FACTOR_PATH),
+            step_up_settings,
+            delete_required_factor,
+        )
+}
+
 /// What the edit link of a text opens (ADR 0069), for whoever has it.
 fn edit_link_table(endpoints: Endpoints) -> Endpoints {
     endpoints
@@ -581,13 +647,13 @@ fn oidc_table(endpoints: Endpoints) -> Endpoints {
         )
         .post(
             &v1(OIDC_STEP_UP_OPTIONS_PATH),
-            Requirement::Session,
+            Requirement::Session.while_setting_up(),
             Takes::Nothing,
             begin_oidc_step_up,
         )
         .post(
             &v1(OIDC_STEP_UP_PATH),
-            Requirement::Session,
+            Requirement::Session.while_setting_up(),
             Takes::Json(PROVIDER_ANSWER),
             step_up_oidc,
         )
@@ -603,7 +669,11 @@ fn oidc_table(endpoints: Endpoints) -> Endpoints {
             Takes::Json(PROVIDER_ANSWER),
             link_identity,
         )
-        .get(&v1(IDENTITIES_PATH), read_account, list_identities)
+        .get(
+            &v1(IDENTITIES_PATH),
+            read_account.while_setting_up(),
+            list_identities,
+        )
         .delete(&v1(IDENTITY_PATH), step_up_account, unlink_identity)
 }
 
@@ -640,17 +710,21 @@ fn passkey_table(endpoints: Endpoints) -> Endpoints {
         )
         .post(
             &v1(PASSKEY_OPTIONS_PATH),
-            step_up_account,
+            step_up_account.while_setting_up(),
             Takes::Nothing,
             begin_passkey_registration,
         )
         .post(
             &v1(PASSKEYS_PATH),
-            Requirement::Session,
+            Requirement::Session.while_setting_up(),
             Takes::Json(NEW_PASSKEY),
             add_passkey,
         )
-        .get(&v1(PASSKEYS_PATH), read_account, list_passkeys)
+        .get(
+            &v1(PASSKEYS_PATH),
+            read_account.while_setting_up(),
+            list_passkeys,
+        )
         .get(&v1(PASSKEY_PATH), read_account, get_passkey)
         .put(
             &v1(PASSKEY_PATH),

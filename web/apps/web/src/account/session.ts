@@ -15,6 +15,7 @@ import {
   type Challenge,
   type SessionAnswer,
 } from './answers.ts';
+import { SECOND_FACTOR_PATH } from './paths.ts';
 
 /**
  * The session of this browser, for the account pages only (#141, ADR 0028). Nothing outside them imports
@@ -39,7 +40,13 @@ export type SessionView =
       readonly login: string;
       /** When the session started. */
       readonly since: Date | undefined;
-    };
+    }
+  /**
+   * Signed in, but the server asks a second factor of this account, and it has none (ADR 0077): only its own state,
+   * the set-up, signing out and deleting the account work. A page that needs more treats it as no session, and the
+   * login page leads on to the set-up.
+   */
+  | { readonly kind: 'factor-missing'; readonly login: string };
 
 /** Why a request did not work, whatever it asked for. */
 export type Failure =
@@ -120,8 +127,9 @@ export const tokenParams = (token: string) => ({ header: { 'X-CSRF-Token': token
 /** What a write gets when the session is one of another account: the server has not done it. */
 const REPLACED: Reply = { response: { status: 401, headers: new Headers() } };
 
-function loginOf(view: SessionView): string | undefined {
-  // Only a session that is signed in has a login name.
+/** Whose session it is, whether or not the account has to set up a second factor first. */
+export function loginOf(view: SessionView): string | undefined {
+  // Only a session of somebody has a login name.
   const { login }: { readonly kind: string; readonly login?: string } = view;
   return login;
 }
@@ -134,6 +142,9 @@ function isAnother(before: string | undefined, now: string | undefined): boolean
 function viewOf(state: SessionAnswer): SessionView {
   if (!state.authenticated) {
     return { kind: 'signed-out' };
+  }
+  if (state.second_factor_setup_required === true) {
+    return { kind: 'factor-missing', login: state.user.login };
   }
   const since = new Date(String(state.session?.created_at));
   return {
@@ -221,7 +232,7 @@ export class SessionStore {
       return this.#csrfToken;
     }
     // Without a session the repeated write is refused as one of nobody, and the page hears that.
-    if (owner === undefined || view.kind === 'signed-in') {
+    if (owner === undefined || loginOf(view) !== undefined) {
       this.#keep(state.csrf_token, view);
     }
     return state.csrf_token;
@@ -342,10 +353,11 @@ export class SessionStore {
       if (view === undefined) {
         return { kind: 'unreachable' };
       }
-      if (view.kind !== 'signed-in') {
+      const now = loginOf(view);
+      if (now === undefined) {
         return scope === 'here' ? { kind: 'signed-out', ended: undefined } : { kind: 'no-session' };
       }
-      if (isAnother(mine, view.login)) {
+      if (isAnother(mine, now)) {
         return { kind: 'replaced' };
       }
     }
@@ -364,9 +376,27 @@ export class SessionStore {
     return { status: response.status, ended: data?.ended, editLinks: data?.ended_edit_links };
   }
 
-  /** Asks the server something that needs no CSRF token; `undefined` when no answer came. */
+  /**
+   * Asks the server something that needs no CSRF token; `undefined` when no answer came.
+   *
+   * The demand for a second factor can begin while a page is open. Then every page says the same here, and stays as it
+   * is with what was typed into it: the set-up opens in a tab of its own, and afterwards the same button works.
+   */
   async ask(send: (client: StuffcloudClient) => Promise<Reply>): Promise<Reply | undefined> {
-    return send(this.#client).catch(() => undefined);
+    const reply = await send(this.#client).catch(() => undefined);
+    if (isProblem(reply?.error, 'second-factor-setup-required')) {
+      this.#told.add(
+        toast.warn(t('account.factorNow'), {
+          key: 'second-factor',
+          duration: 0,
+          action: {
+            label: t('account.manageFactor'),
+            onclick: () => window.open(SECOND_FACTOR_PATH, '_blank', 'noopener'),
+          },
+        }),
+      );
+    }
+    return reply;
   }
 
   /**

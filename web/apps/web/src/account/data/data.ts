@@ -1,7 +1,7 @@
 import type { components } from '@stuffcloud/api-client';
 import { isProblem, isRecord } from '../answers.ts';
 import { every, stillServedOf, stopOf, type StillServed, type Stop } from '../desk/lists.ts';
-import type { Reply, SessionStore } from '../session.ts';
+import { loginOf, type Reply, type SessionStore } from '../session.ts';
 import { tokenOf, type ApiToken } from '../tokens/tokens.ts';
 import { i18n } from '../../i18n/index.ts';
 import { t, type en } from '../../i18n/pages/data.ts';
@@ -217,18 +217,18 @@ export type Fate =
   | 'unknown';
 
 export async function fateOf(session: SessionStore, login: string): Promise<Fate> {
-  // Only a session that is signed in has a login name.
-  const view: { readonly kind: string; readonly login?: string } | undefined = await session.read();
+  const view = await session.read();
   if (view === undefined) {
     return 'unknown';
   }
-  return view.login === login ? 'there' : 'left';
+  return loginOf(view) === login ? 'there' : 'left';
 }
 
 /** Whether the browser is signed in now, but not as `login`. */
 export async function signedInAsAnother(session: SessionStore, login: string): Promise<boolean> {
   const view = await session.read();
-  return view?.kind === 'signed-in' && view.login !== login;
+  const now = view && loginOf(view);
+  return now !== undefined && now !== login;
 }
 
 /** What goes, line by line; nothing about what there is none of. */

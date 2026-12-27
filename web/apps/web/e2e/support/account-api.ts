@@ -123,6 +123,7 @@ export function wrongField(field: string, code = 'invalid_value'): Answer {
 /** The settings groups the admin area writes; for some a write needs a fresh step-up (ADR 0026). */
 export type Group =
   | 'signup'
+  | 'second-factor'
   | 'smtp'
   | 'oidc'
   | 'reserved-names'
@@ -134,9 +135,18 @@ export type Group =
   | 'appearance'
   | 'tools'
   | 'legal';
-const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>(['signup', 'smtp', 'oidc']);
+const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>([
+  'signup',
+  'second-factor',
+  'smtp',
+  'oidc',
+]);
 const SETTINGS =
-  /^(GET|PUT|DELETE) \/settings\/(signup|smtp|oidc|reserved-names|tokens|quotas|lifetimes|texts|archives|appearance|tools|legal)$/;
+  /^(GET|PUT|DELETE) \/settings\/(signup|second-factor|smtp|oidc|reserved-names|tokens|quotas|lifetimes|texts|archives|appearance|tools|legal)$/;
+
+/** What works for an account that has to set up a second factor first (docs/api/permissions.md), and what is public. */
+const OPEN_WHILE_HELD =
+  /^(?:\w+ \/auth\/|GET \/(?:features|settings\/(?:signup|legal|appearance|tools)|account(?:\/(?:second-factor|passkeys|identities))?)$|DELETE \/account$|POST \/account\/(?:totp(?:\/confirm)?|passkeys(?:\/options)?)$)/;
 
 /** The periods of the mocked server: other ones than the defaults. */
 export const RETENTION = {
@@ -425,6 +435,17 @@ export class AccountApi {
     return this.#settings.get(group)?.value;
   }
 
+  /** Whether the server asks a second factor of this account (ADR 0077). */
+  get #needsFactor(): boolean {
+    const whom = this.setting('second-factor')?.['required_for'];
+    return whom === 'everybody' || (whom === 'administrators' && this.role === 'admin');
+  }
+
+  /** Whether the account has to set one up before anything else works. */
+  get held(): boolean {
+    return this.signedIn && this.#needsFactor && !this.secondFactor && this.passkeys.length === 0;
+  }
+
   /** Writes a settings group as somebody else would: with a new version. `undefined` removes it. */
   write(group: Group, value: Readonly<Record<string, unknown>> | undefined): void {
     if (value === undefined) {
@@ -499,6 +520,9 @@ export class AccountApi {
   #answer(operation: string, request: Request, token: string | undefined): Answer {
     if (request.method() !== 'GET' && token !== this.token) {
       return problem(403, 'csrf-rejected', 'the CSRF token does not match');
+    }
+    if (this.held && !OPEN_WHILE_HELD.test(operation)) {
+      return problem(403, 'second-factor-setup-required');
     }
     if (operation.includes('/passkey')) {
       return this.#passkey(operation, request);
@@ -1716,6 +1740,10 @@ export class AccountApi {
       };
     }
     const result = stored === undefined ? 'created' : 'updated';
+    const demanded = group === 'second-factor' && value['required_for'] !== 'nobody';
+    if (demanded && !this.secondFactor && this.passkeys.length === 0) {
+      return problem(409, 'own-second-factor-missing');
+    }
     if (!dry) {
       this.write(group, value);
     }
@@ -1729,6 +1757,7 @@ export class AccountApi {
         dry_run: dry,
         diff: [],
         ...lost(value['issuer']),
+        ...(demanded ? { factor_demand: { to_set_up: 2, without_password: 1 } } : {}),
         resource: answer(written),
       },
     };
@@ -1988,6 +2017,7 @@ export class AccountApi {
             this.secondFactor || this.passkeys.length > 0 ? this.codesLeft : 0,
           failed_attempts: this.failedAttempts,
           passkeys: this.passkeys.length,
+          required: this.#needsFactor,
         } satisfies Body<'SecondFactorState'>,
       };
     }
@@ -2262,6 +2292,7 @@ export class AccountApi {
     return {
       authenticated: true,
       csrf_token: this.token,
+      ...(this.held ? { second_factor_setup_required: true } : {}),
       user: { login: this.who.login, role: this.role, kind: 'person' },
       session: {
         created_at: '2026-12-22T09:30:00Z',

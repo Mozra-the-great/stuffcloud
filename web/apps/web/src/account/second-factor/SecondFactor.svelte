@@ -5,12 +5,22 @@
   import { getNavigate } from '../../app/context.ts';
   import ErrorState from '../../app/ErrorState.svelte';
   import { MASCOT_URLS } from '../../app/mascots.ts';
+  import type { RouteProps } from '../../app/router/router.svelte.ts';
   import { i18n } from '../../i18n/index.ts';
-  import { t, type FactorKey } from '../../i18n/pages/second-factor.ts';
+  import { t, type FactorKey } from '../../i18n/pages/factor-page.ts';
+  import Needed from '../factor-needed/Needed.svelte';
+  import OtherWays from '../factor-needed/OtherWays.svelte';
   import { failureText } from '../failure.ts';
   import { keepingFocus } from '../focus.ts';
-  import { ACCOUNT_PATH, loginPath, SECOND_FACTOR_PATH } from '../paths.ts';
-  import { sharedSession, type SessionStore } from '../session.ts';
+  import {
+    ACCOUNT_PATH,
+    LOGIN_PATH,
+    loginPath,
+    returnPath,
+    SECOND_FACTOR_PATH,
+    withNext,
+  } from '../paths.ts';
+  import { loginOf, sharedSession, type SessionStore } from '../session.ts';
   import Codes from './Codes.svelte';
   import Enrol from './Enrol.svelte';
   import {
@@ -25,11 +35,11 @@
   } from './second-factor.ts';
   import StepUp from './StepUp.svelte';
 
-  interface Props {
+  interface Props extends RouteProps {
     session?: SessionStore;
   }
 
-  let { session = sharedSession() }: Props = $props();
+  let { query, session = sharedSession() }: Props = $props();
 
   type Action = 'enrol' | 'codes' | 'off';
 
@@ -64,6 +74,9 @@
   let login = $state('');
   let factor = $state.raw<SecondFactor | undefined>();
   let phase = $state.raw<Phase>({ kind: 'overview' });
+  /** The server asks a second factor of this account, and it has none: nothing else works until it does (ADR 0077). */
+  let held = $state(false);
+  let leaving = $state(false);
   let working = $state<Action | undefined>();
   let uncertain = $state(false);
   let unreachable = $state(false);
@@ -105,7 +118,9 @@
     if (reason !== undefined) {
       toast.warn(t(reason), { duration: 0 });
     }
-    navigate(loginPath(SECOND_FACTOR_PATH), { replace: true });
+    // Whoever was on the way somewhere still is, after signing in again.
+    const back = held ? withNext(SECOND_FACTOR_PATH, returnPath(query)) : SECOND_FACTOR_PATH;
+    navigate(loginPath(back), { replace: true });
   }
 
   /**
@@ -120,7 +135,8 @@
     if (view === undefined) {
       return 'silent';
     }
-    if (view.kind !== 'signed-in') {
+    const signedIn = loginOf(view);
+    if (signedIn === undefined) {
       toLogin(signedOut);
       return 'gone';
     }
@@ -131,7 +147,8 @@
     if (found === undefined) {
       return 'silent';
     }
-    login = view.login;
+    login = signedIn;
+    held = view.kind === 'factor-missing';
     factor = found;
     return 'known';
   }
@@ -296,6 +313,38 @@
     await backToOverview();
   }
 
+  /** The codes are saved. Whoever was sent here to set it up goes on to where they wanted to go. */
+  function codesSaved(): void {
+    if (held) {
+      navigate(returnPath(query), { replace: true });
+    } else {
+      void cancel();
+    }
+  }
+
+  async function signOut(): Promise<void> {
+    notice = undefined;
+    leaving = true;
+    await keepingFocus(async () => {
+      const result = await session.signOut('here');
+      if (result.kind === 'unreachable' || result.kind === 'refused') {
+        const key =
+          result.kind === 'unreachable' ? 'account.signOutUnreachable' : 'account.signOutRefused';
+        notice = () => t(key);
+        leaving = false;
+        await tick();
+        return;
+      }
+      if (result.kind === 'signed-out') {
+        // Said even when the visitor has left the page: they asked for it.
+        toast.ok(t('account.signedOut'));
+      }
+      if (open) {
+        navigate(LOGIN_PATH, { replace: true });
+      }
+    });
+  }
+
   /** A page that goes into the back/forward cache comes back as it was: without the secret and the codes. */
   function forget(): void {
     if (phase.kind === 'enrol' || phase.kind === 'codes') {
@@ -345,12 +394,15 @@
       />
     {:else if phase.kind === 'codes'}
       <h2 tabindex="-1" bind:this={heading}>{t('factor.codesTitle')}</h2>
-      <Codes codes={phase.codes} {login} ondone={() => void cancel()} />
+      <Codes codes={phase.codes} {login} ondone={codesSaved} />
     {:else if phase.kind === 'ask'}
       {@const { action } = phase}
       {@const [title, what, button] = ASK[action === 'off' && withPasskey ? 'app-off' : action]}
       <h2 tabindex="-1" bind:this={heading}>{t(title)}</h2>
       <p>{t(what)}</p>
+      {#if action === 'off' && factor?.required === true && !withPasskey}
+        <Needed after />
+      {/if}
       <div class="actions">
         <Button
           loading={working !== undefined}
@@ -389,6 +441,9 @@
           {/if}
         </div>
       {/if}
+      {#if held}
+        <Needed />
+      {/if}
       {#if factor.status !== 'active'}
         <p>{t(offText(factor.status))}</p>
         <p>
@@ -406,9 +461,24 @@
           </Button>
         </div>
       {/if}
+      {#if held}
+        <OtherWays next={returnPath(query)} />
+        <div class="actions">
+          <Button
+            variant="secondary"
+            loading={leaving}
+            loadingLabel={t('factor.working')}
+            onclick={() => void signOut()}
+          >
+            {t('account.signOut')}
+          </Button>
+        </div>
+      {/if}
     {/if}
     <StatusMessage kind="alert" {message} />
-    <p><a href={ACCOUNT_PATH}>{t('password.back')}</a></p>
+    {#if !held}
+      <p><a href={ACCOUNT_PATH}>{t('password.back')}</a></p>
+    {/if}
   </section>
 {/if}
 

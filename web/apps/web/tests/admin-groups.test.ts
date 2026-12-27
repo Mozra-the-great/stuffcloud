@@ -17,6 +17,8 @@ import {
   reservedNames,
   SEASONS,
   seasonText,
+  requiredFactor,
+  FACTOR_CHOICES,
   signup,
   SIGNUP_MODES,
   tokenLimits,
@@ -484,11 +486,44 @@ describe('the settings of archives', () => {
   });
 });
 
+describe('who needs a second factor', () => {
+  const nobody = { required_for: 'nobody' } as const;
+  const admins = { required_for: 'administrators' } as const;
+  const everybody = { required_for: 'everybody' } as const;
+
+  it('is read, shown and written as it is', () => {
+    expect(FACTOR_CHOICES.map((one) => requiredFactor.describe({ required_for: one }))).toEqual(
+      ['Nobody', 'Admins', 'Everybody'].map((text) => [{ label: 'admin.factor.who', text }]),
+    );
+    expect(requiredFactor.describe(undefined)).toEqual([]);
+    expect(requiredFactor.api.parse(admins)).toEqual(admins);
+    expect(requiredFactor.api.parse({ required_for: 'moderators' })).toBeUndefined();
+    expect(requiredFactor.defaults).toEqual(nobody);
+    expect(requiredFactor.toDraft(everybody)).toEqual(everybody);
+    expect(requiredFactor.toDraft(undefined)).toEqual(nobody);
+    expect(requiredFactor.toValue(admins)).toEqual(admins);
+    expect(requiredFactor.check(admins)).toEqual({});
+    expect(requiredFactor.invalid).toEqual({});
+  });
+
+  it('is asked about when more people would need one', () => {
+    const all = [nobody, admins, everybody];
+    expect(
+      all.map((before) => all.map((after) => requiredFactor.asksFirst?.when(before, after))),
+    ).toEqual([
+      [false, true, true],
+      [false, false, true],
+      [false, false, false],
+    ]);
+  });
+});
+
 describe('the pages of the admin area', () => {
   it('have an address each, and a component', async () => {
     expect(ADMIN_PAGES.map(adminPath)).toEqual([
       '/admin/users',
       '/admin/sign-up',
+      '/admin/second-factor',
       '/admin/single-sign-on',
       '/admin/invitations',
       '/admin/reset-link',
@@ -513,6 +548,7 @@ describe('the pages of the admin area', () => {
       [
         'people',
         'signup',
+        'factor',
         'sso',
         'invite',
         'resetLink',

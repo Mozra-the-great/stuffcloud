@@ -11,13 +11,7 @@
   import Differences from './Differences.svelte';
   import type { FieldErrors, SettingsGroup } from './groups.ts';
   import type { AdminPageProps } from './pages.ts';
-  import {
-    readSettings,
-    writeSettings,
-    type LostLogins,
-    type Version,
-    type WriteResult,
-  } from './settings.ts';
+  import { readSettings, writeSettings, type Version, type WriteResult } from './settings.ts';
 
   /** One settings group as a form: preview, save, reset, and a conflict instead of overwriting (SPEC 10.2). */
   interface Props extends AdminPageProps {
@@ -52,6 +46,9 @@
   const isQuestion = (intent: unknown): intent is Question =>
     intent === 'ask-save' || intent === 'ask-reset';
 
+  /** What a write does to accounts, where the server says it. */
+  type Effects = Partial<Pick<Extract<WriteResult<Value>, { kind: 'written' }>, 'lost' | 'demand'>>;
+
   type Phase = 'form' | Question | 'conflict' | { readonly stepUp: Intent };
 
   let base = $state.raw<Version<Value> | undefined>();
@@ -60,8 +57,8 @@
   let phase = $state.raw<Phase>('form');
   let errors = $state.raw<FieldErrors>({});
   let preview = $state.raw<readonly Difference[]>([]);
-  /** Who would lose the way in, as the question says it. */
-  let losing = $state.raw<LostLogins | undefined>();
+  /** What the change would do to accounts, as the question says it. */
+  let effects = $state.raw<Effects>({});
   /** The version somebody else has written, while the visitor decides. */
   let theirs = $state.raw<Version<Value> | undefined>();
   /** What was sent without an answer. */
@@ -90,11 +87,21 @@
   const yours = $derived(lost === 'reset' ? group.defaults : group.toValue(draft));
   const conflicting = $derived(differences(rows(valueOf(theirs)), rows(yours), t('admin.none')));
 
-  function lostText({ accounts, alone }: LostLogins): string {
-    return [
-      t('admin.lostLogins', { count: accounts }),
-      ...(alone === 0 ? [] : [t('admin.lostAlone', { count: alone })]),
-    ].join(' ');
+  function effectTexts({ lost: logins, demand }: Effects): string[] {
+    const texts: string[] = [];
+    if (logins !== undefined) {
+      texts.push(t('admin.lostLogins', { count: logins.accounts }));
+      if (logins.alone > 0) {
+        texts.push(t('admin.lostAlone', { count: logins.alone }));
+      }
+    }
+    if (demand !== undefined && demand.toSetUp > 0) {
+      texts.push(t('admin.factor.toSetUp', { count: demand.toSetUp }));
+    }
+    if (demand !== undefined && demand.toProvider > 0) {
+      texts.push(t('admin.factor.toProvider', { count: demand.toProvider }));
+    }
+    return texts;
   }
 
   function clear(): void {
@@ -193,7 +200,7 @@
     version: Version<Value>,
     unchanged = false,
     marked?: boolean,
-    lostLogins?: LostLogins,
+    did: Effects = {},
   ): void {
     clear();
     adopt(version);
@@ -204,7 +211,7 @@
         ...(marked === undefined
           ? []
           : [t(marked ? 'admin.managed.set' : 'admin.managed.cleared')]),
-        ...(lostLogins === undefined ? [] : [lostText(lostLogins)]),
+        ...effectTexts(did),
       ].join(' ');
   }
 
@@ -230,10 +237,9 @@
       return undefined;
     }
     if (answer.kind === 'written') {
-      const { lost: lostLogins } = answer;
       previewed = intent === 'preview';
       if (isQuestion(intent)) {
-        losing = lostLogins;
+        effects = answer;
         await show(intent);
       } else if (previewed) {
         preview = differences(rows(valueOf(base)), rows(yours), t('admin.none'));
@@ -241,18 +247,23 @@
         result = () =>
           [
             count === 0 ? t('admin.previewNone') : t('admin.previewSome', { count }),
-            ...(lostLogins === undefined ? [] : [lostText(lostLogins)]),
+            ...effectTexts(answer),
           ].join(' ');
         phase = 'form';
       } else {
         const back = phase !== 'form';
-        done(intent, answer.version, answer.change === 'unchanged', answer.marked, lostLogins);
+        done(intent, answer.version, answer.change === 'unchanged', answer.marked, answer);
         if (back) {
           await show('form');
         }
       }
     } else if (answer.kind === 'conflict') {
       await settle(intent === 'ask-reset' ? 'reset' : intent);
+    } else if (answer.kind === 'own-factor-missing') {
+      notice = () => t('admin.factor.ownMissing');
+      if (phase !== 'form') {
+        await show('form');
+      }
     } else if (answer.kind === 'step-up-needed') {
       await show({ stepUp: intent });
     } else if (answer.kind === 'signed-out') {
@@ -307,7 +318,7 @@
 
   /** Saves, or asks first when the change is one that the group asks about. */
   function save(): Promise<string | undefined> {
-    const before = base?.value;
+    const before = valueOf(base);
     const asks =
       before !== undefined && group.asksFirst?.when(before, group.toValue(draft)) === true;
     return send(asks ? 'ask-save' : 'save');
@@ -401,8 +412,8 @@
       {@const saving = phase === 'ask-save' ? group.asksFirst : undefined}
       <h2 tabindex="-1" bind:this={heading}>{t(saving?.title ?? 'admin.askReset')}</h2>
       <p>{t(saving?.what ?? resetWhat)}</p>
-      {#if losing !== undefined}
-        <p>{lostText(losing)}</p>
+      {#if effectTexts(effects).length > 0}
+        <p>{effectTexts(effects).join(' ')}</p>
       {/if}
       {#if base.managed}
         <p>{t(saving === undefined ? 'admin.managed.reset' : 'admin.managed.hint')}</p>

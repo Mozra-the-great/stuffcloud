@@ -56,7 +56,12 @@ function scopeNameOf(path: string): string | undefined {
     return `tools/${parts[1]}`;
   }
   if (parts[0] === 'account' && parts[1] === 'second-factor') {
-    return 'pages/second-factor';
+    return /^(?:SecondFactor|Enrol)\.svelte$/.test(parts[2] ?? '')
+      ? 'pages/factor-page'
+      : 'pages/second-factor';
+  }
+  if (parts[0] === 'account' && parts[1] === 'factor-needed') {
+    return 'pages/factor-needed';
   }
   if (parts[0] === 'account' && parts[1] === 'passkeys') {
     return 'pages/passkeys';

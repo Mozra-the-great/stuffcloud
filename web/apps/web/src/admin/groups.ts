@@ -45,6 +45,7 @@ export interface SettingsGroup<Value, Draft extends object> {
 }
 
 type Signup = components['schemas']['Signup'];
+type RequiredFactor = components['schemas']['RequiredFactor'];
 type ReservedNames = components['schemas']['ReservedNames'];
 type TokenLimits = components['schemas']['TokenLimits'];
 type Quotas = components['schemas']['Quotas'];
@@ -82,6 +83,48 @@ export const signup: SettingsGroup<Signup, { mode: string }> = {
   describe: (value) =>
     value === undefined ? [] : [{ label: 'admin.signup.mode', text: t(MODE_TEXTS[value.mode]) }],
   invalid: {},
+};
+
+/** Whom the server can ask for a second factor, from nobody to everybody. */
+export const FACTOR_CHOICES = [
+  'nobody',
+  'administrators',
+  'everybody',
+] as const satisfies readonly RequiredFactor['required_for'][];
+
+const FACTOR_TEXTS: Readonly<Record<RequiredFactor['required_for'], AdminKey>> = {
+  nobody: 'admin.factor.nobody',
+  administrators: 'admin.factor.admins',
+  everybody: 'admin.factor.everybody',
+};
+
+/** ADR 0077. */
+export const requiredFactor: SettingsGroup<RequiredFactor, { required_for: string }> = {
+  api: {
+    get: (client) => client.GET('/api/v1/settings/second-factor'),
+    put: (client, body, params) => client.PUT('/api/v1/settings/second-factor', { body, params }),
+    remove: (client, params) => client.DELETE('/api/v1/settings/second-factor', { params }),
+    parse: ({ required_for: whom }) => {
+      const known = FACTOR_CHOICES.find((one) => one === whom);
+      return known === undefined ? undefined : { required_for: known };
+    },
+  },
+  defaults: { required_for: 'nobody' },
+  toDraft: (value) => ({ required_for: value?.required_for ?? 'nobody' }),
+  check: () => ({}),
+  toValue: (draft) => ({ required_for: draft.required_for as RequiredFactor['required_for'] }),
+  describe: (value) =>
+    value === undefined
+      ? []
+      : [{ label: 'admin.factor.who', text: t(FACTOR_TEXTS[value.required_for]) }],
+  invalid: {},
+  // More people than before: they find the set-up at their next request.
+  asksFirst: {
+    when: (before, after) =>
+      FACTOR_CHOICES.indexOf(after.required_for) > FACTOR_CHOICES.indexOf(before.required_for),
+    title: 'admin.factor.ask',
+    what: 'admin.factor.askWhat',
+  },
 };
 
 /** The names of a text: one per line, or separated by commas or spaces; small letters, as the server wants them. */

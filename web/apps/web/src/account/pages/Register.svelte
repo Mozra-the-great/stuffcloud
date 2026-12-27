@@ -11,6 +11,7 @@
   import { takeSecret } from '../fragment.ts';
   import { firstWrong, newPasswordErrors, type FieldErrors } from '../new-password.ts';
   import { readFeatures, signupMode, type SignupMode } from '../offers.ts';
+  import { pathAfterSignIn } from '../factor-needed/path.ts';
   import { ACCOUNT_PATH, LOGIN_PATH } from '../paths.ts';
   import { sharedSession, type SessionStore } from '../session.ts';
   import AccountForm from './AccountForm.svelte';
@@ -141,7 +142,7 @@
       return undefined;
     }
     if (result.kind === 'signed-in') {
-      navigate(ACCOUNT_PATH, { replace: true });
+      navigate(pathAfterSignIn(session.view, ACCOUNT_PATH), { replace: true });
       return undefined;
     }
     if (result.kind !== 'fields') {

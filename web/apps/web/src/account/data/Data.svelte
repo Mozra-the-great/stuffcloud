@@ -13,7 +13,7 @@
   import { readFeatures, readProfile } from '../offers.ts';
   import { ACCOUNT_PATH, ADMIN_PATH, DATA_PATH, LOGIN_PATH, loginPath } from '../paths.ts';
   import StepUp from '../second-factor/StepUp.svelte';
-  import { sharedSession, type SessionStore } from '../session.ts';
+  import { loginOf, sharedSession, type SessionStore } from '../session.ts';
   import {
     askDeletion,
     copyName,
@@ -54,6 +54,8 @@
   /** A deletion got no answer: a session that is gone may then be its work. */
   let lost: Goes | undefined;
   let forbidden = $state(false);
+  /** The account has to set up a second factor first (ADR 0077): until then it can be deleted, and not copied. */
+  let held = $state(false);
   let copyHeading: HTMLElement | undefined = $state();
   let deleteHeading: HTMLElement | undefined = $state();
 
@@ -62,9 +64,10 @@
     if (view === undefined) {
       return { kind: 'unreachable' };
     }
-    if (view.kind !== 'signed-in') {
+    if (loginOf(view) === undefined) {
       return { kind: 'signed-out' };
     }
+    held = view.kind === 'factor-missing';
     const [profile, features] = await Promise.all([readProfile(session), readFeatures(session)]);
     return profile === undefined
       ? { kind: 'unreachable' }
@@ -221,34 +224,38 @@
       {#snippet children([account]: readonly Account[])}
         {@const mail = account?.mail === true}
         {#if phase === 'start'}
-          <p>{t('data.about')}</p>
-          <div class="part">
-            <h2 tabindex="-1" bind:this={copyHeading}>{t('data.copy.title')}</h2>
-            <p>{t('data.copy.what')}</p>
-            <ul>
-              <li>{t('data.copy.profile')}</li>
-              <li>{t('data.copy.factors')}</li>
-              <li>{t('data.copy.access')}</li>
-              <li>{t('data.copy.sites')}</li>
-              <li>{t('data.copy.log')}</li>
-            </ul>
-            <p>{t('data.copy.not')}</p>
-            <p>{t('data.copy.care')}</p>
-            <div>
-              <Button
-                loading={desk.working && task === 'copy'}
-                loadingLabel={t('data.copy.working')}
-                disabled={desk.working}
-                onclick={() => void desk.run(copy)}
-              >
-                {t('data.copy.get')}
-              </Button>
+          {#if !held}
+            <p>{t('data.about')}</p>
+            <div class="part">
+              <h2 tabindex="-1" bind:this={copyHeading}>{t('data.copy.title')}</h2>
+              <p>{t('data.copy.what')}</p>
+              <ul>
+                <li>{t('data.copy.profile')}</li>
+                <li>{t('data.copy.factors')}</li>
+                <li>{t('data.copy.access')}</li>
+                <li>{t('data.copy.sites')}</li>
+                <li>{t('data.copy.log')}</li>
+              </ul>
+              <p>{t('data.copy.not')}</p>
+              <p>{t('data.copy.care')}</p>
+              <div>
+                <Button
+                  loading={desk.working && task === 'copy'}
+                  loadingLabel={t('data.copy.working')}
+                  disabled={desk.working}
+                  onclick={() => void desk.run(copy)}
+                >
+                  {t('data.copy.get')}
+                </Button>
+              </div>
             </div>
-          </div>
+          {/if}
           <div class="part">
             <h2 tabindex="-1" bind:this={deleteHeading}>{t('data.delete.title')}</h2>
             <p>{t('data.delete.what')}</p>
-            <p>{t('data.delete.copyFirst')}</p>
+            {#if !held}
+              <p>{t('data.delete.copyFirst')}</p>
+            {/if}
             <div>
               <Button
                 variant="danger"

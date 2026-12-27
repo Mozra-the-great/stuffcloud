@@ -17,8 +17,15 @@
   import { beginSignIn, type ProviderTrouble } from '../provider/provider.ts';
   import ProviderOffer from '../provider/ProviderOffer.svelte';
   import { keepTrip } from '../provider/trip.ts';
+  import { pathAfterSignIn } from '../factor-needed/path.ts';
   import { REGISTER_PATH, RESET_PATH, returnPath } from '../paths.ts';
-  import { sharedSession, type Refusal, type SessionStore, type SignInResult } from '../session.ts';
+  import {
+    loginOf,
+    sharedSession,
+    type Refusal,
+    type SessionStore,
+    type SignInResult,
+  } from '../session.ts';
   import { passkeyObstacle } from '../webauthn.ts';
   import CodeStep from './CodeStep.svelte';
   import PasswordStep from './PasswordStep.svelte';
@@ -85,7 +92,7 @@
   }
 
   function leave(): void {
-    navigate(returnPath(query), { replace: true });
+    navigate(pathAfterSignIn(session.view, returnPath(query)), { replace: true });
   }
 
   // The session is read when the page opens: the login needs its CSRF token, and somebody who is signed in
@@ -97,7 +104,7 @@
       }
       if (view === undefined) {
         refusal = { kind: 'unreachable' };
-      } else if (view.kind === 'signed-in') {
+      } else if (loginOf(view) !== undefined) {
         leave();
       }
     });

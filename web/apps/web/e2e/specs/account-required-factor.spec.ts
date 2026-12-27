@@ -44,9 +44,12 @@ test('from the login through the set-up to the page, with the keyboard alone', a
   // Another page of the account leads back here.
   await page.goto('/account/sessions');
   await expect(page).toHaveURL('/account/second-factor?next=%2Faccount%2Fsessions');
-  await page.goto('/account/second-factor?next=%2Faccount%2Ftokens');
+  await page.goto('/account/second-factor');
   await expect(button(page, 'Set up')).toBeVisible();
   await expectKeyboardOnly(page, 'second factor needed');
+  await page.goto('/account/tokens');
+  await expect(page).toHaveURL('/account/second-factor?next=%2Faccount%2Ftokens');
+  await expect(button(page, 'Set up')).toBeVisible();
 
   await hit(page, 'Use a passkey instead', 'link');
   await expect(page).toHaveURL('/account/passkeys?next=%2Faccount%2Ftokens');
@@ -158,9 +161,9 @@ test('an admin asks for it, with the keyboard alone', async ({ page, api, a11y }
 
 test('fits in 320 pixels, in German', async ({ page, api, a11y }) => {
   api.signedIn = true;
-  await page.setViewportSize({ width: 320, height: 640 });
   await page.goto('/account');
   await button(page, 'Deutsch').click();
+  await page.setViewportSize({ width: 320, height: 640 });
   api.write('second-factor', { required_for: 'everybody' });
   await page.goto('/account/second-factor');
   await expect(page.getByText(/^Dieser Server verlangt einen zweiten Faktor/)).toBeVisible();

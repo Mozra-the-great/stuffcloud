@@ -39,13 +39,13 @@ checks it), and a tool never imports anything from here. The `.ts` files are mut
 - `desk/lists.ts`: reading a list and why a write changed nothing
 - `desk/Once.svelte`: a link or secret shown once
 - `desk/Step.svelte`: one step
+- `factor-needed/`: what an account reads that needs a second factor and has none (ADR 0077)
 - `passkeys/`: the page `/account/passkeys`
 - `provider/`: the sign-in through a provider
 - `provider/links.ts`, `provider/Links.svelte`: the page `/account/provider`
 - `provider/Return.svelte`: the page `/login/oidc`
 - `provider/trip-mark.ts`: the entry of the trip in the storage of the tab, which the shell ends
 - `provider/trip.ts`: the way there and back
-- `factor-needed/`: what an account reads that needs a second factor and has none (ADR 0077)
 - `second-factor/`: set-up, recovery codes, turning off, with the QR code of `src/tools/qr`, #347
 - `sessions/`: the page `/account/sessions`, where the owner is signed in, #512, ADR 0075
 - `sessions/Everywhere.svelte`: signing out everywhere, next to every step of the page

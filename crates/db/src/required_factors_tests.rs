@@ -155,10 +155,10 @@ fn put(db: &Database, required_for: RequiredFor, dry_run: bool) -> PutOutcome {
 }
 
 fn written(outcome: PutOutcome) -> Written {
-    match outcome {
-        PutOutcome::Written(written) => written,
-        other => panic!("{other:?}"),
-    }
+    let PutOutcome::Written(written) = outcome else {
+        panic!("nothing was written");
+    };
+    written
 }
 
 /// Stores a body that the app would not have written.

@@ -35,10 +35,10 @@ German and English, typed keys, checked in CI.
 - `pages/audit.ts`: of the audit log
 - `pages/data.ts`: of the copy and the deletion of an account
 - `pages/factor-needed.ts`: of a second factor that the server asks for (ADR 0077)
+- `pages/factor-page.ts`: of the page of the second factor alone
 - `pages/legal.ts`: of the privacy page and the imprint
 - `pages/passkeys.ts`: of the passkey page
 - `pages/provider.ts`: of the way back from a provider and of the linked account
-- `pages/factor-page.ts`: of the page of the second factor alone
 - `pages/second-factor.ts`: of the second factor, for every page that confirms a session
 - `pages/sessions.ts`: of the page of the own sessions
 - `pages/texts.ts`: of the edit links of texts, and of the page of whoever has one

@@ -24,6 +24,7 @@ use stuffcloud_core::hosting::SiteClass;
 use stuffcloud_core::path::SafeRelPath;
 use stuffcloud_core::settings::BYTES_PER_ENTRY;
 use stuffcloud_core::site_request::ToFilesRequest;
+use stuffcloud_core::site_state::Refusal;
 use stuffcloud_db::{Preconditions, Site, SiteUsage, TextStart, ToFiles, WriteContext};
 use stuffcloud_storage::{DraftId, Limits, StorageBackend, StorageError};
 use utoipa::ToSchema;
@@ -205,6 +206,12 @@ async fn whole_text(
         })
         .await?;
         let record = saved(&site)?;
+        if record.once.is_some() {
+            return Err(Problem::with_detail(
+                ProblemKind::Conflict,
+                Refusal::ReadOnce.to_string(),
+            ));
+        }
         let place = state.hosting().begin_rendering(room, needs(record)).await?;
         if let Some(text) = read_text(files, &site, &record.record).await? {
             return Ok((site, text, place));

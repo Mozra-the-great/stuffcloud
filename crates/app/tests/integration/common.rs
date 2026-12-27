@@ -485,13 +485,22 @@ impl TestApp {
         self.dir.path().join("edge")
     }
 
+    /// Where `edge` notes which texts were read.
+    pub(crate) fn marks_dir(&self) -> std::path::PathBuf {
+        self.dir.path().join("marks")
+    }
+
     /// The same app with this hosting, which writes the routes and the file of `edge` too.
     pub(crate) fn hosting(self, hosting: Hosting) -> Self {
-        for directory in [self.routes_dir(), self.edge_dir()] {
+        for directory in [self.routes_dir(), self.edge_dir(), self.marks_dir()] {
             std::fs::create_dir_all(directory).unwrap();
         }
         let routes = SiteRoutes::new(Some(self.routes_dir()), self.dir.path().join("routes.lock"))
-            .with_edge(Some(EdgeFile::new(self.edge_dir())));
+            .with_edge(Some(
+                EdgeFile::new(self.edge_dir())
+                    .with_marks(Some(self.marks_dir()))
+                    .with_clock(Arc::<SteppingClock>::clone(&self.clock)),
+            ));
         let state = self
             .state
             .clone()

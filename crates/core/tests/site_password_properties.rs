@@ -1,5 +1,5 @@
 //! Property tests of what `edge` reads (H-19, ADR 0060): the address of a site, the form and the pass; and of the password an owner
-//! may set (ADR 0063).
+//! may set (ADR 0063); and of the form and the ids of a text that can be read once (ADR 0074).
 
 use std::fmt::Write as _;
 
@@ -9,6 +9,7 @@ use stuffcloud_core::body::parse_action;
 use stuffcloud_core::client_ip::{canonical, line_of, named_client, network_of};
 use stuffcloud_core::csrf::{Origin, Scheme};
 use stuffcloud_core::password_form::password_of;
+use stuffcloud_core::read_once::{ReadId, is_confirmed};
 use stuffcloud_core::site_address::SiteAddress;
 use stuffcloud_core::site_pass::{PASS_SECONDS, PassKey, PasswordVersion, is_valid, issue};
 use stuffcloud_core::site_request::{
@@ -21,6 +22,27 @@ fn host() -> impl Strategy<Value = String> {
 }
 
 proptest! {
+    /// An id has one name, and no other text is one.
+    #[test]
+    fn an_id_of_a_text_and_its_name_belong_together(bytes in any::<[u8; 16]>(), other in "[0-9a-fA-F+./]{0,34}") {
+        let id = ReadId::from_bytes(bytes);
+        prop_assert_eq!(id.to_bytes(), bytes);
+        prop_assert_eq!(ReadId::parse(&id.name()), Ok(id));
+        prop_assert!(ReadId::parse(id.name().get(1..).unwrap()).is_err());
+        if let Ok(parsed) = ReadId::parse(&other) {
+            prop_assert_eq!(parsed.name(), other);
+        }
+    }
+
+    /// Nothing but the form of our page reads a text.
+    #[test]
+    fn only_one_body_confirms(body in prop::collection::vec(any::<u8>(), 0..12), at in 0_usize..9, byte in any::<u8>()) {
+        prop_assert_eq!(is_confirmed(&body), body == b"read=once");
+        let mut near = b"read=once".to_vec();
+        near[at] = byte;
+        prop_assert_eq!(is_confirmed(&near), near == b"read=once");
+    }
+
     #[test]
     fn an_address_has_exactly_one_origin(
         host in host(),

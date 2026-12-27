@@ -622,6 +622,7 @@ async fn an_account_learns_what_it_can_host() {
             "archives": {"ratio": 100, "free_bytes": 16_000_000, "at_once": 1},
             "entry_bytes": 4096,
             "site_passwords": true,
+            "texts_read_once": true,
             "site_password_min_length": 8,
         })
     );

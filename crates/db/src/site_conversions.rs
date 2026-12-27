@@ -12,7 +12,7 @@ use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::site_state::{Event, Moment, Refusal, SiteState};
 
 use crate::account_limits::quotas_of;
-use crate::edit_links::EDIT_LINK_REMOVED;
+use crate::edit_links::end_link;
 use crate::site_life::{SiteStep, close, grace_clock, grant, hosting_usage, site_of, step};
 use crate::site_texts::{TextStart, insert_version, publish_text};
 use crate::sites::{SITE_KIND, Site, SiteOwner, SiteUsage, Whose, mark_filling};
@@ -50,16 +50,13 @@ pub(crate) fn replace_content(
         return Ok(());
     };
     if version.text.is_some() {
-        publish_text(tx, site)?;
+        publish_text(tx, site, ctx)?;
         if site.text.is_none() && site.state != SiteState::Draft {
             audit(tx, ctx, SITE_FILES_TO_TEXT, SITE_KIND, &id)?;
         }
     } else if site.text.is_some() {
         let _text = tx.execute("DELETE FROM site_texts WHERE site_id = ?1", [site.id])?;
-        let links = tx.execute("DELETE FROM site_edit_links WHERE site_id = ?1", [site.id])?;
-        if links > 0 {
-            audit(tx, ctx, EDIT_LINK_REMOVED, SITE_KIND, &id)?;
-        }
+        end_link(tx, site.id, ctx)?;
         audit(tx, ctx, SITE_TEXT_TO_FILES, SITE_KIND, &id)?;
     }
     Ok(())
@@ -89,6 +86,9 @@ impl Database {
         let Some(text) = &site.text else {
             return stopped(SiteStep::Refused(Refusal::NoText));
         };
+        if text.once.is_some() {
+            return stopped(SiteStep::Refused(Refusal::ReadOnce));
+        }
         let tag = EntityTag::strong(&text.record.etag).ok();
         if text.record.etag != new.etag || !new.preconditions.allow(tag.as_ref()) {
             return stopped(SiteStep::PreconditionFailed);

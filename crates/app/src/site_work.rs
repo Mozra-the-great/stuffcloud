@@ -6,7 +6,7 @@
 //!   is one transaction of the database.
 //! - **The store keeper** is the only one that deletes sites in the store ([`StorageBackend::remove`] goes by the name, so two at once
 //!   could delete the next site of a name): it finishes publishes that were cut off, removes the files the database has
-//!   listed, sweeps, writes a few pages of texts again that an older renderer wrote, and opens the store when that failed before. Whoever deletes something wakes it. There is no time limit
+//!   listed and those of texts that were read, sweeps, writes a few pages of texts again that an older renderer wrote, and opens the store when that failed before. Whoever deletes something wakes it. There is no time limit
 //!   around its calls: one that is given up may go on.
 //!
 //! Every step can be repeated, so a crash at any moment is made good by the next pass or the next start.
@@ -328,6 +328,48 @@ async fn remove_files(state: &AppState, files: &dyn StorageBackend) -> Result<()
                     let _was_there = state.db(move |db| db.removal_done(removal.id)).await?;
                 }
                 Err(error) => state.hosting().note_failure("deleting files", &error),
+            }
+        }
+    }
+}
+
+/// Deletes the files of the texts that were read and could be read once (#53, ADR 0074). Each goes with the whole of its site: there is nothing else in it. The
+/// store keeps what it deletes for a moment ([`StorageBackend::sweep`]), so the content is off the disk about a minute later.
+async fn wipe_texts(state: &AppState, files: &dyn StorageBackend) -> Result<(), Problem> {
+    let mut after = 0;
+    loop {
+        let now = state.now_millis();
+        let batch = state
+            .db(move |db| db.texts_to_wipe(now, after, BATCH.get()))
+            .await?;
+        let Some(last) = batch.last().filter(|last| moves_on(after, *last)) else {
+            return Ok(());
+        };
+        after = last;
+        note_unreadable("deleting texts that were read", &batch.unreadable);
+        for site in batch.sites {
+            let Some(_place) = state.hosting().begin_publish(site.id) else {
+                continue;
+            };
+            // Read again: until this moment its owner could publish another text, in the same place.
+            let id = site.id;
+            let still = state
+                .db(move |db| db.texts_to_wipe(now, id.saturating_sub(1), 1))
+                .await?;
+            let Some(site) = still.sites.into_iter().find(|site| site.id == id) else {
+                continue;
+            };
+            let once = site.text.as_ref().and_then(|text| text.record.once);
+            let (Some(read), Ok(place)) = (once, SiteKey::new(site.site_base(), &site.name)) else {
+                continue;
+            };
+            match files.remove(&place).await {
+                Ok(()) => {
+                    let _was_there = state.db(move |db| db.note_wiped(id, read)).await?;
+                }
+                Err(error) => state
+                    .hosting()
+                    .note_failure("deleting a text that was read", &error),
             }
         }
     }
@@ -726,6 +768,7 @@ pub async fn keep_store(
         Ok(())
     };
     let removed = remove_files(state, files).await;
+    let wiped = wipe_texts(state, files).await;
     if sweep {
         if let Err(error) = files.sweep().await {
             state.hosting().note_failure("cleaning up", &error);
@@ -737,7 +780,7 @@ pub async fn keep_store(
         }
         rewrite_texts(state, files).await?;
     }
-    finished.and(lost).and(removed)
+    finished.and(lost).and(removed).and(wiped)
 }
 
 /// Starts the time keeper. It runs until it is aborted or the runtime stops.

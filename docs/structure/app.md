@@ -83,7 +83,8 @@ Operator guide: `docs/OIDC.md`.
 ## Hosting (`src/`)
 
 - `archive_trial.rs`: what is in an archive for a site, and whether a site can have it; ADR 0065
-- `edge_file.rs`: the file that tells `edge` which sites have a password, and its keys; ADR 0063
+- `edge_file.rs`: the file that tells `edge` which sites have a password, which texts can be read once, and its keys;
+  ADR 0063, ADR 0074
 - `edit_links.rs`: the edit link of a text: making and withdrawing one, shared by the routes and `cli_sites.rs`; ADR 0069
 - `held_names.rs`: the names held after a deletion, shared with `cli_zones.rs`
 - `hosting.rs`: the open store, places for uploads and for other calls, paces, free room, what a store error means; ADR 0057
@@ -98,6 +99,8 @@ Operator guide: `docs/OIDC.md`.
   the store
 - `sites.rs`: the routes of sites for owners and admins, shared with `cli_sites.rs`; ADR 0057
 - `stranded.rs`: the answer that lists sites in the way, the check of the app address at the start
+- `text_reads.rs`: what `edge` has noted: which texts were read that could be read once, and when nobody can know; ADR
+  0074
 - `zones.rs`: the zones, shared by the routes and `cli_zones.rs`; ADR 0047
 
 ## Command line (`src/`)
@@ -176,6 +179,7 @@ One test binary, `tests/integration/`:
 - `site_texts.rs`: texts end to end: limits, broken disks, crashes, old pages
 - `sites.rs`: hosted sites end to end, limits, whose site it is
 - `slow_clients.rs`: clients that keep places, on a real socket; ADR 0070
+- `texts_once.rs`: texts that can be read once, through the API; ADR 0074
 - `tokens.rs`: API tokens end to end
 - `tool_switches.rs`: the settings group `tools`
 - `totp_secrets.rs`: encrypted TOTP secrets, #350

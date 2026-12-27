@@ -176,6 +176,8 @@ pub enum Refusal {
     Files,
     /// The site is no text, so there is nothing that an edit link could open or that could become files.
     NoText,
+    /// The text can be read once, and what was asked for would show it a second time.
+    ReadOnce,
 }
 
 impl fmt::Display for Refusal {
@@ -198,6 +200,9 @@ impl fmt::Display for Refusal {
                 "the site has files of its own: a text takes their place only with replace_files=true, and they are gone then",
             ),
             Self::NoText => f.write_str("the site is not a text"),
+            Self::ReadOnce => f.write_str(
+                "the text can be read once: it has no edit link and does not become files, because that would show it again; send it with once=false first",
+            ),
         }
     }
 }

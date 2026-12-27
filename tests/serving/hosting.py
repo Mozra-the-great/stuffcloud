@@ -57,7 +57,8 @@ class App:
         self.directories = [self.data, self.stack.files, self.stack.routes]
         if edge:
             self.environment["STUFFCLOUD_EDGE_DIR"] = str(edge.directory)
-            self.directories.append(edge.directory)
+            self.environment["STUFFCLOUD_EDGE_MARKS_DIR"] = str(edge.marks)
+            self.directories += [edge.directory, edge.marks]
         self.log = (self.stack.root / "app.log").open("wb")
         try:
             # The first start makes the database.

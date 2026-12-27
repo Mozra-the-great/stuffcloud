@@ -252,6 +252,7 @@ mod tests {
             title: String::new(),
             files: Vec::new(),
             pictures: false,
+            once: None,
             size: None,
             etag: String::new(),
         };

@@ -111,7 +111,12 @@ fn the_images_give_edge_a_group_of_its_own() {
     has("docker/app/Dockerfile", "USER 65532:65532");
     has(
         "docker/app/Dockerfile",
-        "COPY --from=build --chown=65532:65531 /out/edge /edge",
+        "COPY --from=build --chown=65532:65531 /out/for-edge/ /",
+    );
+    // What `edge` writes to belongs to `edge` (ADR 0074).
+    has(
+        "docker/app/Dockerfile",
+        "COPY --from=build --chown=65531:65531 /out/of-edge/ /",
     );
 }
 
@@ -125,7 +130,7 @@ mod lifecycle {
     use std::time::Duration;
 
     use stuffcloud_core::site_pass::{PassKey, PasswordVersion};
-    use stuffcloud_edge_db::{Contents, DatedKey, FILE_NAME, Mark, ProtectedSite, write};
+    use stuffcloud_edge_db::{Contents, DatedKey, FILE_NAME, Mark, Password, ProtectedSite, write};
 
     use super::*;
 
@@ -220,8 +225,11 @@ mod lifecycle {
             sites: vec![ProtectedSite {
                 host: "home.example.org".to_owned(),
                 public: false,
-                password_hash: String::new(),
-                version: PasswordVersion([1; 16]),
+                password: Some(Password {
+                    hash: String::new(),
+                    version: PasswordVersion([1; 16]),
+                }),
+                once: None,
             }],
             keys: vec![DatedKey {
                 key: PassKey::new([1; 32]),

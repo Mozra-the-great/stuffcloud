@@ -26,6 +26,7 @@ The file that `app` writes for `edge` (ADR 0060, ADR 0063): replaced as a whole,
 sessions or files belongs in it.
 
 - `src/lib.rs`: writer and reader; an error means that nobody gets in
+- `src/marks.rs`: the empty files that `edge` makes for texts that were read; ADR 0074
 - `src/schema.sql`: the schema; a change raises `FORMAT`
 
 ## `crates/mail`

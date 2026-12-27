@@ -134,7 +134,7 @@ impl Scene {
                 .flatten()
                 .collect(),
             guarded
-                .map(|site| (site.host, site.public, site.password))
+                .map(|site| (site.host, site.public, site.password.unwrap()))
                 .collect(),
         )
     }
@@ -511,7 +511,8 @@ fn a_hash_is_not_printed() {
     let guarded = GuardedSite {
         host: "a.example.org".to_owned(),
         public: true,
-        password: password(1),
+        password: Some(password(1)),
+        once: None,
     };
     let text = format!("{guarded:?}");
     assert!(

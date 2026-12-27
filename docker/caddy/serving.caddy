@@ -648,6 +648,110 @@
 	}
 }
 
+# A text of class `text` that can be read once: <directory of the sites> <address of edge> <who may frame it>. `edge` answers the form of
+# the page that asks. With 200 it has noted that the text is read, and names the directory of the text; Caddy sends the page in it, whole
+# and once. The header is believed in the one form that it can have.
+(stuffcloud_once_text) {
+	request_body {
+		max_size 64KB
+	}
+	rewrite * /.stuffcloud/view
+	reverse_proxy {args[1]} {
+		header_up X-Forwarded-For {client_ip}
+		request_buffers 64KB
+		transport http {
+			response_header_timeout 20s
+		}
+		@yes status 200
+		handle_response @yes {
+			@text vars_regexp text {rp.header.X-Stuffcloud-Text} ^[0-9a-f]{32}$
+			handle @text {
+				# The answer has the page and no part of it, whatever the visitor asks for: there is no second one.
+				method GET
+				request_header -Range
+				request_header -If-*
+				root {args[0]}/{http.regexp.site.2}/{http.regexp.site.1}
+				rewrite /{http.regexp.text.0}/index.html
+				header {
+					Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors {args[2]}"
+					Cross-Origin-Opener-Policy "same-origin"
+					Cross-Origin-Resource-Policy "same-origin"
+					Origin-Agent-Cluster "?1"
+					Permissions-Policy "bluetooth=(), camera=(), display-capture=(), geolocation=(), hid=(), identity-credentials-get=(), local-network-access=(), microphone=(), midi=(), otp-credentials=(), payment=(), publickey-credentials-create=(), publickey-credentials-get=(), serial=(), usb=()"
+					Referrer-Policy "no-referrer"
+					Strict-Transport-Security "max-age=31536000"
+					X-Content-Type-Options "nosniff"
+					X-Robots-Tag "noindex"
+					Cache-Control "private, no-cache"
+				}
+				header {
+					Cache-Control "no-store"
+					-Etag
+					-Last-Modified
+					-Accept-Ranges
+					defer
+				}
+				header Content-Type "text/html; charset=utf-8"
+				encode zstd gzip
+				file_server
+			}
+			error 502
+		}
+	}
+}
+
+# A text of class `text_pictures` that can be read once: <directory of the sites> <address of edge> <who may frame it>. `edge` answers the form of
+# the page that asks. With 200 it has noted that the text is read, and names the directory of the text; Caddy sends the page in it, whole
+# and once. The header is believed in the one form that it can have.
+(stuffcloud_once_text_pictures) {
+	request_body {
+		max_size 64KB
+	}
+	rewrite * /.stuffcloud/view
+	reverse_proxy {args[1]} {
+		header_up X-Forwarded-For {client_ip}
+		request_buffers 64KB
+		transport http {
+			response_header_timeout 20s
+		}
+		@yes status 200
+		handle_response @yes {
+			@text vars_regexp text {rp.header.X-Stuffcloud-Text} ^[0-9a-f]{32}$
+			handle @text {
+				# The answer has the page and no part of it, whatever the visitor asks for: there is no second one.
+				method GET
+				request_header -Range
+				request_header -If-*
+				root {args[0]}/{http.regexp.site.2}/{http.regexp.site.1}
+				rewrite /{http.regexp.text.0}/index.html
+				header {
+					Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; img-src https:; base-uri 'none'; form-action 'none'; frame-ancestors {args[2]}"
+					Cross-Origin-Opener-Policy "same-origin"
+					Cross-Origin-Resource-Policy "same-origin"
+					Origin-Agent-Cluster "?1"
+					Permissions-Policy "bluetooth=(), camera=(), display-capture=(), geolocation=(), hid=(), identity-credentials-get=(), local-network-access=(), microphone=(), midi=(), otp-credentials=(), payment=(), publickey-credentials-create=(), publickey-credentials-get=(), serial=(), usb=()"
+					Referrer-Policy "no-referrer"
+					Strict-Transport-Security "max-age=31536000"
+					X-Content-Type-Options "nosniff"
+					X-Robots-Tag "noindex"
+					Cache-Control "private, no-cache"
+				}
+				header {
+					Cache-Control "no-store"
+					-Etag
+					-Last-Modified
+					-Accept-Ranges
+					defer
+				}
+				header Content-Type "text/html; charset=utf-8"
+				encode zstd gzip
+				file_server
+			}
+			error 502
+		}
+	}
+}
+
 # The certificate that the tunnel connector checks (ADR 0051), from a certificate authority of its own that Caddy keeps in
 # its storage and that signs nothing else. The connector gets the file `root.crt` of it and expects the name below. The
 # listener has two blocks, because the connector asks for this name while `Host` is that of the site:
@@ -693,13 +797,6 @@
 	handle @unlock {
 		import stuffcloud_edge {args[0]} /.stuffcloud/unlock
 	}
-	@view {
-		method POST
-		path /.stuffcloud/view
-	}
-	handle @view {
-		import stuffcloud_edge {args[0]} /.stuffcloud/view
-	}
 
 	# No upload can have such a name.
 	@hidden path_regexp (^|/)\.
@@ -744,6 +841,7 @@
 		header {
 			-Server
 			-Via
+			-X-Stuffcloud-Text
 			defer
 		}
 		request_header -X-Forwarded-*
@@ -751,10 +849,102 @@
 		request_header -X-Real-Ip
 		request_header -True-Client-Ip
 		request_header -Cf-*
+		# Only `edge` says which text is read, and only to Caddy.
+		request_header -X-Stuffcloud-Text
 
 		@site vars_regexp site {http.request.host} ^([a-z0-9-]+)\.([a-z0-9-]+(?:\.[a-z0-9-]+)*)$
 		handle @site {
 			route {
+				@internal-text-once file {
+					root {args[1]}
+					try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-once
+				}
+				handle @internal-text-once {
+					route {
+						@view {
+							method POST
+							path /.stuffcloud/view
+						}
+						handle @view {
+							import stuffcloud_once_text {args[0]} {args[2]} "'self' {args[3]}"
+						}
+						import stuffcloud_site_first {args[2]}
+						@front path /
+						handle @front {
+							import stuffcloud_edge {args[2]} /.stuffcloud/text
+						}
+						import stuffcloud_site_protected {args[2]}
+						import stuffcloud_page_missing
+					}
+				}
+				@internal-text-pictures-once file {
+					root {args[1]}
+					try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-once
+				}
+				handle @internal-text-pictures-once {
+					route {
+						@view {
+							method POST
+							path /.stuffcloud/view
+						}
+						handle @view {
+							import stuffcloud_once_text_pictures {args[0]} {args[2]} "'self' {args[3]}"
+						}
+						import stuffcloud_site_first {args[2]}
+						@front path /
+						handle @front {
+							import stuffcloud_edge {args[2]} /.stuffcloud/text
+						}
+						import stuffcloud_site_protected {args[2]}
+						import stuffcloud_page_missing
+					}
+				}
+				@public-text-once file {
+					root {args[1]}
+					try_files /{http.regexp.site.2}/{http.regexp.site.1}.public-text-once
+				}
+				handle @public-text-once {
+					route {
+						@view {
+							method POST
+							path /.stuffcloud/view
+						}
+						handle @view {
+							import stuffcloud_once_text {args[0]} {args[2]} "'self' {args[3]}"
+						}
+						import stuffcloud_site_first {args[2]}
+						import stuffcloud_site_interstitial {args[1]}
+						@front path /
+						handle @front {
+							import stuffcloud_edge {args[2]} /.stuffcloud/text
+						}
+						import stuffcloud_site_protected {args[2]}
+						import stuffcloud_page_missing
+					}
+				}
+				@public-text-pictures-once file {
+					root {args[1]}
+					try_files /{http.regexp.site.2}/{http.regexp.site.1}.public-text-pictures-once
+				}
+				handle @public-text-pictures-once {
+					route {
+						@view {
+							method POST
+							path /.stuffcloud/view
+						}
+						handle @view {
+							import stuffcloud_once_text_pictures {args[0]} {args[2]} "'self' {args[3]}"
+						}
+						import stuffcloud_site_first {args[2]}
+						import stuffcloud_site_interstitial {args[1]}
+						@front path /
+						handle @front {
+							import stuffcloud_edge {args[2]} /.stuffcloud/text
+						}
+						import stuffcloud_site_protected {args[2]}
+						import stuffcloud_page_missing
+					}
+				}
 				@internal-text-protected file {
 					root {args[1]}
 					try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-protected
@@ -1036,6 +1226,7 @@
 		header {
 			-Server
 			-Via
+			-X-Stuffcloud-Text
 			defer
 		}
 		request_header -X-Forwarded-*
@@ -1043,10 +1234,74 @@
 		request_header -X-Real-Ip
 		request_header -True-Client-Ip
 		request_header -Cf-*
+		# Only `edge` says which text is read, and only to Caddy.
+		request_header -X-Stuffcloud-Text
 
 		@site vars_regexp site {http.request.host} ^([a-z0-9-]+)\.([a-z0-9-]+(?:\.[a-z0-9-]+)*)$
 		handle @site {
 			route {
+				@public-text-once file {
+					root {args[1]}
+					try_files /{http.regexp.site.2}/{http.regexp.site.1}.public-text-once
+				}
+				handle @public-text-once {
+					route {
+						# Two files for one site, one of them internal: the internet gets nothing.
+						@contradiction file {
+							root {args[1]}
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-once /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-once /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
+						}
+						handle @contradiction {
+							import stuffcloud_page_unknown
+						}
+						@view {
+							method POST
+							path /.stuffcloud/view
+						}
+						handle @view {
+							import stuffcloud_once_text {args[0]} {args[2]} "'self'"
+						}
+						import stuffcloud_site_first {args[2]}
+						import stuffcloud_site_interstitial {args[1]}
+						@front path /
+						handle @front {
+							import stuffcloud_edge {args[2]} /.stuffcloud/text
+						}
+						import stuffcloud_site_protected {args[2]}
+						import stuffcloud_page_missing
+					}
+				}
+				@public-text-pictures-once file {
+					root {args[1]}
+					try_files /{http.regexp.site.2}/{http.regexp.site.1}.public-text-pictures-once
+				}
+				handle @public-text-pictures-once {
+					route {
+						# Two files for one site, one of them internal: the internet gets nothing.
+						@contradiction file {
+							root {args[1]}
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-once /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-once /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
+						}
+						handle @contradiction {
+							import stuffcloud_page_unknown
+						}
+						@view {
+							method POST
+							path /.stuffcloud/view
+						}
+						handle @view {
+							import stuffcloud_once_text_pictures {args[0]} {args[2]} "'self'"
+						}
+						import stuffcloud_site_first {args[2]}
+						import stuffcloud_site_interstitial {args[1]}
+						@front path /
+						handle @front {
+							import stuffcloud_edge {args[2]} /.stuffcloud/text
+						}
+						import stuffcloud_site_protected {args[2]}
+						import stuffcloud_page_missing
+					}
+				}
 				@public-text-protected file {
 					root {args[1]}
 					try_files /{http.regexp.site.2}/{http.regexp.site.1}.public-text-protected
@@ -1064,7 +1319,7 @@
 						# Two files for one site, one of them internal: the internet gets nothing.
 						@contradiction file {
 							root {args[1]}
-							try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-once /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-once /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
 						}
 						handle @contradiction {
 							import stuffcloud_page_unknown
@@ -1092,7 +1347,7 @@
 						# Two files for one site, one of them internal: the internet gets nothing.
 						@contradiction file {
 							root {args[1]}
-							try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-once /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-once /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
 						}
 						handle @contradiction {
 							import stuffcloud_page_unknown
@@ -1120,7 +1375,7 @@
 						# Two files for one site, one of them internal: the internet gets nothing.
 						@contradiction file {
 							root {args[1]}
-							try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-once /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-once /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
 						}
 						handle @contradiction {
 							import stuffcloud_page_unknown
@@ -1148,7 +1403,7 @@
 						# Two files for one site, one of them internal: the internet gets nothing.
 						@contradiction file {
 							root {args[1]}
-							try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-once /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-once /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
 						}
 						handle @contradiction {
 							import stuffcloud_page_unknown
@@ -1175,7 +1430,7 @@
 						# Two files for one site, one of them internal: the internet gets nothing.
 						@contradiction file {
 							root {args[1]}
-							try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-once /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-once /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
 						}
 						handle @contradiction {
 							import stuffcloud_page_unknown
@@ -1202,7 +1457,7 @@
 						# Two files for one site, one of them internal: the internet gets nothing.
 						@contradiction file {
 							root {args[1]}
-							try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
+							try_files /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-once /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-once /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-account-protected /{http.regexp.site.2}/{http.regexp.site.1}.internal-text /{http.regexp.site.2}/{http.regexp.site.1}.internal-text-pictures /{http.regexp.site.2}/{http.regexp.site.1}.internal-anonymous /{http.regexp.site.2}/{http.regexp.site.1}.internal-account
 						}
 						handle @contradiction {
 							import stuffcloud_page_unknown

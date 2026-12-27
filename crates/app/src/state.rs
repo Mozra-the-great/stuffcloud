@@ -535,9 +535,18 @@ pub(crate) mod tests {
 
     fn build_without_schema(accounts: Accounts, mailer: Mailer, clock: Arc<dyn Clock>) -> AppState {
         let dir = tempfile::tempdir().unwrap().keep();
-        let db = Arc::new(Database::open(&dir.join("s.sqlite3")).unwrap());
+        let db = Database::open(&dir.join("s.sqlite3")).unwrap();
+        on(db, accounts, mailer, clock)
+    }
+
+    /// A state on the database `db` that reads its time from `clock`.
+    pub(crate) fn state_on(db: Database, clock: Arc<dyn Clock>) -> AppState {
+        on(db, accounts(), Mailer::disabled(), clock)
+    }
+
+    fn on(db: Database, accounts: Accounts, mailer: Mailer, clock: Arc<dyn Clock>) -> AppState {
         AppState::new(
-            db,
+            Arc::new(db),
             Arc::new(MatrixPolicy),
             clock,
             Limits::default(),

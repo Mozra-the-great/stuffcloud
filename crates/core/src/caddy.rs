@@ -10,7 +10,8 @@ use crate::content_type::{CONTENT_RULES, Delivery, OTHER, PLAIN_TEXT};
 use crate::headers::{FRAME_ANCESTORS, HeaderSet, NO_STORE, REVALIDATE, STRICT_TRANSPORT_SECURITY};
 use crate::hosting::{SiteClass, Visibility};
 use crate::platform_page::{PAGES, Page, UNLOCK_PATH};
-use crate::site_route::{NO_INTERSTITIAL, SiteKind};
+use crate::read_once::{FRONT_PATH, TEXT_HEADER, VIEW_PATH};
+use crate::site_route::{Guard, NO_INTERSTITIAL, SiteKind};
 
 /// The whole file.
 #[must_use]
@@ -27,6 +28,9 @@ pub fn serving() -> String {
         text.push_str(&files(class));
     }
     text.push_str(EDGE);
+    for class in [SiteClass::Text, SiteClass::PicturedText] {
+        text.push_str(&once(class));
+    }
     text.push_str(&tunnel_tls());
     text.push_str(&site_parts());
     for listener in [Listener::Lan, Listener::Tunnel] {
@@ -225,14 +229,18 @@ fn served(content_type: &'static str, delivery: Delivery) -> (&'static str, &'st
     }
 }
 
-/// The snippet that serves the files of a site: which file, its type, its headers, its bytes.
-fn files(class: SiteClass) -> String {
-    let set = match class {
+/// The headers of the files of a site.
+const fn header_set(class: SiteClass) -> HeaderSet {
+    match class {
         SiteClass::Anonymous => HeaderSet::SiteAnonymous,
         SiteClass::Account => HeaderSet::SiteAccount,
         SiteClass::Text => HeaderSet::SiteText,
         SiteClass::PicturedText => HeaderSet::SiteTextPictures,
-    };
+    }
+}
+
+/// The snippet that serves the files of a site: which file, its type, its headers, its bytes.
+fn files(class: SiteClass) -> String {
     let mut types = String::new();
     for rule in CONTENT_RULES {
         let (content_type, how) = served(rule.content_type, rule.delivery(class));
@@ -243,7 +251,7 @@ fn files(class: SiteClass) -> String {
         );
     }
     let (content_type, how) = served(OTHER.content_type, OTHER.delivery(class));
-    let headers = header_block(set, "\t").replace(FRAME_ANCESTORS, "{args[1]}");
+    let headers = header_block(header_set(class), "\t").replace(FRAME_ANCESTORS, "{args[1]}");
     format!(
         "
 # The files of a site of class `{name}`: <directory of the sites> <who may frame it> <Cache-Control>.
@@ -313,11 +321,60 @@ const EDGE: &str = "
 }
 ";
 
+/// The snippet that sends a text that can be read once, after `edge` has said yes (ADR 0074).
+fn once(class: SiteClass) -> String {
+    let (_, cache) = NO_STORE;
+    let headers = header_block(header_set(class), "\t\t\t\t").replace(FRAME_ANCESTORS, "{args[2]}");
+    format!(
+        "
+# A text of class `{name}` that can be read once: <directory of the sites> <address of edge> <who may frame it>. `edge` answers the form of
+# the page that asks. With 200 it has noted that the text is read, and names the directory of the text; Caddy sends the page in it, whole
+# and once. The header is believed in the one form that it can have.
+(stuffcloud_once_{name}) {{
+	request_body {{
+		max_size 64KB
+	}}
+	rewrite * {VIEW_PATH}
+	reverse_proxy {{args[1]}} {{
+		header_up X-Forwarded-For {{client_ip}}
+		request_buffers 64KB
+		transport http {{
+			response_header_timeout 20s
+		}}
+		@yes status 200
+		handle_response @yes {{
+			@text vars_regexp text {{rp.header.{TEXT_HEADER}}} ^[0-9a-f]{{32}}$
+			handle @text {{
+				# The answer has the page and no part of it, whatever the visitor asks for: there is no second one.
+				method GET
+				request_header -Range
+				request_header -If-*
+				root {{args[0]}}/{BASE}/{NAME}
+				rewrite /{{http.regexp.text.0}}/index.html
+{headers}				header {{
+					Cache-Control \"{cache}\"
+					-Etag
+					-Last-Modified
+					-Accept-Ranges
+					defer
+				}}
+				header Content-Type \"text/html; charset=utf-8\"
+				encode zstd gzip
+				file_server
+			}}
+			error 502
+		}}
+	}}
+}}
+",
+        name = class_name(class)
+    )
+}
+
 /// The routes of `edge`: the name of the matcher, the methods, the path.
-const EDGE_ROUTES: [(&str, &str, &str); 3] = [
+const EDGE_ROUTES: [(&str, &str, &str); 2] = [
     ("report", "GET POST", "/.stuffcloud/report"),
     ("unlock", "POST", UNLOCK_PATH),
-    ("view", "POST", "/.stuffcloud/view"),
 ];
 
 fn edge_routes() -> String {
@@ -453,6 +510,7 @@ fn sites(listener: Listener) -> String {
 		header {{
 			-Server
 			-Via
+			-{TEXT_HEADER}
 			defer
 		}}
 		request_header -X-Forwarded-*
@@ -460,6 +518,8 @@ fn sites(listener: Listener) -> String {
 		request_header -X-Real-Ip
 		request_header -True-Client-Ip
 		request_header -Cf-*
+		# Only `edge` says which text is read, and only to Caddy.
+		request_header -{TEXT_HEADER}
 
 		@site vars_regexp site {{http.request.host}} ^([a-z0-9-]+)\\.([a-z0-9-]+(?:\\.[a-z0-9-]+)*)$
 		handle @site {{
@@ -493,6 +553,7 @@ fn route_files(kinds: impl Iterator<Item = SiteKind>) -> String {
 fn site(listener: Listener, kind: SiteKind) -> String {
     let suffix = kind.suffix();
     let own = route_files(std::iter::once(kind));
+    let once = kind.guard() == Guard::Once;
     let mut text = format!(
         "\t\t\t\t@{suffix} file {{
 \t\t\t\t\troot {{args[1]}}
@@ -500,7 +561,13 @@ fn site(listener: Listener, kind: SiteKind) -> String {
 \t\t\t\t}}
 \t\t\t\thandle @{suffix} {{
 \t\t\t\t\troute {{
-\t\t\t\t\t\t# The slash asks for a directory. A site without files is the same as no site.
+"
+    );
+    // A text that was read has no files any more, and `edge` still says so.
+    if !once {
+        let _ = write!(
+            text,
+            "\t\t\t\t\t\t# The slash asks for a directory. A site without files is the same as no site.
 \t\t\t\t\t\t@empty not file {{
 \t\t\t\t\t\t\troot {{args[0]}}
 \t\t\t\t\t\t\ttry_files /{BASE}/{NAME}/
@@ -509,7 +576,8 @@ fn site(listener: Listener, kind: SiteKind) -> String {
 \t\t\t\t\t\t\timport stuffcloud_page_unknown
 \t\t\t\t\t\t}}
 "
-    );
+        );
+    }
     if listener == Listener::Tunnel {
         let internal = route_files(
             SiteKind::ALL
@@ -529,30 +597,56 @@ fn site(listener: Listener, kind: SiteKind) -> String {
 "
         );
     }
-    text.push_str("\t\t\t\t\t\timport stuffcloud_site_first {args[2]}\n");
-    if kind.visibility() == Visibility::Public {
-        text.push_str("\t\t\t\t\t\timport stuffcloud_site_interstitial {args[1]}\n");
-    }
-    if kind.protected() {
-        text.push_str("\t\t\t\t\t\timport stuffcloud_site_protected {args[2]}\n");
-    }
     let ancestors = match listener {
         Listener::Lan => "'self' {args[3]}",
         Listener::Tunnel => "'self'",
     };
     let class = class_name(kind.class());
-    let (_, cache) = if kind.protected() {
-        NO_STORE
-    } else {
-        REVALIDATE
-    };
-    let _ = write!(
-        text,
-        "\t\t\t\t\t\timport stuffcloud_files_{class} {{args[0]}} \"{ancestors}\" \"{cache}\"
-\t\t\t\t\t}}
-\t\t\t\t}}
+    if once {
+        let _ = write!(
+            text,
+            "\t\t\t\t\t\t@view {{
+\t\t\t\t\t\t\tmethod POST
+\t\t\t\t\t\t\tpath {VIEW_PATH}
+\t\t\t\t\t\t}}
+\t\t\t\t\t\thandle @view {{
+\t\t\t\t\t\t\timport stuffcloud_once_{class} {{args[0]}} {{args[2]}} \"{ancestors}\"
+\t\t\t\t\t\t}}
 "
-    );
+        );
+    }
+    text.push_str("\t\t\t\t\t\timport stuffcloud_site_first {args[2]}\n");
+    if kind.visibility() == Visibility::Public {
+        text.push_str("\t\t\t\t\t\timport stuffcloud_site_interstitial {args[1]}\n");
+    }
+    if once {
+        // No file has a path here, so none can be asked for.
+        let _ = write!(
+            text,
+            "\t\t\t\t\t\t@front path /
+\t\t\t\t\t\thandle @front {{
+\t\t\t\t\t\t\timport stuffcloud_edge {{args[2]}} {FRONT_PATH}
+\t\t\t\t\t\t}}
+"
+        );
+    }
+    if kind.guard() != Guard::None {
+        text.push_str("\t\t\t\t\t\timport stuffcloud_site_protected {args[2]}\n");
+    }
+    if once {
+        text.push_str("\t\t\t\t\t\timport stuffcloud_page_missing\n");
+    } else {
+        let (_, cache) = if kind.guard() == Guard::None {
+            REVALIDATE
+        } else {
+            NO_STORE
+        };
+        let _ = writeln!(
+            text,
+            "\t\t\t\t\t\timport stuffcloud_files_{class} {{args[0]}} \"{ancestors}\" \"{cache}\""
+        );
+    }
+    text.push_str("\t\t\t\t\t}\n\t\t\t\t}\n");
     text
 }
 
@@ -572,6 +666,8 @@ mod tests {
     #[test]
     fn every_header_of_the_app_is_on_its_files_and_on_its_errors() {
         let text = serving();
+        let (_before, text) = text.split_once("(stuffcloud_app) {").unwrap();
+        let (text, _after) = text.split_once("\n}\n").unwrap();
         for (name, value) in HeaderSet::App.headers() {
             let line = format!("\t\t\t{name} \"{value}\"\n");
             assert_eq!(text.matches(&line).count(), 2, "{name}");

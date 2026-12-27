@@ -313,13 +313,16 @@ fn the_operator_sets_and_removes_the_password_of_a_site() {
     assert_eq!(first.sites[0].host, "garden.example.org");
     assert!(
         first.sites[0]
-            .password_hash
+            .password
+            .as_ref()
+            .unwrap()
+            .hash
             .starts_with("$argon2id$v=19$m=19456,t=2,p=1$")
     );
     // The same words are another password: whoever is in has to give it again.
     let (code, _out, _err) = set(&["set-password", "1"], TOMATOES);
     assert_eq!(code, EXIT_OK);
-    assert_ne!(told().sites[0].version, first.sites[0].version);
+    assert_ne!(told().sites[0].password, first.sites[0].password);
 
     let dry = ok(&["replace-keys", "--dry-run"], &env);
     assert_eq!(dry, json!({"dry_run": true}));
@@ -350,6 +353,18 @@ fn the_operator_sets_and_removes_the_password_of_a_site() {
             "site.password_removed"
         ]
     );
+}
+
+/// What the commands do is tested where the texts are (`text_reads_tests.rs`, `tests/serving`).
+#[test]
+fn the_operator_says_what_texts_are() {
+    let (_dir, env, _db) = instance();
+    for what in ["read", "unread"] {
+        for (dry_run, more) in [(false, &[][..]), (true, &["--dry-run"])] {
+            let args = [&["settle-texts", what], more].concat();
+            assert_eq!(ok(&args, &env), json!({"dry_run": dry_run, "texts": 0}));
+        }
+    }
 }
 
 #[test]
@@ -514,6 +529,10 @@ fn wrong_arguments_print_the_usage() {
         &["remove-password", "1", "2"],
         &["replace-keys", "1"],
         &["replace-keys", "--limit", "5"],
+        &["settle-texts"],
+        &["settle-texts", "maybe"],
+        &["settle-texts", "read", "1"],
+        &["settle-texts", "unread", "--limit", "5"],
     ];
     for args in wrong {
         let (code, out, _err) = call(args, &env);
@@ -548,6 +567,8 @@ fn every_operation_on_sites_has_a_command_or_a_reason() {
         ("setEditLink", "site set-edit-link <id> [--dry-run]"),
         ("removeEditLink", "site remove-edit-link <id> [--dry-run]"),
         ("replacePassKeys", "site replace-keys [--dry-run]"),
+        ("presumeTextsRead", "site settle-texts read [--dry-run]"),
+        ("confirmTextsUnread", "site settle-texts unread [--dry-run]"),
     ];
     // Each is sent with an API token, from the host as from anywhere.
     let of_an_owner = [

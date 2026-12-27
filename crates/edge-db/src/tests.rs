@@ -10,7 +10,14 @@ fn site(host: &str, public: bool, byte: u8) -> ProtectedSite {
     ProtectedSite {
         host: host.to_owned(),
         public,
-        password_hash: format!("hash {byte}"),
+        password: Some(password(byte)),
+        once: None,
+    }
+}
+
+fn password(byte: u8) -> Password {
+    Password {
+        hash: format!("hash {byte}"),
         version: PasswordVersion([byte; VERSION_BYTES]),
     }
 }
@@ -51,8 +58,8 @@ fn names(directory: &Path) -> Vec<String> {
 
 fn protection(byte: u8) -> Protection {
     Protection {
-        password_hash: format!("hash {byte}"),
-        version: PasswordVersion([byte; VERSION_BYTES]),
+        password: Some(password(byte)),
+        once: None,
         signs: key(8),
         keys: vec![key(8), key(7)],
     }
@@ -81,6 +88,82 @@ fn each_side_finds_its_sites() {
         assert_eq!(find(Side::Internet, host), None, "{host}");
     }
     check(dir.path()).unwrap();
+}
+
+#[test]
+fn a_text_that_can_be_read_once_is_found_with_and_without_a_password() {
+    let dir = directory();
+    let id = ReadId::from_bytes([9; READ_ID_BYTES]);
+    let text = |host: &str, password, once| ProtectedSite {
+        host: host.to_owned(),
+        public: true,
+        password,
+        once: Some(once),
+    };
+    let contents = Contents {
+        mark: MARK,
+        sites: vec![
+            text("a.example.org", None, Once::Unread(id)),
+            text("b.example.org", Some(password(3)), Once::Unread(id)),
+            text("c.example.org", None, Once::Read),
+        ],
+        keys: vec![dated(1)],
+    };
+    write(dir.path(), &contents).unwrap();
+    assert_eq!(read(dir.path()).unwrap(), contents);
+    for site in &contents.sites {
+        let found = find(dir.path(), Side::Internet, &site.host)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (found.password, found.once),
+            (site.password.clone(), site.once)
+        );
+    }
+    // Neither a password nor anything else to decide about.
+    let nothing = Contents {
+        sites: vec![ProtectedSite {
+            once: None,
+            ..text("d.example.org", None, Once::Read)
+        }],
+        ..contents
+    };
+    assert!(matches!(
+        write(dir.path(), &nothing),
+        Err(EdgeDbError::Sqlite(_))
+    ));
+}
+
+/// After an update the file is that of another build, and still says which one it is.
+#[test]
+fn the_mark_can_be_read_whatever_the_format() {
+    let dir = directory();
+    assert_eq!(mark_of(dir.path()).unwrap(), None);
+    write(dir.path(), &contents()).unwrap();
+    let conn = Connection::open(dir.path().join(FILE_NAME)).unwrap();
+    conn.execute_batch("PRAGMA user_version = 2; DROP TABLE protected_sites;")
+        .unwrap();
+    drop(conn);
+    assert!(matches!(read(dir.path()), Err(EdgeDbError::Format(2))));
+    assert_eq!(mark_of(dir.path()).unwrap(), Some(MARK));
+    fs::write(dir.path().join(FILE_NAME), "no database").unwrap();
+    assert!(mark_of(dir.path()).unwrap_err().is_damaged());
+    // An empty file is a database without tables.
+    fs::write(dir.path().join(FILE_NAME), "").unwrap();
+    assert!(mark_of(dir.path()).unwrap_err().is_damaged());
+    // What is in the way of reading says nothing about what is there.
+    fs::remove_file(dir.path().join(FILE_NAME)).unwrap();
+    fs::create_dir(dir.path().join(FILE_NAME)).unwrap();
+    assert!(!mark_of(dir.path()).unwrap_err().is_damaged());
+    let gone = mark_of(&dir.path().join("missing")).unwrap_err();
+    assert!(matches!(gone, EdgeDbError::Io(_)) && !gone.is_damaged());
+    // Nor does something else where the directory should be.
+    #[cfg(unix)]
+    {
+        let file = dir.path().join("file");
+        fs::write(&file, "x").unwrap();
+        assert!(matches!(mark_of(&file), Err(EdgeDbError::Io(_))));
+    }
 }
 
 #[test]
@@ -305,6 +388,8 @@ fn the_file_holds_these_columns_and_no_others() {
             "protected_sites.is_public",
             "protected_sites.password_hash",
             "protected_sites.password_version",
+            "protected_sites.read_id",
+            "protected_sites.read_once",
         ]
     );
 }
@@ -429,7 +514,7 @@ fn the_messages_name_no_site() {
     );
     assert_eq!(
         EdgeDbError::Format(4).to_string(),
-        "the file has format 4, this build reads 2"
+        "the file has format 4, this build reads 3"
     );
     assert_eq!(
         EdgeDbError::Io(io::Error::other("full")).to_string(),

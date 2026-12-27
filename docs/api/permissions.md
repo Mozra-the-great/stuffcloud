@@ -90,6 +90,8 @@ limits of their own (`GET /api/v1/hosting`, ADR 0057, ADR 0065, ADR 0067). `none
 | DELETE | `/api/v1/admin/sites/{id}` | `admin:zones:write` | none |
 | GET | `/api/v1/admin/sites/{id}` | `admin:zones:read` | none |
 | POST | `/api/v1/admin/sites/{id}/take-down` | `admin:zones:write` | none |
+| POST | `/api/v1/admin/texts/confirm-unread` | `admin:zones:write` | none |
+| POST | `/api/v1/admin/texts/presume-read` | `admin:zones:write` | none |
 | GET | `/api/v1/admin/tokens` | `admin:tokens:read` | none |
 | GET | `/api/v1/admin/usage` | `admin:users:read` | none |
 | GET | `/api/v1/admin/usage/disk` | `admin:users:read` | none |

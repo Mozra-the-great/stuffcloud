@@ -71,6 +71,7 @@ use crate::sites::{
     SiteWritten, UsageDocument, VersionDocument, VersionState,
 };
 use crate::stranded::{AffectedSiteDocument, AffectedSites, StrandingReason};
+use crate::text_reads::{self, TextsPresumedRead};
 use crate::token_api;
 use crate::tokens::{
     ServiceAccountDocument, ServiceAccountList, ServiceAccountMeta, ServiceAccountWritten,
@@ -242,6 +243,8 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         site_passwords::set_site_password,
         site_passwords::remove_site_password,
         site_passwords::replace_pass_keys,
+        text_reads::presume_texts_read,
+        text_reads::confirm_texts_unread,
         site_texts::get_site_text,
         site_texts::put_site_text,
         site_conversions::text_to_files,
@@ -418,6 +421,7 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         LifetimeRequest,
         SitePasswordRequest,
         PassKeysReplaced,
+        TextsPresumedRead,
         PublishRequest,
         FileDocument,
         FileList,

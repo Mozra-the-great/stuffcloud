@@ -148,7 +148,14 @@ pub const TABLES: &[StoredTable] = &[
     },
     StoredTable {
         name: "edge_file",
-        columns: &[("id", Instance), ("last", Instance), ("next", Instance)],
+        columns: &[
+            ("id", Instance),
+            ("last", Instance),
+            ("next", Instance),
+            ("written", Instance),
+            ("writing", Instance),
+            ("deleted", Instance),
+        ],
         rows: None,
     },
     StoredTable {
@@ -388,6 +395,12 @@ pub const TABLES: &[StoredTable] = &[
             ("renderer", Internal),
             ("rewrite_failed_at", Internal),
             ("pictures", Internal),
+            // Which version of a text it is that can be read once. That it can be is in the record.
+            ("read_id", Internal),
+            ("read_at", Shown),
+            ("read_presumed", Shown),
+            ("read_unknown", Shown),
+            ("wipe_at", Internal),
         ],
         rows: Some("site_id IN (SELECT id FROM sites WHERE owner_id = ?1)"),
     },

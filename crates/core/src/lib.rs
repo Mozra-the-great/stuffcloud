@@ -100,6 +100,7 @@ pub mod path;
 pub mod platform_page;
 pub mod policy;
 pub mod query;
+pub mod read_once;
 pub mod recovery;
 pub mod scope;
 pub mod second_factor;

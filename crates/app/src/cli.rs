@@ -1490,6 +1490,13 @@ mod tests {
         let none = Preconditions::default();
         let _written = db.put_zone(&zone, &staff, None, &none, &ctx).unwrap();
         assert_eq!(routes(NOW + PERIOD - 1), 1);
+        // Not even when the end cannot be written.
+        let other = rusqlite::Connection::open(config.database_path()).unwrap();
+        let full = "CREATE TRIGGER full BEFORE UPDATE ON hosting_periods BEGIN SELECT RAISE(ABORT, 'full'); END";
+        other.execute_batch(full).unwrap();
+        assert_eq!(routes(NOW + PERIOD), 0);
+        assert_eq!(routes(NOW + PERIOD - 1), 1);
+        other.execute_batch("DROP TRIGGER full").unwrap();
         assert_eq!(routes(NOW + PERIOD), 0);
     }
 

@@ -36,6 +36,7 @@ fn over_after(period: HostingPeriod) -> Option<i64> {
 fn the_numbers() {
     assert_eq!(STAYS_ONLINE_MS, 604_800_000);
     assert_eq!(CLOCK_SLACK_MS, 86_400_000);
+    assert_eq!(CLOCK_STEP_MS, 60_000);
 }
 
 #[test]
@@ -246,8 +247,13 @@ fn a_return_in_the_future_is_corrected() {
     assert_eq!(back.used, STAYS_ONLINE_MS);
     // As long as the clock may be right, it stays.
     assert_eq!(back.look(year, None), back);
+    let step = Reading {
+        now: year.now - 60_000,
+        ..year
+    };
+    assert_eq!(back.look(step, None), back);
     let right = Reading {
-        now: year.now - 1,
+        now: year.now - 60_001,
         shows: 2 * DAY,
     };
     let corrected = HostingPeriod {

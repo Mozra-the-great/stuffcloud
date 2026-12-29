@@ -27,7 +27,7 @@
    days that began before would be over a moment later. A zone or role that this version cannot read changes nothing.
 3. **The time is used up once.** When the right comes back the count stops, and when it is lost again it goes on with the rest. Only an owner who had the right for seven days in a row gets the whole time
    again. When nothing is left, the site is offline at once, and the dry run shows that time. So taking and giving cannot keep a site online without the right for more than seven days between two such stretches. If the right came back at a time that later turns out to lie in the future, the return counts from that later look on, and only what the running clock (decision 6) had counted
-   is used up.
+   is used up: time without `app` does not count then. Up to a minute in the future is no sign of a wrong clock, and the start corrects nothing, because its clock may not be set yet.
 4. **With the right the site is online again** in the same moment, also after the end, if nothing else keeps it offline: its own end, a take-down, a disabled account, a zone that is switched off. If it had ended by itself meanwhile, the days
    until its deletion start again, as after enabling an account.
 5. **A disabled account and a zone that is switched off are not a lost right.** They take the site offline by themselves, and the seven days run on meanwhile.
@@ -46,14 +46,17 @@
 |---|---|
 | `app` runs, the clock is right | Offline at the end, up to one minute late, never early |
 | `app` is not running when the time is over | **The site stays online until `app` starts again**: Caddy goes on with the files it has. The start takes it offline before it does anything else. To end it earlier, stop Caddy as well |
-| Restart | Start and end are in the database, so nothing starts again |
+| Restart | Start, end and what was used up are in the database, so nothing starts again, also when the clock is wrong at the start |
 | The clock jumps ahead | The sites go offline early. They come back at the first look after the clock was put right, also when it was ahead for many looks and the end lay between them, if the end was not reached meanwhile. Each wrong look can move the running clock by up to an hour, and the return can be late by that much. If the true end passes while the clock is still ahead, they stay offline, which is right |
 | The clock jumps back | A period that runs ends later by the time of day, at most when the running clock has counted the rest and one day. One that is over stays over if `app` ran all the time. **If `app` was off for days before the end, a clock that is behind can bring the site back**: it looks the same as a clock that was ahead and is right again. That lasts until the end by the time of day, and at most until the running clock has counted the rest and one day |
-| The first start after the update, or after a restored backup, comes before the clock is set | No days begin in the first hour, only those that run already are looked at. If the clock is set later than that, or `app` never runs for an hour, see the next line, or no days begin |
+| The clock is set within an hour after the start | No days that no write has announced begin before that, so they begin with the right time |
+| The clock is set later than an hour after the start | These days begin with a time that is behind, and the site goes offline early, as in the next line |
+| `app` never runs for a whole hour | These days never begin, and the site stays online. Days that a write has announced are not concerned |
 | The right is lost by a write while the clock is behind | The site goes offline early, by as much as the clock was behind. The owner sees the time in the API. This is not closed: nobody can tell a clock that is put right from days without `app` |
 | The right comes back while the clock is ahead | The first look with the right clock corrects the return and what was used up. Without such a look before the wrong time is reached, the owner has fewer days at the next loss |
+| The right came back under a right clock, and then the clock is behind | A start with such a clock changes nothing. **When `app` runs with it for more than an hour**, the return is taken for one under a clock that was ahead: it counts from the wrong time, and once the clock is right the next loss can have seven whole days too early |
 | The right comes back while the clock is behind | The return seems to be longer ago, so the next loss can have seven whole days too early |
-| A pass cannot write | The keeper of the routes leaves out what is over at its next look, and the error is in the log |
+| A pass cannot write | The keeper of the routes leaves out what is over at its next look, and the error is in the log. Only the running `app` knows of the failure, so a host command that writes the routes meanwhile can put such a site back until the keeper compares everything again, about a minute later |
 | The clock is ahead by seven days or more right after the right came back | The count is forgotten, and the next loss starts with seven days |
 | A backup is restored | The count of the backup goes on. The first look gives back what is right again, and what is lost is found after an hour |
 

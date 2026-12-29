@@ -772,6 +772,43 @@ fn a_return_under_a_clock_that_is_ahead_costs_no_days_later() {
     assert_eq!(scene.due(Round::First, later), [scene.alice]);
 }
 
+/// All days are used up, the right is back, and the device restarts with a clock at 1970, or far ahead. The start forgets nothing for that.
+#[test]
+fn a_start_with_a_wrong_clock_gives_no_days_back() {
+    for wrong in [0, NOW + 400 * DAY] {
+        let scene = Scene::new();
+        let _garden = scene.site("garden", scene.alice);
+        let _lost = scene.users("example.org", false, NOW);
+        let back = NOW + PERIOD_MS;
+        assert_eq!(scene.pass(back), ENDED);
+        assert_eq!(scene.users("example.org", true, back), returned(1, 1));
+        let start = |now| scene.db.settle_hosting(now, false).unwrap();
+        assert_eq!(start(wrong), HostingPass::default());
+        let now = back + DAY;
+        assert_eq!(start(now), HostingPass::default());
+        scene.quiet(now);
+        let gone = lost(1, 1, (now, now));
+        assert_eq!(scene.users("example.org", false, now), gone, "{wrong}");
+        assert_eq!(scene.served(), Vec::<String>::new());
+    }
+}
+
+/// A write that came while the pass waited for the database is a little later than the pass, and a clock goes back by a small step.
+#[test]
+fn a_return_a_moment_after_the_pass_is_no_wrong_clock() {
+    let scene = Scene::new();
+    let _garden = scene.site("garden", scene.alice);
+    let _lost = scene.users("example.org", false, NOW);
+    // The app did not run, so the running clock has seen nothing.
+    let back = NOW + 6 * DAY;
+    let _back = scene.users("example.org", true, back);
+    let used = || scene.number("SELECT used_ms FROM hosting_periods");
+    scene.quiet(back - MINUTE);
+    assert_eq!(used(), 6 * DAY);
+    scene.quiet(back - MINUTE - 1);
+    assert_eq!(used(), 0);
+}
+
 /// A device without a battery clock starts after the update, and the time of day comes a moment later from the network.
 #[test]
 fn a_start_before_the_clock_is_set_begins_no_days() {

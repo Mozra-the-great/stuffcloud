@@ -26,6 +26,10 @@ pub const STAYS_ONLINE_MS: i64 = 7 * DAY_MS;
 /// reading can move that clock by an hour, so it must not be the first to say that the time is over.
 pub const CLOCK_SLACK_MS: i64 = DAY_MS;
 
+/// How far in the future a return can lie without being taken for one under a wrong clock: a minute. A write that comes while a pass waits
+/// for the database is a moment later than the pass, and a clock is put right in small steps.
+pub const CLOCK_STEP_MS: i64 = 60_000;
+
 /// What took the right away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -184,7 +188,7 @@ impl HostingPeriod {
     #[must_use]
     pub fn look(self, at: Reading, last: Option<i64>) -> Self {
         if let Right::Back { at: back, seen } = self.right
-            && back > at.now
+            && back > at.now.saturating_add(CLOCK_STEP_MS)
         {
             // Nobody gets the right in the future: the clock was ahead then, or is behind now.
             return Self {

@@ -16,7 +16,9 @@ use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 
 use rusqlite::{Row, Transaction, params};
-use stuffcloud_core::hosting_period::{HostingPeriod, LossCause, Reading, Right, STAYS_ONLINE_MS};
+use stuffcloud_core::hosting_period::{
+    CLOCK_STEP_MS, HostingPeriod, LossCause, Reading, Right, STAYS_ONLINE_MS,
+};
 use stuffcloud_core::session::Role;
 use stuffcloud_core::sign_in_change::NOTICE_ATTEMPT_MS;
 use stuffcloud_core::zone::Zone;
@@ -351,7 +353,8 @@ impl Database {
     /// It is what moves the clock that counts while the app runs.
     ///
     /// `begins`: whether days may begin of which no write has said so. Not soon after a start: the clock of a device without a battery is
-    /// right only once the network has set it, and days that began before that would be over at once.
+    /// right only once the network has set it, and days that began before that would be over at once. For the same reason a pass without it
+    /// neither corrects a return that lies in the future nor forgets one that is long ago.
     ///
     /// When it fails, [`Database::serving`] leaves out the sites whose days are over at `now`, until a pass succeeds.
     ///
@@ -377,11 +380,16 @@ impl Database {
             found: sync(&tx, Scope::All, begins.then_some(LossCause::Unknown), &ctx)?,
             ..HostingPass::default()
         };
+        let future = if begins {
+            now.saturating_add(CLOCK_STEP_MS)
+        } else {
+            i64::MAX
+        };
         let running: Vec<(i64, HostingPeriod)> = tx
             .prepare(&format!(
                 "SELECT h.site_id, {PERIOD} FROM hosting_periods h WHERE h.lost_at IS NOT NULL OR h.back_at > ?1 ORDER BY h.site_id"
             ))?
-            .query_map([now], |row| Ok((row.get(0)?, period_of(row, 1)?)))?
+            .query_map([future], |row| Ok((row.get(0)?, period_of(row, 1)?)))?
             .filter_map(|row| match row {
                 Ok((id, period)) => period.map(|period| Ok((id, period))),
                 Err(error) => Some(Err(error)),
@@ -417,10 +425,12 @@ impl Database {
             }
         }
         // Who has had the right for so long gets the whole time anew, so nothing has to be known any more.
-        let _rows = tx.execute(
-            "DELETE FROM hosting_periods WHERE back_at <= ?1",
-            [now.saturating_sub(STAYS_ONLINE_MS)],
-        )?;
+        if begins {
+            let _rows = tx.execute(
+                "DELETE FROM hosting_periods WHERE back_at <= ?1",
+                [now.saturating_sub(STAYS_ONLINE_MS)],
+            )?;
+        }
         tx.commit()?;
         Ok(pass)
     }

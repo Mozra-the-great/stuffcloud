@@ -1,7 +1,9 @@
 //! Property tests of the seven days that a site stays online whose owner may no longer host it (#525, ADR 0078).
 
 use proptest::prelude::*;
-use stuffcloud_core::hosting_period::{CLOCK_SLACK_MS, HostingPeriod, Reading, STAYS_ONLINE_MS};
+use stuffcloud_core::hosting_period::{
+    CLOCK_SLACK_MS, CLOCK_STEP_MS, HostingPeriod, Reading, STAYS_ONLINE_MS,
+};
 use stuffcloud_core::site_state::GraceClock;
 
 const START: i64 = 1_800_000_000_000;
@@ -144,7 +146,7 @@ proptest! {
     #[test]
     fn a_return_at_any_time_costs_nothing_later(
         ran in 0..STAYS_ONLINE_MS,
-        wrong in START + STAYS_ONLINE_MS..START + 1000 * STAYS_ONLINE_MS,
+        wrong in START + STAYS_ONLINE_MS + CLOCK_STEP_MS..START + 1000 * STAYS_ONLINE_MS,
         looked in any::<bool>(),
     ) {
         let lost = HostingPeriod::lose(None, Reading { now: START, shows: 0 });

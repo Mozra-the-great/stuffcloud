@@ -1,4 +1,5 @@
 import { defineConfig, mergeConfig, type ViteUserConfig } from 'vitest/config';
+import NearestFirst from '../../stryker.sequencer.ts';
 import base from './vitest.config.ts';
 
 // The Vitest config StrykerJS runs (stryker.config.mjs): the same tests, with longer timeouts. The
@@ -15,6 +16,8 @@ const config: ViteUserConfig = mergeConfig(
       // The limits of the tests that guard against slow algorithms grow by this factor
       // (tests/time-budget.ts).
       env: { STRYKER_SLOWDOWN: '10' },
+      // The tests of the mutated file first, because a run ends at the first failure.
+      sequence: { sequencer: NearestFirst },
     },
   }),
 );

@@ -380,6 +380,7 @@ pub(crate) mod tests {
     use std::io::Write as _;
     use std::path::Path;
     use std::process::Command;
+    use std::sync::OnceLock;
 
     use proptest::prelude::{ProptestConfig, Strategy, any};
     use proptest::test_runner::{TestCaseResult, TestRunner};
@@ -389,6 +390,24 @@ pub(crate) mod tests {
     use stuffcloud_core::zone::Domain;
 
     use super::*;
+
+    /// A new database at `path` with the schema of this build. The migrations run once for each test process and every
+    /// other database starts as a copy of that file: they took most of the time of the tests (#563). What they do is
+    /// tested in [`migrate`] and below.
+    pub(crate) fn migrated(path: &Path) -> Database {
+        static FILE: OnceLock<Vec<u8>> = OnceLock::new();
+        let file = FILE.get_or_init(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let first = dir.path().join("first.sqlite3");
+            // The last connection writes the log into the file when it closes.
+            drop(Database::open(&first).unwrap().migrate().unwrap());
+            fs::read(first).unwrap()
+        });
+        fs::write(path, file).unwrap();
+        let db = Database::open(path).unwrap();
+        db.check_schema().unwrap();
+        db
+    }
 
     /// Publishes the site `name`, if there is one, at `at` and for good. One that is nobody's is written as published:
     /// nobody can prove yet that it is theirs.

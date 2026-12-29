@@ -95,7 +95,7 @@ async fn the_owner_sees_the_sessions_and_ends_one() {
     );
     let ended = end(&app, &new, id(1)).await;
     assert_eq!((ended.status.as_u16(), ended.text().as_str()), (204, ""));
-    assert!(ended.set_cookies().is_empty());
+    assert_eq!(ended.set_cookies(), Vec::<String>::new());
     assert!(!is_in(&app, &old).await);
     assert!(is_in(&app, &new).await);
     end(&app, &new, id(1))
@@ -287,7 +287,7 @@ async fn an_admin_ends_the_sessions_of_a_person_and_nothing_else() {
         reply.json(),
         json!({"ended": 2, "revoked_tokens": 0, "ended_edit_links": 0})
     );
-    assert!(reply.set_cookies().is_empty());
+    assert_eq!(reply.set_cookies(), Vec::<String>::new());
     for browser in &bobs {
         assert!(!is_in(&app, browser).await);
     }

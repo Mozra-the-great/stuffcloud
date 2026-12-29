@@ -290,6 +290,26 @@ that way in every nightly run, and 45 mutants of the SQL tokenizer could fill th
 - **Alternatives considered:** counting `RuntimeError` as caught (rejected: Stryker cannot tell whether a test would fail); a list of known
   exceptions (rejected: it hides the next one); building the tables at the first call (rejected: more code for the same result).
 
+## Addendum: times of the nightly run (2026-12-29, #563)
+
+Three nights were red because jobs were cut off at their limits, although no test failed. Each cause was in the tests or in the
+code they run, so the limits, the cases and the scope stay as they are.
+
+- **Rust mutants:** each test of `crates/db` and of the integration tests of `app` ran all migrations for its database. It
+  now starts as a copy of a file that is migrated once for each test process: the tests of `db` take 7 s instead of 46, the
+  integration tests 41 s instead of 74 (four threads, the profile `mutants`). Nothing else tests less: the migrations have
+  tests of their own, and `check_schema` runs for each copy.
+- **Miri and `proptest-deep`:** the check for easy passwords (ADR 0076) read its lists for each password and compared every word at every
+  place. It reads them once now, into a tree of letters, with the same verdicts. Its unit tests are a leg of their own.
+- **TypeScript mutants:** for a mutant in code that runs while a file loads Stryker runs every related test file until one fails, and Vitest
+  begins with the longest ones. `web/stryker.sequencer.ts` begins with those that import the mutated file. Only the order changes.
+- **48 shards** for the Rust mutants instead of 36: the slowest hosted runners take more than twice as long for the same tests as the
+  fastest, and that decided which shards were cut off. The work shrinks by more than the twelve set-ups cost.
+- **Warning:** the job `times` names every job that needed more than 80 % of its limit, on the page of the run and in the issue of a
+  red night (`scripts/ci/job_times.py`).
+- **Alternatives considered:** `ignoreStatic` of Stryker (rejected: it skips mutants); more shards for `apps/web` (not needed: one mutant
+  took up to two minutes wherever it ran); fewer cases or skipped tests under Miri (rejected: a smaller check).
+
 ## Links
 
 - [SPEC 4](../SPEC.md#4-architecture-overview), [14](../SPEC.md#14-quality-ci-and-testing), [15](../SPEC.md#15-phases)

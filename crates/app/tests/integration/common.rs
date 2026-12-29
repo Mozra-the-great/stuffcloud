@@ -1,7 +1,8 @@
 //! Helpers shared by the integration tests.
 
-use std::sync::Arc;
+use std::path::Path;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -53,6 +54,25 @@ impl AccessPolicy for AllowAll {
     ) -> Decision {
         Decision::Allow
     }
+}
+
+/// The database at `path` with the schema of this build. The migrations run once for the test process and every other new
+/// database starts as a copy of that file: the tests that ask every route start a server for each (#563).
+fn migrated(path: &Path) -> Database {
+    static FILE: OnceLock<Vec<u8>> = OnceLock::new();
+    if !path.exists() {
+        let file = FILE.get_or_init(|| {
+            let dir = tempfile::tempdir().unwrap();
+            let first = dir.path().join("first.sqlite3");
+            // The last connection writes the log into the file when it closes.
+            drop(Database::open(&first).unwrap().migrate().unwrap());
+            std::fs::read(first).unwrap()
+        });
+        std::fs::write(path, file).unwrap();
+    }
+    let db = Database::open(path).unwrap();
+    db.check_schema().unwrap();
+    db
 }
 
 /// The account machinery with the cheapest Argon2 parameters (a hash costs next to nothing).
@@ -423,8 +443,7 @@ impl TestApp {
         proxies: &str,
         vault: Vault,
     ) -> Self {
-        let db = Arc::new(Database::open(&dir.path().join("test.sqlite3")).unwrap());
-        let _ = db.migrate().unwrap();
+        let db = Arc::new(migrated(&dir.path().join("test.sqlite3")));
         let policy: Arc<dyn AccessPolicy> = match policy {
             Policy::AllowAll => Arc::new(AllowAll),
             Policy::Production => Arc::new(MatrixPolicy),

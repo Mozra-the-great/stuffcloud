@@ -27,8 +27,7 @@ const HOST: &str = "app.example.com";
 /// A database whose settings name `issuer`.
 fn db_with(issuer: Option<&str>) -> (tempfile::TempDir, Arc<Database>) {
     let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(&dir.path().join("identities.sqlite3")).unwrap();
-    let _ = db.migrate().unwrap();
+    let db = crate::tests::migrated(&dir.path().join("identities.sqlite3"));
     if let Some(issuer) = issuer {
         configure(&db, issuer);
     }

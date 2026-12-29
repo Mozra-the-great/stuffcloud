@@ -25,8 +25,7 @@ const PHC: &str = "a stored hash";
 
 fn db() -> (tempfile::TempDir, Arc<Database>) {
     let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(&dir.path().join("passkeys.sqlite3")).unwrap();
-    let _ = db.migrate().unwrap();
+    let db = crate::tests::migrated(&dir.path().join("passkeys.sqlite3"));
     (dir, Arc::new(db))
 }
 

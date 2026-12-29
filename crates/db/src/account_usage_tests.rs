@@ -25,8 +25,7 @@ struct Scene {
 impl Scene {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("usage.sqlite3")).unwrap();
-        let _ = db.migrate().unwrap();
+        let db = crate::tests::migrated(&dir.path().join("usage.sqlite3"));
         let none = Preconditions::default();
         let org = Domain::parse("example.org").unwrap();
         let _ = db

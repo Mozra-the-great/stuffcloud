@@ -18,8 +18,7 @@ const STORED: &str = r#"{"host":"a","port":1,"password":{"stored":true}}"#;
 
 fn db() -> (tempfile::TempDir, Database) {
     let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(&dir.path().join("secrets.sqlite3")).unwrap();
-    let _ = db.migrate().unwrap();
+    let db = crate::tests::migrated(&dir.path().join("secrets.sqlite3"));
     (dir, db)
 }
 
@@ -426,8 +425,7 @@ fn a_secret_without_its_resource_is_listed() {
 fn of_two_parallel_writes_with_if_match_one_fails() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("race.sqlite3");
-    let db = Database::open(&path).unwrap();
-    let _ = db.migrate().unwrap();
+    let db = crate::tests::migrated(&path);
     for round in 0..8_u8 {
         let _ = put(&db, STORED, &set(round), &at(1));
         let etag = db.get(KIND, KEY).unwrap().unwrap().etag;
@@ -600,8 +598,7 @@ fn many_secrets_take_several_transactions_and_a_stop_between_them_does_no_harm()
 fn a_value_written_during_a_rotation_is_not_lost() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rotation.sqlite3");
-    let db = Database::open(&path).unwrap();
-    let _ = db.migrate().unwrap();
+    let db = crate::tests::migrated(&path);
     for round in 0..8 {
         let _ = put(&db, STORED, &set(1), &at(1));
         let barrier = Arc::new(Barrier::new(2));

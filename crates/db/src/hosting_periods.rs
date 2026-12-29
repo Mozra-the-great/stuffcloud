@@ -13,6 +13,7 @@
 //! - The state of the site and its own end stay as they are, and nothing is deleted.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::Ordering;
 
 use rusqlite::{Row, Transaction, params};
 use stuffcloud_core::hosting_period::{HostingPeriod, LossCause, Reading, Right, STAYS_ONLINE_MS};
@@ -104,9 +105,9 @@ pub(crate) enum Scope {
 }
 
 /// The columns [`period_of`] reads, of the row `h`.
-const PERIOD: &str = "h.used_ms, h.lost_at, h.lost_from, h.over_after, h.back_at";
+const PERIOD: &str = "h.used_ms, h.lost_at, h.lost_from, h.over_after, h.back_at, h.seen_ms";
 
-/// The period in the five columns from `first` on; `None`: there is no row.
+/// The period in the six columns from `first` on; `None`: there is no row.
 fn period_of(row: &Row<'_>, first: usize) -> rusqlite::Result<Option<HostingPeriod>> {
     let column = |offset: usize| row.get::<_, Option<i64>>(first.saturating_add(offset));
     let Some(used) = column(0)? else {
@@ -120,6 +121,7 @@ fn period_of(row: &Row<'_>, first: usize) -> rusqlite::Result<Option<HostingPeri
         },
         (_, _, back) => Right::Back {
             at: back.unwrap_or_default(),
+            seen: column(5)?.unwrap_or(used),
         },
     };
     Ok(Some(HostingPeriod { used, right }))
@@ -145,7 +147,7 @@ fn write(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT (site_id) DO UPDATE SET
              cause = excluded.cause, used_ms = excluded.used_ms, lost_at = excluded.lost_at,
-             lost_from = excluded.lost_from, over_after = excluded.over_after, back_at = NULL",
+             lost_from = excluded.lost_from, over_after = excluded.over_after, back_at = NULL, seen_ms = NULL",
         params![
             site_id,
             cause.as_str(),
@@ -155,6 +157,19 @@ fn write(
             over_after
         ],
     )?;
+    Ok(())
+}
+
+/// Writes that the owner has the right again.
+fn write_back(tx: &Transaction<'_>, site_id: i64, period: &HostingPeriod) -> Result<(), DbError> {
+    if let Right::Back { at, seen } = period.right {
+        let _rows = tx.execute(
+            "UPDATE hosting_periods SET used_ms = ?2, lost_at = NULL, lost_from = NULL, over_after = NULL, back_at = ?3,
+                 seen_ms = ?4
+             WHERE site_id = ?1",
+            params![site_id, period.used, at, seen],
+        )?;
+    }
     Ok(())
 }
 
@@ -222,11 +237,7 @@ fn give_back(
 ) -> Result<(), DbError> {
     // There is one: only a site with a period that runs differs from an owner who has the right.
     if let Some(period) = site.period {
-        let _rows = tx.execute(
-            "UPDATE hosting_periods SET used_ms = ?2, lost_at = NULL, lost_from = NULL, over_after = NULL, back_at = ?3
-             WHERE site_id = ?1",
-            params![site.id, period.give_back(at).used, at.now],
-        )?;
+        write_back(tx, site.id, &period.give_back(at))?;
     }
     let _rows = tx.execute(
         "UPDATE sites SET grace_from = ?2 WHERE id = ?1 AND grace_from IS NOT NULL",
@@ -242,11 +253,11 @@ fn give_back(
 }
 
 /// Compares the rows of the sites in `scope` with who may host, and writes what is new: `cause` took the rights away that are
-/// gone. A zone or a role that this build cannot read says nothing, so its sites stay as they are.
+/// gone; `None` lets no days begin, and only writes who has the right again. A zone or a role that this build cannot read says nothing, so its sites stay as they are.
 pub(crate) fn sync(
     tx: &Transaction<'_>,
     scope: Scope,
-    cause: LossCause,
+    cause: Option<LossCause>,
     ctx: &WriteContext,
 ) -> Result<HostingMoves, DbError> {
     let (zone_id, user_id) = match scope {
@@ -279,12 +290,16 @@ pub(crate) fn sync(
             continue;
         };
         let has = Zone::policy(&zone.zone).admits(&login, role);
+        if !has && cause.is_none() {
+            continue;
+        }
         for site in differing(tx, zone_id, owner_id, has)? {
-            let until = if has {
-                give_back(tx, &site, at, ctx)?;
-                None
-            } else {
-                lose(tx, &site, cause, at, ctx)?.until()
+            let until = match cause {
+                Some(cause) if !has => lose(tx, &site, cause, at, ctx)?.until(),
+                _ => {
+                    give_back(tx, &site, at, ctx)?;
+                    None
+                }
             };
             if !site.published {
                 continue;
@@ -318,7 +333,7 @@ pub(crate) fn follow_role(
         actor: actor.map(str::to_owned),
         dry_run: false,
     };
-    sync(tx, Scope::Account(user_id), LossCause::Role, &ctx)
+    sync(tx, Scope::Account(user_id), Some(LossCause::Role), &ctx)
 }
 
 /// The sites whose mail is due at `?1`, of the account `?2` or of all. One whose days are over or whose owner has the right again needs
@@ -335,10 +350,22 @@ impl Database {
     ///
     /// It is what moves the clock that counts while the app runs.
     ///
+    /// `begins`: whether days may begin of which no write has said so. Not soon after a start: the clock of a device without a battery is
+    /// right only once the network has set it, and days that began before that would be over at once.
+    ///
+    /// When it fails, [`Database::serving`] leaves out the sites whose days are over at `now`, until a pass succeeds.
+    ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
-    pub fn settle_hosting(&self, now: i64) -> Result<HostingPass, DbError> {
+    pub fn settle_hosting(&self, now: i64, begins: bool) -> Result<HostingPass, DbError> {
+        let pass = self.settle_all(now, begins);
+        self.unsettled_at
+            .store(if pass.is_ok() { i64::MIN } else { now }, Ordering::SeqCst);
+        pass
+    }
+
+    fn settle_all(&self, now: i64, begins: bool) -> Result<HostingPass, DbError> {
         let ctx = WriteContext {
             now,
             actor: None,
@@ -347,14 +374,14 @@ impl Database {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let mut pass = HostingPass {
-            found: sync(&tx, Scope::All, LossCause::Unknown, &ctx)?,
+            found: sync(&tx, Scope::All, begins.then_some(LossCause::Unknown), &ctx)?,
             ..HostingPass::default()
         };
         let running: Vec<(i64, HostingPeriod)> = tx
             .prepare(&format!(
-                "SELECT h.site_id, {PERIOD} FROM hosting_periods h WHERE h.lost_at IS NOT NULL ORDER BY h.site_id"
+                "SELECT h.site_id, {PERIOD} FROM hosting_periods h WHERE h.lost_at IS NOT NULL OR h.back_at > ?1 ORDER BY h.site_id"
             ))?
-            .query_map([], |row| Ok((row.get(0)?, period_of(row, 1)?)))?
+            .query_map([now], |row| Ok((row.get(0)?, period_of(row, 1)?)))?
             .filter_map(|row| match row {
                 Ok((id, period)) => period.map(|period| Ok((id, period))),
                 Err(error) => Some(Err(error)),
@@ -371,9 +398,9 @@ impl Database {
                 if after == before {
                     continue;
                 }
-                let over_after = match after.right {
-                    Right::Lost { over_after, .. } => over_after,
-                    Right::Back { .. } => None,
+                let Right::Lost { over_after, .. } = after.right else {
+                    write_back(&tx, site_id, &after)?;
+                    continue;
                 };
                 let _rows = tx.execute(
                     "UPDATE hosting_periods SET over_after = ?2 WHERE site_id = ?1",

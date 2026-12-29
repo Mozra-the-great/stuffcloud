@@ -175,6 +175,7 @@ impl Database {
                 lost: OnceLock::new(),
             }),
             cipher: std::sync::Arc::clone(&self.cipher),
+            unsettled_at: std::sync::Arc::clone(&self.unsettled_at),
         }
     }
 

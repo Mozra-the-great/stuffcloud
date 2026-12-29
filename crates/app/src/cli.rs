@@ -560,9 +560,10 @@ fn follow_routes<E: Environment + ?Sized>(
 }
 
 /// Takes the sites offline whose days without the right to host ended while the app did not run (ADR 0078), before anything is
-/// written for the web server. An error is no reason to refuse the start: the time keeper tries again within a minute.
+/// written for the web server. An error is no reason to refuse the start: the time keeper tries again within a minute, and until then
+/// the sites whose days are over are left out. No days begin here: the clock may not be set yet.
 fn settle_hosting(db: &Database, now: i64) {
-    match db.settle_hosting(now) {
+    match db.settle_hosting(now, false) {
         Ok(pass) => {
             let _said = report_hosting(&pass);
         }

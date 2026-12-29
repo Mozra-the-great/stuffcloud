@@ -1973,7 +1973,7 @@ mod tests {
         };
         let made = db.create_site(&new, &owner.into(), &ctx).unwrap();
         let stuffcloud_db::SiteCreation::Created { site, .. } = made else {
-            panic!("{made:?}");
+            panic!("the site was not made");
         };
         let draft = format!("{:032x}", site.id);
         let usage = stuffcloud_db::SiteUsage::default();

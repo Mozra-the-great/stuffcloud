@@ -421,7 +421,7 @@ impl Database {
                 restart_grace_of_zone(&tx, old.stored.id)?;
             }
             if let Some(old) = &old {
-                hosting = sync(&tx, Scope::Zone(old.stored.id), LossCause::Zone, ctx)?;
+                hosting = sync(&tx, Scope::Zone(old.stored.id), Some(LossCause::Zone), ctx)?;
             }
         }
         // Only the mark changed: its own row says so.

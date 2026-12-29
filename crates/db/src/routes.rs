@@ -8,6 +8,7 @@
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
+use std::sync::atomic::Ordering;
 
 use rusqlite::hooks::Action;
 use rusqlite::{Connection, params};
@@ -180,7 +181,8 @@ struct Route {
 /// whether the admin allows pictures. A zone that is
 /// switched off has none, and a disabled account neither ([ADR 0050], decision 11). Nothing is written to a site for
 /// that, so it is as before once the account is enabled. The same holds for a site whose owner lost the right to host it more
-/// than seven days ago ([ADR 0078]). **Only a published site has a file** ([ADR 0056]): the files of
+/// than seven days ago ([ADR 0078]). `?3` is for the pass that could not write that: at this time a site is over by its end alone; `i64::MIN`
+/// while the last pass succeeded. **Only a published site has a file** ([ADR 0056]): the files of
 /// one in any other state may lie in their place. What else keeps a site offline (a block, #55) is one more condition here.
 ///
 /// **A text loads pictures only while the admin allows them** ([ADR 0068]), whatever is in its page. When the setting cannot be read, none does.
@@ -197,7 +199,7 @@ const SERVED: &str = "SELECT zones.site_base, zones.interstitial, zones.public_s
           AND NOT EXISTS (
               SELECT 1 FROM users WHERE users.id = sites.owner_id AND users.disabled_at IS NOT NULL)
           AND NOT EXISTS (
-              SELECT 1 FROM hosting_periods h WHERE h.site_id = sites.id AND h.over_after IS NOT NULL)
+              SELECT 1 FROM hosting_periods h WHERE h.site_id = sites.id AND (h.over_after IS NOT NULL OR h.ends_at <= ?3))
           LEFT JOIN site_texts ON site_texts.site_id = sites.id
      WHERE zones.enabled = 1 AND (?1 IS NULL OR sites.owner_id = ?1)";
 
@@ -232,7 +234,7 @@ fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
 pub(crate) fn served_sites(conn: &Connection, owner_id: i64) -> Result<u64, DbError> {
     let mut statement = conn.prepare(SERVED)?;
     let mut count: u64 = 0;
-    for row in statement.query_map(params![owner_id, pictures_allowed(conn)?], row_of)? {
+    for row in statement.query_map(params![owner_id, pictures_allowed(conn)?, i64::MIN], row_of)? {
         let row = row?;
         let route = row.site.and_then(|site| route_of(&site, row.public_sites));
         count = count.saturating_add(u64::from(route.is_some()));
@@ -258,7 +260,11 @@ impl Database {
     pub fn serving(&self) -> Result<Serving, DbError> {
         let conn = self.lock()?;
         let mut statement = conn.prepare(SERVED)?;
-        let rows = statement.query_map(params![None::<i64>, pictures_allowed(&conn)?], row_of)?;
+        let unsettled = self.unsettled_at.load(Ordering::SeqCst);
+        let rows = statement.query_map(
+            params![None::<i64>, pictures_allowed(&conn)?, unsettled],
+            row_of,
+        )?;
         let mut serving = Serving::default();
         for row in rows {
             let row = row?;

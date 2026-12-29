@@ -170,6 +170,7 @@ pub const TABLES: &[StoredTable] = &[
             ("ends_at", Shown),
             ("over_after", Internal),
             ("back_at", Internal),
+            ("seen_ms", Internal),
             ("mail", Internal),
             ("mail_failures", Internal),
             ("mail_next_at", Internal),

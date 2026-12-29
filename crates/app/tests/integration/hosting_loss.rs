@@ -4,7 +4,7 @@
 use axum::http::Method;
 use serde_json::{Value, json};
 use stuffcloud_app::resource::rfc3339;
-use stuffcloud_app::site_work::keep_time;
+use stuffcloud_app::site_work::{CLOCK_SET_MS, keep_time};
 
 use crate::common::{EPOCH, Reply};
 use crate::hosted::{DAY, GARDEN, Hosted};
@@ -144,6 +144,23 @@ async fn a_restart_brings_nothing_back() {
         hosted.get(GARDEN).await.json()["meta"]["hosting_lost"]["over"],
         true
     );
+}
+
+/// A change that nobody announced is not believed before the clock can have been set.
+#[tokio::test]
+async fn a_loss_that_is_found_counts_after_an_hour() {
+    let mut hosted = Hosted::new().await;
+    permanent(&hosted).await;
+    hosted.tamper("UPDATE zones SET hosting_roles = 'admin';");
+    let lost = "/api/v1/admin/sites?hosting=lost";
+    let passed = hosted.app.state.steady_millis();
+    hosted.app.clock.advance(CLOCK_SET_MS - 1 - passed);
+    keep_time(&hosted.app.state).await.unwrap();
+    hosted.logins_again();
+    assert_eq!(names(&hosted, lost).await, Vec::<String>::new());
+    hosted.app.clock.advance(1);
+    keep_time(&hosted.app.state).await.unwrap();
+    assert_eq!(names(&hosted, lost).await, ["garden"]);
 }
 
 #[tokio::test]

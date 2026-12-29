@@ -154,7 +154,11 @@ fn a_clock_that_was_ahead_brings_nothing_back_that_the_running_one_has_ended() {
 fn a_right_that_comes_and_goes_uses_the_time_up_once() {
     let back = lost().give_back(at(3 * DAY));
     assert_eq!(back.used, 3 * DAY);
-    assert_eq!(back.right, Right::Back { at: NOW + 3 * DAY });
+    let right = Right::Back {
+        at: NOW + 3 * DAY,
+        seen: 3 * DAY,
+    };
+    assert_eq!(back.right, right);
     assert_eq!(back.until(), None);
     assert!(!back.is_over());
     assert_eq!(back.look(at(100 * DAY), None), back);
@@ -216,4 +220,79 @@ fn a_right_that_is_lost_stays_lost_as_it_is() {
     let period = lost();
     assert!(period.goes_on(NOW + 100 * DAY));
     assert_eq!(HostingPeriod::lose(Some(period), at(3 * DAY)), period);
+}
+
+/// The earliest time that can be right: not after what the running clock has counted, and not after the look before.
+#[test]
+fn an_end_can_be_taken_back_from_what_both_clocks_allow() {
+    let end = |shows: i64, last: i64| {
+        let now = NOW + 8 * DAY;
+        over_after(lost().look(Reading { now, shows }, Some(NOW + last)))
+    };
+    assert_eq!(end(2 * DAY, 6 * DAY), Some(NOW + 2 * DAY));
+    assert_eq!(end(6 * DAY, 2 * DAY), Some(NOW + 2 * DAY));
+    // A look after the end was wrong, and the running clock can have counted an hour too much.
+    assert_eq!(end(7 * DAY + 1, 9 * DAY), Some(NOW + 7 * DAY));
+    assert_eq!(end(-5, 6 * DAY), Some(NOW));
+}
+
+#[test]
+fn a_return_in_the_future_is_corrected() {
+    let year = Reading {
+        now: NOW + 365 * DAY,
+        shows: 2 * DAY,
+    };
+    let back = lost().give_back(year);
+    assert_eq!(back.used, STAYS_ONLINE_MS);
+    // As long as the clock may be right, it stays.
+    assert_eq!(back.look(year, None), back);
+    let right = Reading {
+        now: year.now - 1,
+        shows: 2 * DAY,
+    };
+    let corrected = HostingPeriod {
+        used: 2 * DAY,
+        right: Right::Back {
+            at: right.now,
+            seen: 2 * DAY,
+        },
+    };
+    assert_eq!(back.look(right, None), corrected);
+    // A loss that comes before any look.
+    assert_eq!(HostingPeriod::lose(Some(back), right).used, 2 * DAY);
+}
+
+/// What was used up before counts in both, and the smaller number is never the larger one.
+#[test]
+fn what_the_running_clock_has_seen_is_never_more_than_what_was_used() {
+    let seen = |period: HostingPeriod| match period.right {
+        Right::Back { seen, .. } => seen,
+        Right::Lost { .. } => panic!("it is not back"),
+    };
+    let first = lost().give_back(at(DAY));
+    let again = HostingPeriod::lose(Some(first), at(2 * DAY));
+    let back = again.give_back(Reading {
+        now: NOW + 5 * DAY,
+        shows: 3 * DAY,
+    });
+    assert_eq!((back.used, seen(back)), (4 * DAY, 2 * DAY));
+    let fast = Reading {
+        now: NOW + DAY,
+        shows: DAY + 5,
+    };
+    assert_eq!(seen(lost().give_back(fast)), DAY);
+}
+
+/// The app was off for days, so a clock that is behind looks like one that is right again. The running clock bounds it.
+#[test]
+fn a_clock_that_is_behind_after_days_without_the_app_is_believed_for_a_while() {
+    let over = lost().look(unseen(9 * DAY), Some(NOW));
+    let behind = |shows: i64| {
+        let now = NOW + 3 * DAY;
+        over.look(Reading { now, shows }, None).is_over()
+    };
+    assert!(over.is_over());
+    assert!(!behind(0));
+    assert!(!behind(8 * DAY - 1));
+    assert!(behind(8 * DAY));
 }

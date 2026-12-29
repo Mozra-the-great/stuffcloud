@@ -81,6 +81,7 @@ pub mod totp_secrets;
 pub mod zones;
 
 use std::path::Path;
+use std::sync::atomic::AtomicI64;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::Duration;
 
@@ -295,6 +296,8 @@ pub struct Database {
     acting: Option<caller::Acting>,
     /// The keys that encrypt TOTP secrets ([`totp_secrets`]), shared by every handle.
     cipher: Arc<RwLock<Option<Arc<dyn SecretCipher>>>>,
+    /// The time of the last [`Database::settle_hosting`] when it failed, shared by every handle; `i64::MIN`: it did not.
+    unsettled_at: Arc<AtomicI64>,
 }
 
 impl Database {
@@ -335,6 +338,7 @@ impl Database {
             conn: Arc::new(Mutex::new(conn)),
             acting: None,
             cipher: Arc::default(),
+            unsettled_at: Arc::new(AtomicI64::new(i64::MIN)),
         })
     }
 

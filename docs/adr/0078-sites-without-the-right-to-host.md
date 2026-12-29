@@ -23,15 +23,18 @@
    deleting stay possible. An edit link stops with the seven days.
 2. **The right is compared, not announced.** One function compares the rows of the table `hosting_periods` with what the zones and roles say. The writes of zones and roles call it in their own transaction, so their
    answers and dry runs can say what follows. The pass that runs every minute, and the start before anything is served, call it for all sites. So no way is missed, and sites from before this version get their seven days
-   from the first start on, with the reason `unknown`. A zone or role that this version cannot read changes nothing.
+   with the reason `unknown`. Such days, that no write has announced, begin only when `app` has run for an hour: a device without a battery clock has a wrong time until the network sets it, and
+   days that began before would be over a moment later. A zone or role that this version cannot read changes nothing.
 3. **The time is used up once.** When the right comes back the count stops, and when it is lost again it goes on with the rest. Only an owner who had the right for seven days in a row gets the whole time
-   again. When nothing is left, the site is offline at once, and the dry run shows that time. So taking and giving cannot keep a site online without the right for more than seven days between two such stretches.
+   again. When nothing is left, the site is offline at once, and the dry run shows that time. So taking and giving cannot keep a site online without the right for more than seven days between two such stretches. If the right came back at a time that later turns out to lie in the future, the return counts from that later look on, and only what the running clock (decision 6) had counted
+   is used up.
 4. **With the right the site is online again** in the same moment, also after the end, if nothing else keeps it offline: its own end, a take-down, a disabled account, a zone that is switched off. If it had ended by itself meanwhile, the days
    until its deletion start again, as after enabling an account.
 5. **A disabled account and a zone that is switched off are not a lost right.** They take the site offline by themselves, and the seven days run on meanwhile.
 6. **The end is a time of day**, so it holds however long `app` did not run. A second clock counts only while `app` runs, at most an hour per look, and never backwards. It ends a period at the latest when it has counted the rest and one day more, so a start
-   that was written with a clock far ahead keeps no site online for years.
-7. **An end that came from a clock that was ahead is taken back**, but only when the time of day lies between the last look before that end and the end itself. A clock that is behind shows an earlier time, so it brings nothing back.
+   that was written with a clock far ahead keeps no site online for years. When a pass cannot write (a full disk), the routes leave out what is over by its end alone, until a pass succeeds.
+7. **An end that came from a clock that was ahead is taken back**, but only when the time of day lies before the end and is possible: not before the last look before that end, and not before what the running clock has counted since the loss. The earlier of the two
+   decides, because the look before can have been wrong as well.
 8. **Who is told.** The owner gets one mail when a new period starts, with the number of the sites and the first end, in German and English and without names of sites. There is none each time the count goes on, none for sites that are offline, and none
    for a disabled account. It waits in the database until the end, so a mailer that is set up later still sends it. The admin sees in the answer and the dry run of a zone and of a role how many published sites of how many accounts are concerned and when the first
    and the last go offline, and how many return. The list of all sites has the filter `hosting=allowed|lost`.
@@ -44,14 +47,21 @@
 | `app` runs, the clock is right | Offline at the end, up to one minute late, never early |
 | `app` is not running when the time is over | **The site stays online until `app` starts again**: Caddy goes on with the files it has. The start takes it offline before it does anything else. To end it earlier, stop Caddy as well |
 | Restart | Start and end are in the database, so nothing starts again |
-| The clock jumps ahead | The sites go offline early. They come back at the next look after the clock was put right, if the end was not reached meanwhile. If the true end passes while the clock is still ahead, they stay offline, which is right |
-| The clock jumps back | A period that runs ends later by the time of day, at most when the running clock has counted the rest and one day. One that is over stays over |
-| The right is lost while the clock is behind | The site goes offline early, by as much as the clock was behind. The owner sees the time in the API |
+| The clock jumps ahead | The sites go offline early. They come back at the first look after the clock was put right, also when it was ahead for many looks and the end lay between them, if the end was not reached meanwhile. Each wrong look can move the running clock by up to an hour, and the return can be late by that much. If the true end passes while the clock is still ahead, they stay offline, which is right |
+| The clock jumps back | A period that runs ends later by the time of day, at most when the running clock has counted the rest and one day. One that is over stays over if `app` ran all the time. **If `app` was off for days before the end, a clock that is behind can bring the site back**: it looks the same as a clock that was ahead and is right again. That lasts until the end by the time of day, and at most until the running clock has counted the rest and one day |
+| The first start after the update, or after a restored backup, comes before the clock is set | No days begin in the first hour, only those that run already are looked at. If the clock is set later than that, or `app` never runs for an hour, see the next line, or no days begin |
+| The right is lost by a write while the clock is behind | The site goes offline early, by as much as the clock was behind. The owner sees the time in the API. This is not closed: nobody can tell a clock that is put right from days without `app` |
+| The right comes back while the clock is ahead | The first look with the right clock corrects the return and what was used up. Without such a look before the wrong time is reached, the owner has fewer days at the next loss |
+| The right comes back while the clock is behind | The return seems to be longer ago, so the next loss can have seven whole days too early |
+| A pass cannot write | The keeper of the routes leaves out what is over at its next look, and the error is in the log |
 | The clock is ahead by seven days or more right after the right came back | The count is forgotten, and the next loss starts with seven days |
-| A backup is restored | The count of the backup goes on. The first look compares the rights again |
+| A backup is restored | The count of the backup goes on. The first look gives back what is right again, and what is lost is found after an hour |
 
 ## Consequences
 
+- The count belongs to the site. An owner who has the right for a moment can delete a site and make it again, and it begins with the whole time. That takes the right each time, so nobody does it alone.
+- Groups at the OpenID provider take effect at the next login of the person. Until then the role is the old one, and no days begin; an admin who wants it sooner changes the role here.
+- A service account has no address, so nobody gets a mail about its sites. The admin sees them in the answer to the change and with `hosting=lost`.
 - Demoting an account or tightening a zone has an effect after seven days without a further step. Who wants a site offline at once takes it down or disables the account.
 - The table has a row only for a site whose owner lacks the right, and for up to seven days after it came back.
 - Anonymous sites are not covered: they do not exist yet ([#54](https://github.com/Mozra-the-great/stuffcloud/issues/54)), and who may have them is a switch of its own.

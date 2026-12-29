@@ -8,9 +8,12 @@
 //!   over whatever the time of day says. So a start that lies in the future keeps no site online for years.
 //! - **Time is used up once.** A right that comes back stops the count, and one that is lost again goes on with what is left
 //!   ([`HostingPeriod::used`]). Only an owner who had the right for as long as the whole period gets a new one.
-//! - **What is over stays over**, with one exception: the clock shows a time that lies between the last look before the end
-//!   and the end itself. Then the one that said "over" was ahead. A clock that is behind shows a time before that look, so it
-//!   brings nothing back.
+//! - **What is over stays over**, with one exception: the clock shows a time before the end that is possible. Then the one that said
+//!   "over" was ahead. Possible is what lies neither before the last look before the end nor before what the running clock has
+//!   counted; the earlier of the two decides, because a look can have been wrong as well. After days without the app a clock that is behind
+//!   can pass for a right one, until the running clock ends the period for good.
+//! - **A return is corrected later** when its time turns out to lie in the future: then only what the running clock had counted
+//!   was used up ([`Right::Back::seen`]).
 
 use serde::Serialize;
 
@@ -78,14 +81,16 @@ pub enum Right {
         since: i64,
         /// What the running clock showed then.
         from: i64,
-        /// The site is offline. The time is that of the last look at which it was not over yet; only a clock that shows a time from
-        /// there up to the end brings the site back.
+        /// The site is offline. The time is the earliest that can be right, by the last look at which it was not over yet and by the
+        /// running clock; only a clock that shows a time from there up to the end brings the site back.
         over_after: Option<i64>,
     },
     /// Yes, again.
     Back {
         /// Since when.
         at: i64,
+        /// What [`HostingPeriod::used`] is if the clock was ahead at that moment: what the running clock had counted.
+        seen: i64,
     },
 }
 
@@ -104,7 +109,7 @@ impl HostingPeriod {
     pub const fn goes_on(&self, now: i64) -> bool {
         match self.right {
             Right::Lost { .. } => true,
-            Right::Back { at } => now.saturating_sub(at) < STAYS_ONLINE_MS,
+            Right::Back { at, .. } => now.saturating_sub(at) < STAYS_ONLINE_MS,
         }
     }
 
@@ -113,7 +118,7 @@ impl HostingPeriod {
     pub fn lose(before: Option<Self>, at: Reading) -> Self {
         let used = match before {
             Some(lost) if matches!(lost.right, Right::Lost { .. }) => return lost,
-            Some(period) if period.goes_on(at.now) => period.used,
+            Some(period) if period.goes_on(at.now) => period.look(at, None).used,
             _ => 0,
         };
         Self {
@@ -146,9 +151,11 @@ impl HostingPeriod {
                 .max(counted(from, at.shows))
                 .clamp(0, STAYS_ONLINE_MS)
         };
+        let used = self.used.saturating_add(passed).min(STAYS_ONLINE_MS);
+        let seen = self.used.saturating_add(ran(from, at.shows)).min(used);
         Self {
-            used: self.used.saturating_add(passed).min(STAYS_ONLINE_MS),
-            right: Right::Back { at: at.now },
+            used,
+            right: Right::Back { at: at.now, seen },
         }
     }
 
@@ -176,6 +183,15 @@ impl HostingPeriod {
     /// How it stands at `at`. `last`: the time of day at the look before this one.
     #[must_use]
     pub fn look(self, at: Reading, last: Option<i64>) -> Self {
+        if let Right::Back { at: back, seen } = self.right
+            && back > at.now
+        {
+            // Nobody gets the right in the future: the clock was ahead then, or is behind now.
+            return Self {
+                used: seen,
+                right: Right::Back { at: at.now, seen },
+            };
+        }
         let (
             Right::Lost {
                 since,
@@ -194,7 +210,10 @@ impl HostingPeriod {
             Some(after) => Some(after),
             // Nothing that the time of day says later brings this one back.
             None if counted_out => Some(until),
-            None if at.now >= until => Some(last.map_or(since, |last| last.max(since)).min(until)),
+            None if at.now >= until => {
+                let possible = since.saturating_add(ran(from, at.shows)).min(until);
+                Some(last.map_or(since, |last| last.max(since)).min(possible))
+            }
             None => None,
         };
         Self {
@@ -213,7 +232,13 @@ impl HostingPeriod {
     }
 }
 
-/// How much time the running clock has surely counted since it showed `from`.
+/// How much time the running clock has counted since it showed `from`. Every wrong reading can add an hour to it.
+const fn ran(from: i64, shows: i64) -> i64 {
+    let ran = shows.saturating_sub(from);
+    if ran.is_positive() { ran } else { 0 }
+}
+
+/// How much of that is sure.
 const fn counted(from: i64, shows: i64) -> i64 {
     shows.saturating_sub(from).saturating_sub(CLOCK_SLACK_MS)
 }

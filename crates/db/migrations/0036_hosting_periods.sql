@@ -20,12 +20,16 @@ CREATE TABLE hosting_periods (
     over_after    INTEGER,
     -- Since when the right is back.
     back_at       INTEGER,
+    -- What `used_ms` is if the clock was ahead at `back_at`.
+    seen_ms       INTEGER,
     -- The mail to the owner: 0 none, 1 due, 2 done with; how many attempts failed, and not before when the next one is.
     mail          INTEGER NOT NULL DEFAULT 0 CHECK (mail BETWEEN 0 AND 2),
     mail_failures INTEGER NOT NULL DEFAULT 0 CHECK (mail_failures >= 0),
     mail_next_at  INTEGER NOT NULL DEFAULT 0,
     CHECK ((lost_at IS NULL) = (lost_from IS NULL)),
     CHECK ((lost_at IS NULL) <> (back_at IS NULL)),
+    CHECK ((back_at IS NULL) = (seen_ms IS NULL)),
+    CHECK (seen_ms BETWEEN 0 AND used_ms),
     CHECK (over_after IS NULL OR lost_at IS NOT NULL)
 ) STRICT;
 CREATE INDEX hosting_periods_by_mail ON hosting_periods (mail_next_at) WHERE mail = 1;

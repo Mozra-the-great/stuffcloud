@@ -101,7 +101,7 @@ impl Scene {
             .unwrap()
         {
             ZoneWrite::Written(written) => *written.hosting.unwrap(),
-            other => panic!("{other:?}"),
+            _ => panic!("the write was refused"),
         }
     }
 
@@ -133,7 +133,7 @@ impl Scene {
             .unwrap()
         {
             PersonWrite::Written { hosting, sites, .. } => (hosting, (sites.offline, sites.online)),
-            other => panic!("{other:?}"),
+            _ => panic!("the write was refused"),
         }
     }
 
@@ -179,7 +179,7 @@ impl Scene {
     }
 
     fn pass(&self, now: i64) -> HostingPass {
-        self.db.settle_hosting(now).unwrap()
+        self.db.settle_hosting(now, true).unwrap()
     }
 
     fn quiet(&self, now: i64) {
@@ -421,7 +421,7 @@ fn a_service_account_has_the_same_days() {
                 hosting,
                 ..
             } => (change, current.id, *hosting),
-            other => panic!("{other:?}"),
+            _ => panic!("the write was refused"),
         }
     };
     let (_created, robot, moves) = put(Role::Moderator, NOW, false);
@@ -617,7 +617,7 @@ fn a_publish_on_its_way_is_finished_and_no_other_begins() {
     let step = |step: Result<SiteStep, DbError>| match step.unwrap() {
         SiteStep::Done(_, site) => Ok(site),
         SiteStep::Denied(denial) => Err(denial),
-        other => panic!("{other:?}"),
+        _ => panic!("the step was refused"),
     };
     let at = ctx(NOW, false);
     let week = Some(Lifetime::Preset(Preset::Month));
@@ -702,7 +702,9 @@ fn a_clock_that_is_wrong_for_a_while_is_made_good() {
     let garden = scene.site("garden", scene.alice);
     let _lost = scene.users("example.org", false, NOW);
     let now = NOW + DAY;
-    scene.quiet(now);
+    for hour in 0..=24 {
+        scene.quiet(NOW + hour * HOUR);
+    }
     assert_eq!(scene.pass(NOW + 400 * DAY), ENDED);
     assert_eq!(scene.served(), Vec::<String>::new());
     // Far behind: nothing comes back for that.
@@ -720,6 +722,103 @@ fn a_clock_that_is_wrong_for_a_while_is_made_good() {
         (garden, SITE_HOSTING_RESUMED.to_owned(), None)
     );
     assert_eq!(scene.pass(NOW + PERIOD_MS), ENDED);
+}
+
+/// Several wrong looks, with the end between them.
+#[test]
+fn an_end_under_a_clock_that_stays_ahead_is_made_good() {
+    let scene = Scene::new();
+    let garden = scene.site("garden", scene.alice);
+    let _lost = scene.users("example.org", false, NOW);
+    for hour in 0..5 * 24 {
+        scene.quiet(NOW + hour * HOUR);
+    }
+    let ahead = NOW + 7 * DAY - 2 * MINUTE;
+    for minute in 0..2 {
+        scene.quiet(ahead + minute * MINUTE);
+    }
+    assert_eq!(scene.pass(ahead + 2 * MINUTE), ENDED);
+    assert_eq!(scene.served(), Vec::<String>::new());
+    let resumed = HostingPass {
+        resumed: 1,
+        ..HostingPass::default()
+    };
+    assert_eq!(scene.pass(NOW + 5 * DAY + HOUR), resumed);
+    assert_eq!(scene.served(), ["garden"]);
+    assert_eq!(scene.loss(garden), Some((NOW, NOW + PERIOD_MS, false)));
+}
+
+/// The clock was a year ahead when the right came back.
+#[test]
+fn a_return_under_a_clock_that_is_ahead_costs_no_days_later() {
+    let scene = Scene::new();
+    let _garden = scene.site("garden", scene.alice);
+    let _lost = scene.users("example.org", false, NOW);
+    scene.quiet(NOW);
+    let year = NOW + 365 * DAY;
+    assert_eq!(scene.pass(year), ENDED);
+    assert_eq!(scene.users("example.org", true, year), returned(1, 1));
+    scene.quiet(NOW + HOUR);
+    let dry = |now| scene.put("example.org", &zone(false), now, true);
+    let end = NOW + HOUR + PERIOD_MS;
+    assert_eq!(dry(NOW + 2 * HOUR), lost(1, 1, (end, end)));
+    let later = NOW + 90 * DAY;
+    scene.quiet(later);
+    let end = later + PERIOD_MS;
+    assert_eq!(
+        scene.users("example.org", false, later),
+        lost(1, 1, (end, end))
+    );
+    assert_eq!(scene.due(Round::First, later), [scene.alice]);
+}
+
+/// A device without a battery clock starts after the update, and the time of day comes a moment later from the network.
+#[test]
+fn a_start_before_the_clock_is_set_begins_no_days() {
+    let scene = Scene::new();
+    let garden = scene.site("garden", scene.alice);
+    let other = scene.site_in(2, "other", scene.alice, "published");
+    let _lost = scene.users("example.net", false, NOW - 20 * DAY);
+    let roles = |zone: &str, roles: &str| {
+        scene.sql(&format!(
+            "UPDATE zones SET hosting_roles = '{roles}' WHERE dns_name = '{zone}'"
+        ));
+    };
+    roles("example.org", "admin");
+    let start = |now| scene.db.settle_hosting(now, false).unwrap();
+    assert_eq!(start(NOW - 19 * DAY), HostingPass::default());
+    assert_eq!(scene.loss(garden), None);
+    // What has begun ends, and what is right again comes back.
+    assert_eq!(start(NOW), ENDED);
+    assert_eq!(scene.served(), ["garden"]);
+    roles("example.net", "admin user");
+    let found = HostingPass {
+        found: returned(1, 1),
+        ..HostingPass::default()
+    };
+    assert_eq!(start(NOW), found);
+    assert_eq!(scene.loss(other), None);
+    let until = NOW + PERIOD_MS;
+    assert_eq!(scene.pass(NOW).found, lost(1, 1, (until, until)));
+    assert_eq!(scene.loss(garden), Some((NOW, until, false)));
+}
+
+/// When the end cannot be written, the site is offline all the same.
+#[test]
+fn an_end_that_cannot_be_written_takes_the_site_offline() {
+    let scene = Scene::new();
+    let _garden = scene.site("garden", scene.alice);
+    let _lost = scene.users("example.org", false, NOW);
+    let full = "CREATE TRIGGER full BEFORE UPDATE ON hosting_periods BEGIN SELECT RAISE(ABORT, 'full'); END";
+    scene.sql(full);
+    let until = NOW + PERIOD_MS;
+    scene.quiet(until - 1);
+    assert!(scene.db.settle_hosting(until, true).is_err());
+    assert_eq!(scene.served(), Vec::<String>::new());
+    scene.sql("DROP TRIGGER full");
+    // A clock that was ahead at that moment does no harm once a pass succeeds.
+    scene.quiet(until - 1);
+    assert_eq!(scene.served(), ["garden"]);
 }
 
 #[test]
@@ -780,7 +879,7 @@ fn a_period_that_ended_while_nothing_ran_is_over_at_the_next_look() {
     let _garden = scene.site("garden", scene.alice);
     let _lost = scene.users("example.org", false, NOW);
     let again = Database::open(&path).unwrap();
-    assert_eq!(again.settle_hosting(NOW + PERIOD_MS).unwrap(), ENDED);
+    assert_eq!(again.settle_hosting(NOW + PERIOD_MS, true).unwrap(), ENDED);
     assert_eq!(scene.served(), Vec::<String>::new());
 }
 

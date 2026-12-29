@@ -7,5 +7,5 @@
 - The list of all sites can be filtered by it: `hosting=allowed|lost` in the API, `site list --hosting` on the host. (#525)
 
 ### Changed
-- After the update, sites whose owner has lost the right already get 7 days from the first start on. Before, they stayed
+- After the update, sites whose owner has lost the right already get 7 days, which begin when the app has run for an hour. Before, they stayed
   online until their own end. (#525)

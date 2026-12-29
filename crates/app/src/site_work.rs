@@ -42,6 +42,10 @@ pub const EMPTY_SITE_MS: i64 = 7 * DAY_MS;
 /// than the store: an older copy of it was brought back.
 pub const MAX_LEFTOVERS: usize = 10;
 
+/// How long the app runs before sites begin their last days without a write that says so (ADR 0078). A device without a battery clock
+/// gets the time from the network a moment after its start.
+pub const CLOCK_SET_MS: i64 = 3_600_000;
+
 /// How often one pass of the time keeper goes on because there is more. The rest is for the next one, a minute later.
 const MAX_PASSES: usize = 100;
 
@@ -65,7 +69,8 @@ pub(crate) const fn by_itself(now: i64) -> WriteContext {
 pub async fn keep_time(state: &AppState) -> Result<(), Problem> {
     let now = state.now_millis();
     // Said at the end: what goes wrong here must not keep the other sites online.
-    let hosting = state.db(move |db| db.settle_hosting(now)).await;
+    let begins = state.steady_millis() >= CLOCK_SET_MS;
+    let hosting = state.db(move |db| db.settle_hosting(now, begins)).await;
     state.hosting().sweep_paces(now, state.steady_millis());
     for _pass in 0..MAX_PASSES {
         let settled = state.db(move |db| db.settle_sites(now, BATCH)).await?;

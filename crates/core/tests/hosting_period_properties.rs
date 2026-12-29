@@ -2,6 +2,7 @@
 
 use proptest::prelude::*;
 use stuffcloud_core::hosting_period::{CLOCK_SLACK_MS, HostingPeriod, Reading, STAYS_ONLINE_MS};
+use stuffcloud_core::site_state::GraceClock;
 
 const START: i64 = 1_800_000_000_000;
 const HOUR: i64 = 3_600_000;
@@ -110,5 +111,50 @@ proptest! {
         let now = good.saturating_add(after);
         let period = period.look(Reading { now, shows: HOUR }, Some(wrong));
         prop_assert_eq!(period.is_over(), now >= START + STAYS_ONLINE_MS);
+    }
+
+    /// The clock shows anything for a while, with a look at each of these times, and is right again: however often it was wrong, and
+    /// wherever the end came, the site is online before its time is over and offline after it. Each wrong look can move the
+    /// running clock by an hour, so that much later all is well.
+    #[test]
+    fn many_wrong_readings_are_made_good(
+        before in prop::collection::vec(1..=HOUR, 0..170),
+        wrong in prop::collection::vec((prop_oneof![any::<i64>(), START..START + 20 * STAYS_ONLINE_MS], 1..=HOUR), 1..15),
+        after in 0..2 * STAYS_ONLINE_MS,
+    ) {
+        let mut clock = GraceClock::default().read(START);
+        let mut period = HostingPeriod::lose(None, Reading { now: START, shows: 0 });
+        let mut passed = 0_i64;
+        let slack = HOUR.saturating_mul(16);
+        let looks = before.into_iter().map(|step| (None, step))
+            .chain(wrong.into_iter().map(|(now, step)| (Some(now), step)))
+            .chain([(None, slack.saturating_add(after))]);
+        for (now, step) in looks {
+            passed = passed.saturating_add(step);
+            let now = now.unwrap_or(START.saturating_add(passed));
+            let last = clock.read_at;
+            clock = clock.read(now);
+            period = period.look(Reading { now, shows: clock.shows }, last);
+        }
+        prop_assert_eq!(period.is_over(), passed >= STAYS_ONLINE_MS);
+    }
+
+    /// The right comes back while the clock shows anything. Once it is right again, no more counts as used up than the running clock has
+    /// seen, or than has passed, and seven days with the right give the whole time anew.
+    #[test]
+    fn a_return_at_any_time_costs_nothing_later(
+        ran in 0..STAYS_ONLINE_MS,
+        wrong in START + STAYS_ONLINE_MS..START + 1000 * STAYS_ONLINE_MS,
+        looked in any::<bool>(),
+    ) {
+        let lost = HostingPeriod::lose(None, Reading { now: START, shows: 0 });
+        let at = Reading { now: wrong, shows: ran };
+        let lost = if looked { lost.look(at, Some(START)) } else { lost };
+        let right = Reading { now: START.saturating_add(ran), shows: ran };
+        let back = lost.give_back(at).look(right, Some(wrong));
+        prop_assert_eq!(back.used, ran);
+        let later = Reading { now: right.now.saturating_add(STAYS_ONLINE_MS), shows: ran };
+        let again = HostingPeriod::lose(Some(back), later);
+        prop_assert_eq!(again.until(), Some(later.now.saturating_add(STAYS_ONLINE_MS)));
     }
 }

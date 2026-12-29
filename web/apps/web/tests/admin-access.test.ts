@@ -640,6 +640,17 @@ describe('service accounts', () => {
     });
   });
 
+  it('says how many sites may be hosted again with the new role', async () => {
+    const { user } = await list((server) => {
+      server.on(`PUT ${PATH}`, json({ hosting_returned: { sites: 2, accounts: 1 } }));
+    }, accounts('user'));
+    await press(user, 'Change role of backup-bot');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'New role' }), 'admin');
+    await press(user, 'Continue');
+    await heading('Give backup-bot the role Admin?');
+    expect(screen.getByText(/^2 published sites of 1 account may be hosted again/)).toBeTruthy();
+  });
+
   it('names the tokens that a higher role wakes up', async () => {
     const { user } = await list((server) => {
       server.on(`PUT ${PATH}`, json({ woken_tokens: [token('sleeper')] }));

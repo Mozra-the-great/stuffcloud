@@ -1,6 +1,6 @@
 # ADR 0056: The life of a site: its states, its end, and what a crash leaves
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0078](0078-sites-without-the-right-to-host.md) (the site of an owner who may not host any more goes offline after seven days)
 - Date: 2026-12-24
 - Decided in: issue [#49](https://github.com/Mozra-the-great/stuffcloud/issues/49), part 1. The owner confirmed the defaults of decision 5, which an
   admin can change, and decision 8 on 2026-12-24
@@ -120,6 +120,11 @@ A check of part 1 found these before anything used it. No decision above changes
   online until its owner or an admin takes it down. *Taking the sites offline at once* was weighed: a change of a role would take many sites away that nobody
   looked at. The owner of the instance has not confirmed this yet.
 - **A row that cannot be read holds up no other site.** It is left out and named for the operator.
+
+## Addendum: seven days instead of the end of the site (2026-12-29, #525)
+
+The owner decided the open point of the addendum above. A site whose owner may not host it any more goes offline after seven days, permanent or not:
+[ADR 0078](0078-sites-without-the-right-to-host.md). It is still true that nothing is deleted for that reason, and that the grace starts anew with the right.
 
 ## Links
 

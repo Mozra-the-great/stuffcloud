@@ -9,6 +9,7 @@ import {
   type Stop,
 } from '../account/desk/lists.ts';
 import { tokenOf, type ApiToken } from '../account/tokens/tokens.ts';
+import { hostingMovesOf, type HostingMoves } from './hosting-moves.ts';
 import { ROLES, type Role } from './resources.ts';
 import { strandedOf, type Stranded } from './zones.ts';
 
@@ -55,6 +56,8 @@ export interface RoleGiven {
   readonly tokens: readonly ApiToken[];
   /** Tokens that a lower role had put to sleep and that work again. */
   readonly woken: readonly ApiToken[];
+  /** The published sites that it may not host any more with the new role, or may host again. */
+  readonly hosting: HostingMoves;
 }
 
 /** Creates the account, or gives it another role (`base`: the version the visitor has seen; `dryRun`: only asks). */
@@ -78,9 +81,9 @@ export async function putServiceAccount(
     isRecord(data) ? every(data[name] ?? [], tokenOf) : undefined;
   const tokens = listOf('affected_tokens');
   const woken = listOf('woken_tokens');
-  return tokens === undefined || woken === undefined
+  return !isRecord(data) || tokens === undefined || woken === undefined
     ? stopOf(reply)
-    : { kind: 'done', tokens, woken };
+    : { kind: 'done', tokens, woken, hosting: hostingMovesOf(data) };
 }
 
 /** Deletes the account and with it every token it has, unless it has sites (SF50) or files of them that nobody would

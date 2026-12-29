@@ -103,6 +103,18 @@ impl Default for ZonePolicy {
     }
 }
 
+impl ZonePolicy {
+    /// Whether an account with this login name and role is among those who may host here. It is the part of [`may_host`] that an
+    /// owner can lose while the account and the zone are there and switched on (#525).
+    #[must_use]
+    pub fn admits(&self, login: &str, role: Role) -> bool {
+        match &self.hosting_accounts {
+            Some(accounts) => accounts.contains(login),
+            None => self.hosting_roles.contains(&role),
+        }
+    }
+}
+
 /// What a site created by a subject may be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HostingGrant {
@@ -183,11 +195,7 @@ pub fn may_host(
             public: false,
         });
     };
-    let listed = match &zone.hosting_accounts {
-        Some(accounts) => accounts.contains(account.login),
-        None => zone.hosting_roles.contains(&account.role),
-    };
-    if !listed {
+    if !zone.admits(account.login, account.role) {
         return Err(HostingDenial::NotAllowedHere);
     }
     if visibility == Visibility::Public && !zone.public_sites {

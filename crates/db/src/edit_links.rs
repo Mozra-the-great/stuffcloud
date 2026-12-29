@@ -58,7 +58,9 @@ fn open_link(
                   JOIN site_texts t ON t.site_id = s.id
              WHERE l.token_hash = ?1 AND s.state = 'published' AND (s.expires_at IS NULL OR s.expires_at > ?2)
                AND z.enabled = 1 AND (s.visibility = 'internal' OR z.public_sites = 1)
-               AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = s.owner_id AND u.disabled_at IS NOT NULL)",
+               AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = s.owner_id AND u.disabled_at IS NOT NULL)
+               AND NOT EXISTS (SELECT 1 FROM hosting_periods h
+                               WHERE h.site_id = s.id AND (h.over_after IS NOT NULL OR h.ends_at <= ?2))",
             params![&token_hash[..], now],
             |row| {
                 Ok(EditLink {

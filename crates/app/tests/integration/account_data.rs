@@ -160,6 +160,7 @@ fn fill(app: &TestApp, name: &str, n: i64) {
          FROM sites WHERE owner_id = {id};
          INSERT INTO site_edit_links (site_id, token_hash, created_at)
          SELECT id, randomblob(32), {} FROM sites WHERE owner_id = {id};
+         INSERT INTO hosting_periods (site_id, cause, used_ms, lost_at, lost_from) SELECT id, 'role', 4723, {}, 4724 FROM sites WHERE owner_id = {id};
          INSERT INTO site_removals (site_base, name, owner_id, requested_at)
          VALUES ('sites.example.org', 'removed-{n}', {id}, {EPOCH});
          INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
@@ -175,6 +176,7 @@ fn fill(app: &TestApp, name: &str, n: i64) {
         at(32),
         at(33),
         at(34),
+        at(35),
         live(28),
         at(29),
     )
@@ -366,6 +368,15 @@ async fn the_copy_holds_all_that_is_stored_and_no_secret() {
     assert_eq!(
         document["sites"][0]["draft"]["usage"],
         json!({"bytes": 4715, "files": 4716, "folders": 4717})
+    );
+    assert_eq!(
+        document["sites"][0]["hosting_lost"],
+        json!({
+            "reason": "role",
+            "since": rfc3339(EPOCH - 365_000),
+            "until": rfc3339(EPOCH - 365_000 + 604_800_000 - 4723),
+            "over": false,
+        })
     );
     // Of one that was read: `texts_once`.
     let shared = &document["sites"][0]["text"];

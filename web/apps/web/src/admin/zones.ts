@@ -16,6 +16,7 @@ import { t, type ZonesKey } from '../i18n/pages/zones.ts';
 import { differences, type Difference } from './compare.ts';
 import { namesOf, type Row } from './groups.ts';
 import { heldNameOf, type HeldName } from './held-names.ts';
+import { hostingMovesOf, type HostingMoves } from './hosting-moves.ts';
 import { ROLE_TEXTS, ROLES, type Role } from './resources.ts';
 
 /**
@@ -142,6 +143,8 @@ export type ZoneWrite =
       readonly zone: Zone;
       /** The name of a deleted site that the zone takes, or lies below (#457). */
       readonly heldName: HeldName | undefined;
+      /** The published sites whose owners may not host here any more, or may again. */
+      readonly hosting: HostingMoves;
     }
   /** The server does not take the domain. */
   | { readonly kind: 'domain' }
@@ -225,7 +228,13 @@ export async function putZone(
     if (zone !== undefined) {
       const held = data['held_name'];
       const heldName = isRecord(held) ? heldNameOf(held) : undefined;
-      return { kind: 'done', unchanged: data['result'] === 'unchanged', zone, heldName };
+      return {
+        kind: 'done',
+        unchanged: data['result'] === 'unchanged',
+        zone,
+        heldName,
+        hosting: hostingMovesOf(data),
+      };
     }
   }
   return base === undefined && isProblem(reply?.error, 'bad-request')

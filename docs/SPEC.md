@@ -165,7 +165,7 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   | Setting | Default | Meaning |
   |---|---|---|
   | Enabled | on | a disabled zone serves nothing and accepts no new sites |
-  | Who may host | roles `user` and above | roles allowed to create sites; an optional allow-list of accounts replaces the role rule ("trusted accounts only") |
+  | Who may host | roles `user` and above | roles allowed to create sites; an optional allow-list of accounts replaces the role rule ("trusted accounts only"). A change says how many published sites lose the right, and in its dry run too (ADR 0078) |
   | Anonymous hosting | off | anonymous clients may create (internal) sites here |
   | Public sites | off | signed-in users may choose `public` per site in this zone (anonymous sites are always `internal`); needs public DNS and the tunnel |
   | Reserved names | empty | extra names for this zone, on top of the built-in and instance-wide lists |
@@ -654,6 +654,10 @@ Rules
 - States: `draft`, `published`, `expired`, `unpublished` (taken offline by somebody). Only a published site is served, and it stays
   served while a new version is on its way. A wrong clock deletes nothing for good, and nothing is deleted while its account is
   disabled or its zone switched off, or while the account may not host there any more ([ADR 0056](adr/0056-the-life-of-a-site.md)).
+- **An owner who loses the right to host** (the zone lets others host, or the account has another role): the site stays online for
+  7 more days and then goes offline, and nothing is deleted. `meta.hosting_lost` says since when, until when and why, and the owner gets one mail
+  if a mailer is set up. With the right it is online again. The 7 days are used up once: they start anew only after 7 days with the right. While
+  the app is not running nothing goes offline; the next start does it first ([ADR 0078](adr/0078-sites-without-the-right-to-host.md)).
 
 ### 8.3 Access options per site
 - Zone choice (within the zone's "who may host" setting) and visibility per site
@@ -904,7 +908,7 @@ configuration can be managed as code.
   document; so do `user list|get|put` and `reset-link` for the accounts of persons, `session list|end|end-all` for their sessions (#512) and
   `settings get|put|delete <group>` for every settings group (A-09, ADR 0038; `put --managed <true|false>` for the mark of section
   10.2), `zone list|get|put|delete` for the zones (H-02; a command that changes what is served warns when it does not know `STUFFCLOUD_ROUTES_DIR`), and `invitation list|create|revoke` for the invitations.
-  `site list|get|take-down|delete` is for the sites of everybody (H-05), and so are `site set-password|remove-password` and `site set-edit-link|remove-edit-link` (ADR 0069); `site replace-keys` ends all access that was given for a password (ADR 0063), and `site settle-texts read|unread` says what the unread texts are that can be read once, after a restore or a lost file of `edge` (ADR 0074). It has no upload: the storage belongs to the running app, which also deletes
+  `site list|get|take-down|delete` is for the sites of everybody (H-05; `list --hosting lost` shows those whose owners may not host them any more, ADR 0078), and so are `site set-password|remove-password` and `site set-edit-link|remove-edit-link` (ADR 0069); `site replace-keys` ends all access that was given for a password (ADR 0063), and `site settle-texts read|unread` says what the unread texts are that can be read once, after a restore or a lost file of `edge` (ADR 0074). It has no upload: the storage belongs to the running app, which also deletes
   the files after a command, and the API takes them from the host as from anywhere.
 
 ### 10.6 Declarative configuration

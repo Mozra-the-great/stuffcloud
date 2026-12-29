@@ -158,6 +158,24 @@ pub const TABLES: &[StoredTable] = &[
         ],
         rows: None,
     },
+    // The copy says it at each site.
+    StoredTable {
+        name: "hosting_periods",
+        columns: &[
+            ("site_id", Internal),
+            ("cause", Shown),
+            ("used_ms", Internal),
+            ("lost_at", Shown),
+            ("lost_from", Internal),
+            ("ends_at", Shown),
+            ("over_after", Internal),
+            ("back_at", Internal),
+            ("mail", Internal),
+            ("mail_failures", Internal),
+            ("mail_next_at", Internal),
+        ],
+        rows: Some("site_id IN (SELECT id FROM sites WHERE owner_id = ?1)"),
+    },
     StoredTable {
         name: "instance_state",
         columns: &[("name", Instance), ("value", Instance)],

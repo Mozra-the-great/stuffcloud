@@ -313,6 +313,7 @@ fn a_site_is_created_as_the_policy_says() {
             password: None,
             text: None,
             edit_link_at: None,
+            hosting_lost: None,
         }
     );
     assert_eq!(

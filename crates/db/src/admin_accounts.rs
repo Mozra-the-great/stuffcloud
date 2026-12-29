@@ -26,6 +26,7 @@ use stuffcloud_core::session::{Role, UserKind, latest_start};
 
 use crate::accounts::{INVITATION_KIND, read_record};
 use crate::auth::{USER_KIND, audit, audit_change, change_role, end_all, user_from};
+use crate::hosting_periods::HostingMoves;
 use crate::passkeys::second_step_on;
 use crate::routes::{answers_for_routes, moved_sites, owns_sites, served_sites};
 use crate::second_factor::forget_challenges;
@@ -143,6 +144,8 @@ pub enum PersonWrite {
         revoked: Vec<ApiToken>,
         /// Its sites that went offline or came back.
         sites: MovedSites,
+        /// Its published sites that it may not host any more, or may host again, because of the new role.
+        hosting: HostingMoves,
         /// When an admin lost the powers of one: the service accounts to look at, as they are after the
         /// change. They stay, also those the account made.
         service_accounts_to_check: Vec<String>,
@@ -483,7 +486,7 @@ impl Database {
         }
         let before = previous.spec();
         // The answer says whether its sites are served, so it is none while one of them may be, also when nothing
-        // changes (ADR 0050). A new role of an active account says nothing about them.
+        // changes (ADR 0050). A new role of an active account only says so when it takes sites offline or brings them back at once.
         let about_sites =
             (before == spec || spec.state != before.state || spec.state == AccountState::Disabled)
                 && owns_sites(&tx, user_id)?;
@@ -498,6 +501,7 @@ impl Database {
                 ended: Ended::default(),
                 revoked: Vec::new(),
                 sites: MovedSites::default(),
+                hosting: HostingMoves::default(),
                 service_accounts_to_check: Vec::new(),
             });
         }
@@ -515,12 +519,15 @@ impl Database {
         let (invitations, reset_links) = live_links(&tx, ctx.now)?;
         let mut ended = Ended::default();
         let mut revoked = Vec::new();
+        let mut hosting = HostingMoves::default();
+        let served_before = served_sites(&tx, user_id)?;
         if before.role != spec.role {
-            let (sessions, tokens) = change_role(&tx, &previous.user, spec.role, actor, ctx.now)?;
+            let (sessions, tokens, moves) =
+                change_role(&tx, &previous.user, spec.role, actor, ctx.now)?;
+            hosting = moves;
             ended.sessions = sessions;
             revoked = tokens;
         }
-        let served_before = served_sites(&tx, user_id)?;
         if before.state != spec.state {
             change_state(&tx, user_id, before.state, spec.state, actor, ctx.now)?;
         }
@@ -543,7 +550,7 @@ impl Database {
         };
         let current = read_details(&tx, user_id)?;
         finish(tx, ctx.dry_run)?;
-        if about_sites {
+        if about_sites || served_before != served_after {
             moved_sites(ctx);
         }
         Ok(PersonWrite::Written {
@@ -556,6 +563,7 @@ impl Database {
                 offline: served_before.saturating_sub(served_after),
                 online: served_after.saturating_sub(served_before),
             },
+            hosting,
             service_accounts_to_check,
         })
     }

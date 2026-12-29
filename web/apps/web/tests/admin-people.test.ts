@@ -245,6 +245,7 @@ describe('changing an account', () => {
       ended,
       toCheck: [],
       sites: { offline: 0, online: 0 },
+      hosting: {},
       tokens: [],
     });
     await expect(changePerson(session, wanted, false)).resolves.toEqual({
@@ -252,6 +253,7 @@ describe('changing an account', () => {
       ended,
       toCheck: ['backup-bot'],
       sites: { offline: 0, online: 0 },
+      hosting: {},
       tokens: [],
     });
     await expect(changePerson(session, wanted, true)).resolves.toMatchObject({ toCheck: [] });
@@ -944,6 +946,29 @@ describe('changing an account on the page', () => {
       }
       opened.unmount();
     }
+  });
+
+  it('says before a new role which sites lose the right, and not that enabling brings them back', async () => {
+    const until = '2027-03-20T12:00:00Z';
+    const { user } = await page(
+      (server) => {
+        server.on(
+          PUT,
+          json({
+            ended: NOTHING,
+            sites_offline: 1,
+            hosting_lost: { sites: 2, accounts: 1, first_until: until, last_until: until },
+          }),
+        );
+      },
+      people([account('bob', 'moderator')]),
+    );
+    await press(user, 'Change role of bob');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'New role' }), 'user');
+    await press(user, 'Continue');
+    await heading('Give bob the role User?');
+    expect(texts()).toContain('2 published sites of 1 account may no longer be hosted');
+    expect(texts()).not.toContain('when the account is enabled again');
   });
 
   it('does not call an account disabled while one of its sites stays', async () => {

@@ -1,7 +1,7 @@
 //! What the app does with sites by itself (H-05, ADR 0057). Two tasks, each doing one pass after the other:
 //!
 //! - **The time keeper** changes the database only, so it also runs where hosting is off: it takes sites offline whose end
-//!   has come and deletes them after the grace, drops versions nobody has touched for 7 days, and deletes sites that were
+//!   has come and deletes them after the grace, takes those offline whose owners lost the right to host them seven days ago (ADR 0078), drops versions nobody has touched for 7 days, and deletes sites that were
 //!   never more than a name. A second process that does the same at the same time changes nothing twice: every pass
 //!   is one transaction of the database.
 //! - **The store keeper** is the only one that deletes sites in the store ([`StorageBackend::remove`] goes by the name, so two at once
@@ -18,8 +18,8 @@ use std::time::Duration;
 use stuffcloud_core::api_token::DAY_MS;
 use stuffcloud_core::site_state::Version;
 use stuffcloud_db::{
-    Database, ExpectedFiles, Settled, Site, SiteBatch, SiteRemoval, SiteStep, SiteVersion, Whose,
-    WriteContext, moves_on,
+    Database, ExpectedFiles, HostingPass, Settled, Site, SiteBatch, SiteRemoval, SiteStep,
+    SiteVersion, Whose, WriteContext, moves_on,
 };
 use stuffcloud_storage::{DraftId, KeyError, SiteKey, StorageBackend, StorageError, StoreId, Tree};
 use tokio::task::JoinHandle;
@@ -64,6 +64,8 @@ pub(crate) const fn by_itself(now: i64) -> WriteContext {
 /// What the database says, or `still-served` when a site that is over may still be served. The next pass goes on.
 pub async fn keep_time(state: &AppState) -> Result<(), Problem> {
     let now = state.now_millis();
+    // Said at the end: what goes wrong here must not keep the other sites online.
+    let hosting = state.db(move |db| db.settle_hosting(now)).await;
     state.hosting().sweep_paces(now, state.steady_millis());
     for _pass in 0..MAX_PASSES {
         let settled = state.db(move |db| db.settle_sites(now, BATCH)).await?;
@@ -84,7 +86,24 @@ pub async fn keep_time(state: &AppState) -> Result<(), Problem> {
         state.hosting().wake();
         tracing::info!(target: "stuffcloud::hosting", versions = dropped_versions, names = free_names, "unused versions dropped and unused names freed");
     }
+    let _said = report_hosting(&hosting?);
     Ok(())
+}
+
+/// Says what became of the sites whose owners may not host them (ADR 0078): numbers only. Returns whether there was something to say.
+pub(crate) fn report_hosting(pass: &HostingPass) -> bool {
+    let nothing = *pass == HostingPass::default();
+    if !nothing {
+        tracing::info!(
+            target: "stuffcloud::hosting",
+            lost = pass.found.lost_sites,
+            returned = pass.found.returned_sites,
+            ended = pass.ended,
+            resumed = pass.resumed,
+            "sites whose owners may not host them any more, or may again"
+        );
+    }
+    !nothing
 }
 
 /// Deletes the sites that were never more than a name for long. Returns how many.
@@ -863,6 +882,16 @@ mod tests {
             assert_eq!(belong_together(None, None, left), !others);
             assert!(!belong_together(Some("a"), None, left));
         }
+    }
+
+    #[test]
+    fn a_pass_without_anything_to_say_says_nothing() {
+        assert!(!report_hosting(&HostingPass::default()));
+        let ended = HostingPass {
+            ended: 1,
+            ..HostingPass::default()
+        };
+        assert!(report_hosting(&ended));
     }
 
     #[test]

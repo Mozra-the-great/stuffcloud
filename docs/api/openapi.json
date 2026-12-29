@@ -2943,6 +2943,15 @@
               "format": "int32",
               "minimum": 0
             }
+          },
+          {
+            "name": "hosting",
+            "in": "query",
+            "description": "`lost`: only sites whose owner may not host them where they are any more (`meta.hosting_lost`). `allowed`: only the others",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -11374,6 +11383,15 @@
               "format": "int32",
               "minimum": 0
             }
+          },
+          {
+            "name": "hosting",
+            "in": "query",
+            "description": "`lost`: only sites whose owner may not host them where they are any more (`meta.hosting_lost`). `allowed`: only the others",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -17097,6 +17115,28 @@
             "$ref": "#/components/schemas/AdminAccountEnded",
             "description": "What ended with the change (or would end). Service accounts are not part of it, see\n`service_accounts_to_check`."
           },
+          "hosting_lost": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SitesLosingDocument",
+                "description": "The published sites whose owners may not host them any more after this change (or would not, in a dry run). They stay online\nuntil the times given here. Absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hosting_returned": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SitesReturningDocument",
+                "description": "The published sites whose owners may host them again: they stay online, or come back. Absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "resource": {
             "$ref": "#/components/schemas/AdminAccountDocument",
             "description": "The account after the write."
@@ -17115,13 +17155,13 @@
           "sites_offline": {
             "type": "integer",
             "format": "int64",
-            "description": "How many sites of the account go offline, because it is disabled. They are not changed and come back as they\nwere when it is enabled. Absent when there are none.",
+            "description": "How many sites of the account go offline at once: it is disabled, or it may not host them any more and their days without that\nright were used up before. They are not changed and come back as they were. Absent when there are none.",
             "minimum": 0
           },
           "sites_online": {
             "type": "integer",
             "format": "int64",
-            "description": "How many sites of the account are served again, because it is enabled. Absent when there are none.",
+            "description": "How many sites of the account are served again, because it is enabled or may host them again. Absent when there are none.",
             "minimum": 0
           }
         }
@@ -18923,6 +18963,17 @@
             "type": "boolean",
             "description": "Whether visitors have to give a password. Which one, nobody knows but the hash of it."
           },
+          "hosting_lost": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HostingLostDocument",
+                "description": "Since when the account may not host it where it is any more, and when it goes offline for that; null: it may."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name_held_until": {
             "type": [
               "string",
@@ -19497,6 +19548,34 @@
               "$ref": "#/components/schemas/HostingZoneDocument"
             },
             "description": "The zones in which the caller may make sites."
+          }
+        }
+      },
+      "HostingLostDocument": {
+        "type": "object",
+        "description": "Since when the owner of a site may not host it where it is, and until when it stays online all the same.",
+        "required": [
+          "reason",
+          "since",
+          "until",
+          "over"
+        ],
+        "properties": {
+          "over": {
+            "type": "boolean",
+            "description": "Whether the site is offline for this. It comes back when the owner may host there again; nothing is deleted meanwhile."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/LossCause",
+            "description": "What took the right away. `zone`: others may host in the zone now. `role`: the account has another role. `unknown`: the server\nfound it so."
+          },
+          "since": {
+            "type": "string",
+            "description": "Since when (RFC 3339, UTC)."
+          },
+          "until": {
+            "type": "string",
+            "description": "From when on the site is offline (RFC 3339, UTC). A right that comes and goes does not move it further away each time: only an\nowner who had the right for seven days gets seven new ones."
           }
         }
       },
@@ -20084,6 +20163,15 @@
           }
         },
         "additionalProperties": false
+      },
+      "LossCause": {
+        "type": "string",
+        "description": "What took the right away.",
+        "enum": [
+          "zone",
+          "role",
+          "unknown"
+        ]
       },
       "LostLoginsDocument": {
         "type": "object",
@@ -21616,6 +21704,28 @@
             "type": "boolean",
             "description": "Whether this was a dry run (then nothing was changed)."
           },
+          "hosting_lost": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SitesLosingDocument",
+                "description": "The published sites whose owners may not host them any more after this change (or would not, in a dry run). They stay online\nuntil the times given here. Absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hosting_returned": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SitesReturningDocument",
+                "description": "The published sites whose owners may host them again: they stay online, or come back. Absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "resource": {
             "oneOf": [
               {
@@ -22021,6 +22131,17 @@
                 "type": "boolean",
                 "description": "Whether visitors have to give a password. Nobody is shown which."
               },
+              "hosting_lost": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/HostingLostDocument",
+                    "description": "The owner may not host the site where it is any more, so it goes offline after seven days, or is by now. Absent: the owner may."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "name": {
                 "type": "string",
                 "description": "Its name.",
@@ -22040,7 +22161,7 @@
               },
               "state": {
                 "$ref": "#/components/schemas/SiteState",
-                "description": "`draft`: never published. `published`: online, unless its zone is switched off or its account disabled. `expired`: its\nend has come; a new end brings it back until it is deleted. `unpublished`: somebody took it offline."
+                "description": "`draft`: never published. `published`: online, unless its zone is switched off, its account disabled or\n`hosting_lost` over. `expired`: its\nend has come; a new end brings it back until it is deleted. `unpublished`: somebody took it offline."
               },
               "text": {
                 "oneOf": [
@@ -22229,6 +22350,60 @@
           "result": {
             "$ref": "#/components/schemas/WriteChange",
             "description": "What happened."
+          }
+        }
+      },
+      "SitesLosingDocument": {
+        "type": "object",
+        "description": "The published sites whose owners may not host them any more after a change. They stay online for some days.",
+        "required": [
+          "sites",
+          "accounts",
+          "first_until",
+          "last_until"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many accounts they belong to.",
+            "minimum": 0
+          },
+          "first_until": {
+            "type": "string",
+            "description": "When the first of them goes offline (RFC 3339, UTC). It is the time of the change when its days were used up before."
+          },
+          "last_until": {
+            "type": "string",
+            "description": "When the last of them does."
+          },
+          "sites": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many sites.",
+            "minimum": 0
+          }
+        }
+      },
+      "SitesReturningDocument": {
+        "type": "object",
+        "description": "The published sites whose owners may host them again after a change: they stay online, or come back.",
+        "required": [
+          "sites",
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many accounts they belong to.",
+            "minimum": 0
+          },
+          "sites": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many sites.",
+            "minimum": 0
           }
         }
       },
@@ -24323,6 +24498,28 @@
               {
                 "$ref": "#/components/schemas/HeldNameDocument",
                 "description": "When the write gives the zone a site base that is, or lies below, the name of a site deleted a short time\nago: that name. Nothing is refused, but whoever remembers the old site now reaches this zone. Absent: there\nis none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hosting_lost": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SitesLosingDocument",
+                "description": "The published sites whose owners may not host them any more after this change (or would not, in a dry run). They stay online\nuntil the times given here. Absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hosting_returned": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SitesReturningDocument",
+                "description": "The published sites whose owners may host them again: they stay online, or come back. Absent when there are none."
               },
               {
                 "type": "null"

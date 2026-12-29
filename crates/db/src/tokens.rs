@@ -75,7 +75,9 @@ use crate::admin_accounts::{is_disabled, revoke_own_invitations};
 use crate::auth::{
     USER_KIND, User, audit, audit_role, read_user, token_actor, touch_due, user_from,
 };
+use crate::hosting_periods::{HostingMoves, follow_role};
 use crate::required_factors::{lacks_factor, lacks_factor_column};
+use crate::routes::{answers_for_routes, owns_sites, served_sites};
 use crate::sessions::sign_out_in;
 use crate::sign_in_changes::record as record_change;
 use crate::site_life::restart_grace_of_account;
@@ -330,6 +332,8 @@ pub enum ServiceWrite {
         /// The live tokens of the account that may do more with the new role than before: the role held
         /// back some of their scopes.
         woken: Vec<ApiToken>,
+        /// Its published sites that it may not host any more, or may host again, because of the new role.
+        hosting: Box<HostingMoves>,
     },
     /// A precondition failed; nothing was written.
     PreconditionFailed,
@@ -1613,6 +1617,13 @@ impl Database {
         }
         let actor = ctx.actor.as_deref();
         let (mut revoked, mut woken) = (Vec::new(), Vec::new());
+        let mut hosting = HostingMoves::default();
+        let served = |tx: &Connection| {
+            existing
+                .as_ref()
+                .map_or(Ok(0), |user| served_sites(tx, user.id))
+        };
+        let served_before = served(&tx)?;
         let (change, current) = match &existing {
             Some(old) if old.role == role => (Change::Unchanged, old.clone()),
             Some(old) => {
@@ -1622,6 +1633,7 @@ impl Database {
                 )?;
                 restart_grace_of_account(&tx, old.id)?;
                 audit_role(&tx, old, role, actor, ctx.now)?;
+                hosting = follow_role(&tx, old.id, actor, ctx.now)?;
                 if role != Role::Admin {
                     revoke_own_invitations(&tx, old.id, actor, ctx.now)?;
                 }
@@ -1647,13 +1659,21 @@ impl Database {
                 insert_service(&tx, login, role, actor, ctx.now)?,
             ),
         };
+        // Days that were used up before take the sites offline, or bring them back, at once. And the same request once more must
+        // not say "done" while one of them stays.
+        let about_sites = served(&tx)? != served_before
+            || (change == Change::Unchanged && owns_sites(&tx, current.id)?);
         finish(tx, ctx.dry_run)?;
+        if about_sites {
+            answers_for_routes(ctx);
+        }
         Ok(ServiceWrite::Written {
             change,
             previous: existing,
             current,
             revoked,
             woken,
+            hosting: Box::new(hosting),
         })
     }
 

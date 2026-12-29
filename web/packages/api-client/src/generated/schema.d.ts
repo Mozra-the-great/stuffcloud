@@ -2045,6 +2045,8 @@ export interface components {
              *     `service_accounts_to_check`.
              */
             readonly ended: components["schemas"]["AdminAccountEnded"];
+            readonly hosting_lost?: components["schemas"]["SitesLosingDocument"] | null;
+            readonly hosting_returned?: components["schemas"]["SitesReturningDocument"] | null;
             /** @description The account after the write. */
             readonly resource: components["schemas"]["AdminAccountDocument"];
             /** @description What happened: `updated` or `unchanged`. */
@@ -2058,13 +2060,13 @@ export interface components {
             readonly service_accounts_to_check?: readonly string[];
             /**
              * Format: int64
-             * @description How many sites of the account go offline, because it is disabled. They are not changed and come back as they
-             *     were when it is enabled. Absent when there are none.
+             * @description How many sites of the account go offline at once: it is disabled, or it may not host them any more and their days without that
+             *     right were used up before. They are not changed and come back as they were. Absent when there are none.
              */
             readonly sites_offline?: number;
             /**
              * Format: int64
-             * @description How many sites of the account are served again, because it is enabled. Absent when there are none.
+             * @description How many sites of the account are served again, because it is enabled or may host them again. Absent when there are none.
              */
             readonly sites_online?: number;
         };
@@ -2916,6 +2918,7 @@ export interface components {
             readonly first_published_at?: string | null;
             /** @description Whether visitors have to give a password. Which one, nobody knows but the hash of it. */
             readonly has_password: boolean;
+            readonly hosting_lost?: components["schemas"]["HostingLostDocument"] | null;
             /** @description Until when the name was held for the account when it took it back for this site. */
             readonly name_held_until?: string | null;
             /**
@@ -3204,6 +3207,23 @@ export interface components {
             readonly texts_read_once: boolean;
             /** @description The zones in which the caller may make sites. */
             readonly zones: readonly components["schemas"]["HostingZoneDocument"][];
+        };
+        /** @description Since when the owner of a site may not host it where it is, and until when it stays online all the same. */
+        readonly HostingLostDocument: {
+            /** @description Whether the site is offline for this. It comes back when the owner may host there again; nothing is deleted meanwhile. */
+            readonly over: boolean;
+            /**
+             * @description What took the right away. `zone`: others may host in the zone now. `role`: the account has another role. `unknown`: the server
+             *     found it so.
+             */
+            readonly reason: components["schemas"]["LossCause"];
+            /** @description Since when (RFC 3339, UTC). */
+            readonly since: string;
+            /**
+             * @description From when on the site is offline (RFC 3339, UTC). A right that comes and goes does not move it further away each time: only an
+             *     owner who had the right for seven days gets seven new ones.
+             */
+            readonly until: string;
         };
         /** @description A zone in which the caller may make sites. */
         readonly HostingZoneDocument: {
@@ -3519,6 +3539,11 @@ export interface components {
             /** @description The password. */
             readonly password: string;
         };
+        /**
+         * @description What took the right away.
+         * @enum {string}
+         */
+        readonly LossCause: "zone" | "role" | "unknown";
         /** @description The accounts that lose their login through the provider, because the issuer changes or goes (ADR 0054). */
         readonly LostLoginsDocument: {
             /**
@@ -4290,6 +4315,8 @@ export interface components {
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            readonly hosting_lost?: components["schemas"]["SitesLosingDocument"] | null;
+            readonly hosting_returned?: components["schemas"]["SitesReturningDocument"] | null;
             readonly resource?: components["schemas"]["ServiceAccountDocument"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
@@ -4450,6 +4477,7 @@ export interface components {
             readonly expires_at?: string | null;
             /** @description Whether visitors have to give a password. Nobody is shown which. */
             readonly has_password: boolean;
+            readonly hosting_lost?: components["schemas"]["HostingLostDocument"] | null;
             /**
              * @description Its name.
              * @example garden
@@ -4463,7 +4491,8 @@ export interface components {
              */
             readonly owner?: string | null;
             /**
-             * @description `draft`: never published. `published`: online, unless its zone is switched off or its account disabled. `expired`: its
+             * @description `draft`: never published. `published`: online, unless its zone is switched off, its account disabled or
+             *     `hosting_lost` over. `expired`: its
              *     end has come; a new end brings it back until it is deleted. `unpublished`: somebody took it offline.
              */
             readonly state: components["schemas"]["SiteState"];
@@ -4485,6 +4514,23 @@ export interface components {
              */
             readonly password: string;
         };
+        /** @description The published sites whose owners may not host them any more after a change. They stay online for some days. */
+        readonly SitesLosingDocument: {
+            /**
+             * Format: int64
+             * @description How many accounts they belong to.
+             */
+            readonly accounts: number;
+            /** @description When the first of them goes offline (RFC 3339, UTC). It is the time of the change when its days were used up before. */
+            readonly first_until: string;
+            /** @description When the last of them does. */
+            readonly last_until: string;
+            /**
+             * Format: int64
+             * @description How many sites.
+             */
+            readonly sites: number;
+        };
         /**
          * @description `PUT /api/v1/sites/{domain}/{name}`: everything about a site that its owner sets as a state. The rest are actions:
          *     they depend on what the site is at the moment, or on the time.
@@ -4492,6 +4538,19 @@ export interface components {
         readonly SiteSpec: {
             /** @description Who may see it. `public` needs a zone that allows it. */
             readonly visibility: components["schemas"]["Visibility"];
+        };
+        /** @description The published sites whose owners may host them again after a change: they stay online, or come back. */
+        readonly SitesReturningDocument: {
+            /**
+             * Format: int64
+             * @description How many accounts they belong to.
+             */
+            readonly accounts: number;
+            /**
+             * Format: int64
+             * @description How many sites.
+             */
+            readonly sites: number;
         };
         /**
          * @description The state of a site. Deleted is none of them: a deleted site has no row, only files that have to go.
@@ -5481,6 +5540,8 @@ export interface components {
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
             readonly held_name?: components["schemas"]["HeldNameDocument"] | null;
+            readonly hosting_lost?: components["schemas"]["SitesLosingDocument"] | null;
+            readonly hosting_returned?: components["schemas"]["SitesReturningDocument"] | null;
             readonly resource?: components["schemas"]["ZoneDocument"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
@@ -7692,6 +7753,8 @@ export interface operations {
             readonly query?: {
                 /** @description Continue after the site with this id (`next` of the page before) */
                 readonly after?: number;
+                /** @description `lost`: only sites whose owner may not host them where they are any more (`meta.hosting_lost`). `allowed`: only the others */
+                readonly hosting?: string;
                 /** @description Sites per page, 1 to 200; default 50 */
                 readonly limit?: number;
             };
@@ -13916,6 +13979,8 @@ export interface operations {
             readonly query?: {
                 /** @description Continue after the site with this id (`next` of the page before) */
                 readonly after?: number;
+                /** @description `lost`: only sites whose owner may not host them where they are any more (`meta.hosting_lost`). `allowed`: only the others */
+                readonly hosting?: string;
                 /** @description Sites per page, 1 to 200; default 50 */
                 readonly limit?: number;
             };

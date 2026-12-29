@@ -18,7 +18,7 @@ use stuffcloud_core::archive_settings::ArchiveSettings;
 use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::settings::Quotas;
-use stuffcloud_core::site_request::SiteQuery;
+use stuffcloud_core::site_request::{HostingFilter, SiteQuery};
 use stuffcloud_core::site_state::{Refusal, Version};
 use stuffcloud_core::text_settings::TextSettings;
 
@@ -261,8 +261,14 @@ impl Database {
         // One more says whether there is another page.
         let (sites, unreadable) = select_readable(
             &conn,
-            "WHERE s.id > ?1 AND (?2 IS NULL OR s.owner_id = ?2) ORDER BY s.id LIMIT ?3",
-            params![query.after, owner, u32::from(query.limit).saturating_add(1)],
+            "WHERE s.id > ?1 AND (?2 IS NULL OR s.owner_id = ?2)
+                 AND (?4 IS NULL OR (h.lost_at IS NOT NULL) = ?4) ORDER BY s.id LIMIT ?3",
+            params![
+                query.after,
+                owner,
+                u32::from(query.limit).saturating_add(1),
+                query.hosting.map(|hosting| hosting == HostingFilter::Lost)
+            ],
         )?;
         let mut ids: Vec<i64> = sites.iter().map(|site| site.id).collect();
         ids.extend(&unreadable);

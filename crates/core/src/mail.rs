@@ -16,6 +16,8 @@
 //!   Nothing in it acts, and nothing in it is more than the owner needs to recognise their own change.
 //! - [`DeletedMail`]: the last mail to the owner of a deleted account (ADR 0045), in both languages. It says
 //!   that it is done and holds nothing else: no way back, no link that acts.
+//! - [`HostingMail`]: tells the owner of sites that they go offline, because the account may not host them any more (#525,
+//!   ADR 0078), in both languages. It says how many and when, and no address of a site.
 //! - [`retry_delay`]: the back-off between delivery attempts. A mail carries a one-time reset
 //!   token, so the attempts stop well before the token expires.
 //!
@@ -600,6 +602,82 @@ impl DeletedMail<'_> {
     }
 }
 
+/// The mail to the owner of sites that go offline in some days, because the account may not host them any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostingMail<'a> {
+    /// How many sites are online and go offline.
+    pub sites: u64,
+    /// When the first of them does, as text in UTC.
+    pub until: &'a str,
+    /// The app address, so a person with several instances knows which one wrote.
+    pub app: &'a str,
+    /// The login name of the account.
+    pub login: &'a str,
+}
+
+impl HostingMail<'_> {
+    /// The subject and the text of the mail.
+    #[must_use]
+    pub fn render(&self, language: Language) -> Rendered {
+        let Self {
+            sites,
+            until,
+            app,
+            login,
+        } = self;
+        match language {
+            Language::En => Rendered {
+                subject: "stuffcloud: some of your sites will go offline".to_owned(),
+                text: format!(
+                    "Hello {login},\n\
+                     \n\
+                     the account \"{login}\" on\n\
+                     {app}\n\
+                     may no longer host some of its sites where they are: an admin or the sign-in\n\
+                     provider changed its role, or who may host in a zone.\n\
+                     \n\
+                     Sites that are online now and go offline: {sites}\n\
+                     They go offline at {until}, or some of them a little later.\n\
+                     \n\
+                     Nothing is deleted because of this, and the sites come back when the account may\n\
+                     host there again. If you do not know why this happened, ask the operator of this\n\
+                     instance.\n\
+                     \n\
+                     -- \n\
+                     stuffcloud on {app}\n"
+                ),
+            },
+            Language::De => Rendered {
+                subject: "stuffcloud: einige deiner Seiten gehen offline".to_owned(),
+                text: format!(
+                    "Hallo {login},\n\
+                     \n\
+                     das Konto \"{login}\" auf\n\
+                     {app}\n\
+                     darf einige seiner Seiten dort, wo sie sind, nicht mehr hosten: Ein Admin oder der\n\
+                     Anmeldeanbieter hat seine Rolle ge\u{e4}ndert, oder wer in einer Zone hosten darf.\n\
+                     \n\
+                     Seiten, die jetzt online sind und offline gehen: {sites}\n\
+                     Sie gehen am {until} offline, einige vielleicht etwas sp\u{e4}ter.\n\
+                     \n\
+                     Deswegen wird nichts gel\u{f6}scht, und die Seiten kommen zur\u{fc}ck, wenn das Konto\n\
+                     dort wieder hosten darf. Wei\u{df}t du nicht, warum das so ist, frage den Betreiber\n\
+                     dieser Instanz.\n\
+                     \n\
+                     -- \n\
+                     stuffcloud auf {app}\n"
+                ),
+            },
+        }
+    }
+
+    /// The mail in both languages, English first.
+    #[must_use]
+    pub fn render_bilingual(&self) -> Rendered {
+        both(&self.render(Language::En), &self.render(Language::De))
+    }
+}
+
 /// The waits between delivery attempts, in seconds: 15 seconds, 1 minute, 5 minutes and 15
 /// minutes after the first, second, third and fourth failed attempt. The fifth failure is final,
 /// 21 minutes and 15 seconds after the first attempt, well inside the 60 minutes a reset link
@@ -682,6 +760,73 @@ mod tests {
              \n\
              -- \n\
              stuffcloud auf https://app.example.com\n"
+        );
+    }
+
+    #[test]
+    fn the_mail_about_sites_that_go_offline() {
+        let mail = HostingMail {
+            sites: 3,
+            until: "2027-01-08T12:00:00Z",
+            app: "https://app.example.com",
+            login: "alice",
+        };
+        let english = mail.render(Language::En);
+        assert_eq!(
+            english.subject,
+            "stuffcloud: some of your sites will go offline"
+        );
+        assert_eq!(
+            english.text,
+            "Hello alice,\n\
+             \n\
+             the account \"alice\" on\n\
+             https://app.example.com\n\
+             may no longer host some of its sites where they are: an admin or the sign-in\n\
+             provider changed its role, or who may host in a zone.\n\
+             \n\
+             Sites that are online now and go offline: 3\n\
+             They go offline at 2027-01-08T12:00:00Z, or some of them a little later.\n\
+             \n\
+             Nothing is deleted because of this, and the sites come back when the account may\n\
+             host there again. If you do not know why this happened, ask the operator of this\n\
+             instance.\n\
+             \n\
+             -- \n\
+             stuffcloud on https://app.example.com\n"
+        );
+        let german = mail.render(Language::De);
+        assert_eq!(
+            german.subject,
+            "stuffcloud: einige deiner Seiten gehen offline"
+        );
+        assert_eq!(
+            german.text,
+            "Hallo alice,\n\
+             \n\
+             das Konto \"alice\" auf\n\
+             https://app.example.com\n\
+             darf einige seiner Seiten dort, wo sie sind, nicht mehr hosten: Ein Admin oder der\n\
+             Anmeldeanbieter hat seine Rolle ge\u{e4}ndert, oder wer in einer Zone hosten darf.\n\
+             \n\
+             Seiten, die jetzt online sind und offline gehen: 3\n\
+             Sie gehen am 2027-01-08T12:00:00Z offline, einige vielleicht etwas sp\u{e4}ter.\n\
+             \n\
+             Deswegen wird nichts gel\u{f6}scht, und die Seiten kommen zur\u{fc}ck, wenn das Konto\n\
+             dort wieder hosten darf. Wei\u{df}t du nicht, warum das so ist, frage den Betreiber\n\
+             dieser Instanz.\n\
+             \n\
+             -- \n\
+             stuffcloud auf https://app.example.com\n"
+        );
+        let both = mail.render_bilingual();
+        assert_eq!(
+            both.subject,
+            format!("{} / {}", english.subject, german.subject)
+        );
+        assert_eq!(
+            both.text,
+            format!("{}\n==========\n\n{}", english.text, german.text)
         );
     }
 

@@ -59,8 +59,8 @@
 //! ([`content_type`]), the files that tell Caddy which sites there are ([`site_route`]) and the part of the Caddy
 //! configuration made from all of them ([`caddy`]).
 //!
-//! A hosted site has its states ([`site_state`]), its lifetime ([`lifetime`]) and the documents a client sends about it
-//! ([`site_request`]). What `edge` reads of a visitor (H-19, ADR 0060): the address of the site ([`site_address`]), the
+//! A hosted site has its states ([`site_state`]), its lifetime ([`lifetime`]), the days it stays online after its owner lost the
+//! right to host it ([`hosting_period`], ADR 0078) and the documents a client sends about it ([`site_request`]). What `edge` reads of a visitor (H-19, ADR 0060): the address of the site ([`site_address`]), the
 //! password ([`password_form`]) and the cookie that remembers it ([`site_pass`]); the pages of stuffcloud on a site
 //! address are [`platform_page`]. The copy that an account gets of its sites is a ZIP archive ([`zip`]), and a new version
 //! of a site can come as one ([`unzip`]).
@@ -87,6 +87,7 @@ pub mod headers;
 pub mod held_name;
 pub mod hidden_char;
 pub mod hosting;
+pub mod hosting_period;
 pub mod keyring;
 pub mod lean;
 pub mod legal;

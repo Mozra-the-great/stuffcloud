@@ -15,6 +15,7 @@ import {
 import { tokenOf, type ApiToken } from '../account/tokens/tokens.ts';
 import { i18n } from '../i18n/index.ts';
 import { t } from '../i18n/pages/admin.ts';
+import { hostingMovesOf, type HostingMoves } from './hosting-moves.ts';
 import { ROLES, type Role } from './resources.ts';
 
 /** The accounts of people (#39, ADR 0033): the list, and changing the role or the state of one. */
@@ -234,6 +235,8 @@ export interface Outcome {
   readonly toCheck: readonly string[];
   /** How many sites of the account go offline (it is disabled) or come back (it is enabled). */
   readonly sites: { readonly offline: number; readonly online: number };
+  /** The published sites that it may not host any more with the new role, or may host again. */
+  readonly hosting: HostingMoves;
   /** The API tokens that `ended` counts. */
   readonly tokens: readonly ApiToken[];
 }
@@ -262,6 +265,7 @@ function outcomeOf(reply: Reply | undefined): Outcome | undefined {
         ended: { sessions, tokens, invitations, reset_links },
         toCheck: Array.isArray(toCheck) ? toCheck.map(String) : [],
         sites: { offline: count(data['sites_offline']), online: count(data['sites_online']) },
+        hosting: hostingMovesOf(data),
         tokens: revoked,
       }
     : undefined;

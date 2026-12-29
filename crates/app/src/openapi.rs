@@ -32,6 +32,7 @@ use crate::audit_api::{self, AuditList, AuditRow};
 use crate::edit_links::{self, EditLinkWritten};
 use crate::health::{self, HealthStatus};
 use crate::held_names::{self, HeldNameDocument, HeldNameList, HeldNameReleased};
+use crate::hosting_loss::{HostingLostDocument, SitesLosingDocument, SitesReturningDocument};
 use crate::identities::{IdentityDocument, IdentityList, IdentityRemoved};
 use crate::invitations::{self, InvitationCreated, InvitationList, InvitationView, ResetLink};
 use crate::mail_api::{self, Features};
@@ -85,6 +86,7 @@ use stuffcloud_core::account_limits::AccountLimits;
 use stuffcloud_core::admin_account::{AccountState, AdminAccountSpec};
 use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
 use stuffcloud_core::hosting::Visibility;
+use stuffcloud_core::hosting_period::LossCause;
 use stuffcloud_core::mail::ResetMailRequest;
 use stuffcloud_core::oidc_login::{ProviderAccountRequest, ProviderAnswer};
 use stuffcloud_core::passkey::{
@@ -276,6 +278,10 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         ZoneList,
         ZoneMeta,
         ZoneWritten,
+        HostingLostDocument,
+        SitesLosingDocument,
+        SitesReturningDocument,
+        LossCause,
         HeldNameDocument,
         HeldNameList,
         HeldNameReleased,

@@ -281,6 +281,15 @@ impl TextQuery {
     }
 }
 
+/// Whether the owner of a site may host it where it is (#525).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostingFilter {
+    /// Yes.
+    Allowed,
+    /// Not any more: the site is online for the rest of its seven days, or offline since.
+    Lost,
+}
+
 /// Which sites to list, by id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SiteQuery {
@@ -288,6 +297,8 @@ pub struct SiteQuery {
     pub after: i64,
     /// Most sites to return, 1 to [`crate::list_query::MAX_PAGE`].
     pub limit: u16,
+    /// Only those whose owner has the right to host them, or has lost it; `None`: all.
+    pub hosting: Option<HostingFilter>,
 }
 
 impl Default for SiteQuery {
@@ -295,14 +306,16 @@ impl Default for SiteQuery {
         Self {
             after: 0,
             limit: DEFAULT_PAGE,
+            hosting: None,
         }
     }
 }
 
 /// The parameters of the list; the command line takes the same as options.
-pub const PARAMETERS: [Parameter; 2] = [
+pub const PARAMETERS: [Parameter; 3] = [
     Parameter::new("after", "the id a page continues after"),
     Parameter::new("limit", PAGE_RULE),
+    Parameter::new("hosting", "allowed or lost"),
 ];
 
 /// An id: digits only.
@@ -322,10 +335,16 @@ impl SiteQuery {
     pub fn set(&mut self, name: &str, value: &str) -> Result<(), ListQueryError> {
         let known = find(&PARAMETERS, name)?;
         let invalid = ListQueryError::Invalid(known);
-        if known.name == "after" {
-            self.after = id(value).ok_or(invalid)?;
-        } else {
-            self.limit = page(value).ok_or(invalid)?;
+        match known.name {
+            "after" => self.after = id(value).ok_or(invalid)?,
+            "limit" => self.limit = page(value).ok_or(invalid)?,
+            _ => {
+                self.hosting = Some(match value {
+                    "allowed" => HostingFilter::Allowed,
+                    "lost" => HostingFilter::Lost,
+                    _ => return Err(invalid),
+                });
+            }
         }
         Ok(())
     }
@@ -657,15 +676,36 @@ mod tests {
         let first = SiteQuery {
             after: 0,
             limit: 50,
+            hosting: None,
         };
         assert_eq!(SiteQuery::parse(None), Ok(first));
         assert_eq!(
             parse("after=7&limit=200"),
             Ok(SiteQuery {
                 after: 7,
-                limit: 200
+                limit: 200,
+                hosting: None,
             })
         );
+        for (value, hosting) in [
+            ("allowed", HostingFilter::Allowed),
+            ("lost", HostingFilter::Lost),
+        ] {
+            assert_eq!(
+                parse(&format!("hosting={value}")),
+                Ok(SiteQuery {
+                    hosting: Some(hosting),
+                    ..first
+                })
+            );
+        }
+        for value in ["", "Lost", "true"] {
+            assert_eq!(
+                parse(&format!("hosting={value}")).unwrap_err().to_string(),
+                "parameter \"hosting\" must be allowed or lost",
+                "{value}"
+            );
+        }
         for after in ["", "-1", "+1", "x", "9223372036854775808"] {
             assert_eq!(
                 parse(&format!("after={after}")).unwrap_err().to_string(),

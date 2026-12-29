@@ -450,7 +450,14 @@ fn sites_come_in_pages() {
     let page = |whose, after, limit| {
         let page = scene
             .db
-            .sites_page(whose, &SiteQuery { after, limit })
+            .sites_page(
+                whose,
+                &SiteQuery {
+                    after,
+                    limit,
+                    hosting: None,
+                },
+            )
             .unwrap();
         let sites: Vec<(i64, String)> = page
             .sites

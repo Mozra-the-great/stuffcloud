@@ -13,10 +13,12 @@
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use stuffcloud_core::body::canonical;
+use stuffcloud_core::hosting_period::LossCause;
 use stuffcloud_core::session::Role;
 use stuffcloud_core::settings::ReservedNames;
 use stuffcloud_core::zone::{Domain, Zone, site_base};
 
+use crate::hosting_periods::{HostingMoves, Scope, sync};
 use crate::routes::answers_for_routes;
 use crate::site_life::restart_grace_of_zone;
 use crate::sites::{StrandedSites, Stranding, add_named, add_towards};
@@ -401,6 +403,7 @@ impl Database {
             Some(_) if same_document && managed == was_managed => Change::Unchanged,
             Some(_) => Change::Updated,
         };
+        let mut hosting = HostingMoves::default();
         if change != Change::Unchanged {
             write(&tx, domain, &zone, &hosters, managed, ctx.now)?;
             // Whoever may host now may have been unable to extend a site before.
@@ -416,6 +419,9 @@ impl Database {
                 && who(&zone) != who(&old.zone)
             {
                 restart_grace_of_zone(&tx, old.stored.id)?;
+            }
+            if let Some(old) = &old {
+                hosting = sync(&tx, Scope::Zone(old.stored.id), LossCause::Zone, ctx)?;
             }
         }
         // Only the mark changed: its own row says so.
@@ -437,6 +443,7 @@ impl Database {
             repaired: false,
             lost_logins: None,
             factor_demand: None,
+            hosting: Some(Box::new(hosting)),
         })))
     }
 

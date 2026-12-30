@@ -201,7 +201,7 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
 - The label of another zone's site base is reserved in the same way when that base lies inside
   this one. A chosen name of a deleted site stays reserved for its last owner for 90 days when the site was published at least 24 hours
   before; otherwise it is free at once (ADR 0055), as soon as the files of the site are gone (ADR 0056). It stays reserved also when the zone is deleted
-  and made again; without the account nobody can take it until then (ADR 0047). An admin can release it earlier.
+  and made again; without the account nobody can take it until then (ADR 0047). The name of a site that is blocked, or that reports are waiting about, is held for nobody in any case (ADR 0082). An admin can release it earlier.
 - A former address of the app is reserved like the current one for 90 days after the app last ran there, also when the clock is wrong at
   the start after the move (ADR 0055). An admin can release it earlier
   with a confirmation of its own (`former_app=true`); the address the app has now never (ADR 0052).
@@ -726,7 +726,7 @@ run at once, 4 for one account; lists of files come in pages (ADR 0057).
   interstitial and the other platform pages, never injected into the site's own files
   (rate-limited, no login needed); the report is received by `edge` and queued for the moderators in `app`.
 - Moderator queue; actions: unpublish, delete, ban user, block hash/domain. So far: close with a note, or take the site down, which **blocks** it: it stays offline, whatever its
-  owner does, until a moderator releases it ([ADR 0082](adr/0082-reports-about-sites.md)). Preview, delete, ban and blocklist are part 2 of #55.
+  owner does, until a moderator releases it, and nobody gets its name for 90 days when it is deleted ([ADR 0082](adr/0082-reports-about-sites.md)). Preview, delete, ban and blocklist are part 2 of #55.
 - Blocklist (content hashes, patterns) checked at publish time.
 - Abuse contact and legal pages are configuration for public instances.
 - Optional scanner integration is a later phase.
@@ -1314,7 +1314,7 @@ Hosting ships after auth and quotas on purpose: it is the security-critical part
    runtime and stays a follow-up (#298).
 5. **CLI distribution:** standalone binaries (Linux, Windows, macOS) attached to
    releases; no npm package (changed in draft 0.3, the CLI is Rust now).
-6. **Retention:** audit log 12 months (`STUFFCLOUD_AUDIT_RETENTION_DAYS`, ADR 0035); handled reports 6 months after handling;
+6. **Retention:** audit log 12 months (`STUFFCLOUD_AUDIT_RETENTION_DAYS`, ADR 0035); handled reports 6 months after handling at the latest;
    unhandled reports until handled; no IP addresses in either.
 7. **Public-site interstitial warning:** on by default, the admin can switch it off per
    zone (ADR 0009).

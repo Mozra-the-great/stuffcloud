@@ -38,6 +38,7 @@ For every pull request that touches `crates/edge/src/report_limits.rs`, `crates/
 - [ ] A visitor reads that the report was sent only when it is on the disk.
 - [ ] The directory never has more files than its largest number (one more for the second side), and no file goes to make room for another.
 - [ ] `app` follows no link, waits for no pipe, believes no length and no name, and deletes a file only when the report is in the database or the file is none.
+- [ ] A report that a script sends without the visitor seeing it is refused before it counts for a pace.
 - [ ] The note is made harmless in `core`, and shown as text. It is in no log line, metric or audit row.
 
 ## Requests

@@ -20173,7 +20173,7 @@
               "string",
               "null"
             ],
-            "description": "The login name of the account that can take it; absent when that account is deleted or there was no site, then\nnobody can.",
+            "description": "The login name of the account that can take it; absent when that account is deleted, the site was blocked or reported, or there was\nno site: then nobody can.",
             "example": "alice"
           }
         }
@@ -21732,6 +21732,26 @@
           "other"
         ]
       },
+      "ReasonCount": {
+        "type": "object",
+        "description": "How often a reason was given.",
+        "required": [
+          "reason",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many reports had it, those included that were only counted.",
+            "minimum": 0
+          },
+          "reason": {
+            "$ref": "#/components/schemas/Reason",
+            "description": "The reason."
+          }
+        }
+      },
       "RecoveryCodes": {
         "type": "object",
         "description": "`POST /api/v1/account/recovery-codes`: the one time the codes are shown.",
@@ -21829,7 +21849,7 @@
                 "items": {
                   "$ref": "#/components/schemas/ReportDocument"
                 },
-                "description": "The first reports, the oldest first."
+                "description": "The first reports, and at least one of each reason; the oldest first."
               }
             }
           }
@@ -21892,9 +21912,9 @@
           "reasons": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Reason"
+              "$ref": "#/components/schemas/ReasonCount"
             },
-            "description": "The reasons in the reports that are kept, each once."
+            "description": "The reasons that were given, each once."
           },
           "site": {
             "oneOf": [
@@ -23421,7 +23441,7 @@
               "string",
               "null"
             ],
-            "description": "After a deletion: until when only its owner can take the name again (RFC 3339, UTC). Absent when everybody can as soon as\nthe files are gone."
+            "description": "After a deletion: until when only its owner can take the name again (RFC 3339, UTC), or nobody when the site was blocked. Absent\nwhen everybody can as soon as the files are gone. The name of a site that somebody reported can be held for nobody without a word of it here."
           },
           "resource": {
             "oneOf": [

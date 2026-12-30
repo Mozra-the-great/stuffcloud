@@ -578,7 +578,7 @@ async fn a_deleted_account_leaves_nothing() {
     assert_eq!(told["deleted"]["reset_links"], 1);
     assert_eq!(told["deleted"]["sign_in_changes"], 1);
     assert_eq!(told["deleted"]["sites"], 1);
-    assert_eq!(told["deleted"]["held_names"], 1);
+    assert_eq!(told["deleted"]["held_names"], 2);
     assert_eq!(
         told["affected_tokens"][0]["meta"]["name"],
         "zora-quill-laptop"
@@ -599,6 +599,9 @@ async fn a_deleted_account_leaves_nothing() {
     for removal in app.db.site_removals(0, 9).unwrap() {
         assert!(app.db.removal_done(removal.id).unwrap());
     }
+    // It was blocked, so it is held for nobody after that.
+    let end = EPOCH + 90 * 24 * 60 * 60 * 1000;
+    assert_eq!(app.db.purge_ended_name_holds(end).unwrap(), 2);
     assert_eq!(clean_file(&app.state).await, Some(Traces::Gone));
     assert!(!files_hold(&app, "zora-quill"));
     for table in TABLES {

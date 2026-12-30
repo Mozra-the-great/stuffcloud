@@ -3305,8 +3305,8 @@ export interface components {
              */
             readonly name: string;
             /**
-             * @description The login name of the account that can take it; absent when that account is deleted or there was no site, then
-             *     nobody can.
+             * @description The login name of the account that can take it; absent when that account is deleted, the site was blocked or reported, or there was
+             *     no site: then nobody can.
              * @example alice
              */
             readonly owner?: string | null;
@@ -4102,6 +4102,16 @@ export interface components {
          * @enum {string}
          */
         readonly Reason: "phishing" | "malware" | "illegal" | "rights" | "other";
+        /** @description How often a reason was given. */
+        readonly ReasonCount: {
+            /**
+             * Format: int64
+             * @description How many reports had it, those included that were only counted.
+             */
+            readonly count: number;
+            /** @description The reason. */
+            readonly reason: components["schemas"]["Reason"];
+        };
         /** @description `POST /api/v1/account/recovery-codes`: the one time the codes are shown. */
         readonly RecoveryCodes: {
             /**
@@ -4149,7 +4159,7 @@ export interface components {
              * @description How many others there were; only their number is kept.
              */
             readonly not_kept: number;
-            /** @description The first reports, the oldest first. */
+            /** @description The first reports, and at least one of each reason; the oldest first. */
             readonly reports: readonly components["schemas"]["ReportDocument"][];
         };
         /** @description Everything that was reported about one site until a moderator dealt with it, without the reports themselves. */
@@ -4177,8 +4187,8 @@ export interface components {
             readonly id: number;
             /** @description When the last one came. */
             readonly last_reported_at: string;
-            /** @description The reasons in the reports that are kept, each once. */
-            readonly reasons: readonly components["schemas"]["Reason"][];
+            /** @description The reasons that were given, each once. */
+            readonly reasons: readonly components["schemas"]["ReasonCount"][];
             readonly site?: components["schemas"]["ReportedSite"] | null;
         };
         /** @description One report. It proves nothing about who sent it, and a script of the site itself can send some. */
@@ -4907,8 +4917,8 @@ export interface components {
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
             /**
-             * @description After a deletion: until when only its owner can take the name again (RFC 3339, UTC). Absent when everybody can as soon as
-             *     the files are gone.
+             * @description After a deletion: until when only its owner can take the name again (RFC 3339, UTC), or nobody when the site was blocked. Absent
+             *     when everybody can as soon as the files are gone. The name of a site that somebody reported can be held for nobody without a word of it here.
              */
             readonly name_held_until?: string | null;
             readonly resource?: components["schemas"]["SiteDocument"] | null;

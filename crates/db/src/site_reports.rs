@@ -292,7 +292,7 @@ fn trim_handled(tx: &Transaction<'_>, last: i64) -> Result<(), DbError> {
                  FROM (SELECT c.id, c.handled_at, count(r.id) AS size
                        FROM report_cases c JOIN site_reports r ON r.case_id = c.id
                        WHERE c.handled_at IS NOT NULL GROUP BY c.id))
-             WHERE total > ?2)",
+             WHERE total > ?2 AND id <> ?1)",
         [last, HANDLED_KEPT],
     )?;
     Ok(())

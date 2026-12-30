@@ -61,10 +61,10 @@ Moderators and admins find the reports in the admin area under "Reports", with `
 
 - **Nobody is told about a new report.** Look regularly, or let your monitoring watch `stuffcloud_site_report_cases_open` in `/metrics`: the number of reported sites that wait.
 - While `app` is stopped the reports wait in the directory: 20 about one site and 1 000 altogether, and beyond that only the first one about each site, up to 2 000. After that visitors read that their report could not be sent, and `edge` says so in its log.
-- `stuffcloud_site_reports_stuck` is 1 while `app` cannot read the directory or a file in it, or cannot delete one. The log says which.
+- `stuffcloud_site_reports_stuck` is 1 while `app` cannot read the directory or a file in it, cannot delete one, or has no place for one. The log says which.
 - `app` deletes files with the name of a report, and leaves others alone. They take the place of reports, so put nothing else there.
 - A small file system of its own (16 MB are enough) keeps a taken-over `edge` from filling another disk.
-- A handled report is deleted after 183 days. No address of a visitor is stored anywhere.
+- A handled report is deleted after 183 days, or earlier when there are more than 5 000 handled ones. When 20 000 open ones wait, new ones stay in the directory until somebody handles some. No address of a visitor is stored anywhere.
 
 ## Texts that nobody knows about
 

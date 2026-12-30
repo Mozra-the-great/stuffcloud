@@ -32,8 +32,7 @@ fn person(db: &Database, login: &str) -> i64 {
 
 fn database() -> (tempfile::TempDir, Database, i64) {
     let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(&dir.path().join("changes.db")).unwrap();
-    let _report = db.migrate().unwrap();
+    let db = crate::tests::migrated(&dir.path().join("changes.db"));
     let alice = person(&db, "alice");
     (dir, db, alice)
 }

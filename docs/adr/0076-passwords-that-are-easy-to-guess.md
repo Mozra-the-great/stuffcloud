@@ -110,6 +110,13 @@ The same service offers its hashes for download. An operator can make a file fro
 - **Refusing every password that contains a common word**: would refuse passphrases.
 - **Two ordinary words count as easy too**: a few hundred thousand pairs are not many, but the rule would hit short passphrases, and the waits after wrong passwords (ADR 0005, ADR 0073) make so many guesses slow.
 
+## Addendum: the lists are read once (2026-12-30, #563)
+
+The rule and every verdict stay (60,000 generated passwords with names got the same from both versions), only the work changes. The words are in a tree
+of letters that is built at the first check, so from each place only words are followed that go on with the next character. A
+question about an ordinary word looks only at what lies between its first and its last place. A usual password takes 0.005 ms instead of 0.5,
+and the worst that we know 1.5 ms instead of 5 (release build, one computer). Under Miri the first version took one to two minutes for each password.
+
 ## Links
 
 - [ADR 0005](0005-auth-model.md), [ADR 0063](0063-the-password-of-a-site.md), [docs/security/auth.md](../security/auth.md) (section 6, V6.2)

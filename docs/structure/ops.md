@@ -51,6 +51,7 @@
 - `check_operator_domains.py`: operator-domain gate: domains and e-mail addresses from the Actions secret/variable
   `STUFFCLOUD_FORBIDDEN_DOMAINS`, reduced check without it
 - `dev_stack_smoke.py`: dev stack smoke test
+- `job_times.py`: warns about the jobs of the nightly run that needed more than 80 % of their time limit; ADR 0007
 - `labels.py`: label script (opt-in via `LABELS_ENABLED`)
 - `license-policy.toml`: the policy of `license_gate.py`
 - `license_gate.py`: npm license gate; `license_policy.py`, `npm_licenses.py` and `spdx.py` are its parts

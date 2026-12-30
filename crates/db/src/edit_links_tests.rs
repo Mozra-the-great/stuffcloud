@@ -64,8 +64,7 @@ struct Scene {
 impl Scene {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("links.sqlite3")).unwrap();
-        let _ = db.migrate().unwrap();
+        let db = crate::tests::migrated(&dir.path().join("links.sqlite3"));
         let alice = db
             .create_user("alice", UserKind::Person, Role::User, None, 1)
             .unwrap()

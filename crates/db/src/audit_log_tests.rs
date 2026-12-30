@@ -7,8 +7,7 @@ use super::*;
 
 fn db() -> (tempfile::TempDir, Database) {
     let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(&dir.path().join("audit.sqlite3")).unwrap();
-    let _ = db.migrate().unwrap();
+    let db = crate::tests::migrated(&dir.path().join("audit.sqlite3"));
     (dir, db)
 }
 

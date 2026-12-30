@@ -54,8 +54,7 @@ const fn sites(sites: u32) -> AccountLimits {
 impl Scene {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("limits.sqlite3")).unwrap();
-        let _ = db.migrate().unwrap();
+        let db = crate::tests::migrated(&dir.path().join("limits.sqlite3"));
         for (name, kind) in [
             ("alice", UserKind::Person),
             ("bob", UserKind::Person),

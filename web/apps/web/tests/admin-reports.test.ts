@@ -248,6 +248,17 @@ describe('the requests', () => {
     await expect(readCases(session, 'open', undefined)).resolves.toEqual({ kind });
   });
 
+  it('say when no answer arrives', async () => {
+    const [session] = store((server) => {
+      server.on(ONE, 'lost');
+      server.on(BLOCKS, 'lost');
+      server.on(RELEASE, 'lost');
+    });
+    await expect(readCase(session, 12)).resolves.toEqual({ kind: 'unreachable' });
+    await expect(readBlocked(session, undefined)).resolves.toEqual({ kind: 'unreachable' });
+    await expect(releaseSite(session, SITE)).resolves.toEqual({ kind: 'unreachable' });
+  });
+
   it('read one case', async () => {
     const [session] = store((server) => {
       server.on(ONE, json(whole()), problem(404, 'not-found'), json({}));

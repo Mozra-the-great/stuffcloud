@@ -7,8 +7,9 @@
 //! - A name is refused when a layer reserves it ([`stuffcloud_core::zone::reserved_by`]), when a site has
 //!   it, or while it is held for the last owner of a deleted site. The last two are one answer: that
 //!   somebody deleted a site lately is nobody's business (#457).
-//! - The chosen name of a deleted site is held only when the site was published at least a day before
-//!   ([`Site::name_hold`], ADR 0055). [`Database::finish_publish`] notes the first time.
+//! - The chosen name of a deleted site is held for its last owner only when the site was published at least a day before
+//!   ([`Site::name_hold`], ADR 0055). [`Database::finish_publish`] notes the first time. The name of a site that is blocked or
+//!   that open reports are about is always held, and for nobody (`hold_after`, ADR 0082).
 //! - Nobody gets the name of a deleted site while its files may still be there (`site_removals`, ADR 0056), not
 //!   even its last owner. That is one more case of the same answer.
 //! - An account has at most [`Quotas::sites_per_account`] names, or what its own limit says ([`crate::account_limits`]): its

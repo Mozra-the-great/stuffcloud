@@ -9,7 +9,7 @@
 //!   instance-wide, per zone, or **derived** ([`derived_names`]: the way to the app address and to
 //!   the base of another zone, also to an address the app had). [`reserved_by`] asks the last three.
 //! - A deleted chosen name stays with its last owner for [`NAME_HOLD_DAYS`] days ([`held_until`]) when its site was
-//!   published at least [`NAME_HOLD_AFTER_HOURS`] hours before ([`name_hold`], ADR 0055).
+//!   published at least [`NAME_HOLD_AFTER_HOURS`] hours before ([`name_hold`], ADR 0055). When it was blocked or reported, nobody gets it (ADR 0082).
 //!
 //! Which other zones, sites and accounts there are is known to the store, so the rules about them
 //! (no base twice, no site stranded, accounts that exist) are checked there, in the transaction of

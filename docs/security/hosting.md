@@ -526,7 +526,7 @@ The owner decided all of these on 2026-12-23 (question SF41, option a: as recomm
 | D2 | How does the interstitial remember a visitor? | Not at all: it is shown on every entry from outside, no cookie. | A `__Host-` cookie, shown once per site |
 | D3 | Where is the report button? | A link on the interstitial and the other platform pages, plus the fixed path `/.stuffcloud/report`. | Injecting a button into every HTML page: a site could hide it, and it changes people's files |
 | D4 | Program files from accounts? | Download only. | Refuse everywhere; refuse on public sites |
-| D5 | How long is a deleted chosen name blocked for others? | 90 days, when its site was published at least 24 hours before (since 2026-12-24, ADR 0055). | For good; not at all |
+| D5 | How long is a deleted chosen name blocked for others? | 90 days, when its site was published at least 24 hours before (since 2026-12-24, ADR 0055); always, and for its owner too, when the site is blocked or reports about it wait ([ADR 0082](../adr/0082-reports-about-sites.md)). | For good; not at all |
 | D6 | May the tunnel provider cache public sites? | No. A takedown works at once; all traffic reaches the operator's line. | A few minutes |
 | D7 | May other websites embed files of a site? | No. | Pictures and media of public sites |
 | D8 | Files per site? | 100 anonymous, 5 000 account; the admin can change both. | |

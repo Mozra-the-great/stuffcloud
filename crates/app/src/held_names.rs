@@ -185,7 +185,7 @@ pub(crate) fn release(
         ("after" = Option<String>, Query, description = "Continue after this name (`next` of the page before)"),
     ),
     responses(
-        (status = 200, description = "A page of the names of deleted sites that are held for their last owner (those that were published at least 24 hours before), and of former addresses of this app, by name", body = HeldNameList),
+        (status = 200, description = "A page of the names of deleted sites that are held for their last owner (those that were published at least 24 hours before) or for nobody (those that were blocked or reported), and of former addresses of this app, by name", body = HeldNameList),
         (status = 400, description = "Invalid query (an unknown or repeated parameter, a value that is not allowed)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account or token lacks the permission admin:zones:read", body = ProblemBody, content_type = "application/problem+json"),

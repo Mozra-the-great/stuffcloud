@@ -1291,7 +1291,12 @@ export class AccountApi {
     this.people = this.people.map((one) => (one === stored ? released : one));
     return {
       status: 200,
-      body: { result: 'updated', dry_run: false, resource: this.#account(released) },
+      body: {
+        result: 'updated',
+        dry_run: false,
+        ended_sessions: 0,
+        resource: this.#account(released),
+      },
     };
   }
 

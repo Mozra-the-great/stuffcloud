@@ -543,6 +543,95 @@ fn the_last_usable_admin_keeps_the_role_and_is_refused() {
     assert_eq!(logged_in(complete(&db, &demoted, 6)).user.role, Role::User);
 }
 
+/// The settings ask admins, or everybody, for a second factor, and every account but `root` has used up its time for that.
+fn out_of_time(db: &Database, required_for: &str) {
+    let body = format!(r#"{{"required_for":"{required_for}","deadline_days":1}}"#);
+    let _ = db
+        .put(
+            "settings",
+            "second-factor",
+            &body,
+            &Preconditions::default(),
+            &ctx(None),
+        )
+        .unwrap();
+    let conn = db.lock().unwrap();
+    let _rows = conn
+        .execute(
+            "INSERT INTO factor_times (user_id, length_ms, used_ms, stopped_from)
+             SELECT id, 86400000, 86400000, 0 FROM users WHERE kind = 'person' AND login <> 'root'",
+            [],
+        )
+        .unwrap();
+}
+
+/// The role is settled first: whoever the provider makes a user is not locked for what is asked of admins.
+#[test]
+fn a_demotion_at_the_provider_counts_before_the_lock() {
+    let (_dir, db) = db();
+    let _root = local(&db, "root", Role::Admin);
+    let alice = local(&db, "alice", Role::Admin);
+    let _bot = db
+        .create_user("bot", UserKind::Service, Role::Admin, None, 1)
+        .unwrap();
+    let _identity = link(&db, alice, "s-1", 1);
+    out_of_time(&db, "administrators");
+    assert!(matches!(
+        complete(&db, &person("s-1"), 2),
+        ProviderLogin::FactorOverdue { .. }
+    ));
+    let user = logged_in(complete(&db, &with_role("s-1", Role::User), 3));
+    assert_eq!(user.user.role, Role::User);
+    assert_eq!(user.hold, Hold::None);
+}
+
+/// Where the lock stays, the demotion is written all the same, and so is the refusal.
+#[test]
+fn a_refused_login_still_takes_the_role_away() {
+    let (_dir, db) = db();
+    let _root = local(&db, "root", Role::Admin);
+    let alice = local(&db, "alice", Role::Admin);
+    let _identity = link(&db, alice, "s-1", 1);
+    out_of_time(&db, "everybody");
+    let _bot = db
+        .create_user("bot", UserKind::Service, Role::Admin, None, 1)
+        .unwrap();
+    assert_eq!(
+        complete(&db, &with_role("s-1", Role::User), 2),
+        ProviderLogin::FactorOverdue {
+            user_id: alice,
+            service_accounts_to_check: vec!["bot".to_owned()],
+        }
+    );
+    assert_eq!(role_of(&db, "alice"), Role::User);
+    let said = actions(&db);
+    for action in ["user.role_changed", LOGIN_FACTOR_OVERDUE] {
+        assert_eq!(said.iter().filter(|one| *one == action).count(), 1);
+    }
+    assert!(!said.contains(&"identity.login".to_owned()));
+    assert!(!alive(&db, 1) && !alive(&db, 2));
+}
+
+/// Somebody who becomes an admin again by the provider, with nothing left of the time: refused, with a trace.
+#[test]
+fn a_promotion_at_the_provider_can_end_in_the_lock() {
+    let (_dir, db) = db();
+    let _root = local(&db, "root", Role::Admin);
+    let alice = local(&db, "alice", Role::User);
+    let _identity = link(&db, alice, "s-1", 1);
+    out_of_time(&db, "administrators");
+    let outcome =
+        db.complete_provider_login(&with_role("s-1", Role::Admin), None, &start(2), &T, NOW);
+    assert!(matches!(outcome, Ok(ProviderLogin::FactorOverdue { .. })));
+    assert_eq!(role_of(&db, "alice"), Role::Admin);
+    let said = actions(&db);
+    for action in ["user.role_changed", LOGIN_FACTOR_OVERDUE] {
+        assert_eq!(said.iter().filter(|one| *one == action).count(), 1);
+    }
+    let details = db.person(&login("alice")).unwrap().unwrap();
+    assert!(details.factor_deadline.unwrap().locked);
+}
+
 /// Whoever is no usable admin loses nothing the instance needs, also when there is no usable admin at all.
 #[test]
 fn an_admin_without_a_password_is_demoted_like_anybody() {

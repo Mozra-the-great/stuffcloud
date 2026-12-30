@@ -249,6 +249,7 @@ export const ACTION_TEXTS = {
   'session.ended_by_password_change': 'audit.action.sessionPasswordChange',
   'session.ended_by_password_reset': 'audit.action.sessionPasswordReset',
   'session.ended_remotely': 'audit.action.sessionEndedRemotely',
+  'session.ended_by_release': 'audit.action.sessionFactorRelease',
   'session.ended_by_role_change': 'audit.action.sessionRoleChange',
   'session.ended_by_second_factor_change': 'audit.action.sessionFactorChange',
   'session.evicted': 'audit.action.sessionEvicted',

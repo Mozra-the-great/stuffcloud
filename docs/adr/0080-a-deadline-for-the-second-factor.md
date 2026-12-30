@@ -31,29 +31,32 @@
    | The setting is turned on or reaches more roles | begins for whoever is asked now, or goes on with the rest (decision 5) |
    | A new account, or a role that is asked | begins, or goes on with the rest |
    | The last factor is taken off, by the owner or by `2fa-reset` | begins, or goes on with the rest |
-   | A factor, another role, the setting off, a disabled account | stops |
+   | A factor, another role, the setting off | stops |
+   | The account is disabled | stands still, and that never gives new time (decision 5) |
    | An admin releases the account | begins anew |
 
-5. **The time is used up once.** When it stops, what was used stays used, and it goes on with the rest. An account that lacked nothing for as long as the whole time gets it anew. So setting up a factor and removing it again extends nothing, and neither does the setting off and on. Consequences:
+5. **The time is used up once.** When it stops, what was used stays used, and it goes on with the rest. An account that lacked nothing for as long as the whole time gets it anew. A disabled account that lacks its factor is not one of these, however long it is disabled: its rest stays, and an account whose time was over is locked again once it is enabled. So setting up a factor and removing it again extends nothing, and neither does the setting off and on. Consequences:
    - Turning the setting off lets everybody in at once. Turned on again within that time, it locks those again who were locked before. The answer to the write and the dry run says how many (`factor_demand.locked`), and the admin page says it before saving.
    - Who removes the last factor after having used up the time is locked at once. The page says so before.
    - `2fa-reset` does not give new time by itself, because it would be a way around the deadline that nobody notices. It says so, and `user release` does it.
 6. **Another length.** A longer one counts for everybody whose time is not over. A shorter one counts only for times that begin later: nobody gets less than they were told. What is over stays over until a release.
 7. **After the end** the account is locked:
-   - **A login with the right password answers `403 second-factor-overdue`** and starts no session. So does a login through the provider to an account that has a password here, after the provider said who it is. With a wrong password the answer is the one for an account that does not exist. The attempt does not count as a success, so it does not
+   - **A login with the right password answers `403 second-factor-overdue`** and starts no session. So does a login through the provider to an account that has a password here, after the provider said who it is. The role that the provider says is set before that, because it decides whether a factor is asked for, and it stays when the login is refused: a demotion must not wait for a factor. With a wrong password the answer is the one for an account that does not exist. The attempt does not count as a success, so it does not
      clear the count of wrong passwords. It is audited (`login.second_factor_overdue`, once a minute for an account) and counted.
-   - **A session from before can only log out**, here or everywhere. `GET /auth/session` is public and says `second_factor_overdue`, so the web page can explain it.
+   - **A session from before can only log out**, here or everywhere, without the options that also revoke tokens and end edit links: those need an account that proved more than its password. `GET /auth/session` is public and says `second_factor_overdue`, so the web page can explain it.
    - **It cannot delete itself.** Before the end it can (ADR 0077). Afterwards the password proves too little: the reason for the deadline is that somebody else may know it by then. An admin can delete the account.
    - **An API token** gets the same answer as before the end. It could do nothing then either, and it need not learn more.
    - **A passkey** is a factor, so an account that has one never gets here.
    - **A new password from a reset link** can be set, and unlocks nothing: it proves the mailbox, not a second factor.
    - **Sites stay online and edit links go on working.** They are no login (ADR 0077, decision 10), and visitors have nothing to do with the deadline. An admin who wants them offline disables the account.
 8. **A release** (`POST /api/v1/admin/users/{login}/second-factor/release`, `stuffcloud-app user release <login>`, the list of accounts in the admin area) forgets the count, so the next pass begins it anew with the length that holds then. It works before the end too, can be repeated without harm and has a dry run. It needs a session of an admin who confirmed it a moment ago,
-   never a token, and it is not possible for the own account. It is audited (`user.second_factor_released`). Until the factor is there the password alone is enough again to set one up, so the page advises a new password first when somebody else may know the old one.
+   never a token, and it is not possible for the own account. It is audited (`user.second_factor_released`).
+   - **The sessions of a locked account end with it** (`session.ended_by_release`, `ended_sessions` in the answer). They could only log out, so nobody loses anything, and otherwise whoever holds one could set up a factor with it. Before the end sessions stay: somebody may be setting up a factor in one.
+   - **Until the factor is there the password alone is enough again to set one up.** When somebody else may know it, the order is: a reset link, wait until the new password is set, then the release. The old password works until the link is used. For admins and former admins the link comes from `stuffcloud-app reset-link` on the host (ADR 0037). The page says so.
 9. **Nobody locks the instance out.** An admin whose time is over is not locked while no other usable admin (a person, active, with a password; ADR 0033) is in time or has a factor. That is a part of the same query, not a state, so two admins whose time ends in the same moment both stay open, and each is locked as soon as the other has a factor. They can still do nothing but set one up. On the host,
    `user release`, `settings put second-factor` and `settings delete second-factor` work without any login.
 10. **Who is told.** `GET /account/second-factor` says until when there is time (`set_up_until`), and the page shows it, also before the last factor is turned off. When 7 days are left, or half of the time if that is less, one mail goes out for each count, in German and English and without a link: a mail that asks to log in through a link is what phishing looks like. It waits in the database, so a
-    mailer that is set up later still reminds. The list of accounts says who lacks a factor, until when, and who is locked.
+    mailer that is set up later still reminds. A wait for the next attempt that is longer than any there is comes from a clock that was ahead, and is ignored. The list of accounts says who lacks a factor, until when, and who is locked.
 11. **Accounts without a password stay out**, as in ADR 0077, decision 8 (#526).
 
 ## Consequences
@@ -62,7 +65,7 @@
 - An instance that is switched off every night gives more than 30 calendar days. The date shown is the earliest one, and it moves by the time the app was off.
 - The count is right to about a minute: a factor that was there for less than that between two passes is not seen.
 - A backup that is restored brings its counts back: a release after the backup is lost, and an account that was locked since then has its rest again.
-- The exception of decision 9 leaves one gap: an instance whose admins all let their time pass has admins whose password alone still sets up a factor. An instance that nobody can manage would be worse. The audit log says for each when the time was over.
+- The exception of decision 9 leaves one gap: an instance whose admins all let their time pass has admins whose password alone still sets up a factor. An instance that nobody can manage would be worse. Whoever knows the password of one of them can set up a factor there, and at that moment the other admins whose time is over are locked. The way back is the host: `2fa-reset` and `reset-link` for the account that was taken, `user release` for the others. The audit log says for each when the time was over; that row is written for an admin of this exception too, who is not locked.
 - The query of each request has one more lookup by key for accounts that lack a factor, and one over the admins for an admin whose time is over. A test fixes the plan.
 
 ## Open points

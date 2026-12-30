@@ -120,9 +120,11 @@
 //!                            docs/ACCOUNT-DATA.md); the last admin who can log in stays. No mail is sent. Without
 //!                            STUFFCLOUD_SITES_DIR an account stays while files of its sites are there (#527)
 //! stuffcloud-app user allow-reset-links <login> [--dry-run]
-//! stuffcloud-app user release <login> [--dry-run]
 //!                            reset links of an admin and by mail work again for an account that was an
 //!                            admin (#388, ADR 0037); no route does this
+//! stuffcloud-app user release <login> [--dry-run]
+//!                            the whole time to set up a second factor again, for an account that is locked because that time
+//!                            is over (#566, ADR 0080); its sessions from before end
 //! stuffcloud-app invitation list
 //! stuffcloud-app invitation create [--email <address>] [--hours <n>]
 //! stuffcloud-app invitation revoke <id>
@@ -944,8 +946,14 @@ fn required_line(status: &SecondFactorStatus, now: i64) -> Option<String> {
                 .to_owned(),
         );
     }
+    if status.locked {
+        return Some(
+            "this instance asks a second factor of the account, it has none, and its time to set one up is over: it is locked, can only log out, and its API tokens do nothing; user release gives it the whole time again (settings get second-factor)"
+                .to_owned(),
+        );
+    }
     let time = if until <= now {
-        "its time for that is over, so it is locked, unless no other admin could release it: user release gives it the whole time again".to_owned()
+        "its time for that is over, and it is not locked only because no other admin could release it: user release gives it the whole time again".to_owned()
     } else {
         format!(
             "it has time until {}, then it is locked: user release gives it the whole time again",
@@ -2091,6 +2099,7 @@ mod tests {
             failed_attempts: 0,
             last_failed_at: None,
             set_up_until: Some(1_767_225_600_000),
+            locked: false,
         };
         let line = |required, totp, passkeys| {
             required_line(&status(required, totp, passkeys), 1_767_225_599_999)
@@ -2115,7 +2124,14 @@ mod tests {
             assert!(missing.contains("\nit has time until 2026-01-01T00:00:00Z, then"));
         }
         let over = required_line(&status(true, TotpState::Off, 0), 1_767_225_600_000).unwrap();
-        assert!(over.contains("\nits time for that is over"));
+        assert!(over.contains("\nits time for that is over, and it is not locked only because"));
+        let locked = SecondFactorStatus {
+            locked: true,
+            ..status(true, TotpState::Off, 0)
+        };
+        let locked = required_line(&locked, 1_767_225_600_000).unwrap();
+        assert!(locked.contains("it is locked, can only log out"));
+        assert!(!locked.contains("delete itself"));
     }
 
     /// `2fa-status` after wrong codes in a row: a few are free, then the app is paused, then

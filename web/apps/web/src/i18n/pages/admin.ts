@@ -568,7 +568,7 @@ export const en = {
   'admin.people.releaseOne': 'Give more time to {login} for the second factor',
   'admin.people.askRelease': 'Give {login} the whole time again?',
   'admin.people.releaseWhat':
-    'The account can then set up a second factor again, and is no longer locked for it. Until it has done that, the password alone is enough to set one up: if somebody else may know it, make a link for a new password first.',
+    'The account can then set up a second factor again, and is no longer locked for it. Sessions it had from before it was locked end. Until it has a factor, the password alone is enough to set one up. If somebody else may know the password, make a link for a new one first and wait until the new password is set: the old one works until then. For admins and former admins the operator makes that link on the server, with “stuffcloud-app reset-link”.',
   'admin.people.releaseDone': '{login} has the whole time again to set up a second factor.',
   'admin.people.releaseLost':
     'The server did not answer, so it is not certain whether {login} has more time. Do it again to be sure: it harms nothing.',
@@ -1286,7 +1286,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.people.releaseOne': 'Mehr Zeit geben für den zweiten Faktor von {login}',
   'admin.people.askRelease': '{login} noch einmal die ganze Zeit geben?',
   'admin.people.releaseWhat':
-    'Dann kann das Konto wieder einen zweiten Faktor einrichten und ist nicht mehr deswegen gesperrt. Bis das geschehen ist, reicht dafür das Passwort allein: Wenn es jemand anders kennen könnte, erstelle zuerst einen Link für ein neues Passwort.',
+    'Dann kann das Konto wieder einen zweiten Faktor einrichten und ist nicht mehr deswegen gesperrt. Sitzungen von vor der Sperre enden. Bis es einen Faktor hat, reicht dafür das Passwort allein. Wenn jemand anders das Passwort kennen könnte, erstelle zuerst einen Link für ein neues und warte, bis es gesetzt ist: Bis dahin gilt das alte. Für Admins und frühere Admins erstellt der Betreiber den Link auf dem Server, mit „stuffcloud-app reset-link“.',
   'admin.people.releaseDone':
     '{login} hat wieder die ganze Zeit, um einen zweiten Faktor einzurichten.',
   'admin.people.releaseLost':

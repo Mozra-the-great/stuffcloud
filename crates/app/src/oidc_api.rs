@@ -267,6 +267,18 @@ async fn log_in(
 
 /// The answer to a login that ended: with a session, or with the one refusal, booked for the client address
 /// and for the account it names.
+/// Says that a login took the role of an admin away and service accounts stay that may have to go too.
+fn report_demotion(user_id: i64, service_accounts: &[String]) {
+    if !service_accounts.is_empty() {
+        tracing::warn!(
+            target: "stuffcloud::security",
+            user_id,
+            service_accounts = service_accounts.len(),
+            "a login through the provider took the role of an admin away: look at the service accounts and their tokens, which stay"
+        );
+    }
+}
+
 async fn answer_login(
     state: &AppState,
     mut reservation: Reservation<'_>,
@@ -289,14 +301,7 @@ async fn answer_login(
                 }
             }
             reservation.succeeded(now);
-            if !service_accounts_to_check.is_empty() {
-                tracing::warn!(
-                    target: "stuffcloud::security",
-                    user_id,
-                    service_accounts = service_accounts_to_check.len(),
-                    "a login through the provider took the role of an admin away: look at the service accounts and their tokens, which stay"
-                );
-            }
+            report_demotion(user_id, &service_accounts_to_check);
             let mut response = logged_in_response(state, StatusCode::OK, &session, tokens, None)?;
             clear_provider_cookie(response.headers_mut());
             return Ok(response);
@@ -306,7 +311,11 @@ async fn answer_login(
             REASON_PROVIDER_NO_ACCOUNT
         }
         // The provider knows who it is, so nothing counts against anybody, and the person may read why.
-        ProviderLogin::FactorOverdue => {
+        ProviderLogin::FactorOverdue {
+            user_id,
+            service_accounts_to_check,
+        } => {
+            report_demotion(user_id, &service_accounts_to_check);
             reservation.refund();
             note_rejection(state, SECOND_FACTOR_OVERDUE, method);
             return Err(Problem::factor_overdue());

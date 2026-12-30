@@ -61,9 +61,9 @@ fn the_reminder_comes_a_week_before_or_at_half_of_a_short_time() {
 
 #[test]
 fn a_count_begins_with_the_first_look_that_finds_something_lacking() {
-    assert_eq!(FactorTime::look(None, false, LENGTH, 0, 7), None);
+    assert_eq!(FactorTime::look(None, Need::Met, LENGTH, 0, 7), None);
     assert_eq!(
-        FactorTime::look(None, true, LENGTH, 0, 7),
+        FactorTime::look(None, Need::Lacks, LENGTH, 0, 7),
         Some(FactorTime::begin(LENGTH, 7))
     );
 }
@@ -72,28 +72,28 @@ fn a_count_begins_with_the_first_look_that_finds_something_lacking() {
 fn a_look_that_finds_nothing_new_changes_nothing() {
     for time in [running(5, 500), running(0, 0), running(LENGTH, 500)] {
         assert_eq!(
-            FactorTime::look(Some(time), true, LENGTH, 600, 700),
+            FactorTime::look(Some(time), Need::Lacks, LENGTH, 600, 700),
             Some(time)
         );
     }
     let time = stopped(5, 500);
     assert_eq!(
-        FactorTime::look(Some(time), false, LENGTH, 600, 700),
+        FactorTime::look(Some(time), Need::Met, LENGTH, 600, 700),
         Some(time)
     );
 }
 
 #[test]
 fn a_count_stops_and_goes_on_with_the_rest() {
-    let halt = FactorTime::look(Some(running(5, 500)), false, LENGTH, 600, 700);
+    let halt = FactorTime::look(Some(running(5, 500)), Need::Met, LENGTH, 600, 700);
     assert_eq!(halt, Some(stopped(205, 700)));
-    let on = FactorTime::look(halt, true, LENGTH, 800, 900);
+    let on = FactorTime::look(halt, Need::Lacks, LENGTH, 800, 900);
     assert_eq!(on, Some(running(205, 900)));
     // More than there is cannot be used up.
-    let over = FactorTime::look(Some(running(5, 0)), false, LENGTH, 0, 2 * LENGTH);
+    let over = FactorTime::look(Some(running(5, 0)), Need::Met, LENGTH, 0, 2 * LENGTH);
     assert_eq!(over, Some(stopped(LENGTH, 2 * LENGTH)));
     assert_eq!(
-        FactorTime::look(over, true, LENGTH, 0, 2 * LENGTH + 1),
+        FactorTime::look(over, Need::Lacks, LENGTH, 0, 2 * LENGTH + 1),
         Some(running(LENGTH, 2 * LENGTH + 1)),
         "a factor for a moment gives nothing back"
     );
@@ -102,22 +102,57 @@ fn a_count_stops_and_goes_on_with_the_rest() {
 #[test]
 fn a_whole_time_without_lacking_anything_gives_it_anew() {
     let time = Some(stopped(LENGTH, 500));
-    for lacks in [false, true] {
-        let just_before = FactorTime::look(time, lacks, LENGTH, 0, 500 + LENGTH - 1).unwrap();
+    for need in [Need::Met, Need::Lacks, Need::LacksDisabled] {
+        let just_before = FactorTime::look(time, need, LENGTH, 0, 500 + LENGTH - 1).unwrap();
         assert!(just_before.is_over(500 + LENGTH - 1));
     }
     let end = 500 + LENGTH;
-    assert_eq!(FactorTime::look(time, false, LENGTH, 0, end), None);
+    for need in [Need::Met, Need::LacksDisabled] {
+        assert_eq!(FactorTime::look(time, need, LENGTH, 0, end), None);
+    }
     assert_eq!(
-        FactorTime::look(time, true, LENGTH, 0, end),
+        FactorTime::look(time, Need::Lacks, LENGTH, 0, end),
         Some(FactorTime::begin(LENGTH, end))
     );
 }
 
 #[test]
+fn a_disabled_account_keeps_its_rest_for_ever() {
+    let look = |time, need, shows| FactorTime::look(time, need, LENGTH, shows, shows);
+    assert_eq!(look(None, Need::LacksDisabled, 7), None);
+    for used in [205, LENGTH] {
+        let time = FactorTime {
+            counting: Counting::Paused,
+            ..running(used, 0)
+        };
+        let paused = Some(time);
+        assert_eq!(
+            look(Some(running(used - 200, 500)), Need::LacksDisabled, 700),
+            paused
+        );
+        assert_eq!(
+            look(Some(stopped(used, 500)), Need::LacksDisabled, 700),
+            paused
+        );
+        assert_eq!(look(paused, Need::LacksDisabled, 9 * LENGTH), paused);
+        assert_eq!(time.left(i64::MAX), LENGTH - used);
+        assert!(!time.reminds(i64::MAX));
+        assert_eq!(
+            look(paused, Need::Lacks, 9 * LENGTH),
+            Some(running(used, 9 * LENGTH))
+        );
+        // With a factor the whole time begins to count from there.
+        assert_eq!(
+            look(paused, Need::Met, 9 * LENGTH),
+            Some(stopped(used, 9 * LENGTH))
+        );
+    }
+}
+
+#[test]
 fn a_longer_time_counts_for_who_is_not_over_it_and_a_shorter_one_for_nobody() {
     let changed = |time: FactorTime, length: i64, was: i64| {
-        FactorTime::look(Some(time), true, length, was, was)
+        FactorTime::look(Some(time), Need::Lacks, length, was, was)
             .unwrap()
             .length
     };
@@ -130,7 +165,7 @@ fn a_longer_time_counts_for_who_is_not_over_it_and_a_shorter_one_for_nobody() {
     assert_eq!(
         FactorTime::look(
             Some(time),
-            true,
+            Need::Lacks,
             2 * LENGTH,
             LENGTH - 1,
             LENGTH + DAY_MS / 24

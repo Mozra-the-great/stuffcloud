@@ -166,6 +166,8 @@ pub struct SecondFactorStatus {
     /// Until when an account without a second factor has time to set one up (Unix milliseconds), or would have if it lost
     /// the one it has: a time that has passed when all of it is used up. `None`: nobody asks one of it ([`crate::factor_times`]).
     pub set_up_until: Option<i64>,
+    /// Whether the account is locked, because that time is over (ADR 0080).
+    pub locked: bool,
 }
 
 /// Result of [`Database::begin_totp`].
@@ -872,6 +874,7 @@ pub(crate) fn status(
         passkeys: count_passkeys(conn, user_id)?,
         required: deadline.is_some(),
         set_up_until: deadline.map(|deadline| deadline.until(now)),
+        locked: deadline.is_some_and(|deadline| deadline.locked),
     })
 }
 

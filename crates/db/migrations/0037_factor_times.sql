@@ -9,7 +9,7 @@ CREATE TABLE factor_times (
     length_ms     INTEGER NOT NULL CHECK (length_ms > 0),
     used_ms       INTEGER NOT NULL CHECK (used_ms BETWEEN 0 AND length_ms),
     -- What the clock showed that counts only while the app runs (`factor_clock_*` in `instance_state`) when the count began to run,
-    -- or when it stopped.
+    -- or when it stopped. Neither: the account is disabled, and lacks the factor.
     running_from  INTEGER,
     stopped_from  INTEGER,
     -- When the app noticed that the time was over (Unix milliseconds). It decides nothing.
@@ -18,7 +18,7 @@ CREATE TABLE factor_times (
     mail          INTEGER NOT NULL DEFAULT 1 CHECK (mail BETWEEN 1 AND 2),
     mail_failures INTEGER NOT NULL DEFAULT 0 CHECK (mail_failures >= 0),
     mail_next_at  INTEGER NOT NULL DEFAULT 0,
-    CHECK ((running_from IS NULL) <> (stopped_from IS NULL))
+    CHECK (running_from IS NULL OR stopped_from IS NULL)
 ) STRICT;
 
 -- Whether another admin is still in time is asked with every request of an admin whose time is over.

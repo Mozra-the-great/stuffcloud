@@ -131,6 +131,17 @@ async fn the_last_moment_and_the_first_one_after_it() {
         .await
         .assert_problem(403, OVERDUE);
     }
+    // Signing out everywhere takes nothing else along.
+    for along in ["revoke_tokens=true", "end_edit_links=true"] {
+        let path = format!("{SESSIONS}?{along}");
+        app.call(Method::DELETE, &path, &before.write_headers(), None)
+            .await
+            .assert_problem(403, OVERDUE);
+        assert_eq!(
+            read(&app, &before, SESSION).await.json()["authenticated"],
+            true
+        );
+    }
     let headers = browser.write_headers();
     let out = app.call(Method::DELETE, SESSION, &headers, None).await;
     assert!(out.status.is_success(), "{}", out.text());
@@ -202,12 +213,16 @@ async fn a_reset_link_changes_the_password_and_opens_nothing() {
 #[tokio::test]
 async fn an_admin_gives_a_new_time_of_the_same_length() {
     let (app, _root) = instance().await;
-    let (user, browser) = person(&app, "alice", Role::User).await;
+    let (user, _browser) = person(&app, "alice", Role::User).await;
     keep_time(&app.state).await.unwrap();
-    run(&app, DAY).await;
+    run(&app, DAY - 1).await;
+    let before = entered(&app, &login(&app, "alice", PASSPHRASE).await, &user);
+    run(&app, 1).await;
     let dry = release(&app, &fresh(&app), "?dry_run=true").await;
     assert_eq!(dry.status, 200, "{}", dry.text());
     assert_eq!(dry.json()["dry_run"], true);
+    // The one from before the end, and the first one, whose own time is over but whose row is still there.
+    assert_eq!(dry.json()["ended_sessions"], 2);
     assert_eq!(
         dry.json()["resource"]["meta"]["second_factor_overdue"],
         false
@@ -220,6 +235,7 @@ async fn an_admin_gives_a_new_time_of_the_same_length() {
     let done = release(&app, &fresh(&app), "").await;
     assert_eq!(done.status, 200, "{}", done.text());
     assert_eq!(done.json()["result"], "updated");
+    assert_eq!(done.json()["ended_sessions"], 2);
     let end = rfc3339(EPOCH + 2 * DAY).unwrap();
     assert_eq!(meta(&app).await["second_factor_until"], json!(end));
     assert_eq!(
@@ -248,8 +264,9 @@ async fn an_admin_gives_a_new_time_of_the_same_length() {
     let shown = meta(&app).await;
     assert_eq!(shown["second_factor_overdue"], false);
     assert_eq!(shown.get("second_factor_until"), None);
-    // The session from before the end is the account's again.
-    assert_eq!(read(&app, &browser, SESSION).await.status, 200);
+    // The session from before the end is none any more: it would have got the new time too.
+    let session = read(&app, &before, SESSION).await.json();
+    assert_eq!(session["authenticated"], false);
 }
 
 /// Who may do it: an admin with a fresh proof, for somebody else.

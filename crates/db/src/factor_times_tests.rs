@@ -318,27 +318,51 @@ fn a_new_length() {
     assert_eq!(app.hold(alice), Hold::Locked, "only a release helps");
 }
 
-/// While an account is disabled nobody can set its factor up, so its time stands still.
+/// While an account is disabled nobody can set its factor up, so its time stands still. That is not the same as lacking nothing:
+/// however long it lasts, what is used stays used.
 #[test]
-fn a_disabled_account_loses_no_time() {
+fn a_disabled_account_loses_no_time_and_gains_none() {
     let mut app = App::new();
     let _root = app.person("root", Role::Admin);
-    let alice = app.person("alice", Role::User);
+    let over = app.person("alice", Role::User);
     app.asks(RequiredFor::Everybody, 1);
     let _pass = app.pass();
-    let disabled = |at: Option<i64>| {
-        let conn = app.db.lock().unwrap();
-        let _rows = conn
-            .execute(
-                "UPDATE users SET disabled_at = ?2 WHERE id = ?1",
-                params![alice, at],
-            )
-            .unwrap();
-    };
-    disabled(Some(1));
-    let _pass = app.pass();
+    let _pass = app.run(4 * HOUR_MS);
+    let rest = app.person("bob", Role::User);
     let _pass = app.run(20 * HOUR_MS);
-    assert_eq!(app.left(alice), Some(DAY));
+    assert_eq!(app.left(over), Some(0));
+    let left = app.left(rest).unwrap();
+    assert!(left > 0);
+    let disabled = |app: &App, at: Option<i64>| {
+        let conn = app.db.lock().unwrap();
+        for id in [over, rest] {
+            let _rows = conn
+                .execute(
+                    "UPDATE users SET disabled_at = ?2 WHERE id = ?1",
+                    params![id, at],
+                )
+                .unwrap();
+        }
+    };
+    for wait in [HOUR_MS, 3 * DAY] {
+        disabled(&app, Some(1));
+        let _pass = app.pass();
+        let _pass = app.run(wait);
+        assert_eq!((app.left(over), app.left(rest)), (Some(0), Some(left)));
+        disabled(&app, None);
+        assert_eq!(app.hold(over), Hold::Locked);
+        assert_eq!(app.pass(), FactorPass::default(), "nothing begins anew");
+        assert_eq!((app.left(over), app.left(rest)), (Some(0), Some(left)));
+        assert_eq!(app.hold(over), Hold::Locked);
+        assert_eq!(app.hold(rest), Hold::SettingUp);
+    }
+    // A factor counts as one while the account is disabled, too.
+    app.add_app(rest);
+    disabled(&app, Some(1));
+    let _pass = app.pass();
+    let _pass = app.run(DAY);
+    app.drop_app(rest);
+    assert_eq!(app.left(rest), Some(DAY));
 }
 
 #[test]
@@ -361,7 +385,10 @@ fn a_release_gives_the_whole_time() {
             .unwrap()
     };
     assert_eq!(release(Some(alice), false), FactorRelease::OwnAccount);
-    let FactorRelease::Released(change, account) = release(None, true) else {
+    let FactorRelease::Released {
+        change, account, ..
+    } = release(None, true)
+    else {
         panic!("not released");
     };
     assert_eq!(change, Change::Updated);
@@ -369,14 +396,14 @@ fn a_release_gives_the_whole_time() {
     assert_eq!((deadline.left, deadline.locked), (DAY, false));
     assert_eq!(app.hold(alice), Hold::Locked, "a dry run");
     assert_eq!(app.count(FACTOR_TIME_RELEASED), 0);
-    let FactorRelease::Released(change, _account) = release(Some(robot), false) else {
+    let FactorRelease::Released { change, .. } = release(Some(robot), false) else {
         panic!("not released");
     };
     assert_eq!(change, Change::Updated);
     assert_eq!(app.hold(alice), Hold::SettingUp);
     assert_eq!(app.count(FACTOR_TIME_RELEASED), 1);
     // Nothing is counted yet, so there is nothing to give.
-    let FactorRelease::Released(change, _account) = release(None, false) else {
+    let FactorRelease::Released { change, .. } = release(None, false) else {
         panic!("not released");
     };
     assert_eq!(change, Change::Unchanged);
@@ -389,6 +416,45 @@ fn a_release_gives_the_whole_time() {
     assert_eq!(app.hold(alice), Hold::SettingUp);
     assert_eq!(app.run(1).over, 1);
     assert_eq!(app.hold(alice), Hold::Locked);
+}
+
+/// The sessions of a locked account could only log out. They do not come back to life with the new time.
+#[test]
+fn a_release_ends_the_sessions_of_a_locked_account_only() {
+    let mut app = App::new();
+    let _root = app.person("root", Role::Admin);
+    let alice = app.person("alice", Role::User);
+    app.asks(RequiredFor::Everybody, 1);
+    let _pass = app.pass();
+    let _one = app.session(alice, 1);
+    let _two = app.session(alice, 2);
+    let open = |app: &App| {
+        [1, 2].map(|byte| {
+            matches!(
+                app.db.find_session(&hash(byte), &T, app.now).unwrap(),
+                SessionLookup::Active(_)
+            )
+        })
+    };
+    let ended = |app: &App, dry_run| {
+        let login = Login::parse("alice").unwrap();
+        match app.db.release_factor_time(&login, None, &app.ctx(dry_run)) {
+            Ok(FactorRelease::Released { ended_sessions, .. }) => ended_sessions,
+            _ => panic!("not released"),
+        }
+    };
+    let _pass = app.run(DAY - 1);
+    assert_eq!(ended(&app, false), 0, "she may be setting one up");
+    assert_eq!(open(&app), [true, true]);
+    let _pass = app.pass();
+    let _pass = app.run(DAY);
+    assert_eq!(app.hold(alice), Hold::Locked);
+    assert_eq!(ended(&app, true), 2);
+    assert_eq!(open(&app), [true, true], "a dry run");
+    assert_eq!(app.count(FACTOR_TIME_SESSIONS_ENDED), 0);
+    assert_eq!(ended(&app, false), 2);
+    assert_eq!(open(&app), [false, false]);
+    assert_eq!(app.count(FACTOR_TIME_SESSIONS_ENDED), 1);
 }
 
 /// Admins whose time is over at the same moment stay open; with one who is in time they are locked.
@@ -521,10 +587,12 @@ fn the_query_is_the_rule() {
             Counting::Since(5_000),
             Counting::StoppedSince(0),
             Counting::StoppedSince(100),
+            Counting::Paused,
         ] {
             let (running, stopped) = match counting {
                 Counting::Since(from) => (Some(from), None),
                 Counting::StoppedSince(from) => (None, Some(from)),
+                Counting::Paused => (None, None),
             };
             let _rows = conn
                 .execute(
@@ -642,6 +710,39 @@ fn a_reminder_before_the_end() {
     assert_eq!(due(&app, Round::First), [alice]);
     let _pass = app.run(DAY / 2);
     assert!(due(&app, Round::First).is_empty(), "too late to remind");
+}
+
+/// The wait for the next attempt is a time of day. One from a clock that was far ahead is not waited for.
+#[test]
+fn a_clock_that_was_ahead_does_not_swallow_the_reminder() {
+    let mut app = App::new();
+    let alice = app.person("alice", Role::User);
+    app.asks(RequiredFor::Everybody, 1);
+    let _pass = app.pass();
+    let _pass = app.run(DAY / 2);
+    let right = app.now;
+    let next_at = |at: i64| {
+        let conn = app.db.lock().unwrap();
+        let _rows = conn
+            .execute("UPDATE factor_times SET mail_next_at = ?1", [at])
+            .unwrap();
+    };
+    for (at, due) in [
+        (right, true),
+        (right + 1, false),
+        (right + NOTICE_ATTEMPT_MS, false),
+        (right + NOTICE_ATTEMPT_MS + 1, true),
+        (right + 4_000 * DAY, true),
+    ] {
+        next_at(at);
+        let found = app
+            .db
+            .due_factor_reminders(Round::First, 10, right)
+            .unwrap();
+        assert_eq!(found == [alice], due, "{}", at - right);
+    }
+    let begun = app.db.begin_factor_reminder(alice, right).unwrap();
+    assert!(begun.is_some());
 }
 
 /// What an admin and the account read.

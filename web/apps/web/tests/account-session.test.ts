@@ -795,18 +795,20 @@ describe('a session that is out of time for a second factor (ADR 0080)', () => {
     server.on(LOGIN, overdue());
     await expect(session.signIn('alice', PASSWORD)).resolves.toEqual({ kind: 'overdue' });
     expect(session.view).toEqual({ kind: 'signed-out' });
-    expect(document.body.textContent).not.toContain(SAID);
+    expect(toasts).toHaveLength(0);
   });
 
   it('is what a page hears that is open', async () => {
-    const said = vi.spyOn(toast, 'warn');
     const { server, session } = setup();
     server.on(READ, signedIn());
-    server.on('GET /account', overdue());
+    server.on('GET /account', overdue(), overdue());
     await session.read();
     await session.ask((client) => client.GET('/api/v1/account'));
-    expect(said).toHaveBeenCalledTimes(1);
-    expect(said.mock.calls[0]?.[0]).toContain(SAID);
-    said.mockRestore();
+    await session.ask((client) => client.GET('/api/v1/account'));
+    // Once, however often it is heard, and until it is closed.
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]?.message).toContain(SAID);
+    expect(toasts[0]?.duration).toBe(0);
+    expect(toasts[0]?.key).toBe('second-factor');
   });
 });

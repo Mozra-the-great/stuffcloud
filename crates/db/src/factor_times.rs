@@ -12,15 +12,15 @@
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use stuffcloud_core::account::{Identifier, Login};
 use stuffcloud_core::body::{Writable, parse_stored};
-use stuffcloud_core::factor_deadline::{Counting, FactorTime, until};
+use stuffcloud_core::factor_deadline::{Counting, FactorTime, Need, until};
 use stuffcloud_core::policy::Hold;
 use stuffcloud_core::required_factor::RequiredFactor;
 use stuffcloud_core::session::UserKind;
 use stuffcloud_core::sign_in_change::NOTICE_ATTEMPT_MS;
 
 use crate::accounts::read_record;
-use crate::admin_accounts::read_details;
-use crate::auth::{USER_KIND, audit};
+use crate::admin_accounts::{is_disabled, read_details};
+use crate::auth::{USER_KIND, audit, end_all};
 use crate::required_factors::{hold_of, lacks_factor, lacks_factor_column, needs_factor};
 use crate::site_life::{ClockNames, clock, read_clock};
 use crate::store::{Change, WriteContext, finish};
@@ -30,6 +30,8 @@ use crate::{AccountDetails, Database, DbError, Round};
 pub const FACTOR_TIME_OVER: &str = "user.second_factor_overdue";
 /// Audit action: somebody gave an account the whole time anew.
 pub const FACTOR_TIME_RELEASED: &str = "user.second_factor_released";
+/// Audit action: the sessions that a locked account had from before ended when it was released.
+pub const FACTOR_TIME_SESSIONS_ENDED: &str = "session.ended_by_release";
 /// Audit action of a login that proved who it is and was refused because of it, at most once a minute for an account.
 pub const LOGIN_FACTOR_OVERDUE: &str = "login.second_factor_overdue";
 
@@ -92,8 +94,15 @@ pub struct FactorReminder {
 /// Result of [`Database::release_factor_time`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FactorRelease {
-    /// The account has the whole time again (or would have, in a dry run). `Unchanged`: nothing was used up.
-    Released(Change, Box<AccountDetails>),
+    /// The account has the whole time again (or would have, in a dry run).
+    Released {
+        /// `Unchanged`: nothing was used up.
+        change: Change,
+        /// How many sessions from before ended: those of an account that was locked.
+        ended_sessions: usize,
+        /// The account after it.
+        account: Box<AccountDetails>,
+    },
     /// No account has this login name.
     NotFound,
     /// The account is a service account.
@@ -113,7 +122,7 @@ fn time_of(row: &Row<'_>, first: usize) -> rusqlite::Result<Option<FactorTime>> 
     };
     let counting = match column(2)? {
         Some(from) => Counting::Since(from),
-        None => Counting::StoppedSince(column(3)?.unwrap_or_default()),
+        None => column(3)?.map_or(Counting::Paused, Counting::StoppedSince),
     };
     Ok(Some(FactorTime {
         length,
@@ -159,7 +168,7 @@ pub(crate) fn deadline_of(
     // As the next pass will find it: a longer time counts at once.
     let time = FactorTime::look(
         stored,
-        lacks_factor(conn, user_id)?,
+        need_of(lacks_factor(conn, user_id)?, is_disabled(conn, user_id)?),
         length,
         clock.shows,
         clock.shows,
@@ -177,6 +186,7 @@ fn write(tx: &Transaction<'_>, user_id: i64, time: &FactorTime, anew: bool) -> R
     let (running, stopped) = match time.counting {
         Counting::Since(from) => (Some(from), None),
         Counting::StoppedSince(from) => (None, Some(from)),
+        Counting::Paused => (None, None),
     };
     if anew {
         let _rows = tx.execute("DELETE FROM factor_times WHERE user_id = ?1", [user_id])?;
@@ -192,18 +202,25 @@ fn write(tx: &Transaction<'_>, user_id: i64, time: &FactorTime, anew: bool) -> R
     Ok(())
 }
 
+const fn need_of(lacks: bool, disabled: bool) -> Need {
+    match (lacks, disabled) {
+        (true, false) => Need::Lacks,
+        (true, true) => Need::LacksDisabled,
+        (false, _) => Need::Met,
+    }
+}
+
 /// An account that lacks a factor, or has a count.
 struct Counted {
     user_id: i64,
-    /// Whether its count has to run: it lacks a factor, and somebody can log in to set one up.
-    runs: bool,
+    need: Need,
     time: Option<FactorTime>,
     noticed: bool,
 }
 
 fn counted(tx: &Transaction<'_>) -> Result<Vec<Counted>, DbError> {
     let mut statement = tx.prepare_cached(&format!(
-        "SELECT id, lacks AND disabled_at IS NULL, length_ms, used_ms, running_from, stopped_from, over_at IS NOT NULL
+        "SELECT id, lacks, disabled_at IS NOT NULL, length_ms, used_ms, running_from, stopped_from, over_at IS NOT NULL
          FROM (SELECT u.id, u.disabled_at, {lacks} AS lacks, {TIME}, f.over_at
                FROM users u LEFT JOIN factor_times f ON f.user_id = u.id WHERE u.kind = 'person')
          WHERE lacks OR length_ms IS NOT NULL ORDER BY id",
@@ -212,17 +229,20 @@ fn counted(tx: &Transaction<'_>) -> Result<Vec<Counted>, DbError> {
     let rows = statement.query_map([], |row| {
         Ok(Counted {
             user_id: row.get(0)?,
-            runs: row.get(1)?,
-            time: time_of(row, 2)?,
-            noticed: row.get(6)?,
+            need: need_of(row.get(1)?, row.get(2)?),
+            time: time_of(row, 3)?,
+            noticed: row.get(7)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+const _: () = assert!(NOTICE_ATTEMPT_MS == 1_200_000);
+
 /// The accounts whose reminder is due when the time of day is `?1` and the count is not over: of the account `?2` or of all.
+/// No wait is longer than [`NOTICE_ATTEMPT_MS`]: a later time comes from a clock that was ahead, and is not waited for.
 const DUE: &str = "FROM factor_times f JOIN users u ON u.id = f.user_id
-     WHERE f.mail = 1 AND f.mail_next_at <= ?1 AND f.running_from IS NOT NULL AND u.disabled_at IS NULL
+     WHERE f.mail = 1 AND NOT f.mail_next_at BETWEEN ?1 + 1 AND ?1 + 1200000 AND f.running_from IS NOT NULL AND u.disabled_at IS NULL
        AND (?2 IS NULL OR u.id = ?2)";
 
 impl Database {
@@ -246,7 +266,7 @@ impl Database {
         let shows = read_clock(&tx, FACTOR_CLOCK, now)?.shows;
         for account in accounts {
             let user_id = account.user_id;
-            let after = FactorTime::look(account.time, account.runs, length, was, shows);
+            let after = FactorTime::look(account.time, account.need, length, was, shows);
             let Some(time) = after else {
                 let _rows = tx.execute("DELETE FROM factor_times WHERE user_id = ?1", [user_id])?;
                 continue;
@@ -257,7 +277,7 @@ impl Database {
             }
             if anew {
                 pass.begun = pass.begun.saturating_add(1);
-            } else if account.runs && !account.noticed && time.is_over(shows) {
+            } else if account.need == Need::Lacks && !account.noticed && time.is_over(shows) {
                 pass.over = pass.over.saturating_add(1);
                 let _rows = tx.execute(
                     "UPDATE factor_times SET over_at = ?2 WHERE user_id = ?1",
@@ -279,7 +299,7 @@ impl Database {
 
     /// Gives a person the whole time to set up a second factor anew, as `ctx.actor`: what an admin does for somebody who is locked.
     /// `own_id` is the account that asks (`None` for the operator's command line): nobody does it for themselves.
-    /// It forgets the count, whether it is over or not; the next pass begins a new one when the account still lacks a factor.
+    /// The sessions of an account that is locked end. It forgets the count, whether it is over or not; the next pass begins a new one when the account still lacks a factor.
     ///
     /// # Errors
     ///
@@ -302,6 +322,19 @@ impl Database {
         if own_id == Some(user_id) {
             return Ok(FactorRelease::OwnAccount);
         }
+        // Whoever was logged in before could only log out. With the new time these sessions could set up a factor, and nobody knows whose
+        // they are.
+        let ended = if hold_of(&tx, user_id)? == Hold::Locked {
+            end_all(
+                &tx,
+                user_id,
+                ctx.actor.as_deref(),
+                FACTOR_TIME_SESSIONS_ENDED,
+                ctx.now,
+            )?
+        } else {
+            0
+        };
         let forgotten = tx.execute("DELETE FROM factor_times WHERE user_id = ?1", [user_id])?;
         let change = if forgotten > 0 {
             audit(
@@ -318,7 +351,11 @@ impl Database {
         };
         let account = read_details(&tx, user_id)?;
         finish(tx, ctx.dry_run)?;
-        Ok(FactorRelease::Released(change, Box::new(account)))
+        Ok(FactorRelease::Released {
+            change,
+            ended_sessions: ended,
+            account: Box::new(account),
+        })
     }
 
     /// The accounts, at most `limit`, to which a reminder is due: their time is nearly over.

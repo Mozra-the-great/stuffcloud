@@ -4461,7 +4461,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The account has the whole time to set up a second factor again (settings group second-factor), and is no longer locked for it. Until it has set one up, whoever knows its password can do that: if somebody else may know it, make a reset link first",
+            "description": "The account has the whole time to set up a second factor again (settings group second-factor), and is no longer locked for it; the sessions it had from before end when it was locked. Until it has set one up, whoever knows its password can do that. If somebody else may know it, make a reset link, wait until the new password is set, and release the account then: the old password works until the link is used",
             "content": {
               "application/json": {
                 "schema": {
@@ -6679,7 +6679,7 @@
             }
           },
           "403": {
-            "description": "Origin or CSRF check failed",
+            "description": "Origin or CSRF check failed, or the account is locked because its time to set up a second factor is over and the request asks for more than ending the sessions (second-factor-overdue)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19309,12 +19309,19 @@
         "required": [
           "result",
           "dry_run",
+          "ended_sessions",
           "resource"
         ],
         "properties": {
           "dry_run": {
             "type": "boolean",
             "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "ended_sessions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many sessions ended (or would, in a dry run): those that an account had from before it was locked.",
+            "minimum": 0
           },
           "resource": {
             "$ref": "#/components/schemas/AdminAccountDocument",

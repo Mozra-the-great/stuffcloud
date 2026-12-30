@@ -267,7 +267,8 @@ An admin asks admins or everybody for a second factor at `/admin/second-factor` 
 Look at `stuffcloud-app secrets status` before: with a secrets key that is configured but not usable nobody can set up an authenticator app, and where the app address
 cannot have passkeys either (an IP address, or `http://`), everybody without a factor is held. Then repair the key file and restart, or delete the setting on the host.
 Whoever has set up none after `deadline_days` (30 by default, counted while the app runs) is locked until an admin gives new time in the list of accounts, or
-`stuffcloud-app user release <login>` does on the host (ADR 0080). The last admin who can log in is never locked for it.
+`stuffcloud-app user release <login>` does on the host (ADR 0080). An admin is locked only while another admin who can log in is in time or has a factor, and one that nobody uses counts too:
+when that one cannot help, `user release` on the host does.
 
 An admin switches tools off at `/admin/tools`. On the host, settings groups are read and written with `stuffcloud-app settings get|put|delete <group>`; `put` reads the
 JSON document of the API from stdin, for example `echo '{"disabled": ["jwt"]}' | stuffcloud-app settings put

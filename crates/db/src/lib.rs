@@ -114,8 +114,8 @@ pub use auth::{
 pub use caller::{ActingSession, Credential, CredentialKind, Lost};
 pub use edit_links::{ActingLink, EDIT_LINK_REMOVED, EDIT_LINK_SET, EditLink, edit_link_actor};
 pub use factor_times::{
-    FACTOR_TIME_OVER, FACTOR_TIME_RELEASED, FactorDeadline, FactorPass, FactorRelease,
-    FactorReminder, LOGIN_FACTOR_OVERDUE,
+    FACTOR_TIME_OVER, FACTOR_TIME_RELEASED, FACTOR_TIME_SESSIONS_ENDED, FactorDeadline, FactorPass,
+    FactorRelease, FactorReminder, LOGIN_FACTOR_OVERDUE,
 };
 pub use held_names::{
     APP_ADDRESS_KIND, HELD_NAME_KIND, HeldNamePage, NameRelease, NameReleased, OwnedHold, RELEASED,

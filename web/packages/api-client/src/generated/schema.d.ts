@@ -3054,6 +3054,11 @@ export interface components {
         readonly FactorReleased: {
             /** @description Whether this was a dry run (then nothing was changed). */
             readonly dry_run: boolean;
+            /**
+             * Format: int64
+             * @description How many sessions ended (or would, in a dry run): those that an account had from before it was locked.
+             */
+            readonly ended_sessions: number;
             /** @description The account after it. */
             readonly resource: components["schemas"]["AdminAccountDocument"];
             /** @description `updated`: the account has the whole time again; `unchanged`: nothing of it was used up. */
@@ -8900,7 +8905,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description The account has the whole time to set up a second factor again (settings group second-factor), and is no longer locked for it. Until it has set one up, whoever knows its password can do that: if somebody else may know it, make a reset link first */
+            /** @description The account has the whole time to set up a second factor again (settings group second-factor), and is no longer locked for it; the sessions it had from before end when it was locked. Until it has set one up, whoever knows its password can do that. If somebody else may know it, make a reset link, wait until the new password is set, and release the account then: the old password works until the link is used */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -10538,7 +10543,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Origin or CSRF check failed */
+            /** @description Origin or CSRF check failed, or the account is locked because its time to set up a second factor is over and the request asks for more than ending the sessions (second-factor-overdue) */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;

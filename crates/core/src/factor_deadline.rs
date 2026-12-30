@@ -7,6 +7,7 @@
 //!   right after the start, therefore locks nobody.
 //! - **Time is used up once.** A factor, a setting that asks nothing and another role stop the count, and it goes on with the
 //!   rest when the account lacks a factor again. Only an account that lacked nothing for as long as the whole time gets it anew.
+//!   Being disabled is not that: it stops the count and gives nothing back, however long it lasts.
 //! - **A longer time counts for everybody who is not over it yet, a shorter one only for a count that begins later**: nobody gets less
 //!   than what they were told.
 //! - **What is used up stays used up** until somebody releases the account, which forgets the count, or the account lacks nothing for long.
@@ -17,13 +18,26 @@ use crate::site_state::MAX_GRACE_STEP_MS;
 /// The latest that an account is reminded: with so much time left (7 days), or with half of the whole time when that is less.
 pub const REMINDER_MS: i64 = 7 * DAY_MS;
 
-/// Whether the count of an account goes on. Each has what the clock showed when that began.
+/// What an account is like at a look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// It lacks the factor it needs, and somebody can log in to set one up: its time runs.
+    Lacks,
+    /// It lacks one, and nobody can log in: it is disabled. Its time stands still, and that brings nothing back.
+    LacksDisabled,
+    /// It has one, or needs none.
+    Met,
+}
+
+/// Whether the count of an account goes on. Two of them have what the clock showed when that began.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Counting {
     /// The account lacks the factor it needs.
     Since(i64),
-    /// It lacks nothing, or nobody can log in to it.
+    /// It lacks nothing. As long as the whole time, and the count is forgotten.
     StoppedSince(i64),
+    /// It lacks the factor and is disabled.
+    Paused,
 }
 
 /// The count of one account, in milliseconds of the clock that runs with the app.
@@ -53,7 +67,7 @@ impl FactorTime {
     pub fn left(&self, shows: i64) -> i64 {
         let running = match self.counting {
             Counting::Since(from) => shows.saturating_sub(from).max(0),
-            Counting::StoppedSince(_) => 0,
+            Counting::StoppedSince(_) | Counting::Paused => 0,
         };
         self.length
             .saturating_sub(self.used)
@@ -76,17 +90,17 @@ impl FactorTime {
             && left <= REMINDER_MS.min(self.length / 2)
     }
 
-    /// The count at a look at the accounts. `before`: what was known; `lacks`: whether the count has to go on; `length`: how much time
+    /// The count at a look at the accounts. `before`: what was known; `need`: what the account is like now; `length`: how much time
     /// the settings give now; `was` and `shows`: the clock at the look before and now. `None`: there is nothing to know any more.
     #[must_use]
     pub fn look(
         before: Option<Self>,
-        lacks: bool,
+        need: Need,
         length: i64,
         was: i64,
         shows: i64,
     ) -> Option<Self> {
-        let anew = lacks.then_some(Self::begin(length, shows));
+        let anew = (need == Need::Lacks).then_some(Self::begin(length, shows));
         let Some(mut time) = before else {
             return anew;
         };
@@ -94,19 +108,24 @@ impl FactorTime {
         if !time.is_over(was) {
             time.length = time.length.max(length);
         }
-        match time.counting {
-            Counting::Since(_) if !lacks => Some(Self {
-                used: time.length.saturating_sub(time.left(shows)),
-                counting: Counting::StoppedSince(shows),
-                ..time
-            }),
-            Counting::StoppedSince(from) if shows.saturating_sub(from) >= time.length => anew,
-            Counting::StoppedSince(_) if lacks => Some(Self {
-                counting: Counting::Since(shows),
-                ..time
-            }),
-            _goes_on => Some(time),
+        if let Counting::StoppedSince(from) = time.counting
+            && shows.saturating_sub(from) >= time.length
+        {
+            return anew;
         }
+        let counting = match (need, time.counting) {
+            (Need::Lacks, Counting::Since(_)) | (Need::Met, Counting::StoppedSince(_)) => {
+                return Some(time);
+            }
+            (Need::Lacks, _) => Counting::Since(shows),
+            (Need::LacksDisabled, _) => Counting::Paused,
+            (Need::Met, _) => Counting::StoppedSince(shows),
+        };
+        Some(Self {
+            used: time.length.saturating_sub(time.left(shows)),
+            counting,
+            ..time
+        })
     }
 }
 

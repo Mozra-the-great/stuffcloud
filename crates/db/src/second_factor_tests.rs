@@ -285,6 +285,7 @@ fn an_account_starts_without_a_second_factor() {
             passkeys: 0,
             required: false,
             set_up_until: None,
+            locked: false,
         }
     );
     assert!(!db.has_second_factor(alice.id).unwrap());
@@ -374,6 +375,7 @@ fn enrolment_is_pending_until_a_code_confirms_it() {
             passkeys: 0,
             required: false,
             set_up_until: None,
+            locked: false,
         }
     );
     assert!(db.has_second_factor(alice.id).unwrap());
@@ -1279,6 +1281,7 @@ fn switching_the_second_factor_off_removes_everything_and_ends_other_sessions() 
             passkeys: 0,
             required: false,
             set_up_until: None,
+            locked: false,
         }
     );
     assert!(!db.has_second_factor(alice.id).unwrap());
@@ -2788,6 +2791,7 @@ fn a_pending_enrolment_expires_to_the_millisecond() {
             passkeys: 0,
             required: false,
             set_up_until: None,
+            locked: false,
         }
     );
     // One millisecond earlier it is still good.
@@ -3273,6 +3277,7 @@ fn migrations_five_and_six_keep_the_rows_of_an_existing_database() {
             passkeys: 0,
             required: false,
             set_up_until: None,
+            locked: false,
         }
     );
     assert_eq!(last_step_of(&db, &alice), Some(step_at(NOW / 1000)));

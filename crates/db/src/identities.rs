@@ -149,8 +149,14 @@ pub enum ProviderLogin {
     Disabled(i64),
     /// The groups would take the role from the account with this id, the last usable admin.
     LastAdmin(i64),
-    /// The account lacks the second factor it needs, and its time to set one up is over (ADR 0080): no session starts.
-    FactorOverdue,
+    /// The account lacks the second factor it needs, and its time to set one up is over (ADR 0080): no session starts. The role that the
+    /// provider says is set all the same.
+    FactorOverdue {
+        /// The account.
+        user_id: i64,
+        /// As for [`ProviderLogin::LoggedIn`].
+        service_accounts_to_check: Vec<String>,
+    },
 }
 
 /// Result of [`Database::link_identity`].
@@ -423,6 +429,12 @@ impl Database {
         if is_disabled(&tx, user_id)? {
             return Ok(ProviderLogin::Disabled(user_id));
         }
+        let user = read_user(&tx, user_id)?.ok_or(DbError::UnknownUser(user_id))?;
+        let service_accounts_to_check = match settle_role(&tx, &user, person.role, now)? {
+            RoleOfLogin::Settled(names) => names,
+            RoleOfLogin::LastAdmin => return Ok(ProviderLogin::LastAdmin(user_id)),
+        };
+        // After the role, which decides whether a factor is asked for. The new role stays, whatever becomes of the login.
         if hold_of(&tx, user_id)? == Hold::Locked {
             let _is_noted = audit_sparsely(
                 &tx,
@@ -433,13 +445,11 @@ impl Database {
                 &user_id.to_string(),
             )?;
             tx.commit()?;
-            return Ok(ProviderLogin::FactorOverdue);
+            return Ok(ProviderLogin::FactorOverdue {
+                user_id,
+                service_accounts_to_check,
+            });
         }
-        let user = read_user(&tx, user_id)?.ok_or(DbError::UnknownUser(user_id))?;
-        let service_accounts_to_check = match settle_role(&tx, &user, person.role, now)? {
-            RoleOfLogin::Settled(names) => names,
-            RoleOfLogin::LastAdmin => return Ok(ProviderLogin::LastAdmin(user_id)),
-        };
         let _rows = tx.execute(
             "UPDATE oidc_identities SET last_login_at = ?1 WHERE id = ?2",
             params![now, id],

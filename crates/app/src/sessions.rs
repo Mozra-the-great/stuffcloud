@@ -284,6 +284,10 @@ async fn end_all_sessions(state: &AppState, request: Request<Body>) -> Result<Re
     let session = caller.session().cloned().ok_or_else(no_session)?;
     let query = SessionsQuery::parse(parts.uri.query())
         .map_err(|error| Problem::with_detail(ProblemKind::BadRequest, error.to_string()))?;
+    // Signing out harms nobody. This would, and whoever holds a session of a locked account has proved too little for it (ADR 0080).
+    if session.hold == Hold::Locked && (query.revoke_tokens || query.end_edit_links) {
+        return Err(Problem::factor_overdue());
+    }
     let now = state.now_millis();
     let user_id = session.user.id;
     let counts = state.clone();
@@ -319,7 +323,7 @@ async fn end_all_sessions(state: &AppState, request: Request<Body>) -> Result<Re
         (status = 200, description = "Every session of the account has ended (and with `revoke_tokens=true` every API token is revoked, with `end_edit_links=true` every edit link has ended); both cookies are deleted", body = EndedSessions),
         (status = 400, description = "Malformed or unknown query parameter", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "There is no session", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 403, description = "Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Origin or CSRF check failed, or the account is locked because its time to set up a second factor is over and the request asks for more than ending the sessions (second-factor-overdue)", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn delete_sessions(State(state): State<AppState>, request: Request<Body>) -> Response {

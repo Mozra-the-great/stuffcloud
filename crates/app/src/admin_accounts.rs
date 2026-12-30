@@ -182,6 +182,8 @@ pub struct FactorReleased {
     pub result: WriteChange,
     /// Whether this was a dry run (then nothing was changed).
     pub dry_run: bool,
+    /// How many sessions ended (or would, in a dry run): those that an account had from before it was locked.
+    pub ended_sessions: u64,
     /// The account after it.
     pub resource: AdminAccountDocument,
 }
@@ -361,9 +363,14 @@ pub fn release_factor(
         .release_factor_time(&parsed, own_id, ctx)
         .map_err(|error| Problem::database(&error))?
     {
-        FactorRelease::Released(change, account) => Ok(FactorReleased {
+        FactorRelease::Released {
+            change,
+            ended_sessions,
+            account,
+        } => Ok(FactorReleased {
             result: change.into(),
             dry_run: ctx.dry_run,
+            ended_sessions: u64::try_from(ended_sessions).unwrap_or(u64::MAX),
             resource: document(&account, ctx.now)?,
         }),
         FactorRelease::NotFound => Err(not_found(login)),
@@ -528,7 +535,7 @@ async fn release_inner(
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
     ),
     responses(
-        (status = 200, description = "The account has the whole time to set up a second factor again (settings group second-factor), and is no longer locked for it. Until it has set one up, whoever knows its password can do that: if somebody else may know it, make a reset link first", body = FactorReleased),
+        (status = 200, description = "The account has the whole time to set up a second factor again (settings group second-factor), and is no longer locked for it; the sessions it had from before end when it was locked. Until it has set one up, whoever knows its password can do that. If somebody else may know it, make a reset link, wait until the new password is set, and release the account then: the old password works until the link is used", body = FactorReleased),
         (status = 400, description = "Malformed or unknown query parameter", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account lacks the permission admin:users:write, the session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),

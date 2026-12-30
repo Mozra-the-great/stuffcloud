@@ -1094,8 +1094,8 @@ describe('more time for a second factor (#566, ADR 0080)', () => {
 
   it('says until when, up to that moment', () => {
     const before = new Date(new Date(CREATED).getTime() - 1);
-    expect(factorText({ ...PERSON, factorUntil: new Date(CREATED) }, before)).toMatch(
-      /^Missing, time until .*2026/,
+    expect(factorText({ ...PERSON, factorUntil: new Date(CREATED) }, before)).toBe(
+      'Missing, time until Dec 20, 2026',
     );
   });
 
@@ -1144,7 +1144,9 @@ describe('more time for a second factor (#566, ADR 0080)', () => {
     expect(screen.getAllByRole('button', { name: /more time/ })).toHaveLength(1);
     await press(user, 'Give more time to bob for the second factor');
     expect(document.activeElement).toBe(await heading('Give bob the whole time again?'));
-    expect(screen.getByText(/make a link for a new password first\.$/)).toBeTruthy();
+    expect(
+      screen.getByText(/wait until the new password is set: the old one works until then\./),
+    ).toBeTruthy();
     expect(server.operations()).not.toContain(RELEASE);
     server.on(LIST, people([account('bob')]));
     await press(user, 'Give more time');

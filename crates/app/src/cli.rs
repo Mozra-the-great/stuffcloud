@@ -122,6 +122,9 @@
 //! stuffcloud-app user allow-reset-links <login> [--dry-run]
 //!                            reset links of an admin and by mail work again for an account that was an
 //!                            admin (#388, ADR 0037); no route does this
+//! stuffcloud-app user release <login> [--dry-run]
+//!                            the whole time to set up a second factor again, for an account that is locked because that time
+//!                            is over (#566, ADR 0080); its sessions from before end
 //! stuffcloud-app invitation list
 //! stuffcloud-app invitation create [--email <address>] [--hours <n>]
 //! stuffcloud-app invitation revoke <id>
@@ -201,7 +204,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | caddyfile | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | session list <login> | session end <login> <id> | session end-all <login> [--revoke-tokens] [--end-edit-links] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | limits get <login> | limits put <login> [--dry-run] < <document> | usage list [--after <next>] [--limit <n>] | usage disk | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | zone held-names <domain> [--after <name>] [--limit <n>] | zone release-name <domain> <name> [--former-app] [--dry-run] | site list [--after <id>] [--limit <n>] [--hosting allowed|lost] | site get <id> | site take-down <id> [--dry-run] | site delete <id> [--dry-run] | site set-password <id> [--dry-run] < <document> | site remove-password <id> [--dry-run] | site set-edit-link <id> [--dry-run] | site remove-edit-link <id> [--dry-run] | site replace-keys [--dry-run] | site settle-texts read [--dry-run] | site settle-texts unread [--dry-run] | site check-archive <file> | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]\n\nsettings put texts: texts above 2000 text_kilobytes need more memory of the server, up to 40 MB for each 1000 more";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | caddyfile | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | session list <login> | session end <login> <id> | session end-all <login> [--revoke-tokens] [--end-edit-links] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | user release <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | limits get <login> | limits put <login> [--dry-run] < <document> | usage list [--after <next>] [--limit <n>] | usage disk | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | zone held-names <domain> [--after <name>] [--limit <n>] | zone release-name <domain> <name> [--former-app] [--dry-run] | site list [--after <id>] [--limit <n>] [--hosting allowed|lost] | site get <id> | site take-down <id> [--dry-run] | site delete <id> [--dry-run] | site set-password <id> [--dry-run] < <document> | site remove-password <id> [--dry-run] | site set-edit-link <id> [--dry-run] | site remove-edit-link <id> [--dry-run] | site replace-keys [--dry-run] | site settle-texts read [--dry-run] | site settle-texts unread [--dry-run] | site check-archive <file> | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]\n\nsettings put texts: texts above 2000 text_kilobytes need more memory of the server, up to 40 MB for each 1000 more";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -908,7 +911,8 @@ fn second_factor<E: Environment + ?Sized>(
                 status.passkeys,
                 status.recovery_codes_remaining,
                 window_line(window).map_or_else(String::new, |line| format!("\n{line}")),
-                required_line(&status).map_or_else(String::new, |line| format!("\n{line}"))
+                required_line(&status, SystemClock.now_millis())
+                    .map_or_else(String::new, |line| format!("\n{line}"))
             ))
         }
         SecondFactorAction::Reset => {
@@ -917,7 +921,7 @@ fn second_factor<E: Environment + ?Sized>(
                 .map_err(|error| error.to_string())?;
             if removed {
                 Ok(format!(
-                    "the second factor of {:?} is off, its passkeys are removed and every session of the account has ended; the person logs in with the password (reset-link makes a new one) and can enrol again\nits API tokens and its links to a sign-in provider stay: if somebody else had the account, look at them too (token list {}, identity list {})",
+                    "the second factor of {:?} is off, its passkeys are removed and every session of the account has ended; the person logs in with the password (reset-link makes a new one) and can enrol again; where the settings ask for a second factor, its time for that goes on with the rest (user get), and user release gives it the whole time\nits API tokens and its links to a sign-in provider stay: if somebody else had the account, look at them too (token list {}, identity list {})",
                     login.as_str(),
                     login.as_str(),
                     login.as_str()
@@ -932,18 +936,33 @@ fn second_factor<E: Environment + ?Sized>(
     }
 }
 
-/// The line of `2fa-status` for an account that the settings ask a second factor of (ADR 0077).
-fn required_line(status: &SecondFactorStatus) -> Option<&'static str> {
-    let has_one = status.totp == TotpState::Active || status.passkeys > 0;
-    match (status.required, has_one) {
-        (false, _) => None,
-        (true, true) => {
-            Some("this instance asks a second factor of the account (settings get second-factor)")
-        }
-        (true, false) => Some(
-            "this instance asks a second factor of the account, and it has none: after the login it can only set one up, log out or delete itself, and its API tokens do nothing (settings get second-factor)",
-        ),
+/// The line of `2fa-status` at `now` for an account that the settings ask a second factor of (ADR 0077), with the time it has for it
+/// (ADR 0080).
+fn required_line(status: &SecondFactorStatus, now: i64) -> Option<String> {
+    let until = status.set_up_until.filter(|_until| status.required)?;
+    if status.totp == TotpState::Active || status.passkeys > 0 {
+        return Some(
+            "this instance asks a second factor of the account (settings get second-factor)"
+                .to_owned(),
+        );
     }
+    if status.locked {
+        return Some(
+            "this instance asks a second factor of the account, it has none, and its time to set one up is over: it is locked, can only log out, and its API tokens do nothing; user release gives it the whole time again (settings get second-factor)"
+                .to_owned(),
+        );
+    }
+    let time = if until <= now {
+        "its time for that is over, and it is not locked only because no other admin could release it: user release gives it the whole time again".to_owned()
+    } else {
+        format!(
+            "it has time until {}, then it is locked: user release gives it the whole time again",
+            crate::resource::rfc3339(until).unwrap_or_default()
+        )
+    };
+    Some(format!(
+        "this instance asks a second factor of the account, and it has none: after the login it can only set one up, log out or delete itself, and its API tokens do nothing (settings get second-factor)\n{time}"
+    ))
 }
 
 /// The line of `2fa-status` about wrong codes in a row: the count and what it means now (ADR 0020
@@ -2079,8 +2098,12 @@ mod tests {
             recovery_codes_generated_at: None,
             failed_attempts: 0,
             last_failed_at: None,
+            set_up_until: Some(1_767_225_600_000),
+            locked: false,
         };
-        let line = |required, totp, passkeys| required_line(&status(required, totp, passkeys));
+        let line = |required, totp, passkeys| {
+            required_line(&status(required, totp, passkeys), 1_767_225_599_999)
+        };
         for (totp, passkeys) in [
             (TotpState::Off, 0),
             (TotpState::Active, 0),
@@ -2088,15 +2111,27 @@ mod tests {
         ] {
             assert_eq!(line(false, totp, passkeys), None);
         }
-        let asks =
-            Some("this instance asks a second factor of the account (settings get second-factor)");
+        let asks = Some(
+            "this instance asks a second factor of the account (settings get second-factor)"
+                .to_owned(),
+        );
         assert_eq!(line(true, TotpState::Active, 0), asks);
         assert_eq!(line(true, TotpState::Off, 1), asks);
         assert_eq!(line(true, TotpState::Pending, 1), asks);
         for totp in [TotpState::Off, TotpState::Pending] {
             let missing = line(true, totp, 0).unwrap();
             assert!(missing.contains("and it has none: after the login it can only set one up"));
+            assert!(missing.contains("\nit has time until 2026-01-01T00:00:00Z, then"));
         }
+        let over = required_line(&status(true, TotpState::Off, 0), 1_767_225_600_000).unwrap();
+        assert!(over.contains("\nits time for that is over, and it is not locked only because"));
+        let locked = SecondFactorStatus {
+            locked: true,
+            ..status(true, TotpState::Off, 0)
+        };
+        let locked = required_line(&locked, 1_767_225_600_000).unwrap();
+        assert!(locked.contains("it is locked, can only log out"));
+        assert!(!locked.contains("delete itself"));
     }
 
     /// `2fa-status` after wrong codes in a row: a few are free, then the app is paused, then
@@ -2261,7 +2296,7 @@ mod tests {
         assert_eq!(code, EXIT_OK, "{err}");
         assert_eq!(
             out.trim_end(),
-            "the second factor of \"alice\" is off, its passkeys are removed and every session of the account has ended; the person logs in with the password (reset-link makes a new one) and can enrol again\nits API tokens and its links to a sign-in provider stay: if somebody else had the account, look at them too (token list alice, identity list alice)"
+            "the second factor of \"alice\" is off, its passkeys are removed and every session of the account has ended; the person logs in with the password (reset-link makes a new one) and can enrol again; where the settings ask for a second factor, its time for that goes on with the rest (user get), and user release gives it the whole time\nits API tokens and its links to a sign-in provider stay: if somebody else had the account, look at them too (token list alice, identity list alice)"
         );
         assert!(!db.has_second_factor(alice.id).unwrap());
         let (_, out, _) = call(&["2fa-status", "alice"], &env);

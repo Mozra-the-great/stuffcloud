@@ -69,6 +69,8 @@ const en = {
     'Authenticator app: the secret it shares with the server (encrypted if the operator has set up a key for that), when it was set up and last used, and wrong codes with their time, for {time}. The rest is kept until you turn it off.',
   'privacy.signIn.codes':
     'Recovery codes: as hashes, and which were used and when. Kept until you have new ones or turn the second factor off.',
+  'privacy.signIn.deadline':
+    'Time for a second factor, if this server asks you for one and you have none: how much of it is used up, and whether a mail reminded you. Kept until you have needed none, or had one, for as long as that time.',
   'privacy.signIn.links':
     'Links: a reset link as a hash for at most {reset}; an invitation as a hash for at most {invitation}, with the e-mail address it is for, if it is for one. The open step between password and second factor: at most {step}.',
   'privacy.signIn.tokens':
@@ -225,6 +227,8 @@ const de: Readonly<Record<keyof typeof en, string>> = {
     'Authenticator-App: das Geheimnis, das sie mit dem Server teilt (verschlüsselt, wenn der Betreiber einen Schlüssel dafür eingerichtet hat), wann sie eingerichtet und zuletzt benutzt wurde, und falsche Codes mit ihrer Zeit für {time}. Das Übrige bleibt, bis du sie abschaltest.',
   'privacy.signIn.codes':
     'Wiederherstellungscodes: als Hash, und welche wann benutzt wurden. Bleiben, bis du neue hast oder den zweiten Faktor abschaltest.',
+  'privacy.signIn.deadline':
+    'Zeit für einen zweiten Faktor, wenn dieser Server einen von dir verlangt und du keinen hast: wie viel davon aufgebraucht ist und ob dich eine Mail erinnert hat. Bleibt, bis du so lange keinen gebraucht oder einen gehabt hast, wie diese Zeit dauert.',
   'privacy.signIn.links':
     'Links: ein Link zum Zurücksetzen als Hash für höchstens {reset}; eine Einladung als Hash für höchstens {invitation}, mit der E-Mail-Adresse, für die sie gilt, falls sie nur für eine gilt. Der offene Schritt zwischen Passwort und zweitem Faktor: höchstens {step}.',
   'privacy.signIn.tokens':

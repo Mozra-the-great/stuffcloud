@@ -26,6 +26,7 @@ use stuffcloud_core::session::{Role, UserKind, latest_start};
 
 use crate::accounts::{INVITATION_KIND, read_record};
 use crate::auth::{USER_KIND, audit, audit_change, change_role, end_all, user_from};
+use crate::factor_times::{FactorDeadline, deadline_of};
 use crate::hosting_periods::HostingMoves;
 use crate::passkeys::second_step_on;
 use crate::routes::{answers_for_routes, moved_sites, owns_sites, served_sites};
@@ -56,6 +57,8 @@ pub struct AccountDetails {
     /// When it last stopped being an admin; `None`: it never was one, is one now, or the operator
     /// allowed reset links again ([`Database::allow_reset_links`]).
     pub admin_until: Option<i64>,
+    /// How much time it has to set up the second factor it needs and lacks; `None`: it lacks none.
+    pub factor_deadline: Option<FactorDeadline>,
 }
 
 impl AccountDetails {
@@ -210,14 +213,16 @@ fn details(conn: &Connection, row: RawAccount) -> Result<AccountDetails, DbError
         admin_until,
         has_password,
     ) = row;
+    let second_factor = second_step_on(conn, id)?;
     Ok(AccountDetails {
         user: user_from(id, login, &kind, &role, created_at)?,
         email,
         updated_at,
         disabled_at,
         has_password,
-        second_factor: second_step_on(conn, id)?,
+        second_factor,
         admin_until,
+        factor_deadline: deadline_of(conn, id)?.filter(|_deadline| !second_factor),
     })
 }
 

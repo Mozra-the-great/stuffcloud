@@ -27,6 +27,7 @@ use std::fmt;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use stuffcloud_core::account::{Email, Identifier, Login};
+use stuffcloud_core::policy::Hold;
 use stuffcloud_core::session::{HOUR_MS, Role, SignedInWith, Timeouts, UserKind, latest_start};
 use stuffcloud_core::sign_in_change::SignInChange;
 
@@ -36,7 +37,9 @@ use crate::auth::{
     read_user, user_from,
 };
 use crate::edit_links::end_account_links;
+use crate::factor_times::LOGIN_FACTOR_OVERDUE;
 use crate::passkeys::{IsUsable, has_usable_passkey, second_step_on};
+use crate::required_factors::hold_of;
 use crate::second_factor::{
     LOGIN_SECOND_STEP_STARTED, forget_challenges, insert_challenge, is_active, purge_challenges,
     purge_pending_totp, purge_window_failures,
@@ -309,6 +312,9 @@ pub enum PasswordLogin {
     /// The password changed after it was checked (a reset or a change committed in between):
     /// nothing was written, the login failed.
     PasswordChanged,
+    /// The account lacks the second factor it needs, and its time to set one up is over (ADR 0080): no session starts. Only an
+    /// admin or the operator changes that.
+    FactorOverdue,
 }
 
 /// The stored password (its PHC string) of an account, if it has one. A disabled account counts as
@@ -688,7 +694,8 @@ impl Database {
     /// Completes a login whose password matched, in one write transaction, but only while the
     /// stored hash is still `login.verified`: records the time of use and the new hash
     /// (`login.rehash`), then opens the challenge when the account has a second factor, which is noted as
-    /// [`LOGIN_SECOND_STEP_STARTED`] at most once a minute, or starts the session when it has none. When the password changed after it was checked (a reset or
+    /// [`LOGIN_SECOND_STEP_STARTED`] at most once a minute, or starts the session when it has none.
+    /// It starts none when the time to set one up is over ([`PasswordLogin::FactorOverdue`]). When the password changed after it was checked (a reset or
     /// a change committed during the slow check), nothing is written and the login fails
     /// ([`PasswordLogin::PasswordChanged`]): it neither starts a session for the old password nor
     /// overwrites the new password with a hash of the old one (#307).
@@ -731,6 +738,17 @@ impl Database {
                     passkey: has_usable_passkey(&tx, user_id, login.is_usable, None)?,
                 },
             }
+        } else if hold_of(&tx, user_id)? == Hold::Locked {
+            // The trace of it for the admin: somebody knows the password.
+            let _is_noted = audit_sparsely(
+                &tx,
+                now,
+                Some(&actor(user_id)),
+                LOGIN_FACTOR_OVERDUE,
+                USER_KIND,
+                &user_id.to_string(),
+            )?;
+            PasswordLogin::FactorOverdue
         } else {
             PasswordLogin::Session(insert_session(
                 &tx,

@@ -93,6 +93,19 @@ describe('pathAfterSignIn', () => {
   });
 });
 
+describe('the way of an account that is locked (ADR 0080)', () => {
+  it.each(['/tools', '/account/passkeys', '/account/data'])('from %s is one page', (path) => {
+    expect(pathAfterSignIn({ kind: 'factor-overdue' }, path)).toBe(
+      withNext('/account/second-factor', path),
+    );
+  });
+
+  it('stays at that page', () => {
+    const path = '/account/second-factor?next=%2Fadmin';
+    expect(pathAfterSignIn({ kind: 'factor-overdue' }, path)).toBe(path);
+  });
+});
+
 describe('returnPath', () => {
   it('takes a path of the app, with its query and without its fragment', () => {
     expect(target('/')).toBe('/');

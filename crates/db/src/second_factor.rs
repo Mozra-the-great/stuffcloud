@@ -64,8 +64,8 @@ use crate::accounts::stored_password;
 use crate::auth::{
     SESSION_KIND, USER_KIND, actor, audit, audit_sparsely, insert_session, rotate_in,
 };
+use crate::factor_times::deadline_of;
 use crate::passkeys::{IsUsable, count_passkeys, remove_all, second_step_is_stuck, second_step_on};
-use crate::required_factors::needs_factor;
 use crate::sign_in_changes::record as record_change;
 use crate::totp_secrets;
 use crate::{Database, DbError, NewSession, Rotation, Session, TokenHash};
@@ -163,6 +163,11 @@ pub struct SecondFactorStatus {
     pub passkeys: usize,
     /// Whether the account needs a second factor, whether it has one or not ([`crate::required_factors`]).
     pub required: bool,
+    /// Until when an account without a second factor has time to set one up (Unix milliseconds), or would have if it lost
+    /// the one it has: a time that has passed when all of it is used up. `None`: nobody asks one of it ([`crate::factor_times`]).
+    pub set_up_until: Option<i64>,
+    /// Whether the account is locked, because that time is over (ADR 0080).
+    pub locked: bool,
 }
 
 /// Result of [`Database::begin_totp`].
@@ -857,6 +862,7 @@ pub(crate) fn status(
         [user_id],
         |row| row.get(0),
     )?;
+    let deadline = deadline_of(conn, user_id)?;
     Ok(SecondFactorStatus {
         totp,
         enabled_at,
@@ -866,7 +872,9 @@ pub(crate) fn status(
             .map_err(|_range| DbError::Corrupt("a stored failure count is out of range"))?,
         last_failed_at,
         passkeys: count_passkeys(conn, user_id)?,
-        required: needs_factor(conn, user_id)?,
+        required: deadline.is_some(),
+        set_up_until: deadline.map(|deadline| deadline.until(now)),
+        locked: deadline.is_some_and(|deadline| deadline.locked),
     })
 }
 

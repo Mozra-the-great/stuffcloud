@@ -18,7 +18,10 @@ use crate::accounts::{
     ACCOUNT_PATH, LOGIN_PATH, PASSWORD_PATH, REGISTER_PATH, RESET_PATH, change_password,
     get_account, login, register, reset_password,
 };
-use crate::admin_accounts::{USER_PATH, USERS_PATH, get_user, list_users, put_user};
+use crate::admin_accounts::{
+    USER_FACTOR_RELEASE_PATH, USER_PATH, USERS_PATH, get_user, list_users, put_user,
+    release_user_factor,
+};
 use crate::audit_api::{AUDIT_PATH, list_audit_log};
 use crate::edit_links::{EDIT_LINK_PATH, remove_edit_link, set_edit_link};
 use crate::held_names::{HELD_NAME_PATH, HELD_NAMES_PATH, list_held_names, release_held_name};
@@ -157,7 +160,8 @@ fn v1(path: &str) -> String {
 ///
 /// An account that needs a second factor and has none passes the public routes and those marked
 /// `while_setting_up` (ADR 0077): what it takes to set one up, to log out and to delete the account. A route
-/// without the mark is closed to it, so a new one is closed until somebody decides otherwise.
+/// without the mark is closed to it, so a new one is closed until somebody decides otherwise. When its time for that is over
+/// only those marked `while_locked` are left (ADR 0080): it can log out.
 ///
 /// Setting, replacing and clearing a write-only secret (#152) is a write of its group and has the
 /// requirement of that group. Encrypting the stored secrets again under a new key
@@ -191,12 +195,12 @@ fn own_table(endpoints: Endpoints) -> Endpoints {
         .get(&v1(SESSION_PATH), Requirement::Public, get_session)
         .revoke(
             &v1(SESSION_PATH),
-            Requirement::Session.while_setting_up(),
+            Requirement::Session.while_locked(),
             delete_session,
         )
         .revoke(
             &v1(SESSIONS_PATH),
-            Requirement::Session.while_setting_up(),
+            Requirement::Session.while_locked(),
             delete_sessions,
         )
         .get(&v1(OWN_SESSIONS_PATH), Requirement::Session, list_sessions)
@@ -327,6 +331,13 @@ fn users_table(endpoints: Endpoints) -> Endpoints {
         .put(&v1(USER_PATH), step_up_users, Takes::Json(SMALL), put_user)
         .delete(&v1(USER_PATH), step_up_users, delete_user)
         .revoke(&v1(USER_SESSIONS_PATH), step_up_users, end_user_sessions)
+        // Like the role and the state: it opens an account again that a password alone opens (ADR 0080).
+        .post(
+            &v1(USER_FACTOR_RELEASE_PATH),
+            step_up_users,
+            Takes::Nothing,
+            release_user_factor,
+        )
 }
 
 /// The routes of the settings groups, but for those of [`oidc_table`] and [`bounds_table`], and of the stored secrets.

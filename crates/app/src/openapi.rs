@@ -171,6 +171,7 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         admin_accounts::list_users,
         admin_accounts::get_user,
         admin_accounts::put_user,
+        admin_accounts::release_user_factor,
         account_deletion::delete_user,
         settings::get_reserved_names,
         settings::put_reserved_names,

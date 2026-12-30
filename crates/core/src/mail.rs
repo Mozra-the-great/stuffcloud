@@ -18,6 +18,8 @@
 //!   that it is done and holds nothing else: no way back, no link that acts.
 //! - [`HostingMail`]: tells the owner of sites that they go offline, because the account may not host them any more (#525,
 //!   ADR 0078), in both languages. It says how many and when, and no address of a site.
+//! - [`FactorMail`]: reminds somebody that their account needs a second factor and is locked after a time (#566, ADR 0080), in both
+//!   languages. It names no link to act on: a mail that asks to log in through a link is what a phishing mail looks like.
 //! - [`retry_delay`]: the back-off between delivery attempts. A mail carries a one-time reset
 //!   token, so the attempts stop well before the token expires.
 //!
@@ -678,6 +680,73 @@ impl HostingMail<'_> {
     }
 }
 
+/// The reminder to somebody whose time to set up a second factor is nearly over (#566, ADR 0080).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FactorMail<'a> {
+    /// When the time is over, as text in UTC.
+    pub until: &'a str,
+    /// The app address, so a person with several instances knows which one wrote.
+    pub app: &'a str,
+    /// The login name of the account.
+    pub login: &'a str,
+}
+
+impl FactorMail<'_> {
+    /// The subject and the text of the mail.
+    #[must_use]
+    pub fn render(&self, language: Language) -> Rendered {
+        let Self { until, app, login } = self;
+        match language {
+            Language::En => Rendered {
+                subject: "stuffcloud: your account still needs a second factor".to_owned(),
+                text: format!(
+                    "Hello {login},\n\
+                     \n\
+                     the account \"{login}\" on\n\
+                     {app}\n\
+                     needs a second factor, and it has none yet: an authenticator app or a passkey.\n\
+                     \n\
+                     Set one up before {until}. Log in as always, and the page\n\
+                     shows you how. After that time the account is locked until an admin releases it.\n\
+                     \n\
+                     Nothing is deleted because of this. If you have a question, ask the operator of\n\
+                     this instance.\n\
+                     \n\
+                     -- \n\
+                     stuffcloud on {app}\n"
+                ),
+            },
+            Language::De => Rendered {
+                subject: "stuffcloud: dein Konto braucht noch einen zweiten Faktor".to_owned(),
+                text: format!(
+                    "Hallo {login},\n\
+                     \n\
+                     das Konto \"{login}\" auf\n\
+                     {app}\n\
+                     braucht einen zweiten Faktor und hat noch keinen: eine Authenticator-App oder einen\n\
+                     Passkey.\n\
+                     \n\
+                     Richte ihn vor {until} ein. Melde dich an wie immer, und die\n\
+                     Seite zeigt dir, wie es geht. Danach ist das Konto gesperrt, bis ein Admin es\n\
+                     freigibt.\n\
+                     \n\
+                     Deswegen wird nichts gel\u{f6}scht. Hast du eine Frage, wende dich an den Betreiber\n\
+                     dieser Instanz.\n\
+                     \n\
+                     -- \n\
+                     stuffcloud auf {app}\n"
+                ),
+            },
+        }
+    }
+
+    /// The mail in both languages, English first.
+    #[must_use]
+    pub fn render_bilingual(&self) -> Rendered {
+        both(&self.render(Language::En), &self.render(Language::De))
+    }
+}
+
 /// The waits between delivery attempts, in seconds: 15 seconds, 1 minute, 5 minutes and 15
 /// minutes after the first, second, third and fourth failed attempt. The fifth failure is final,
 /// 21 minutes and 15 seconds after the first attempt, well inside the 60 minutes a reset link
@@ -814,6 +883,70 @@ mod tests {
              \n\
              Deswegen wird nichts gel\u{f6}scht, und die Seiten kommen zur\u{fc}ck, wenn das Konto\n\
              dort wieder hosten darf. Wei\u{df}t du nicht, warum das so ist, frage den Betreiber\n\
+             dieser Instanz.\n\
+             \n\
+             -- \n\
+             stuffcloud auf https://app.example.com\n"
+        );
+        let both = mail.render_bilingual();
+        assert_eq!(
+            both.subject,
+            format!("{} / {}", english.subject, german.subject)
+        );
+        assert_eq!(
+            both.text,
+            format!("{}\n==========\n\n{}", english.text, german.text)
+        );
+    }
+
+    #[test]
+    fn the_reminder_of_a_second_factor() {
+        let mail = FactorMail {
+            until: "2027-01-08T12:00:00Z",
+            app: "https://app.example.com",
+            login: "alice",
+        };
+        let english = mail.render(Language::En);
+        assert_eq!(
+            english.subject,
+            "stuffcloud: your account still needs a second factor"
+        );
+        assert_eq!(
+            english.text,
+            "Hello alice,\n\
+             \n\
+             the account \"alice\" on\n\
+             https://app.example.com\n\
+             needs a second factor, and it has none yet: an authenticator app or a passkey.\n\
+             \n\
+             Set one up before 2027-01-08T12:00:00Z. Log in as always, and the page\n\
+             shows you how. After that time the account is locked until an admin releases it.\n\
+             \n\
+             Nothing is deleted because of this. If you have a question, ask the operator of\n\
+             this instance.\n\
+             \n\
+             -- \n\
+             stuffcloud on https://app.example.com\n"
+        );
+        let german = mail.render(Language::De);
+        assert_eq!(
+            german.subject,
+            "stuffcloud: dein Konto braucht noch einen zweiten Faktor"
+        );
+        assert_eq!(
+            german.text,
+            "Hallo alice,\n\
+             \n\
+             das Konto \"alice\" auf\n\
+             https://app.example.com\n\
+             braucht einen zweiten Faktor und hat noch keinen: eine Authenticator-App oder einen\n\
+             Passkey.\n\
+             \n\
+             Richte ihn vor 2027-01-08T12:00:00Z ein. Melde dich an wie immer, und die\n\
+             Seite zeigt dir, wie es geht. Danach ist das Konto gesperrt, bis ein Admin es\n\
+             freigibt.\n\
+             \n\
+             Deswegen wird nichts gel\u{f6}scht. Hast du eine Frage, wende dich an den Betreiber\n\
              dieser Instanz.\n\
              \n\
              -- \n\

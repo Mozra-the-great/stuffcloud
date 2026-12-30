@@ -315,7 +315,7 @@ fn settings_document(path: &str) -> Value {
         }),
         "/api/v1/settings/tools" => json!({"disabled": ["jwt"]}),
         "/api/v1/settings/reserved-names" => json!({"names": ["intranet"]}),
-        "/api/v1/settings/second-factor" => json!({"required_for": "nobody"}),
+        "/api/v1/settings/second-factor" => json!({"required_for": "nobody", "deadline_days": 30}),
         "/api/v1/settings/signup" => json!({"mode": "open"}),
         "/api/v1/settings/smtp" => json!({
             "host": "smtp.example.com",
@@ -327,6 +327,22 @@ fn settings_document(path: &str) -> Value {
             "from_name": "stuffcloud",
         }),
         _ => panic!("PUT {path} writes: say here what it takes"),
+    }
+}
+
+/// The writes about an account of somebody else that have no body.
+fn of_bob(path: &str, method: &str) -> Option<&'static str> {
+    match (path, method) {
+        ("/api/v1/admin/users/{login}/password-reset", "POST") => {
+            Some("/api/v1/admin/users/bob/password-reset")
+        }
+        ("/api/v1/admin/users/{login}/second-factor/release", "POST") => {
+            Some("/api/v1/admin/users/bob/second-factor/release")
+        }
+        ("/api/v1/admin/users/{login}/sessions", "DELETE") => {
+            Some("/api/v1/admin/users/bob/sessions")
+        }
+        _ => None,
     }
 }
 
@@ -368,13 +384,8 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ("/api/v1/settings/oidc", "PUT") => provider_request("/api/v1/settings/oidc", "PUT"),
         ("/api/v1/admin/invitations", "POST") => (None, Some(json!({}))),
         ("/api/v1/admin/invitations/{id}", "DELETE") => (Some("/api/v1/admin/invitations/1"), None),
-        ("/api/v1/admin/users/{login}/password-reset", "POST") => {
-            (Some("/api/v1/admin/users/bob/password-reset"), None)
-        }
+        (path, method) if of_bob(path, method).is_some() => (of_bob(path, method), None),
         ("/api/v1/admin/users/{login}", "DELETE") => (Some("/api/v1/admin/users/bob"), None),
-        ("/api/v1/admin/users/{login}/sessions", "DELETE") => {
-            (Some("/api/v1/admin/users/bob/sessions"), None)
-        }
         ("/api/v1/account/sessions/{id}", "DELETE") => (
             Some("/api/v1/account/sessions/0000000000000000000000000000000b"),
             None,
@@ -605,6 +616,7 @@ fn has_dry_run(route: &Declared) -> bool {
     route.path.starts_with("/api/v1/settings/")
         || route.path == "/api/v1/admin/users/{login}"
         || route.path == "/api/v1/admin/users/{login}/limits"
+        || route.path.ends_with("/second-factor/release")
         || route.path.contains("/service-accounts/")
         || route.path.contains("/tokens")
         || route.path.contains("/passkeys/{id}")

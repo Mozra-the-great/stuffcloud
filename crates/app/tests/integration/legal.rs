@@ -198,6 +198,7 @@ fn the_privacy_page_was_written_for_these_tables() {
         "credentials",
         // Which file of `edge` belongs to this database.
         "edge_file",
+        "factor_times",
         "hosting_periods",
         // About the instance, not about a person.
         "instance_state",

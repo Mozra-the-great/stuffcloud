@@ -642,6 +642,23 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/admin/users/{login}/second-factor/release": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/admin/users/{login}/second-factor/release`. */
+        readonly post: operations["releaseUserSecondFactor"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/admin/users/{login}/sessions": {
         readonly parameters: {
             readonly query?: never;
@@ -2019,6 +2036,16 @@ export interface components {
             readonly login: string;
             /** @description Whether the account has a second factor: an active authenticator app or a passkey. */
             readonly second_factor: boolean;
+            /**
+             * @description Whether the account is locked because that time is over, until somebody releases it
+             *     (`POST .../second-factor/release`). An admin whose time is over is not while no other admin could release them.
+             */
+            readonly second_factor_overdue: boolean;
+            /**
+             * @description Until when the account has time to set up the second factor that the instance asks of it (RFC 3339, UTC; ADR 0080). Absent when
+             *     it lacks none. A time that has passed: it is over.
+             */
+            readonly second_factor_until?: string | null;
             /** @description When the account changed last (RFC 3339, UTC). */
             readonly updated_at: string;
         };
@@ -2625,6 +2652,14 @@ export interface components {
         };
         /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
         readonly Envelope_RequiredFactor: {
+            /**
+             * Format: int32
+             * @description How many days such an account has to set one up (1 to 365, default 30). Then it is locked until an admin
+             *     releases it. Only days on which the server runs count. A longer time counts for every account that is not locked yet, a
+             *     shorter one only for those whose time begins later.
+             * @example 30
+             */
+            readonly deadline_days: number;
             /** @description Whose accounts need one. Such an account that has none can only set one up, log out and delete itself. */
             readonly required_for: components["schemas"]["RequiredFor"];
         } & {
@@ -2996,6 +3031,12 @@ export interface components {
         readonly FactorDemandDocument: {
             /**
              * Format: int32
+             * @description How many of `to_set_up` are locked at once, because their time to set one up was used up before (ADR 0080).
+             * @example 0
+             */
+            readonly locked: number;
+            /**
+             * Format: int32
              * @description How many have to set up a second factor before they can do anything else: the setting asks one of them, their
              *     password alone logs in, and they have none. Disabled accounts are counted too.
              * @example 12
@@ -3008,6 +3049,20 @@ export interface components {
              * @example 3
              */
             readonly without_password: number;
+        };
+        /** @description The answer to a release. */
+        readonly FactorReleased: {
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            /**
+             * Format: int64
+             * @description How many sessions ended (or would, in a dry run): those that an account had from before it was locked.
+             */
+            readonly ended_sessions: number;
+            /** @description The account after it. */
+            readonly resource: components["schemas"]["AdminAccountDocument"];
+            /** @description `updated`: the account has the whole time again; `unchanged`: nothing of it was used up. */
+            readonly result: components["schemas"]["WriteChange"];
         };
         /** @description What this instance can do that depends on how it is set up. */
         readonly Features: {
@@ -4000,6 +4055,14 @@ export interface components {
          *     only through the sign-in provider is left to the provider.
          */
         readonly RequiredFactor: {
+            /**
+             * Format: int32
+             * @description How many days such an account has to set one up (1 to 365, default 30). Then it is locked until an admin
+             *     releases it. Only days on which the server runs count. A longer time counts for every account that is not locked yet, a
+             *     shorter one only for those whose time begins later.
+             * @example 30
+             */
+            readonly deadline_days: number;
             /** @description Whose accounts need one. Such an account that has none can only set one up, log out and delete itself. */
             readonly required_for: components["schemas"]["RequiredFor"];
         };
@@ -4212,6 +4275,12 @@ export interface components {
              *     Always sent; optional in the schema because it came later (a client reads a missing one as `false`).
              */
             readonly required?: boolean;
+            /**
+             * @description Until when the account has time to set one up, or would have if it lost the one it has (RFC 3339, UTC): then it is
+             *     locked until an admin releases it (ADR 0080). A time that has passed when nothing is left. The time counts while the server
+             *     runs, so the end can move to a later date. Absent when `required` is `false`.
+             */
+            readonly set_up_until?: string | null;
             /** @description The state of the authenticator. */
             readonly totp: components["schemas"]["TotpStatus"];
         };
@@ -4361,6 +4430,12 @@ export interface components {
              * @description How many recovery codes are left; only in the answer to a login that a recovery code completed (`GET /api/v1/account/second-factor` always says it).
              */
             readonly recovery_codes_remaining?: number | null;
+            /**
+             * @description Whether the time for that is over: the account is locked until an admin releases it, and only logging out works
+             *     (403 `second-factor-overdue`, ADR 0080). No login starts such a session; one that was there before can get into this state.
+             *     Always sent; optional in the schema because it came later (a client reads a missing one as `false`).
+             */
+            readonly second_factor_overdue?: boolean;
             /**
              * @description Whether the account needs a second factor and has none (settings group `second-factor`, ADR 0077): until it has
              *     set one up, almost every route answers 403 `second-factor-setup-required`.
@@ -8812,6 +8887,80 @@ export interface operations {
             };
         };
     };
+    readonly releaseUserSecondFactor: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would happen, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /** @description The person's login name */
+                readonly login: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The account has the whole time to set up a second factor again (settings group second-factor), and is no longer locked for it; the sessions it had from before end when it was locked. Until it has set one up, whoever knows its password can do that. If somebody else may know it, make a reset link, wait until the new password is set, and release the account then: the old password works until the link is used */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["FactorReleased"];
+                };
+            };
+            /** @description Malformed or unknown query parameter */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account lacks the permission admin:users:write, the session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No person has this login name */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description It is the caller's own account (own-account) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly endUserSessions: {
         readonly parameters: {
             readonly query?: {
@@ -9407,7 +9556,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Origin or CSRF check failed */
+            /** @description The password is right, but the time for setting up the second factor that the instance asks for is over: an admin has to release the account (second-factor-overdue), or the Origin or CSRF check failed */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -10394,7 +10543,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Origin or CSRF check failed */
+            /** @description Origin or CSRF check failed, or the account is locked because its time to set up a second factor is over and the request asks for more than ending the sessions (second-factor-overdue) */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;

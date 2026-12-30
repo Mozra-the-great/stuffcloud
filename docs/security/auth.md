@@ -48,7 +48,8 @@ This is the complete list. Every way starts a session with new random tokens; th
 | API token (`app/src/auth.rs`, `authenticate`) | 256 random bits | No; made by a session with a step-up, by a token within its own rights, on the host, or once from the bootstrap file | Never |
 
 An instance can demand a second factor (settings group `second-factor`, ADR 0077). An account whose password alone logs in then gets a session
-that sets a factor up, logs out or deletes the account, and nothing else.
+that sets a factor up, logs out or deletes the account, and nothing else. It has `deadline_days` for that (ADR 0080). Afterwards the right password
+starts no session at all, and a session from before can only log out, until an admin gives new time. The answer that says so comes only after the right password.
 
 A reset link sets a new password and starts no session. On the host, `reset-link`, `2fa-reset` and the other commands need the
 database file and nothing else.
@@ -89,7 +90,7 @@ Nothing at the moment.
 | What | Why |
 |---|---|
 | A login through the provider asks for no second factor here, and `acr` and `amr` are not read | Decided by the owner (ADR 0043, decision 15): the provider demands it, and providers name their methods differently. It also holds for somebody who turns on a second factor here later. A demand of the instance (ADR 0077) leaves accounts without a password here alone for that reason; one that has a password too needs a factor, however it logs in |
-| Who knows only the password of an account without a second factor can set one up, or delete the account, also where one is demanded | The password is the whole proof such an account has. Every change of a factor ends the other sessions and is mailed to the owner (ADR 0040), and the host can undo it. The answer to a write of the setting says how many such accounts are left (ADR 0077) |
+| Who knows only the password of an account without a second factor can set one up, or delete the account, also where one is demanded | The password is the whole proof such an account has. Every change of a factor ends the other sessions and is mailed to the owner (ADR 0040), and the host can undo it. The answer to a write of the setting says how many such accounts are left (ADR 0077). Where a factor is demanded this ends with the deadline (ADR 0080), except for admins while no other usable admin is in time: an instance that nobody can manage would be worse. When the time of all admins is over, whoever knows the password of one can set up a factor there, and that locks the other admins whose time is over; the way back is the host (`2fa-reset`, `reset-link`, `user release`) |
 | The role that a provider gave lasts until the next login through it, for a passkey, a password and a token too | The app hears nothing from the provider between logins. The guide says [what to do](../OIDC.md#when-somebody-leaves); a test fixes the behaviour |
 | Recovery codes have 80 random bits and are stored as a salted SHA-256, not with a password hash | 2^80 tries per code are out of reach (ADR 0020, addendum of 2026-12-25) |
 | The address of a registration is not verified | Nobody is ever logged in or linked by an address, and a reset link goes only to the address stored. Somebody can take a foreign address: its owner cannot register with it then, and gets an account without an address through the provider, until an admin deletes the other account |
@@ -123,7 +124,7 @@ does not have the thing.
 | 6.2.12 Checked against breached passwords | **Not met by default** | `STUFFCLOUD_PASSWORD_BLOCKLIST_FILE`; without it only what is easy to guess is refused. ADR 0076 has the ways to include a list |
 | 6.3.1 Measures against guessing as documented | Met | `app/src/throttle.rs` |
 | 6.3.2 No default accounts | Met | `app/src/bootstrap.rs` |
-| 6.3.3 Second factor required | Met when set | `required_for` of the settings group `second-factor`; off by default, a decision of the owner (ADR 0077) |
+| 6.3.3 Second factor required | Met when set | `required_for` of the settings group `second-factor`; off by default, a decision of the owner (ADR 0077); locked after `deadline_days` (ADR 0080) |
 | 6.3.4 No undocumented way in, same strength everywhere | Partly | The provider's login asks for no factor here, also when the instance demands one, section 5 |
 | 6.4.1 Initial secrets random and short-lived | Met | Invitations and reset links |
 | 6.4.2 No secret questions | Met | |

@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use proptest::prelude::*;
 use stuffcloud_core::hosting::{HostingDenial, Visibility, ZonePolicy, may_host};
 use stuffcloud_core::policy::{
-    Access, Account, Decision, Denial, Requirement, Subject, admit, anonymous_permissions, decide,
-    effective, grant, role_permissions,
+    Access, Account, Decision, Denial, Hold, Requirement, Subject, admit, anonymous_permissions,
+    decide, effective, grant, role_permissions,
 };
 use stuffcloud_core::scope::{Level, Permission, Scopes};
 use stuffcloud_core::session::{Role, UserKind};
@@ -123,7 +123,8 @@ proptest! {
     #[test]
     fn a_missing_second_factor_never_allows_more(
         owner_kind in kind(), owner_role in role(), scopes in scopes(), needed in permission(),
-        sort in 0..5_usize, by_token in any::<bool>(), fresh in any::<bool>(), open in any::<bool>()
+        sort in 0..5_usize, by_token in any::<bool>(), fresh in any::<bool>(),
+        open in 0..3_usize, held in 1..3_usize
     ) {
         let owner = Account { login: "owner", kind: owner_kind, role: owner_role };
         let subject = match (by_token, fresh) {
@@ -138,12 +139,17 @@ proptest! {
             Requirement::StepUp(needed),
             Requirement::Issue(needed),
         ][sort];
-        let access = Access { requirement, while_setting_up: open };
+        let (open_to, hold) = (Hold::ALL[open], Hold::ALL[held]);
+        let access = Access { requirement, open_to };
         let usual = decide(&subject, requirement);
-        prop_assert_eq!(admit(&subject, access, false), usual);
-        let held = admit(&subject, access, true);
+        prop_assert_eq!(admit(&subject, access, Hold::None), usual);
+        let held = admit(&subject, access, hold);
         if held.is_allowed() {
-            prop_assert!(usual.is_allowed() && open && !by_token);
+            prop_assert!(usual.is_allowed() && hold <= open_to && !by_token);
+        }
+        // Whoever is locked can do no more than somebody who sets one up.
+        if admit(&subject, access, Hold::Locked).is_allowed() {
+            prop_assert!(admit(&subject, access, Hold::SettingUp).is_allowed());
         }
         // A refusal is never hidden behind the set-up, but for the step-up that would not be enough.
         if let Decision::Deny(denial) = usual && denial != Denial::StepUpRequired {

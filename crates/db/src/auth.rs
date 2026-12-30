@@ -26,6 +26,7 @@ use std::ops::Deref;
 use rusqlite::types::{FromSql, FromSqlResult, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
+use stuffcloud_core::policy::Hold;
 use stuffcloud_core::second_factor::{NO_PROOF, proof_is_ahead};
 use stuffcloud_core::session::{
     MINUTE_MS, Role, SessionAge, SignedInWith, Timeouts, UserKind, latest_start,
@@ -34,7 +35,7 @@ use stuffcloud_core::token::Token;
 
 use crate::admin_accounts::{is_disabled, revoke_own_invitations};
 use crate::hosting_periods::{HostingMoves, follow_role};
-use crate::required_factors::{lacks_factor, lacks_factor_column};
+use crate::required_factors::{hold_column, hold_from, hold_of};
 use crate::second_factor::forget_challenges;
 use crate::site_life::restart_grace_of_account;
 use crate::tokens::{ApiToken, narrow_account_tokens, revoke_own_beyond};
@@ -152,8 +153,8 @@ pub struct Session {
     /// `stuffcloud_core::second_factor::step_up_active`; `NO_PROOF` (same module) when a lookup
     /// found the login or the step-up in the future and withdrew it (#331).
     pub stepped_up_at: Option<i64>,
-    /// Whether the account lacks the second factor it needs, as stored now ([`crate::required_factors`]).
-    pub lacks_factor: bool,
+    /// What is left to the account for lack of the second factor it needs, as stored now ([`crate::required_factors`]).
+    pub hold: Hold,
 }
 
 /// Result of [`Database::find_session`].
@@ -226,7 +227,7 @@ type SessionRow = (
     String,
     String,
     i64,
-    bool,
+    i64,
     Option<i64>,
 );
 
@@ -387,7 +388,7 @@ fn read_session_row(conn: &Connection, hash: &TokenHash) -> Result<Option<Sessio
             concat!(
                 "SELECT s.id, s.csrf_hash, s.created_at, s.last_seen_at,
                         u.id, u.login, u.kind, u.role, u.created_at, ",
-                lacks_factor_column!(),
+                hold_column!(),
                 ", s.stepped_up_at
                  FROM sessions s JOIN users u ON u.id = s.user_id
                  WHERE s.token_hash = ?1"
@@ -447,7 +448,7 @@ fn session_from(row: SessionRow, hash: &TokenHash) -> Result<Session, DbError> {
         kind,
         role,
         user_created,
-        lacks_factor,
+        hold,
         stepped_up,
     ) = row;
     Ok(Session {
@@ -458,7 +459,7 @@ fn session_from(row: SessionRow, hash: &TokenHash) -> Result<Session, DbError> {
         created_at,
         last_seen_at,
         stepped_up_at: stepped_up,
-        lacks_factor,
+        hold: hold_from(hold),
     })
 }
 
@@ -650,6 +651,10 @@ pub(crate) fn insert_session(
     if is_disabled(tx, user.id)? {
         return Err(DbError::AccountDisabled(user.id));
     }
+    let hold = hold_of(tx, user.id)?;
+    if hold == Hold::Locked {
+        return Err(DbError::SecondFactorOverdue);
+    }
     let actor = actor(user.id);
     let _purged = purge_expired(tx, timeouts, now, Some(user.id))?;
     if let Some(old) = new.replaces {
@@ -701,7 +706,7 @@ pub(crate) fn insert_session(
         created_at: now,
         last_seen_at: now,
         stepped_up_at: None,
-        lacks_factor: lacks_factor(tx, new.user_id)?,
+        hold,
     })
 }
 
@@ -860,7 +865,7 @@ impl Database {
     /// # Errors
     ///
     /// [`DbError::UnknownUser`], [`DbError::NoInteractiveLogin`] for a service account,
-    /// [`DbError::AccountDisabled`] for a disabled one,
+    /// [`DbError::AccountDisabled`] for a disabled one, [`DbError::SecondFactorOverdue`] for one whose time for a second factor is over,
     /// [`DbError::Sqlite`] (for example a token hash that exists), [`DbError::Corrupt`] or
     /// [`DbError::Poisoned`].
     pub fn create_session(

@@ -577,8 +577,8 @@ fn two_documents(group: &str) -> (Value, Value) {
         }
         "reserved-names" => (json!({"names": ["intranet"]}), json!({"names": ["wiki"]})),
         "second-factor" => (
-            json!({"required_for": "nobody"}),
-            json!({"required_for": "administrators"}),
+            json!({"required_for": "nobody", "deadline_days": 30}),
+            json!({"required_for": "administrators", "deadline_days": 14}),
         ),
         "signup" => (json!({"mode": "open"}), json!({"mode": "invite-only"})),
         "smtp" => (smtp(25), smtp(2525)),

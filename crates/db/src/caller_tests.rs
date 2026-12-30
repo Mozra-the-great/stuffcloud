@@ -52,7 +52,7 @@ fn of(session: &Session) -> Credential {
         id: session.id,
         token_hash: session.token_hash,
         expires_at: NOW + T.absolute_ms,
-        lacked_factor: session.lacks_factor,
+        held: session.hold,
     })
 }
 

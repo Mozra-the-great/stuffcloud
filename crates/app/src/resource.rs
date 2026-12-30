@@ -165,6 +165,9 @@ pub struct FactorDemandDocument {
     /// through the sign-in provider, or not at all yet.
     #[schema(example = 3)]
     pub without_password: u32,
+    /// How many of `to_set_up` are locked at once, because their time to set one up was used up before (ADR 0080).
+    #[schema(example = 0)]
+    pub locked: u32,
 }
 
 impl From<FactorDemand> for FactorDemandDocument {
@@ -172,6 +175,7 @@ impl From<FactorDemand> for FactorDemandDocument {
         Self {
             to_set_up: demand.to_set_up,
             without_password: demand.without_password,
+            locked: demand.locked,
         }
     }
 }

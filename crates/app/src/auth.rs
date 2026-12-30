@@ -65,7 +65,7 @@ use stuffcloud_core::csrf::{
     CSRF_HEADER, CsrfPass, CsrfRefusal, CsrfRequest, Origin, check, may_bind_token,
 };
 use stuffcloud_core::oidc_login::FLOW_TTL_MS;
-use stuffcloud_core::policy::{Account, Subject, effective};
+use stuffcloud_core::policy::{Account, Hold, Subject, effective};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::second_factor::fresh_until;
 use stuffcloud_core::session::Timeouts;
@@ -241,7 +241,7 @@ impl Authentication {
                 id: session.id,
                 token_hash: session.token_hash,
                 expires_at: session.created_at.saturating_add(timeouts.absolute_ms),
-                lacked_factor: session.lacks_factor,
+                held: session.hold,
             })),
             Self::Token(caller) => Some(Credential::Token {
                 token: ActingToken {
@@ -257,14 +257,15 @@ impl Authentication {
         }
     }
 
-    /// Whether the account behind the request needs a second factor and has none, as stored now
-    /// (ADR 0077). An edit link says nothing about who has it, so it lacks none.
+    /// What is left to the account behind the request for lack of a second factor, as stored now
+    /// (ADR 0077, ADR 0080). An edit link says nothing about who has it, so it lacks none. A token does nothing in either
+    /// case, so nobody asks which of the two it is.
     #[must_use]
-    pub const fn lacks_factor(&self) -> bool {
+    pub const fn hold(&self) -> Hold {
         match self {
-            Self::Anonymous | Self::EditLink(_) => false,
-            Self::Session(session) => session.lacks_factor,
-            Self::Token(caller) => caller.owner_lacks_factor,
+            Self::Session(session) => session.hold,
+            Self::Token(caller) if caller.owner_lacks_factor => Hold::SettingUp,
+            Self::Anonymous | Self::EditLink(_) | Self::Token(_) => Hold::None,
         }
     }
 
@@ -1195,7 +1196,7 @@ mod tests {
             created_at: 0,
             last_seen_at: 0,
             stepped_up_at: None,
-            lacks_factor: false,
+            hold: Hold::None,
         });
         // The session's id is not part of it: the account and the kind of credential are.
         assert_eq!(session.actor().as_deref(), Some("user:3/session"));

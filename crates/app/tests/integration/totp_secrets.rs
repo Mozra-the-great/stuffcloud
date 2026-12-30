@@ -42,7 +42,7 @@ fn on_disk(app: &TestApp, secret: &Secret) -> bool {
     })
 }
 
-fn broken() -> Vault {
+pub(crate) fn broken() -> Vault {
     Vault::from_env(&MapEnvironment::default().with("STUFFCLOUD_SECRETS_KEY", "not a key file"))
 }
 

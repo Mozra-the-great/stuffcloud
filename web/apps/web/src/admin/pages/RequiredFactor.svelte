@@ -1,18 +1,18 @@
 <script lang="ts">
-  import { RadioGroup } from '@mozra-the-great/kern';
+  import { Input, RadioGroup } from '@mozra-the-great/kern';
   import { SECOND_FACTOR_PATH } from '../../account/paths.ts';
   import { t } from '../../i18n/pages/admin.ts';
-  import { requiredFactor, type FieldErrors } from '../groups.ts';
+  import { MAX_FACTOR_DAYS, requiredFactor, type FieldErrors } from '../groups.ts';
   import type { AdminPageProps } from '../pages.ts';
   import SettingsForm from '../SettingsForm.svelte';
 
-  /** Whom the server asks for a second factor (#514, ADR 0077). */
+  /** Whom the server asks for a second factor (#514, ADR 0077), and how long they have for it (#566, ADR 0080). */
   let props: AdminPageProps = $props();
 </script>
 
 <SettingsForm {...props} group={requiredFactor} resetWhat="admin.factor.reset">
   {#snippet fields(
-    draft: { required_for: string },
+    draft: { required_for: string; deadline_days: string },
     errors: FieldErrors,
     edited: (name: string) => void,
   )}
@@ -47,6 +47,19 @@
         edited('required_for');
       }}
       bind:value={draft.required_for}
+    />
+    <Input
+      keepHint
+      label={t('admin.factor.days')}
+      hint={t('admin.factor.daysHint', { max: MAX_FACTOR_DAYS })}
+      name="deadline_days"
+      inputmode="numeric"
+      autocomplete="off"
+      error={errors['deadline_days']?.() ?? ''}
+      oninput={() => {
+        edited('deadline_days');
+      }}
+      bind:value={draft.deadline_days}
     />
   {/snippet}
 </SettingsForm>

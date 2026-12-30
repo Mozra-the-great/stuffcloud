@@ -8,6 +8,7 @@
   import type { RouteProps } from '../../app/router/router.svelte.ts';
   import { i18n } from '../../i18n/index.ts';
   import { t, type FactorKey } from '../../i18n/pages/factor-page.ts';
+  import Locked from '../factor-needed/Locked.svelte';
   import Needed from '../factor-needed/Needed.svelte';
   import OtherWays from '../factor-needed/OtherWays.svelte';
   import { failureText } from '../failure.ts';
@@ -76,6 +77,8 @@
   let phase = $state.raw<Phase>({ kind: 'overview' });
   /** The server asks a second factor of this account, and it has none: nothing else works until it does (ADR 0077). */
   let held = $state(false);
+  /** The time for that is over: only signing out works (ADR 0080). */
+  let locked = $state(false);
   let leaving = $state(false);
   let working = $state<Action | undefined>();
   let uncertain = $state(false);
@@ -139,6 +142,12 @@
     if (signedIn === undefined) {
       toLogin(signedOut);
       return 'gone';
+    }
+    locked = view.kind === 'factor-overdue';
+    if (locked) {
+      login = signedIn;
+      phase = { kind: 'overview' };
+      return 'known';
     }
     const found = await readSecondFactor(session);
     if (closed()) {
@@ -363,14 +372,30 @@
   }}
 />
 
+{#snippet signOutButton()}
+  <div class="actions">
+    <Button
+      variant="secondary"
+      loading={leaving}
+      loadingLabel={t('factor.working')}
+      onclick={() => void signOut()}
+    >
+      {t('account.signOut')}
+    </Button>
+  </div>
+{/snippet}
+
 {#if unreachable}
   <StatusMessage kind="alert" {message} />
   <ErrorState offline={!navigator.onLine} onretry={() => void check()} />
 {:else}
-  <section class="page" aria-busy={factor === undefined}>
+  <section class="page" aria-busy={factor === undefined && !locked}>
     <Mascot name="stuffy" src={MASCOT_URLS.stuffy} scale={8} compactScale={6} />
     <h1 class="page-title">{t('factor.title')}</h1>
-    {#if phase.kind === 'step-up'}
+    {#if locked}
+      <Locked bind:heading />
+      {@render signOutButton()}
+    {:else if phase.kind === 'step-up'}
       {@const { action } = phase}
       <StepUp
         {session}
@@ -401,7 +426,7 @@
       <h2 tabindex="-1" bind:this={heading}>{t(title)}</h2>
       <p>{t(what)}</p>
       {#if action === 'off' && factor?.required === true && !withPasskey}
-        <Needed after />
+        <Needed after until={factor.setUpUntil} />
       {/if}
       <div class="actions">
         <Button
@@ -442,7 +467,7 @@
         </div>
       {/if}
       {#if held}
-        <Needed />
+        <Needed until={factor.setUpUntil} />
       {/if}
       {#if factor.status !== 'active'}
         <p>{t(offText(factor.status))}</p>
@@ -463,20 +488,11 @@
       {/if}
       {#if held}
         <OtherWays next={returnPath(query)} />
-        <div class="actions">
-          <Button
-            variant="secondary"
-            loading={leaving}
-            loadingLabel={t('factor.working')}
-            onclick={() => void signOut()}
-          >
-            {t('account.signOut')}
-          </Button>
-        </div>
+        {@render signOutButton()}
       {/if}
     {/if}
     <StatusMessage kind="alert" {message} />
-    {#if !held}
+    {#if !held && !locked}
       <p><a href={ACCOUNT_PATH}>{t('password.back')}</a></p>
     {/if}
   </section>

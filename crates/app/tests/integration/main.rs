@@ -32,6 +32,7 @@ mod crafted;
 mod easy_passwords;
 mod edit_links;
 mod ended;
+mod factor_deadline;
 mod fake_provider;
 mod hosted;
 mod hosting_loss;

@@ -34,8 +34,10 @@
 //! - Anonymous clients have the permissions with `anonymous` set, nothing else.
 //! - A person who needs a second factor and has none (#514, ADR 0077) does nothing but set one up:
 //!   [`admit`], which decides for a route, refuses what [`decide`] would allow unless the route says
-//!   that it is open for that ([`Access::while_setting_up`]). A route that says nothing is closed, and
+//!   that it is open for that ([`Access::open_to`]). A route that says nothing is closed, and
 //!   an API token passes none of them.
+//! - When the time for that is over (#566, ADR 0080) only the routes are left that say so too
+//!   ([`Requirement::while_locked`]): what it takes to log out.
 //!
 //! The function is pure, so property tests and the matrix test of `app` reach every
 //! combination without a server.
@@ -186,21 +188,45 @@ impl Requirement {
     }
 }
 
+/// What an account may do for lack of the second factor the instance asks of it, as stored now (ADR 0077, ADR 0080). The later
+/// ones leave less.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Hold {
+    /// It lacks none: everything.
+    #[default]
+    None,
+    /// It can set one up, log out and delete itself.
+    SettingUp,
+    /// The time for that is over: it can log out, until an admin releases it.
+    Locked,
+}
+
+impl Hold {
+    /// All of them.
+    pub const ALL: [Self; 3] = [Self::None, Self::SettingUp, Self::Locked];
+
+    /// Whether the account lacks the factor it needs.
+    #[must_use]
+    pub const fn lacks_factor(self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
 /// What a route declares: what it needs, and whether an account can use it that still has to set up the
 /// second factor the instance asks of it. A [`Requirement`] alone is closed for such an account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Access {
     /// What the route needs.
     pub requirement: Requirement,
-    /// Whether it stays open to a session of an account without the second factor it needs.
-    pub while_setting_up: bool,
+    /// The heaviest hold of an account whose session can still use it.
+    pub open_to: Hold,
 }
 
 impl From<Requirement> for Access {
     fn from(requirement: Requirement) -> Self {
         Self {
             requirement,
-            while_setting_up: false,
+            open_to: Hold::None,
         }
     }
 }
@@ -212,7 +238,16 @@ impl Requirement {
     pub const fn while_setting_up(self) -> Access {
         Access {
             requirement: self,
-            while_setting_up: true,
+            open_to: Hold::SettingUp,
+        }
+    }
+
+    /// The same for a route that stays open when the time for the set-up is over (ADR 0080): what it takes to log out.
+    #[must_use]
+    pub const fn while_locked(self) -> Access {
+        Access {
+            requirement: self,
+            open_to: Hold::Locked,
         }
     }
 }
@@ -235,6 +270,9 @@ pub enum Denial {
     StepUpRequired,
     /// The account needs a second factor and has none (ADR 0077): answer 403, the person sets one up.
     SecondFactorMissing,
+    /// The account needs a second factor, and its time for setting one up is over (ADR 0080): answer 403, an admin
+    /// releases it.
+    SecondFactorOverdue,
 }
 
 impl Denial {
@@ -249,6 +287,7 @@ impl Denial {
             Self::SessionRequired => "session_required",
             Self::StepUpRequired => "step_up_required",
             Self::SecondFactorMissing => "second_factor_missing",
+            Self::SecondFactorOverdue => "second_factor_overdue",
         }
     }
 
@@ -347,24 +386,29 @@ pub fn decide(subject: &Subject<'_>, requirement: Requirement) -> Decision {
 }
 
 /// The decision for a route: [`decide`], and what is left to an account that needs a second factor and
-/// has none (`lacks_second_factor`, as stored now).
+/// has none (`hold`, as stored now).
 ///
-/// Such an account passes only a public route and, with a session, one that is open
-/// [`Requirement::while_setting_up`]. A refusal that a second factor would not change stays what it is,
-/// so that nobody sets one up in vain; a missing step-up does not, because it alone would not help.
+/// Such an account passes only a public route and, with a session, one that is open to it
+/// ([`Access::open_to`]). A refusal that a second factor would not change stays what it is,
+/// so that nobody sets one up in vain; a missing step-up does not, because it alone would not help. An API token is not told
+/// whether the time for the set-up is over: whoever found it learns no more than that it waits.
 #[must_use]
-pub fn admit(subject: &Subject<'_>, access: Access, lacks_second_factor: bool) -> Decision {
+pub fn admit(subject: &Subject<'_>, access: Access, hold: Hold) -> Decision {
     let decision = decide(subject, access.requirement);
     let is_session = matches!(subject, Subject::Session(_) | Subject::FreshSession(_));
-    if !lacks_second_factor
+    if hold == Hold::None
         || access.requirement == Requirement::Public
-        || (access.while_setting_up && is_session)
+        || (is_session && hold <= access.open_to)
     {
         return decision;
     }
     match decision {
         Decision::Allow | Decision::Deny(Denial::StepUpRequired) => {
-            Decision::Deny(Denial::SecondFactorMissing)
+            Decision::Deny(if is_session && hold == Hold::Locked {
+                Denial::SecondFactorOverdue
+            } else {
+                Denial::SecondFactorMissing
+            })
         }
         refused @ Decision::Deny(_) => refused,
     }
@@ -521,7 +565,8 @@ mod tests {
         );
     }
 
-    /// ADR 0077: without the factor an account needs, a route is closed unless it says otherwise.
+    /// ADR 0077 and 0080: without the factor an account needs, a route is closed unless it says otherwise, and one that is open for
+    /// the set-up closes when the time for that is over.
     #[test]
     fn an_account_without_the_factor_it_needs_only_sets_one_up() {
         let admin = person(Role::Admin);
@@ -532,6 +577,7 @@ mod tests {
             scopes: &all,
         };
         let missing = Decision::Deny(Denial::SecondFactorMissing);
+        let overdue = Decision::Deny(Denial::SecondFactorOverdue);
         let write = p("admin:settings:write");
         for requirement in [
             Requirement::Session,
@@ -540,24 +586,35 @@ mod tests {
             Requirement::StepUp(write),
             Requirement::Issue(write),
         ] {
-            let open = requirement.while_setting_up();
+            let closed = Access::from(requirement);
+            let (set_up, log_out) = (requirement.while_setting_up(), requirement.while_locked());
             for subject in &sessions {
-                assert_eq!(admit(subject, requirement.into(), true), missing);
                 let usual = decide(subject, requirement);
-                assert_eq!(admit(subject, open, true), usual);
-                assert_eq!(admit(subject, requirement.into(), false), usual);
-                assert_eq!(admit(subject, open, false), usual);
+                for (access, setting_up, locked) in [
+                    (closed, missing, overdue),
+                    (set_up, usual, overdue),
+                    (log_out, usual, usual),
+                ] {
+                    assert_eq!(admit(subject, access, Hold::None), usual);
+                    assert_eq!(admit(subject, access, Hold::SettingUp), setting_up);
+                    assert_eq!(admit(subject, access, Hold::Locked), locked);
+                }
             }
-            // A token sets nothing up, so nothing is open to it.
+            // A token sets nothing up, so nothing is open to it, and it does not learn which of the two it is.
             let usual = decide(&token, requirement);
-            assert_eq!(admit(&token, open, false), usual);
             let refused = if usual.is_allowed() { missing } else { usual };
-            assert_eq!(admit(&token, open, true), refused);
-            assert_eq!(admit(&token, requirement.into(), true), refused);
+            for access in [closed, set_up, log_out] {
+                assert_eq!(admit(&token, access, Hold::None), usual);
+                for hold in [Hold::SettingUp, Hold::Locked] {
+                    assert_eq!(admit(&token, access, hold), refused);
+                }
+            }
         }
         for subject in sessions.iter().chain([&token]) {
-            let public = Requirement::Public.into();
-            assert_eq!(admit(subject, public, true), Decision::Allow);
+            for hold in Hold::ALL {
+                let public = Requirement::Public.into();
+                assert_eq!(admit(subject, public, hold), Decision::Allow);
+            }
         }
     }
 
@@ -566,29 +623,41 @@ mod tests {
     fn a_refusal_that_a_second_factor_does_not_change_stays() {
         let user = Subject::Session(person(Role::User));
         let requirement = Requirement::StepUp(p("admin:users:write"));
-        assert_eq!(
-            admit(&user, requirement.into(), true),
-            Decision::Deny(Denial::InsufficientRole)
-        );
         let scopes = Scopes::none();
         let token = Subject::Token {
             owner: person(Role::Admin),
             scopes: &scopes,
         };
-        assert_eq!(
-            admit(&token, Requirement::Permit(p("sites:read")).into(), true),
-            Decision::Deny(Denial::MissingScope)
-        );
+        for hold in Hold::ALL {
+            assert_eq!(
+                admit(&user, requirement.into(), hold),
+                Decision::Deny(Denial::InsufficientRole)
+            );
+            assert_eq!(
+                admit(&token, Requirement::Permit(p("sites:read")).into(), hold),
+                Decision::Deny(Denial::MissingScope)
+            );
+        }
     }
 
     #[test]
     fn a_requirement_alone_is_closed_while_setting_up() {
         let access = Access::from(Requirement::Session);
         assert_eq!(access.requirement, Requirement::Session);
-        assert!(!access.while_setting_up);
-        let open = Requirement::Session.while_setting_up();
-        assert_eq!(open.requirement, Requirement::Session);
-        assert!(open.while_setting_up);
+        assert_eq!(access.open_to, Hold::None);
+        for (open, to) in [
+            (Requirement::Session.while_setting_up(), Hold::SettingUp),
+            (Requirement::Session.while_locked(), Hold::Locked),
+        ] {
+            assert_eq!(open.requirement, Requirement::Session);
+            assert_eq!(open.open_to, to);
+        }
+        assert_eq!(
+            Hold::ALL.map(Hold::lacks_factor),
+            [false, true, true],
+            "which holds are for want of a factor"
+        );
+        assert_eq!(Hold::default(), Hold::None);
     }
 
     #[test]
@@ -1025,6 +1094,7 @@ mod tests {
             (Denial::SessionRequired, "session_required", false),
             (Denial::StepUpRequired, "step_up_required", false),
             (Denial::SecondFactorMissing, "second_factor_missing", false),
+            (Denial::SecondFactorOverdue, "second_factor_overdue", false),
         ];
         for (denial, code, unauthenticated) in all {
             assert_eq!(denial.code(), code);

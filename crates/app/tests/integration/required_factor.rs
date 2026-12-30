@@ -48,7 +48,12 @@ fn assert_told_less(answer: &str) {
 
 /// The setting as the host or the first start writes it: nobody is asked for a factor of their own.
 pub(crate) fn ask(app: &TestApp, whom: &str) {
-    let body = json!({"required_for": whom}).to_string();
+    ask_within(app, whom, 30);
+}
+
+/// The same with a time of `days`.
+pub(crate) fn ask_within(app: &TestApp, whom: &str, days: u16) {
+    let body = json!({"required_for": whom, "deadline_days": days}).to_string();
     let ctx = WriteContext {
         now: EPOCH,
         actor: None,
@@ -66,13 +71,26 @@ pub(crate) fn ask(app: &TestApp, whom: &str) {
         .unwrap();
 }
 
-async fn person(app: &TestApp, name: &str, role: Role) -> (User, Browser) {
+/// Uses up the whole time of everybody but `spared`.
+pub(crate) fn use_up_the_time(app: &TestApp, spared: &str) {
+    let login = stuffcloud_core::account::Login::parse(spared).unwrap();
+    let spared = app.db.user_by_login(&login).unwrap().map(|user| user.id);
+    app.sql(
+        "INSERT OR REPLACE INTO factor_times (user_id, length_ms, used_ms, running_from)
+         SELECT id, 86400000, 86400000, 0 FROM users WHERE kind = 'person'",
+    );
+    if let Some(id) = spared {
+        app.sql(&format!("DELETE FROM factor_times WHERE user_id = {id}"));
+    }
+}
+
+pub(crate) async fn person(app: &TestApp, name: &str, role: Role) -> (User, Browser) {
     let user = account(app, name, &format!("{name}@example.com"), role, PASSPHRASE).await;
     let browser = app.session_for(user.id);
     (user, browser)
 }
 
-async fn read(app: &TestApp, browser: &Browser, path: &str) -> Reply {
+pub(crate) async fn read(app: &TestApp, browser: &Browser, path: &str) -> Reply {
     app.call(Method::GET, path, &browser.read_headers(), None)
         .await
 }
@@ -92,7 +110,7 @@ async fn is_held(app: &TestApp, browser: &Browser) -> bool {
 }
 
 /// Enrols an authenticator app from an open session.
-async fn set_up(app: &TestApp, browser: &Browser) -> (Secret, Browser) {
+pub(crate) async fn set_up(app: &TestApp, browser: &Browser) -> (Secret, Browser) {
     let begun = post(app, TOTP, &browser.write_headers(), None).await;
     assert_eq!(begun.status, 201, "{}", begun.text());
     let secret = Secret::parse(begun.json()["secret"].as_str().unwrap()).unwrap();
@@ -103,7 +121,7 @@ async fn set_up(app: &TestApp, browser: &Browser) -> (Secret, Browser) {
 }
 
 /// The browser that a login left behind; `user` is whose.
-fn entered(app: &TestApp, reply: &Reply, user: &User) -> Browser {
+pub(crate) fn entered(app: &TestApp, reply: &Reply, user: &User) -> Browser {
     assert_eq!(reply.status, 200, "{}", reply.text());
     let of = |name: &str| {
         stuffcloud_core::token::Token::parse(cookie(reply, name).unwrap().as_bytes()).unwrap()
@@ -397,7 +415,7 @@ async fn a_write_that_runs_when_it_begins_is_refused() {
 }
 
 async fn put(app: &TestApp, browser: &Browser, query: &str, whom: &str) -> Reply {
-    let body = json!({"required_for": whom});
+    let body = json!({"required_for": whom, "deadline_days": 30});
     let path = format!("{GROUP}{query}");
     app.call(Method::PUT, &path, &browser.write_headers(), Some(&body))
         .await
@@ -427,7 +445,7 @@ async fn an_admin_without_a_factor_turns_it_on_only_for_nobody() {
     assert_eq!(nobody.status, 201, "{}", nobody.text());
     assert_eq!(
         nobody.json()["factor_demand"],
-        json!({"to_set_up": 0, "without_password": 0})
+        json!({"to_set_up": 0, "without_password": 0, "locked": 0})
     );
 
     let (_secret, root) = set_up(&app, &root).await;
@@ -436,9 +454,9 @@ async fn an_admin_without_a_factor_turns_it_on_only_for_nobody() {
         assert_eq!(reply.status, 200, "{}", reply.text());
         reply.json()["factor_demand"].clone()
     };
-    let nobody = json!({"to_set_up": 0, "without_password": 0});
+    let nobody = json!({"to_set_up": 0, "without_password": 0, "locked": 0});
     assert_eq!(demand("?dry_run=true", "administrators").await, nobody);
-    let some = json!({"to_set_up": 1, "without_password": 1});
+    let some = json!({"to_set_up": 1, "without_password": 1, "locked": 0});
     assert_eq!(demand("?dry_run=true", "everybody").await, some);
     // The plan changed nothing.
     assert!(
@@ -460,7 +478,7 @@ async fn a_token_does_not_change_the_group() {
     let robot = app.service_token("robot", Role::Admin, &["admin:settings:write"]);
     let mut headers = csrf_headers();
     headers.push(bearer(&robot));
-    let body = json!({"required_for": "nobody"});
+    let body = json!({"required_for": "nobody", "deadline_days": 30});
     app.call(Method::PUT, GROUP, &headers, Some(&body))
         .await
         .assert_problem(403, "forbidden");
@@ -474,7 +492,7 @@ async fn a_token_does_not_change_the_group() {
 async fn an_instance_that_starts_with_it_lets_its_admin_set_one_up() {
     let app = TestApp::frozen(Policy::Production);
     let file = app.dir.path().join("bootstrap.json");
-    let text = json!({"version": 1, "settings": {"second-factor": {"required_for": "everybody"}}});
+    let text = json!({"version": 1, "settings": {"second-factor": {"required_for": "everybody", "deadline_days": 30}}});
     std::fs::write(&file, text.to_string()).unwrap();
     let hash = app
         .state

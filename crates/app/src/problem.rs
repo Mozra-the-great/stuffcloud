@@ -44,6 +44,8 @@ pub enum ProblemKind {
     StepUpRequired,
     /// 403: the instance asks a second factor of this account, and it has none (ADR 0077).
     SecondFactorSetupRequired,
+    /// 403: the time in which the account could set one up is over; an admin releases it (ADR 0080).
+    SecondFactorOverdue,
     /// 403: a state-changing request failed the `Origin` / CSRF checks (SPEC 5.5).
     CsrfRejected,
     /// 403: the sign-up mode does not allow this registration.
@@ -149,6 +151,7 @@ impl ProblemKind {
             Self::Forbidden
             | Self::StepUpRequired
             | Self::SecondFactorSetupRequired
+            | Self::SecondFactorOverdue
             | Self::CsrfRejected
             | Self::SignupClosed
             | Self::SecondFactorLocked => StatusCode::FORBIDDEN,
@@ -233,6 +236,7 @@ impl ProblemKind {
             Self::Forbidden => Some("forbidden"),
             Self::StepUpRequired => Some("step-up-required"),
             Self::SecondFactorSetupRequired => Some("second-factor-setup-required"),
+            Self::SecondFactorOverdue => Some("second-factor-overdue"),
             Self::CsrfRejected => Some("csrf-rejected"),
             Self::NotFound => Some("not-found"),
             Self::MethodNotAllowed => Some("method-not-allowed"),
@@ -299,6 +303,7 @@ impl ProblemKind {
             Self::Forbidden => "Forbidden",
             Self::StepUpRequired => "Step-up required",
             Self::SecondFactorSetupRequired => "Second factor setup required",
+            Self::SecondFactorOverdue => "Second factor overdue",
             Self::CsrfRejected => "Cross-site request refused",
             Self::NotFound => "Not found",
             Self::MethodNotAllowed => "Method not allowed",
@@ -668,7 +673,8 @@ impl Problem {
     /// The answer to an error of the database: 401 when the credential of the request ended while it
     /// ran ([`DbError::CredentialEnded`], the one place that maps it, #327), 403 when its API token
     /// lost a permission meanwhile ([`DbError::PermissionsReduced`], #334) or its account has to set up a
-    /// second factor since ([`DbError::SecondFactorMissing`], ADR 0077), the 401 of a failed login
+    /// second factor since ([`DbError::SecondFactorMissing`], ADR 0077) or its time for that is over
+    /// ([`DbError::SecondFactorOverdue`], ADR 0080), the 401 of a failed login
     /// when it would have started a session for a disabled account, otherwise an internal error.
     #[must_use]
     pub fn database(error: &DbError) -> Self {
@@ -680,6 +686,7 @@ impl Problem {
             DbError::SecondFactorMissing(kind) => {
                 Self::factor_missing(*kind == CredentialKind::Token)
             }
+            DbError::SecondFactorOverdue => Self::factor_overdue(),
             // Whatever proved who the person is: the answer does not say that the account exists.
             DbError::AccountDisabled(_) => {
                 Self::with_detail(ProblemKind::InvalidCredentials, INVALID_CREDENTIALS)
@@ -699,6 +706,16 @@ impl Problem {
             "this instance asks a second factor of this account, and it has none: set up an authenticator app (POST /api/v1/account/totp) or a passkey (POST /api/v1/account/passkeys/options) in a browser session first; nothing was changed"
         };
         Self::with_detail(ProblemKind::SecondFactorSetupRequired, detail)
+    }
+
+    /// The answer to somebody who has proved who they are, by a login or with a session from before, and whose time to set up a second
+    /// factor is over (ADR 0080). Nobody else gets it: it says that the account exists.
+    #[must_use]
+    pub fn factor_overdue() -> Self {
+        Self::with_detail(
+            ProblemKind::SecondFactorOverdue,
+            "this instance asks a second factor of this account, and the time for setting one up is over: the account is locked until an admin releases it; nothing was changed",
+        )
     }
 
     /// The kind.
@@ -757,7 +774,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 50] = [
+    const ALL: [ProblemKind; 51] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -765,6 +782,7 @@ mod tests {
         ProblemKind::Forbidden,
         ProblemKind::StepUpRequired,
         ProblemKind::SecondFactorSetupRequired,
+        ProblemKind::SecondFactorOverdue,
         ProblemKind::CsrfRejected,
         ProblemKind::SignupClosed,
         ProblemKind::SecondFactorLocked,
@@ -846,6 +864,7 @@ mod tests {
                     "Second factor setup required",
                     t("second-factor-setup-required")
                 ),
+                (403, "Second factor overdue", t("second-factor-overdue")),
                 (403, "Cross-site request refused", t("csrf-rejected")),
                 (403, "Sign-up closed", t("signup-closed")),
                 (403, "Second factor locked", t("second-factor-locked")),
@@ -1131,6 +1150,14 @@ mod tests {
             let detail = missing.body().detail.unwrap();
             assert!(detail.starts_with(start), "{detail}");
         }
+        let overdue = Problem::database(&DbError::SecondFactorOverdue);
+        assert_eq!(overdue.kind(), ProblemKind::SecondFactorOverdue);
+        assert_eq!(
+            overdue.body().detail.as_deref(),
+            Some(
+                "this instance asks a second factor of this account, and the time for setting one up is over: the account is locked until an admin releases it; nothing was changed"
+            )
+        );
         let other = Problem::database(&DbError::UnknownUser(3));
         assert_eq!(other.kind(), ProblemKind::Internal);
         assert_eq!(other.body().detail, None);

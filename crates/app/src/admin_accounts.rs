@@ -7,6 +7,8 @@
 //! - `PUT /api/v1/admin/users/{login}` is `Requirement::StepUp(admin:users:write)`: whoever may make
 //!   an admin may do everything, for good, so an API token never may, and a session only right
 //!   after it confirmed its password (ADR 0026). It changes an account and never creates one.
+//! - `POST /api/v1/admin/users/{login}/second-factor/release` needs the same: it opens an account again that was locked because it
+//!   has no second factor (ADR 0080).
 //!
 //! Only persons are here. A service account has a resource of its own ([`crate::token_api`]).
 
@@ -20,7 +22,9 @@ use serde_json::Value;
 use stuffcloud_core::account::Login;
 use stuffcloud_core::admin_account::{AccountQuery, AdminAccountSpec};
 use stuffcloud_core::body::Writable;
-use stuffcloud_db::{AccountDetails, Database, Ended, PersonWrite, Preconditions, WriteContext};
+use stuffcloud_db::{
+    AccountDetails, Database, Ended, FactorRelease, PersonWrite, Preconditions, WriteContext,
+};
 use utoipa::ToSchema;
 
 use crate::access::{LAST_ADMIN, OWN_ACCOUNT};
@@ -37,6 +41,8 @@ use crate::tokens::{TokenDocument, cascaded, precondition_failed};
 pub const USERS_PATH: &str = "/admin/users";
 /// One person's account below `/api/v1`.
 pub const USER_PATH: &str = "/admin/users/{login}";
+/// More time for the second factor of a person, below `/api/v1`.
+pub const USER_FACTOR_RELEASE_PATH: &str = "/admin/users/{login}/second-factor/release";
 
 /// The read-only part of an account document. It holds no password, hash or secret, only whether
 /// there is one.
@@ -67,6 +73,13 @@ pub struct AdminAccountMeta {
     /// now, or the operator allowed reset links again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub admin_until: Option<String>,
+    /// Until when the account has time to set up the second factor that the instance asks of it (RFC 3339, UTC; ADR 0080). Absent when
+    /// it lacks none. A time that has passed: it is over.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub second_factor_until: Option<String>,
+    /// Whether the account is locked because that time is over, until somebody releases it
+    /// (`POST .../second-factor/release`). An admin whose time is over is not while no other admin could release them.
+    pub second_factor_overdue: bool,
 }
 
 /// A person's account as `GET` returns it.
@@ -162,8 +175,21 @@ pub struct AdminAccountWritten {
     pub resource: AdminAccountDocument,
 }
 
-/// The document of an account.
-fn document(account: &AccountDetails) -> Result<AdminAccountDocument, Problem> {
+/// The answer to a release.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct FactorReleased {
+    /// `updated`: the account has the whole time again; `unchanged`: nothing of it was used up.
+    pub result: WriteChange,
+    /// Whether this was a dry run (then nothing was changed).
+    pub dry_run: bool,
+    /// How many sessions ended (or would, in a dry run): those that an account had from before it was locked.
+    pub ended_sessions: u64,
+    /// The account after it.
+    pub resource: AdminAccountDocument,
+}
+
+/// The document of an account at `now`.
+fn document(account: &AccountDetails, now: i64) -> Result<AdminAccountDocument, Problem> {
     Ok(AdminAccountDocument {
         body: account.spec(),
         meta: AdminAccountMeta {
@@ -177,6 +203,13 @@ fn document(account: &AccountDetails) -> Result<AdminAccountDocument, Problem> {
             has_password: account.has_password,
             second_factor: account.second_factor,
             admin_until: account.admin_until.map(rfc3339).transpose()?,
+            second_factor_until: account
+                .factor_deadline
+                .map(|deadline| rfc3339(deadline.until(now)))
+                .transpose()?,
+            second_factor_overdue: account
+                .factor_deadline
+                .is_some_and(|deadline| deadline.locked),
         },
     })
 }
@@ -192,12 +225,12 @@ fn not_found(login: &str) -> Problem {
     )
 }
 
-/// A page of the accounts that match `query`.
+/// A page of the accounts that match `query`, as they are at `now`.
 ///
 /// # Errors
 ///
 /// 500 when the database fails.
-pub fn list(db: &Database, query: &AccountQuery) -> Result<AdminAccountList, Problem> {
+pub fn list(db: &Database, query: &AccountQuery, now: i64) -> Result<AdminAccountList, Problem> {
     let page = db
         .persons(query)
         .map_err(|error| Problem::database(&error))?;
@@ -205,24 +238,24 @@ pub fn list(db: &Database, query: &AccountQuery) -> Result<AdminAccountList, Pro
         users: page
             .accounts
             .iter()
-            .map(document)
+            .map(|account| document(account, now))
             .collect::<Result<_, _>>()?,
         next: page.next,
     })
 }
 
-/// One account.
+/// One account, as it is at `now`.
 ///
 /// # Errors
 ///
 /// 404 (also for a service account), 500.
-pub fn read(db: &Database, login: &str) -> Result<AdminAccountDocument, Problem> {
+pub fn read(db: &Database, login: &str, now: i64) -> Result<AdminAccountDocument, Problem> {
     let parsed = Login::parse(login).map_err(|_not_a_login| not_found(login))?;
     let account = db
         .person(&parsed)
         .map_err(|error| Problem::database(&error))?
         .ok_or_else(|| not_found(login))?;
-    document(&account)
+    document(&account, now)
 }
 
 /// Sets the role and the state of an account. `own_id` is the account that sends the write (`None`
@@ -269,7 +302,7 @@ pub fn put(
             hosting_lost: SitesLosingDocument::new(&hosting)?,
             hosting_returned: SitesReturningDocument::new(&hosting),
             service_accounts_to_check,
-            resource: document(&current)?,
+            resource: document(&current, ctx.now)?,
         }),
         PersonWrite::NotFound => Err(not_found(login)),
         PersonWrite::ServiceAccount => Err(Problem::with_detail(
@@ -310,7 +343,47 @@ pub fn allow_reset_links(
         .allow_reset_links(&parsed, ctx)
         .map_err(|error| Problem::database(&error))?
         .ok_or_else(|| not_found(login))?;
-    document(&account)
+    document(&account, ctx.now)
+}
+
+/// Gives the person `login` the whole time to set up a second factor again, whether it is locked or not (ADR 0080). `own_id` is the
+/// account that asks (`None` for the operator's command line).
+///
+/// # Errors
+///
+/// 404 (also for a service account), 409 for the own account, 500.
+pub fn release_factor(
+    db: &Database,
+    login: &str,
+    own_id: Option<i64>,
+    ctx: &WriteContext,
+) -> Result<FactorReleased, Problem> {
+    let parsed = Login::parse(login).map_err(|_not_a_login| not_found(login))?;
+    match db
+        .release_factor_time(&parsed, own_id, ctx)
+        .map_err(|error| Problem::database(&error))?
+    {
+        FactorRelease::Released {
+            change,
+            ended_sessions,
+            account,
+        } => Ok(FactorReleased {
+            result: change.into(),
+            dry_run: ctx.dry_run,
+            ended_sessions: u64::try_from(ended_sessions).unwrap_or(u64::MAX),
+            resource: document(&account, ctx.now)?,
+        }),
+        FactorRelease::NotFound => Err(not_found(login)),
+        FactorRelease::ServiceAccount => Err(Problem::with_detail(
+            ProblemKind::NotFound,
+            format!("{login:?} is a service account: nobody asks a second factor of it"),
+        )),
+        FactorRelease::OwnAccount => Err(Problem::with_detail(
+            ProblemKind::OwnAccount,
+            "nobody gives their own account more time for a second factor; another admin does, or the operator with `stuffcloud-app user release`",
+        )
+        .refused_by(OWN_ACCOUNT)),
+    }
 }
 
 /// `GET /api/v1/admin/users`.
@@ -341,7 +414,8 @@ pub async fn list_users(State(state): State<AppState>, request: Request<Body>) -
                 .into_response();
         }
     };
-    match run(&state, move |db| list(db, &query)).await {
+    let now = state.now_millis();
+    match run(&state, move |db| list(db, &query, now)).await {
         Ok(page) => Json(page).into_response(),
         Err(problem) => problem.into_response(),
     }
@@ -363,7 +437,8 @@ pub async fn list_users(State(state): State<AppState>, request: Request<Body>) -
     ),
 )]
 pub async fn get_user(State(state): State<AppState>, Path(login): Path<String>) -> Response {
-    match run(&state, move |db| read(db, &login)).await {
+    let now = state.now_millis();
+    match run(&state, move |db| read(db, &login, now)).await {
         Ok(document) => {
             let etag = document.meta.etag.clone();
             with_etag(StatusCode::OK, document, &etag)
@@ -429,6 +504,51 @@ pub async fn put_user(
     request: Request<Body>,
 ) -> Response {
     put_inner(&state, login, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+async fn release_inner(
+    state: &AppState,
+    login: String,
+    request: Request<Body>,
+) -> Result<Response, Problem> {
+    let (parts, _body) = request.into_parts();
+    let own_id = caller(&parts)?.id;
+    let ctx = write_context(state, &parts)?;
+    let released = write(state, &parts, move |db| {
+        release_factor(db, &login, Some(own_id), &ctx)
+    })
+    .await?;
+    Ok(Json(released).into_response())
+}
+
+/// `POST /api/v1/admin/users/{login}/second-factor/release`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/admin/users/{login}/second-factor/release",
+    tag = "admin",
+    operation_id = "releaseUserSecondFactor",
+    params(
+        ("login" = String, Path, description = "The person's login name"),
+        ("dry_run" = Option<bool>, Query, description = "Report what would happen, change nothing"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    responses(
+        (status = 200, description = "The account has the whole time to set up a second factor again (settings group second-factor), and is no longer locked for it; the sessions it had from before end when it was locked. Until it has set one up, whoever knows its password can do that. If somebody else may know it, make a reset link, wait until the new password is set, and release the account then: the old password works until the link is used", body = FactorReleased),
+        (status = 400, description = "Malformed or unknown query parameter", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account lacks the permission admin:users:write, the session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "No person has this login name", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "It is the caller's own account (own-account)", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn release_user_factor(
+    State(state): State<AppState>,
+    Path(login): Path<String>,
+    request: Request<Body>,
+) -> Response {
+    release_inner(&state, login, request)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }

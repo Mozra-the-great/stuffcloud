@@ -23,6 +23,8 @@ SQLite (rusqlite, WAL).
   `is_disabled` guards every start of a session and every token write; ADR 0033
 - `audit_log.rs`: pages of the audit log with filters, the purge by age
 - `auth.rs`: users, hashed sessions, timeouts, rotation, session cap, security audit events
+- `factor_times.rs`: compares who lacks a second factor with the rows, begins and stops the counts, releases, reminders;
+  ADR 0080
 - `identities.rs`: accounts of a provider: login, role from the groups, link, unlink, step-up; ADR 0043
 - `passkeys.rs`: passkeys: counter, names, last way in; each write reads the passkey again
 - `required_factors.rs`: which accounts lack the second factor the instance asks for, asked with every session, token

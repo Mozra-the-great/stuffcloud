@@ -128,7 +128,7 @@ fn the_operator_asks_for_a_second_factor_and_takes_it_back() {
             1000,
         )
         .unwrap();
-    let everybody = json!({"required_for": "everybody"});
+    let everybody = json!({"required_for": "everybody", "deadline_days": 14});
     for args in [
         &["put", "second-factor", "--dry-run"][..],
         &["put", "second-factor"],
@@ -137,11 +137,12 @@ fn the_operator_asks_for_a_second_factor_and_takes_it_back() {
         assert_eq!(written["result"], "created");
         assert_eq!(
             written["factor_demand"],
-            json!({"to_set_up": 1, "without_password": 0})
+            json!({"to_set_up": 1, "without_password": 0, "locked": 0})
         );
     }
     let read = ok(&["get", "second-factor"], &env, &Value::Null);
     assert_eq!(read["required_for"], "everybody");
+    assert_eq!(read["deadline_days"], 14);
     let gone = ok(&["delete", "second-factor"], &env, &Value::Null);
     assert_eq!(gone["result"], "deleted");
     assert!(gone.get("factor_demand").is_none());

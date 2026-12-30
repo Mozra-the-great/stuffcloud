@@ -2,7 +2,14 @@ import type { components } from '@stuffcloud/api-client';
 import { isProblem, isRecord, readFields } from '../answers.ts';
 import { stopOf, type Stop } from '../desk/lists.ts';
 import { outcomeOf, type SignedOut, type WrongFields } from '../outcomes.ts';
-import { failureOf, tokenParams, type Failure, type Reply, type SessionStore } from '../session.ts';
+import {
+  failureOf,
+  isOverdue,
+  tokenParams,
+  type Failure,
+  type Reply,
+  type SessionStore,
+} from '../session.ts';
 
 /** Signing in, linking and confirming a session through the provider of single sign-on (#36, ADR 0043). A code or a ticket passes through and is not kept. */
 
@@ -100,6 +107,8 @@ export type FinishResult =
   | NameNeeded
   /** The answer was not accepted, or nobody here may sign in with it: the server does not say which. */
   | { readonly kind: 'invalid' }
+  /** The time for setting up a second factor here is over (ADR 0080). */
+  | { readonly kind: 'overdue' }
   | ProviderTrouble
   | Failure;
 
@@ -126,6 +135,9 @@ export async function finishSignIn(
   );
   if (session.adopt(reply?.data)) {
     return { kind: 'signed-in' };
+  }
+  if (isOverdue(reply)) {
+    return { kind: 'overdue' };
   }
   const status = reply?.response.status;
   // 422: a parameter of an impossible form; somebody has changed the address.

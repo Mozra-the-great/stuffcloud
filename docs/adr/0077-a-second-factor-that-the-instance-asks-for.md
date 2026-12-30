@@ -60,7 +60,7 @@
 
 ## Open points
 
-- A deadline, or a link that an admin gives out for the set-up, would close the time in which the password alone sets up a factor. Not built: it needs somebody who hands the links out.
+- A link that an admin gives out for the set-up would close the time in which the password alone sets up a factor. Not built: it needs somebody who hands the links out. The deadline that was open here is [ADR 0080](0080-a-deadline-for-the-second-factor.md): after it the account can neither set up a factor nor delete itself until an admin releases it.
 - Whether the copy of the own data should stay open in this state. It is closed: whoever knows only the password would get everything in one file, and the owner has it again after the set-up.
 
 ## Alternatives considered

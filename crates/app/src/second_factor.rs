@@ -195,6 +195,11 @@ pub struct SecondFactorState {
     /// Always sent; optional in the schema because it came later (a client reads a missing one as `false`).
     #[schema(required = false)]
     pub required: bool,
+    /// Until when the account has time to set one up, or would have if it lost the one it has (RFC 3339, UTC): then it is
+    /// locked until an admin releases it (ADR 0080). A time that has passed when nothing is left. The time counts while the server
+    /// runs, so the end can move to a later date. Absent when `required` is `false`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub set_up_until: Option<String>,
 }
 
 /// `POST /api/v1/account/totp`: the one time the secret is shown.
@@ -507,6 +512,7 @@ pub(crate) fn describe_state(status: SecondFactorStatus) -> Result<SecondFactorS
         failed_attempts: status.failed_attempts,
         last_failed_at: status.last_failed_at.map(rfc3339).transpose()?,
         required: status.required,
+        set_up_until: status.set_up_until.map(rfc3339).transpose()?,
     })
 }
 

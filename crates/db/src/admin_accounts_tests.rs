@@ -208,6 +208,7 @@ fn an_account_shows_its_details() {
             has_password: true,
             second_factor: false,
             admin_until: None,
+            factor_deadline: None,
         }
     );
     assert_eq!(
@@ -220,6 +221,7 @@ fn an_account_shows_its_details() {
             has_password: false,
             second_factor: false,
             admin_until: None,
+            factor_deadline: None,
         }
     );
     assert_eq!(db.person(&login("robot")).unwrap(), None);

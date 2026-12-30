@@ -52,33 +52,34 @@ limits of their own (`GET /api/v1/hosting`, ADR 0057, ADR 0065, ADR 0067). `none
 
 `Without the factor`: whether the route stays open to a browser session whose account needs a second factor and
 has none (settings group `second-factor`, ADR 0077). Every other route answers 403 `second-factor-setup-required`
-then, and an API token of such an account passes public routes only.
+then, and an API token of such an account passes public routes only. `until locked`: only as long as the account has
+time to set one up (`deadline_days`, ADR 0080); after that the answer is 403 `second-factor-overdue`.
 
 | Method | Path | Requirement | Body | Without the factor |
 |---|---|---|---|---|
-| DELETE | `/api/v1/account` | `account:write` with step-up | none | yes |
-| GET | `/api/v1/account` | `account:read` | none | yes |
+| DELETE | `/api/v1/account` | `account:write` with step-up | none | until locked |
+| GET | `/api/v1/account` | `account:read` | none | until locked |
 | POST | `/api/v1/account/export` | `account:write` with step-up | none | no |
-| GET | `/api/v1/account/identities` | `account:read` | none | yes |
+| GET | `/api/v1/account/identities` | `account:read` | none | until locked |
 | POST | `/api/v1/account/identities` | session | 32 KiB | no |
 | POST | `/api/v1/account/identities/options` | `account:write` with step-up | none | no |
 | DELETE | `/api/v1/account/identities/{id}` | `account:write` with step-up | none | no |
 | GET | `/api/v1/account/limits` | `account:read` | none | no |
-| GET | `/api/v1/account/passkeys` | `account:read` | none | yes |
-| POST | `/api/v1/account/passkeys` | session | 320 KiB | yes |
-| POST | `/api/v1/account/passkeys/options` | `account:write` with step-up | none | yes |
+| GET | `/api/v1/account/passkeys` | `account:read` | none | until locked |
+| POST | `/api/v1/account/passkeys` | session | 320 KiB | until locked |
+| POST | `/api/v1/account/passkeys/options` | `account:write` with step-up | none | until locked |
 | DELETE | `/api/v1/account/passkeys/{id}` | `account:write` with step-up | none | no |
 | GET | `/api/v1/account/passkeys/{id}` | `account:read` | none | no |
 | PUT | `/api/v1/account/passkeys/{id}` | `account:write` with step-up | 16 KiB | no |
 | POST | `/api/v1/account/password` | `account:write` with step-up | 16 KiB | no |
 | POST | `/api/v1/account/recovery-codes` | `account:write` with step-up | none | no |
-| GET | `/api/v1/account/second-factor` | `account:read` | none | yes |
+| GET | `/api/v1/account/second-factor` | `account:read` | none | until locked |
 | GET | `/api/v1/account/sessions` | session | none | no |
 | DELETE | `/api/v1/account/sessions/{id}` | `account:write` with step-up | none | no |
 | GET | `/api/v1/account/sign-in-changes` | `account:read` | none | no |
 | DELETE | `/api/v1/account/totp` | `account:write` with step-up | none | no |
-| POST | `/api/v1/account/totp` | `account:write` with step-up | none | yes |
-| POST | `/api/v1/account/totp/confirm` | session | 16 KiB | yes |
+| POST | `/api/v1/account/totp` | `account:write` with step-up | none | until locked |
+| POST | `/api/v1/account/totp/confirm` | session | 16 KiB | until locked |
 | GET | `/api/v1/admin/audit` | `admin:audit:read` | none | no |
 | GET | `/api/v1/admin/invitations` | `admin:users:read` | none | no |
 | POST | `/api/v1/admin/invitations` | `admin:users:write` | 16 KiB | no |
@@ -106,6 +107,7 @@ then, and an API token of such an account passes public routes only.
 | GET | `/api/v1/admin/users/{login}/limits` | `admin:users:read` | none | no |
 | PUT | `/api/v1/admin/users/{login}/limits` | `admin:users:write` | 16 KiB | no |
 | POST | `/api/v1/admin/users/{login}/password-reset` | `admin:users:write` with step-up | none | no |
+| POST | `/api/v1/admin/users/{login}/second-factor/release` | `admin:users:write` with step-up | none | no |
 | DELETE | `/api/v1/admin/users/{login}/sessions` | `admin:users:write` with step-up | none | no |
 | DELETE | `/api/v1/admin/users/{login}/tokens` | `admin:tokens:write` | none | no |
 | GET | `/api/v1/admin/users/{login}/tokens` | `admin:tokens:read` | none | no |
@@ -126,9 +128,9 @@ then, and an API token of such an account passes public routes only.
 | DELETE | `/api/v1/auth/session` | session | none | yes |
 | GET | `/api/v1/auth/session` | public | none | yes |
 | DELETE | `/api/v1/auth/sessions` | session | none | yes |
-| POST | `/api/v1/auth/step-up` | session | 16 KiB | yes |
-| POST | `/api/v1/auth/step-up/oidc` | session | 32 KiB | yes |
-| POST | `/api/v1/auth/step-up/oidc/options` | session | none | yes |
+| POST | `/api/v1/auth/step-up` | session | 16 KiB | until locked |
+| POST | `/api/v1/auth/step-up/oidc` | session | 32 KiB | until locked |
+| POST | `/api/v1/auth/step-up/oidc/options` | session | none | until locked |
 | POST | `/api/v1/auth/step-up/passkey` | session | 80 KiB | no |
 | POST | `/api/v1/auth/step-up/passkey/options` | session | none | no |
 | GET | `/api/v1/edit-link/text` | edit link | none | no |

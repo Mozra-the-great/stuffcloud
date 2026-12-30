@@ -139,6 +139,7 @@ describe('signInWithPasskey', () => {
     ['401', problem(401, 'invalid-credentials'), { kind: 'passkey-refused' }],
     ['a 422', wrongFields({ credential: 'invalid_value' }), { kind: 'passkey-refused' }],
     ['a second step', challenged(), { kind: 'unreachable' }],
+    ['a time that is over', problem(403, 'second-factor-overdue'), { kind: 'unreachable' }],
   ])('says what %s for the answer means', async (_name, step, expected) => {
     const { server, session } = setup(signedOut());
     server.on(SIGN_IN_START, startedSignature());

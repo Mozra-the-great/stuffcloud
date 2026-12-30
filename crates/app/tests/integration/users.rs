@@ -104,12 +104,13 @@ async fn an_account_shows_everything_but_secrets() {
     assert_eq!(document["meta"]["email"], "alice@example.com");
     assert_eq!(document["meta"]["has_password"], true);
     assert_eq!(document["meta"]["second_factor"], false);
+    assert_eq!(document["meta"]["second_factor_overdue"], false);
     assert!(document["meta"].get("disabled_at").is_none());
     assert_eq!(
         document["meta"]["created_at"],
         document["meta"]["updated_at"]
     );
-    assert_eq!(document["meta"].as_object().unwrap().len(), 8);
+    assert_eq!(document["meta"].as_object().unwrap().len(), 9);
     let list = get(&app, &admin, USERS).await;
     let argon = ["argon2", "$"]
         .iter()

@@ -255,9 +255,9 @@ fn largest(method: &Method, path: &str) -> Largest {
                 "storage_megabytes": 100_000_000,
             })),
             Some("reserved-names") => resource::<ReservedNames>(json!({"names": names(1000, 63)})),
-            Some("second-factor") => {
-                resource::<RequiredFactor>(json!({"required_for": "administrators"}))
-            }
+            Some("second-factor") => resource::<RequiredFactor>(
+                json!({"required_for": "administrators", "deadline_days": 30}),
+            ),
             Some("signup") => resource::<Signup>(json!({"mode": "invite-only"})),
             Some("smtp") => resource::<Smtp>(json!({
                 "host": domain(253), "port": 65_535, "security": "starttls", "username": "u".repeat(256), "password": {"value": password},

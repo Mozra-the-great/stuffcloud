@@ -21,12 +21,14 @@
     changePerson,
     deletePerson,
     endedText,
+    factorText,
     isDemotion,
     isSearch,
     isThere,
     NO_FILTER,
     readPeople,
     readPerson,
+    releasePerson,
     signedOutText,
     signOutPerson,
     STATES,
@@ -51,6 +53,7 @@
     | { readonly kind: 'step-up'; readonly again: () => Promise<undefined> }
     | { readonly kind: 'confirm'; readonly change: Change; readonly outcome: Outcome }
     | { readonly kind: 'sign-out'; readonly login: string }
+    | { readonly kind: 'release'; readonly login: string }
     | { readonly kind: 'delete'; readonly person: Person; readonly goes: Goes };
 
   const STATE_TEXTS: Readonly<Record<State, AdminKey>> = {
@@ -278,6 +281,30 @@
     await show('list');
   }
 
+  /** Gives a person the whole time for a second factor again. Doing it twice harms nothing here either. */
+  async function release(name: string): Promise<undefined> {
+    desk.clear();
+    const answer = await releasePerson(session, name);
+    if (desk.closed()) {
+      return;
+    }
+    if (answer.kind === 'step-up-needed') {
+      phase = { kind: 'step-up', again: () => release(name) };
+      return;
+    }
+    if (answer.kind === 'released') {
+      desk.result = () => t('admin.people.releaseDone', { login: name });
+      await desk.load();
+    } else if (answer.kind === 'own-account') {
+      desk.notice = () => t('admin.people.ownAccount');
+    } else {
+      await desk.stop(answer, {
+        unreachable: () => t('admin.people.releaseLost', { login: name }),
+      });
+    }
+    await show('list');
+  }
+
   async function openLimits(login: string): Promise<void> {
     desk.clear();
     const answer = await readLimits(session, login);
@@ -402,7 +429,7 @@
               ? t('admin.people.formerRole', { role: t(ROLE_TEXTS[person.role]) })
               : t(ROLE_TEXTS[person.role]),
             state: t(STATE_TEXTS[person.state]),
-            factor: t(person.secondFactor ? 'admin.people.yes' : 'admin.people.no'),
+            factor: factorText(person, new Date()),
             created: i18n.date(person.created, { dateStyle: 'medium' }),
             id: String(person.id),
             person,
@@ -471,6 +498,19 @@
                 >
                   {t('admin.people.delete')}
                 </Button>
+                {#if person.factorUntil !== undefined}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    aria-label={t('admin.people.releaseOne', { login: person.login })}
+                    onclick={() => {
+                      desk.clear();
+                      void show({ kind: 'release', login: person.login });
+                    }}
+                  >
+                    {t('admin.people.release')}
+                  </Button>
+                {/if}
                 {@render limitsButton(person.login)}
               </div>
             {/if}
@@ -579,6 +619,17 @@
           bind:checked={alongLinks}
         />
       </Ask>
+    {:else if phase.kind === 'release'}
+      {@const { login: name } = phase}
+      <Ask
+        {desk}
+        title={t('admin.people.askRelease', { login: name })}
+        what={t('admin.people.releaseWhat')}
+        action={t('admin.people.release')}
+        danger={false}
+        onconfirm={() => release(name)}
+        oncancel={back}
+      />
     {:else if phase.kind === 'delete'}
       {@const { person, goes } = phase}
       <Deletion

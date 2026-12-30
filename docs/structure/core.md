@@ -44,7 +44,8 @@ Domain types and validation, API building blocks. No I/O.
 ## Settings (`src/`)
 
 - `legal.rs`: the settings group `legal`, what the operator says about themselves; ADR 0044
-- `required_factor.rs`: whom the instance asks for a second factor, the settings group `second-factor`; ADR 0077
+- `required_factor.rs`: whom the instance asks for a second factor and for how long an account may lack it, the settings
+  group `second-factor`; ADR 0077, ADR 0080
 - `settings.rs`: the shapes of the settings groups
 - `tool_switches.rs`: the settings group `tools` + `TOOL_IDS`, one line per tool; ADR 0038
 
@@ -71,6 +72,7 @@ Domain types and validation, API building blocks. No I/O.
   `check_grant`: subset + expiry rules
 - `audit.rs`: the query of the audit log, its retention; ADR 0035
 - `easy_password.rs`: which passwords are easy to guess: words and rules, bounded in time; ADR 0076
+- `factor_deadline.rs`: how much of its time to set up a second factor an account has used up; ADR 0080
 - `sign_in_change.rs`: the kinds of changes to the ways to log in and to API tokens; ADR 0040, ADR 0042
 
 ## Ways to log in (`src/`)
@@ -105,6 +107,7 @@ Property tests (proptest), one file per topic, and the attack corpus:
 - `crafted/`: archives whose records can lie, and a driver of the reader; shared with the tests of `app` and the fuzz
   target
 - `easy_password_properties.rs`
+- `factor_deadline_properties.rs`: the time an account may lack a second factor, with clocks that are wrong; ADR 0080
 - `hidden_char_properties.rs`
 - `hosting_period_properties.rs`: the days that a site stays online without the right to host, with clocks that are wrong;
   ADR 0078

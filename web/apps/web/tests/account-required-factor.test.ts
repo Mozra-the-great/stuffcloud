@@ -38,6 +38,8 @@ const CODES = ['AAAA-BBBB-CCCC-DDDD', 'EEEE-FFFF-GGGG-HHHH'];
 const NEEDED = /^This server asks for a second factor for your account\. Set one up to go on/;
 const NEEDED_AFTER = /^This server asks for a second factor for your account\. Without this one/;
 
+/** The time for the set-up is over (ADR 0080). */
+const OVER = { second_factor_setup_required: true, second_factor_overdue: true };
 const held = (): Response => signedIn(TOKENS.second, { second_factor_setup_required: true });
 const heading = (name: string): Promise<HTMLElement> =>
   screen.findByRole('heading', { level: 2, name });
@@ -110,6 +112,50 @@ describe('the way to the set-up', () => {
   });
 });
 
+describe('an account that is out of time (ADR 0080)', () => {
+  const overdue = (): Response => problem(403, 'second-factor-overdue');
+
+  it('reads at the login what is wrong, and stays there', async () => {
+    const { user, navigations } = open('login', (server) => {
+      server.on(LOGIN, overdue());
+    });
+    await user.type(screen.getByRole('textbox', { name: 'Login name or e-mail address' }), 'alice');
+    await user.type(screen.getByLabelText('Password'), `${PASSWORD}{Enter}`);
+    await waitFor(() => {
+      expect(alertText()).toMatch(
+        /^The password is right, but .* until an admin .* releases it\.$/,
+      );
+    });
+    expect(navigations).toEqual([]);
+  });
+
+  it('reads it after the provider too', async () => {
+    keepTrip({ purpose: 'sign-in', next: '/tools' });
+    window.history.replaceState(null, '', `/login/oidc?state=${'5a'.repeat(32)}&code=c0de`);
+    const { navigations } = open('provider', (server) => {
+      server.on('POST /auth/oidc', overdue());
+    });
+    await waitFor(() => {
+      expect(alertText()).toMatch(/^The provider knows you, but the time/);
+    });
+    expect(navigations).toEqual([]);
+  });
+
+  it.each(['data', 'passkeys'] as const)(
+    'is led from the page %s to the login, which leads on to the page that says why',
+    async (page) => {
+      const { server, navigations } = open(page, (fake) => {
+        fake.on(READ, signedIn(TOKENS.second, OVER));
+        fake.on('GET /features', json({ mail: false, passkeys: true }));
+      });
+      await waitFor(() => {
+        expect(navigations).toEqual([[`/login?next=%2Faccount%2F${page}`, { replace: true }]]);
+      });
+      expect(server.operations()).not.toContain(LIST);
+    },
+  );
+});
+
 describe('the page of the second factor', () => {
   async function page(prepare: (server: FakeServer) => void = () => undefined): Promise<Opened> {
     const opened = open(
@@ -133,6 +179,57 @@ describe('the page of the second factor', () => {
     expect(target('Delete the account')).toBe('/account/data');
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
     expect(back()).toBeNull();
+  });
+
+  const LATER = '2099-05-04T12:00:00Z';
+  const PAST = '2026-12-20T12:00:00Z';
+
+  it.each([
+    [undefined, undefined],
+    [LATER, /^You have time until .*2099/],
+    [PAST, /^The time for it is over: set one up now/],
+  ])('says until when there is time (%s)', async (end, text) => {
+    await page((server) => {
+      server.on(STATE, factor('off', { required: true, set_up_until: end }));
+    });
+    expect(screen.queryAllByText(/time until|time for it/)).toHaveLength(text ? 1 : 0);
+    if (text !== undefined) {
+      expect(screen.getByText(text)).toBeTruthy();
+    }
+  });
+
+  it.each([
+    [LATER, /^You then have time for a new one until .*2099/],
+    [PAST, /^The time for it was used up before: without this one the account is locked at once/],
+  ])('says before the app is turned off how long there is then (%s)', async (end, text) => {
+    const { user } = open('factor', (server) => {
+      server.on(READ, signedIn());
+      server.on(STATE, factor('active', { required: true, set_up_until: end }));
+    });
+    await heading('The second factor is on');
+    expect(screen.queryByText(text)).toBeNull();
+    await press(user, 'Turn off');
+    expect(await screen.findByText(text)).toBeTruthy();
+  });
+
+  it('has nothing but the way out for an account that is out of time', async () => {
+    const { user, server, navigations } = open('factor', (fake) => {
+      fake.on(READ, signedIn(TOKENS.second, OVER));
+      fake.on(LEAVE, new Response(null, { status: 204 }));
+    });
+    await heading('This account is locked');
+    expect(screen.getByText(/Ask an admin of this server to release the account/)).toBeTruthy();
+    expect(screen.getAllByRole('button').map((one) => one.textContent.trim())).toEqual([
+      'Sign out',
+    ]);
+    expect(screen.queryAllByRole('link')).toEqual([]);
+    expect(back()).toBeNull();
+    // The server would refuse to say more.
+    expect(server.operations()).not.toContain(STATE);
+    await press(user, 'Sign out');
+    await waitFor(() => {
+      expect(navigations).toEqual([['/login', { replace: true }]]);
+    });
   });
 
   it('says none of that to anybody else', async () => {
@@ -320,7 +417,7 @@ describe('the page of the admin area', () => {
   });
   const answer = async (whom: string, more: object): Promise<Response> =>
     json({
-      ...((await written('updated', { required_for: whom }).json()) as object),
+      ...((await written('updated', { required_for: whom, deadline_days: 30 }).json()) as object),
       ...more,
     });
   const status = (): string =>
@@ -346,7 +443,9 @@ describe('the page of the admin area', () => {
         server.on('GET /account', profile({ role: 'admin' }));
         server.on(
           `GET ${PATH}`,
-          whom === undefined ? problem(404, 'not-found') : group({ required_for: whom }),
+          whom === undefined
+            ? problem(404, 'not-found')
+            : group({ required_for: whom, deadline_days: 30 }),
         );
         prepare(server);
       },
@@ -383,7 +482,35 @@ describe('the page of the admin area', () => {
     await waitFor(() => {
       expect(status()).toBe(`Saved. ${told}`);
     });
-    expect(writes(server)).toEqual(['{"required_for":"everybody"}']);
+    expect(writes(server)).toEqual(['{"required_for":"everybody","deadline_days":30}']);
+  });
+
+  it('says how many are locked at once, and changes the days', async () => {
+    const late = await answer('everybody', {
+      factor_demand: { to_set_up: 2, without_password: 0, locked: 1 },
+    });
+    const { user, server } = await page('nobody', (fake) => {
+      fake.on(`PUT ${PATH}`, late);
+    });
+    await choose(user, /^Everybody/);
+    const days = screen.getByRole('textbox', { name: 'Days to set one up' });
+    await user.clear(days);
+    await user.type(days, '0');
+    await press(user, 'Save');
+    expect(await screen.findByText('Enter a whole number from 1 to 365.')).toBeTruthy();
+    expect(server.operations()).not.toContain(`PUT ${PATH}`);
+    await user.clear(days);
+    await user.type(days, '7');
+    expect(screen.queryByText('Enter a whole number from 1 to 365.')).toBeNull();
+    await press(user, 'Save');
+    await heading('Ask for a second factor?');
+    expect(
+      screen.getByText(/^2 accounts have to set one up first\. 1 of them is locked at once/),
+    ).toBeTruthy();
+    await press(user, 'Save');
+    await waitFor(() => {
+      expect(writes(server)).toEqual(['{"required_for":"everybody","deadline_days":7}']);
+    });
   });
 
   it('asks from the default on, and says nothing about nobody', async () => {
@@ -402,14 +529,14 @@ describe('the page of the admin area', () => {
 
   it('does not ask before fewer people need one', async () => {
     const { user, server } = await page('everybody', (fake) => {
-      fake.on(`PUT ${PATH}`, written('updated', { required_for: 'nobody' }));
+      fake.on(`PUT ${PATH}`, written('updated', { required_for: 'nobody', deadline_days: 30 }));
     });
     await choose(user, /^Nobody/);
     await press(user, 'Save');
     await waitFor(() => {
       expect(status()).toBe('Saved.');
     });
-    expect(writes(server)).toEqual(['{"required_for":"nobody"}']);
+    expect(writes(server)).toEqual(['{"required_for":"nobody","deadline_days":30}']);
   });
 
   it('does not take half a number for one', async () => {

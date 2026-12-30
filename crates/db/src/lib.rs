@@ -19,7 +19,8 @@
 //!   readable by others (#284).
 //! - [`second_factor`] holds the second factor (A-05): the TOTP credential and its replay
 //!   protection, recovery codes, sign-in challenges and step-up.
-//! - [`required_factors`] says which accounts still lack the second factor that the settings ask of them (ADR 0077).
+//! - [`required_factors`] says which accounts still lack the second factor that the settings ask of them (ADR 0077), and
+//!   [`factor_times`] counts for how long they may (ADR 0080).
 //! - [`passkeys`] holds passkeys (A-04): what is kept of them, logins and step-ups with one, and
 //!   the rule that the last way to log in stays.
 //! - [`identities`] holds the accounts of a provider that log in here (A-06): the login, the role the
@@ -56,6 +57,7 @@ pub mod audit_log;
 pub mod auth;
 pub mod caller;
 pub mod edit_links;
+pub mod factor_times;
 pub mod files;
 pub mod held_names;
 pub mod hosting_periods;
@@ -111,6 +113,10 @@ pub use auth::{
 };
 pub use caller::{ActingSession, Credential, CredentialKind, Lost};
 pub use edit_links::{ActingLink, EDIT_LINK_REMOVED, EDIT_LINK_SET, EditLink, edit_link_actor};
+pub use factor_times::{
+    FACTOR_TIME_OVER, FACTOR_TIME_RELEASED, FACTOR_TIME_SESSIONS_ENDED, FactorDeadline, FactorPass,
+    FactorRelease, FactorReminder, LOGIN_FACTOR_OVERDUE,
+};
 pub use held_names::{
     APP_ADDRESS_KIND, HELD_NAME_KIND, HeldNamePage, NameRelease, NameReleased, OwnedHold, RELEASED,
 };
@@ -255,6 +261,10 @@ pub enum DbError {
     /// credential, because an API token is told less than its owner (ADR 0077).
     #[error("the account of the request has to set up a second factor first")]
     SecondFactorMissing(CredentialKind),
+    /// The time in which the account could set up a second factor is over ([`factor_times`], ADR 0080): no session starts for it, and
+    /// one that it has writes nothing. Only for somebody who has proved who they are.
+    #[error("the time for setting up a second factor is over for the account")]
+    SecondFactorOverdue,
     /// A secret could not be encrypted although there is a key; nothing was written.
     #[error("a secret could not be encrypted: {0}")]
     Cipher(String),
@@ -624,14 +634,14 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 36
+                expected: 37
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37
             ]
         );
         db.check_schema().unwrap();
@@ -731,6 +741,10 @@ pub(crate) mod tests {
         assert_eq!(
             DbError::SecondFactorMissing(CredentialKind::Session).to_string(),
             "the account of the request has to set up a second factor first"
+        );
+        assert_eq!(
+            DbError::SecondFactorOverdue.to_string(),
+            "the time for setting up a second factor is over for the account"
         );
         assert_eq!(
             DbError::Corrupt("unknown role").to_string(),

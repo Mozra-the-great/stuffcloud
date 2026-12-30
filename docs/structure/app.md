@@ -73,6 +73,7 @@ Operator guide: `docs/OIDC.md`.
 
 - `mail.rs`: the optional mailer: in-memory queues, worker, places by sort of mail, retries, secret references
 - `mail_api.rs`: `GET /features`, `POST /auth/password-reset/request`
+- `mail_factor.rs`: the reminder to somebody whose time to set up a second factor is nearly over; ADR 0080
 - `mail_hosting.rs`: the mail to an owner who may no longer host sites that are online; ADR 0078
 - `mail_waiting.rs`: the mails that wait in memory for a retry
 
@@ -158,6 +159,9 @@ One test binary, `tests/integration/`:
 - `easy_passwords.rs`: passwords that are easy to guess, on every way to set one; ADR 0076
 - `edit_links.rs`: the edit link of a text: what it opens, what it cannot do, and every attack through one; ADR 0069
 - `ended.rs`: requests whose session or token ends while they run, #327
+- `factor_deadline.rs`: accounts whose time for a second factor is over: login, sessions, tokens, release,
+  the last admin;
+  ADR 0080
 - `fake_provider.rs`: a provider that can misbehave, for `oidc.rs`
 - `hosted.rs`: the scene of `sites.rs`, `site_store.rs`, `site_archive.rs`, `account_archive.rs` and
   `account_files.rs`: a real store that can fail or stop at each step

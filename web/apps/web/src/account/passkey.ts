@@ -79,7 +79,8 @@ export async function signInWithPasskey(
     case 'invalid':
       return { kind: 'passkey-refused' };
     case 'second-step':
-      // A passkey needs no second step: an answer that asks for one is none of this API.
+    case 'overdue':
+      // A passkey is a second factor: an answer that asks for one is none of this API.
       return { kind: 'unreachable' };
     case 'signed-in':
     case 'wait':

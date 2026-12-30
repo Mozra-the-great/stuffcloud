@@ -1,5 +1,6 @@
 import type { BrowserContext, Request, Route } from '@playwright/test';
 import type { components } from '@stuffcloud/api-client';
+import { MockReports } from './mock-reports.ts';
 import { MockTexts } from './mock-texts.ts';
 import { API_PREFIX, APPEARANCE_SETTING, TOOLS_SETTING } from './network.ts';
 import { answersCeremony, CEREMONY_MS, knownPasskey, type KnownPasskey } from './passkeys.ts';
@@ -359,6 +360,8 @@ export class AccountApi {
   ownSites: readonly MockOwnSite[] = [];
   /** The texts of the own account, and their edit links; the list has them behind the other sites. */
   readonly texts: MockTexts;
+  /** What was reported about sites, and the blocked ones. */
+  readonly reports = new MockReports();
   disk: Partial<Body<'DiskUsage'>> = {};
   usagePerPage = 50;
   /** The accounts of people, and how many of them the server puts on a page. */
@@ -561,6 +564,14 @@ export class AccountApi {
     }
     if (/^[A-Z]+ \/tokens(?:\/|$)/.test(operation)) {
       return this.#ownTokens(operation, request);
+    }
+    const ofReports = this.reports.answer(
+      operation,
+      request,
+      this.signedIn && this.role !== 'user',
+    );
+    if (ofReports !== undefined) {
+      return ofReports;
     }
     const ofText = this.texts.answer(operation, request, this.signedIn);
     if (ofText !== undefined) {

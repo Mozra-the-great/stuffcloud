@@ -1,10 +1,10 @@
-# Sites with a password and texts that can be read once: `edge` for operators
+# Sites with a password, texts that can be read once and reports about sites: `edge` for operators
 
 A site with a password is served by Caddy, but only after `edge` said yes. So is a text that can be read once. `edge` is a small process of its own, because it is the only one that the internet can reach. Why it is built like this:
 [ADR 0060](adr/0060-the-edge-process-and-its-file.md), [ADR 0063](adr/0063-the-password-of-a-site.md),
-[ADR 0072](adr/0072-a-group-of-its-own-for-edge.md), [ADR 0073](adr/0073-ten-minutes-after-wrong-passwords-of-a-site.md) and [ADR 0074](adr/0074-a-text-that-can-be-read-once.md).
+[ADR 0072](adr/0072-a-group-of-its-own-for-edge.md), [ADR 0073](adr/0073-ten-minutes-after-wrong-passwords-of-a-site.md) [ADR 0074](adr/0074-a-text-that-can-be-read-once.md) and [ADR 0082](adr/0082-reports-about-sites.md).
 
-Without `edge` everything else works. Then leave `STUFFCLOUD_EDGE_DIR` away: nobody can set a password, and the API says so. Without the volume for the marks below, everything but texts that can be read once works.
+Without `edge` everything else works. Then leave `STUFFCLOUD_EDGE_DIR` away: nobody can set a password, and the API says so. Without the volume for the marks below, everything but texts that can be read once works, and without that for the reports nobody can report a site.
 
 ## What it needs
 
@@ -13,8 +13,9 @@ Without `edge` everything else works. Then leave `STUFFCLOUD_EDGE_DIR` away: nob
 | Image | `docker/edge/Dockerfile` |
 | User | one of its own, **with a group of its own**. The image has `65531:65531`; `app` is `65532:65532` |
 | Group of the file | the directory below belongs to `app` **and to the group of `edge`** (`65532:65531`, mode `0750`), and `app` has that group as an additional one: `group_add: ["65531"]` in Compose, `--group-add 65531` for `docker run`, `SupplementaryGroups=` in systemd. `app` gives the file to the group of the directory. Nothing else of `app` belongs to it, and nobody else should be in it |
-| Volume | the directory that `app` writes to as `STUFFCLOUD_EDGE_DIR`, **read-only**, at `/edge`, and in Compose with `volume: {nocopy: true}`: a new volume gets its owner from the image of `app` then, whichever of the two starts first. Nothing else but the next one, least of all the data directory of `app` |
+| Volume | the directory that `app` writes to as `STUFFCLOUD_EDGE_DIR`, **read-only**, at `/edge`, and in Compose with `volume: {nocopy: true}`: a new volume gets its owner from the image of `app` then, whichever of the two starts first. Nothing else but the next two, least of all the data directory of `app` |
 | Volume for the marks | only for texts that can be read once: a directory that belongs to **`edge`** (`65531:65531`, mode `0770`), writable for both, named in `STUFFCLOUD_EDGE_MARKS_DIR` of both. `edge` puts an empty file there for each text that was read, `app` takes it away through the group that it has anyway. **It must outlast a restart like the database: no `tmpfs`, no directory inside a container.** In Compose `edge` has it with `nocopy: true` too |
+| Volume for the reports | only when visitors can report a site: another directory like that of the marks (`65531:65531`, mode `0770`, on a disk that outlasts a restart, `nocopy: true`), named in `STUFFCLOUD_EDGE_REPORTS_DIR` of both. `edge` leaves a small file there for each report, `app` takes it over within seconds and deletes it |
 | Network | one that it shares with Caddy alone, without a way out (`internal: true` in Docker, as in `compose.dev.yml`). It opens no connection itself. The LAN listener of Caddy should not listen there (`bind` with the address of the other network): otherwise a taken-over `edge` reaches the app through it, like anybody in the LAN |
 | Memory | about 20 MB, up to 16 MB more while very many addresses try passwords (calculated, for both listeners), and for each password check the memory of one hash: `STUFFCLOUD_ARGON2_MEMORY_KIB` of **`app`** (19 MiB by default) × `STUFFCLOUD_EDGE_PASSWORD_CHECKS` (2) × 2 listeners |
 | Hardening | read-only root file system, `cap_drop: ALL`, `no-new-privileges`, as in `compose.dev.yml` |
@@ -25,6 +26,7 @@ Its variables:
 |---|---|---|
 | `STUFFCLOUD_EDGE_DIR` | `/edge` in the image | the directory of the file |
 | `STUFFCLOUD_EDGE_MARKS_DIR` | unset | the directory of the marks. Without it texts that can be read once answer 503 |
+| `STUFFCLOUD_EDGE_REPORTS_DIR` | unset | the directory of the reports. Without it the page to report a site says that this does not work at the moment (503) |
 | `STUFFCLOUD_EDGE_LAN_LISTEN` | `0.0.0.0:8001` in the image | for the LAN listener of Caddy |
 | `STUFFCLOUD_EDGE_TUNNEL_LISTEN` | unset | for the tunnel listener, another port. Whoever comes in there is from the internet, so never mix the two up |
 | `STUFFCLOUD_EDGE_SITE_SCHEME` | `https` | `http` is for the dev stack only |
@@ -49,8 +51,20 @@ need the variable as well; without it they warn. `GET /api/v1/hosting` says `tex
 - Nobody but `edge` and `app` should write there. Whoever deletes a mark that `app` has not seen yet lets that text be read again; whoever makes one uses a text up.
 - The page and its files are deleted about two minutes after somebody read them at the latest, while `app` runs. While it is stopped they stay on the disk, and nobody gets to them. The table in [ADR 0074](adr/0074-a-text-that-can-be-read-once.md) says what is left where and how long. **Your backups and snapshots keep a text as long as you keep them.**
 - If you lose the volume while `app` is stopped, texts that were read in that time can be read again. Run `site settle-texts read` before you start Caddy.
-- **Give the marks a small file system of their own** if you can (a few MB with enough inodes; a mark is an empty file). `edge` is what the internet reaches, and this is the only place where it can write: taken over, it could fill the disk that the directory is on.
+- **Give the marks a small file system of their own** if you can (a few MB with enough inodes; a mark is an empty file). `edge` is what the internet reaches, and this and the directory of the reports are the only places where it can write: taken over, it could fill the disk that the directory is on.
 - Watch two numbers in `/metrics`, both 0 when all is well: `stuffcloud_read_once_marks_unread` is 1 while `app` cannot look at the marks, so texts that were read keep their content on the disk. `stuffcloud_read_once_texts_unknown` counts texts that nobody gets until you say what they are (below).
+
+## Reports about sites
+
+Every site has a page `/.stuffcloud/report`, and the pages of stuffcloud link to it. Make the directory (or volume) for the reports, as in the table above, and give it to `app` and `edge`, both with `STUFFCLOUD_EDGE_REPORTS_DIR`. It must not be one of the other directories of `app`, nor inside or around one.
+Moderators and admins find the reports in the admin area under "Reports", with `GET /api/v1/admin/reports`, or on the host with `stuffcloud-app report list`.
+
+- **Nobody is told about a new report.** Look regularly, or let your monitoring watch `stuffcloud_site_report_cases_open` in `/metrics`: the number of reported sites that wait.
+- While `app` is stopped the reports wait in the directory: 20 about one site and 1 000 altogether, and beyond that only the first one about each site, up to 2 000. After that visitors read that their report could not be sent, and `edge` says so in its log.
+- `stuffcloud_site_reports_stuck` is 1 while `app` cannot read the directory or a file in it, cannot delete one, or has no place for one. The log says which.
+- `app` deletes files with the name of a report, and leaves others alone. They take the place of reports, so put nothing else there.
+- A small file system of its own (16 MB are enough) keeps a taken-over `edge` from filling another disk.
+- A handled report is deleted after 183 days, or earlier when there are more than 5 000 handled ones. When 20 000 open ones wait, new ones stay in the directory until somebody handles some. No address of a visitor is stored anywhere.
 
 ## Texts that nobody knows about
 
@@ -66,6 +80,7 @@ With `--dry-run` both only say how many there are. `unread` opens all texts that
 ## Moving to another server
 
 Stop `app`, `edge` and Caddy, and take the directories of `STUFFCLOUD_EDGE_DIR` and `STUFFCLOUD_EDGE_MARKS_DIR` along with the data directory, the sites and the routes, with their owners and modes. Then nothing changes for anybody. The file holds keys and hashes of passwords, so copy it like the database.
+Reports that `app` has not taken over yet are in the directory of `STUFFCLOUD_EDGE_REPORTS_DIR`; take it along too.
 Without the directory of the file all visitors have to give their password again, and the unread texts are closed until you run `site settle-texts unread`. **Without the marks, texts that were read since `app` last ran count as unread**: start and stop the old `app` once more after `edge` is stopped, so it has seen them all.
 
 ## Updating
@@ -159,7 +174,7 @@ Admins can do the same through the API: `POST /api/v1/admin/pass-keys/replace`.
 **In both cases everything about the sites is as old as the database, and some of that opens them again:**
 
 - a site that got its **first password** after the backup has none,
-- a site that was taken offline, deleted or made internal since is online, or public, again,
+- a site that was taken offline, deleted or made internal since is online, or public, again, also one that a moderator took down since (`stuffcloud-app site-block list` has those that the backup knows),
 - a password that was changed since counts again,
 - a text that got `once` only after the backup is open for everybody again, as often as they want, with the words that it had then. `site settle-texts` does not touch it, because the database knows nothing about it.
 

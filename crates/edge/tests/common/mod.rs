@@ -59,6 +59,7 @@ pub(crate) async fn start(limits: Limits) -> Edge {
     let config = Config {
         directory: directory.path().to_owned(),
         marks: None,
+        reports: None,
         lan: address,
         tunnel: None,
         scheme: Scheme::Https,

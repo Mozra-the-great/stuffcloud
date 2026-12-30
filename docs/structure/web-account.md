@@ -92,6 +92,7 @@ added to `ACCOUNT_PAGES` of the e2e privacy check. Mutated like `src/tools`, nev
 - `oidc.ts`: describes the group `oidc`
 - `pages.ts`, `pages/`: the pages, each a lazy chunk
 - `people.ts`: the accounts of persons
+- `reports.ts`, `reports/`: what visitors reported about sites, and the blocked ones, for moderators too, #55, ADR 0082
 - `resources.ts`: the roles and login names of accounts
 - `secret-field.ts`: where a secret comes from
 - `secrets.ts`: the state of the stored secrets

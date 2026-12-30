@@ -350,6 +350,7 @@ def hosted_site() -> None:
     check("the site is served", served.status == 200 and suffix in served.body, str(served.status))
     check("the site has the headers of a site", "content-security-policy" in served.headers)
     if online.status == 200:
+        reported_site(name)
         site_password(name, page, lambda path, document: call("PUT", path, body=json.dumps(document).encode()))
     deleted = call("DELETE")
     check("the site can be deleted", deleted.status == 200, f"{deleted.status} {deleted.body[:200]}")
@@ -416,9 +417,9 @@ def site_password(name: str, page: bytes, put: Callable[[str, dict[str, str]], R
     check("the app has files in each volume", all(any(path.startswith(place) for path in everything) for place in places), str(everything))
     mine = readable_as("65531:65531")
     check("the group of edge can read its file and nothing else of the app", mine == ["/edge/edge.sqlite3"], str(mine))
-    modes = in_volumes({"edge-file": "/edge", "edge-marks": "/marks"}, "65531:65531", "stat", "-c", "%n %a %u:%g", "/edge", "/marks")
+    modes = in_volumes({"edge-file": "/edge", "edge-marks": "/marks", "edge-reports": "/reports"}, "65531:65531", "stat", "-c", "%n %a %u:%g", "/edge", "/marks", "/reports")
     # What a new volume gets from the image of the app (docs/EDGE.md).
-    expected = ["/edge 750 65532:65531", "/marks 770 65531:65531"]
+    expected = ["/edge 750 65532:65531", "/marks 770 65531:65531", "/reports 770 65531:65531"]
     check("the directories between app and edge have their owners and modes", modes == expected, str(modes))
     check("edge runs as a user of its own", "65531" in users["edge"] and "65531" not in users["app"], str(users))
 
@@ -450,6 +451,23 @@ def text_read_once(name: str, bearer: dict[str, str]) -> None:
     known = request("GET", f"{api}/text", headers=headers)
     check("its owner sees that it was read", known.status == 200 and word not in known.body and '"read_at":"' in known.body.replace(" ", ""), str(known.status))
     check("its site can be deleted", request("DELETE", api, headers=headers).status == 200)
+
+
+def reported_site(name: str) -> None:
+    """A report, with the volume that `edge` writes to and `app` clears. The rules are tested in tests/serving."""
+    host, note = f"{name}.hosted.localhost", "smoke " + secrets.token_hex(8)
+    form = {"Origin": f"http://{host}:{HTTP_PORT}", "Content-Type": "application/x-www-form-urlencoded"}
+    asked = get(url(host, "/.stuffcloud/report"))
+    check("a site has a page to report it", asked.status == 200 and 'name="reason"' in asked.body, str(asked.status))
+    body = urllib.parse.urlencode({"reason": "other", "note": note}).encode()
+    sent = request("POST", url(host, "/.stuffcloud/report"), body=body, headers=form)
+    check("a report is accepted", sent.status == 200, f"{sent.status} {sent.body[:200]}")
+    deadline = time.monotonic() + 30
+    while host not in (known := json.dumps(on_host("report", "list"))) and time.monotonic() < deadline:
+        time.sleep(1)
+    check("the moderators have it", host in known, known[:200])
+    left = in_volumes({"edge-reports": "/reports"}, "65531:65531", "ls", "-A", "/reports")
+    check("the app takes the file of edge away", left == [], str(left))
 
 
 def in_volumes(volumes: dict[str, str], user: str, program: str, *arguments: str) -> list[str]:

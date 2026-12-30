@@ -27,7 +27,7 @@
    - **A change counts for nothing**: new content, another visibility, being offline (by its owner, because the zone is switched off or the
      account disabled) neither starts the day anew nor stops it. Adding up the hours online would need a history of every
      switch, and protects no better: whoever wants to hold a name for bad reasons can leave a page up for a day.
-   - **A site that was never published leaves no hold**, however old it is.
+   - **A site that was never published leaves no hold**, however old it is. [ADR 0082](0082-reports-about-sites.md) has the one exception: a site that is blocked or reported.
    - **A clock that jumped back**: when the deletion seems to come before the publication, nobody knows how long the site was in use, and the name is
      held. That errs on the side of the visitors, and no caller can bring it about.
 3. **A name that is taken back keeps the hold it had.** The site notes the end of it (`sites.name_held_until`). When it is deleted before

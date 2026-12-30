@@ -104,6 +104,30 @@ impl ReadOnceGauges {
     }
 }
 
+/// How the reports about sites stand (ADR 0082).
+struct ReportGauges {
+    open: Gauge,
+    stuck: Gauge,
+}
+
+impl ReportGauges {
+    fn registered(registry: &mut Registry) -> Self {
+        let open = Gauge::default();
+        registry.register(
+            "site_report_cases_open",
+            "Reported sites that wait for a moderator",
+            open.clone(),
+        );
+        let stuck = Gauge::default();
+        registry.register(
+            "site_reports_stuck",
+            "1 when the app cannot take every report over that edge left: the log says why",
+            stuck.clone(),
+        );
+        Self { open, stuck }
+    }
+}
+
 /// The registry and the metrics the middleware records.
 pub struct Metrics {
     registry: Registry,
@@ -115,6 +139,7 @@ pub struct Metrics {
     routes_left_open: Gauge,
     routes_missing: Gauge,
     read_once: ReadOnceGauges,
+    reports: ReportGauges,
     routes_unchecked: Gauge,
     storage_closed: Gauge,
     storage_unsettled: Gauge,
@@ -203,7 +228,6 @@ impl Metrics {
             "1 when the last comparison of the route files with the database could not read one of them",
             routes_unchecked.clone(),
         );
-        let read_once = ReadOnceGauges::registered(&mut registry);
         let storage_closed = Gauge::default();
         registry.register(
             "site_storage_closed",
@@ -238,6 +262,8 @@ impl Metrics {
             )]),
         );
         Self {
+            read_once: ReadOnceGauges::registered(&mut registry),
+            reports: ReportGauges::registered(&mut registry),
             registry,
             requests,
             durations,
@@ -246,7 +272,6 @@ impl Metrics {
             secrets_unavailable,
             routes_left_open,
             routes_missing,
-            read_once,
             routes_unchecked,
             storage_closed,
             storage_unsettled,
@@ -278,6 +303,13 @@ impl Metrics {
         let _before = self
             .routes_unchecked
             .set(i64::from(standing.unchecked.is_some()));
+    }
+
+    /// Records how many reported sites wait for a moderator, and whether reports do not get that far.
+    pub fn set_reports(&self, open: u64, is_stuck: bool) {
+        let open = i64::try_from(open).unwrap_or(i64::MAX);
+        let _before = self.reports.open.set(open);
+        let _before = self.reports.stuck.set(i64::from(is_stuck));
     }
 
     /// Records whether the storage of the sites is usable, and what of it needs the operator.
@@ -485,6 +517,21 @@ mod tests {
         assert!(shown(lines(2, 3, 1, 1, 4)));
         metrics.set_site_routes(&Standing::default());
         assert!(shown(lines(0, 0, 0, 0, 0)));
+    }
+
+    #[test]
+    fn renders_how_the_reports_stand() {
+        let metrics = Metrics::default();
+        let shown = |open, stuck| {
+            let text = metrics.render().unwrap();
+            text.contains(&format!("\nstuffcloud_site_report_cases_open {open}\n"))
+                && text.contains(&format!("\nstuffcloud_site_reports_stuck {stuck}\n"))
+        };
+        assert!(shown(0, 0));
+        metrics.set_reports(3, true);
+        assert!(shown(3, 1));
+        metrics.set_reports(2, false);
+        assert!(shown(2, 0));
     }
 
     #[test]

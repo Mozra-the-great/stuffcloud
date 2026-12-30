@@ -4,7 +4,8 @@
 //!
 //! - The list belongs to a zone: a name is held below a site base, and without a zone there nobody could take it. It does not
 //!   count for the limit of its account then either (ADR 0055).
-//! - Only the name of a site that was published for a day is held ([`stuffcloud_core::zone::name_hold`]).
+//! - Only the name of a site that was published for a day is held ([`stuffcloud_core::zone::name_hold`]), and that of one that was blocked or that
+//!   open reports were about, which nobody can take (ADR 0082).
 //! - Reading needs `admin:zones:read`, releasing `admin:zones:write`. A release is in the audit log with the address.
 //! - A former address of the app is held too and in the same list (`former_app`). Its release needs a confirmation of its
 //!   own (SF53, ADR 0052): whoever gets the name inherits what browsers and password managers keep for the old app.
@@ -53,8 +54,8 @@ pub struct HeldNameDocument {
     /// Where the site was.
     #[schema(example = "garden.example.org")]
     pub address: String,
-    /// The login name of the account that can take it; absent when that account is deleted or there was no site, then
-    /// nobody can.
+    /// The login name of the account that can take it; absent when that account is deleted, the site was blocked or reported, or there was
+    /// no site: then nobody can.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(example = "alice")]
     pub owner: Option<String>,
@@ -184,7 +185,7 @@ pub(crate) fn release(
         ("after" = Option<String>, Query, description = "Continue after this name (`next` of the page before)"),
     ),
     responses(
-        (status = 200, description = "A page of the names of deleted sites that are held for their last owner (those that were published at least 24 hours before), and of former addresses of this app, by name", body = HeldNameList),
+        (status = 200, description = "A page of the names of deleted sites that are held for their last owner (those that were published at least 24 hours before) or for nobody (those that were blocked or reported), and of former addresses of this app, by name", body = HeldNameList),
         (status = 400, description = "Invalid query (an unknown or repeated parameter, a value that is not allowed)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account or token lacks the permission admin:zones:read", body = ProblemBody, content_type = "application/problem+json"),

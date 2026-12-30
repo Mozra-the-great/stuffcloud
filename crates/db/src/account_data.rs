@@ -277,6 +277,23 @@ pub const TABLES: &[StoredTable] = &[
         ],
         rows: Some("user_id = ?1"),
     },
+    // What strangers said about a site, and what a moderator thinks of it. The owner is told that a site is blocked, and not that somebody
+    // reported it: the note could say who it was.
+    StoredTable {
+        name: "report_cases",
+        columns: &[
+            ("id", Internal),
+            ("site_id", Internal),
+            ("owner_id", Internal),
+            ("address", Internal),
+            ("opened_at", Others),
+            ("last_at", Others),
+            ("handled_at", Others),
+            ("taken_down", Others),
+            ("note", Others),
+        ],
+        rows: Some("owner_id = ?1"),
+    },
     StoredTable {
         name: "resources",
         columns: &[
@@ -364,6 +381,12 @@ pub const TABLES: &[StoredTable] = &[
         ],
         rows: Some("user_id = ?1"),
     },
+    // The copy says it at the site.
+    StoredTable {
+        name: "site_blocks",
+        columns: &[("site_id", Internal), ("blocked_at", Shown)],
+        rows: Some("site_id IN (SELECT id FROM sites WHERE owner_id = ?1)"),
+    },
     StoredTable {
         name: "site_drafts",
         columns: &[
@@ -419,6 +442,20 @@ pub const TABLES: &[StoredTable] = &[
             ("requested_at", Internal),
         ],
         rows: Some("owner_id = ?1"),
+    },
+    // As above.
+    StoredTable {
+        name: "site_reports",
+        columns: &[
+            ("id", Internal),
+            ("case_id", Internal),
+            ("file_id", Internal),
+            ("reason", Others),
+            ("note", Others),
+            ("reported_at", Others),
+            ("not_kept", Others),
+        ],
+        rows: Some("case_id IN (SELECT id FROM report_cases WHERE owner_id = ?1)"),
     },
     // The content of a text is in its raw files, which the copy has with the files of the site.
     StoredTable {

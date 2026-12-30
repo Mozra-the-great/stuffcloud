@@ -2,7 +2,7 @@ import { isRecord } from '../answers.ts';
 import { stopOf, timeOf, type ListResult, type Stop } from '../desk/lists.ts';
 import type { SessionStore } from '../session.ts';
 import { readAllSites } from '../sites.ts';
-import { SITE_STATES, type SiteState } from '../usage/usage.ts';
+import { isBlocked, SITE_STATES, type SiteState } from '../usage/usage.ts';
 
 /** The own texts and their edit links (#51, ADR 0069). The link comes in the answer that makes it and never again. */
 
@@ -14,6 +14,8 @@ export interface OwnText {
   /** Empty when it has none. */
   readonly title: string;
   readonly state: SiteState;
+  /** A moderator took it down (#55): it is offline, whatever its state is. */
+  readonly blocked: boolean;
   /** Since when it has an edit link; `undefined`: it has none. */
   readonly since: Date | undefined;
 }
@@ -41,7 +43,7 @@ function textOf({ meta }: Readonly<Record<string, unknown>>): OwnText | 'other' 
     isText(title) &&
     state !== undefined &&
     (linked === undefined) === (since === undefined)
-    ? { domain, name, address, title, state, since }
+    ? { domain, name, address, title, state, blocked: isBlocked(meta), since }
     : undefined;
 }
 

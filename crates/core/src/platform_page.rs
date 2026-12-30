@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 
 use crate::password_form::PASSWORD_FIELD;
 use crate::read_once::{CONFIRM_FIELD, VIEW_PATH};
+use crate::site_report::{MAX_NOTE_UNITS, NOTE_FIELD, REASON_FIELD, REPORT_PATH, Reason};
 
 /// The path that takes the password of a site.
 pub const UNLOCK_PATH: &str = "/.stuffcloud/unlock";
@@ -21,6 +22,8 @@ pub enum Form {
     Password,
     /// That the text is to be shown now, once.
     ReadOnce,
+    /// What is wrong with the site.
+    Report,
 }
 
 /// What a visitor reads.
@@ -36,11 +39,7 @@ pub struct Page<'a> {
     pub form: Form,
 }
 
-const REPORT: (&str, &str, &str) = (
-    "/.stuffcloud/report",
-    "Report this site",
-    "Diese Seite melden",
-);
+const REPORT: (&str, &str, &str) = (REPORT_PATH, "Report this site", "Diese Seite melden");
 
 /// The answer for every name that is not served here, whatever the reason. No link: it would lead back here.
 pub const UNKNOWN: Page<'static> = Page {
@@ -107,7 +106,7 @@ pub const PASSWORD: Page<'static> = Page {
         "Diese Seite hat ein Passwort",
         "Gib das Passwort ein, das du für diese Seite bekommen hast.",
     ),
-    links: &[],
+    links: &[REPORT],
     form: Form::Password,
 };
 
@@ -159,7 +158,7 @@ pub const READ_ONCE: Page<'static> = Page {
         "Dieser Text lässt sich einmal lesen",
         "Wer ihn jetzt öffnet, ist der Einzige: Danach zeigt diese Adresse ihn niemandem mehr, auch dir nicht. Das gilt auch, wenn die Verbindung abbricht, bevor er ganz angekommen ist.",
     ),
-    links: &[],
+    links: &[REPORT],
     form: Form::ReadOnce,
 };
 
@@ -173,7 +172,7 @@ pub const ALREADY_READ: Page<'static> = Page {
         "Dieser Text wurde schon geöffnet",
         "Er ließ sich einmal lesen. Wenn nicht du ihn geöffnet hast, sag es der Person, von der du diese Adresse hast.",
     ),
-    links: &[],
+    links: &[REPORT],
     form: Form::None,
 };
 
@@ -187,6 +186,63 @@ pub const LOCKED: Page<'static> = Page {
         "Dieser Text ist gerade gesperrt",
         "Bitte frag die Person, die ihn dir geschickt hat.",
     ),
+    links: &[REPORT],
+    form: Form::None,
+};
+
+/// The page on which a visitor can report the site. It is the same for every address, whatever is there.
+pub const REPORT_SITE: Page<'static> = Page {
+    english: (
+        "Report this site",
+        "The operator of this server reads your report. Nobody can answer you, so please do not write anything about yourself. The site itself may be able to see what you enter here.",
+    ),
+    german: (
+        "Diese Seite melden",
+        "Der Betreiber dieses Servers liest deine Meldung. Niemand kann dir antworten, schreib also bitte nichts über dich selbst. Die Seite selbst kann unter Umständen sehen, was du hier eingibst.",
+    ),
+    links: &[],
+    form: Form::Report,
+};
+
+/// The report is on the disk.
+pub const REPORTED: Page<'static> = Page {
+    english: (
+        "Thank you",
+        "Your report has been saved. The operator of this server will look at it.",
+    ),
+    german: (
+        "Danke",
+        "Deine Meldung ist gespeichert. Der Betreiber dieses Servers sieht sie sich an.",
+    ),
+    links: &[],
+    form: Form::None,
+};
+
+/// There were too many reports, from this visitor or about this site. The page does not say which. The time to wait next to it can: whoever reports
+/// something for the first time and has to wait learns that this site was reported often just now. Any refusal tells that, however round the time is.
+pub const TOO_MANY_REPORTS: Page<'static> = Page {
+    english: (
+        "Your report was not saved",
+        "There were too many reports in a short time. Please try again later.",
+    ),
+    german: (
+        "Deine Meldung wurde nicht gespeichert",
+        "Es gab zu viele Meldungen in kurzer Zeit. Bitte später noch einmal versuchen.",
+    ),
+    links: &[],
+    form: Form::None,
+};
+
+/// The report could not be saved.
+pub const NOT_REPORTED: Page<'static> = Page {
+    english: (
+        "Your report was not saved",
+        "Something is wrong with this server. Please try again later.",
+    ),
+    german: (
+        "Deine Meldung wurde nicht gespeichert",
+        "Mit diesem Server stimmt etwas nicht. Bitte später noch einmal versuchen.",
+    ),
     links: &[],
     form: Form::None,
 };
@@ -199,6 +255,30 @@ pub const PAGES: [(&str, &str, Page<'static>); 5] = [
     ("error", "{err.status_code}", ERROR),
     ("interstitial", "200", INTERSTITIAL),
 ];
+
+/// The form of [`REPORT_SITE`]. A browser asks for a reason before it sends anything.
+fn report_form() -> String {
+    let mut reasons = String::new();
+    for reason in Reason::ALL {
+        let (name, (english, german)) = (reason.as_str(), reason.labels());
+        // Writing to a `String` cannot fail.
+        let _ = writeln!(
+            reasons,
+            "<p><label style=\"display: block; padding: 0.5rem 0\"><input type=\"radio\" name=\"{REASON_FIELD}\" value=\"{name}\" required> {english} / <span lang=\"de\">{german}</span></label></p>"
+        );
+    }
+    format!(
+        "<form method=\"post\" action=\"{REPORT_PATH}\">
+<fieldset>
+<legend>What is wrong with this site? / <span lang=\"de\">Was stimmt mit dieser Seite nicht?</span></legend>
+{reasons}</fieldset>
+<p><label for=\"note\">More about it, if you like / <span lang=\"de\">Mehr dazu, wenn du magst</span></label><br>
+<textarea id=\"note\" name=\"{NOTE_FIELD}\" rows=\"6\" maxlength=\"{MAX_NOTE_UNITS}\" autocomplete=\"off\" style=\"font: inherit; width: 100%; box-sizing: border-box; padding: 0.5rem\"></textarea></p>
+<p><button style=\"font: inherit; padding: 0.5rem 1.5rem\">Send the report / <span lang=\"de\">Meldung senden</span></button></p>
+</form>
+"
+    )
+}
 
 impl Page<'_> {
     fn section(&self, german: bool) -> String {
@@ -238,6 +318,7 @@ impl Page<'_> {
 "
                 )
             }
+            Form::Report => report_form(),
         }
     }
 
@@ -298,6 +379,57 @@ mod tests {
     }
 
     #[test]
+    fn every_page_of_a_site_leads_to_the_form_for_reports() {
+        let wait = WaitTexts::new(1);
+        let link = "<p><a href=\"/.stuffcloud/report\">";
+        for page in [
+            MISSING,
+            INTERSTITIAL,
+            PASSWORD,
+            WRONG_PASSWORD,
+            wait.page(),
+            READ_ONCE,
+            ALREADY_READ,
+            LOCKED,
+        ] {
+            let html = page.html();
+            assert!(html.contains(&format!("{link}Report this site</a></p>")));
+            assert!(html.contains(&format!("{link}Diese Seite melden</a></p>")));
+        }
+        // Where there is no site there is nothing to report.
+        for page in [UNKNOWN, WORKER, ERROR, REPORT_SITE, REPORTED] {
+            assert!(!page.html().contains(link));
+        }
+    }
+
+    #[test]
+    fn the_form_for_reports_has_every_reason_and_a_note() {
+        let html = REPORT_SITE.html();
+        assert_eq!(html.matches("<form ").count(), 1);
+        assert!(html.contains("<form method=\"post\" action=\"/.stuffcloud/report\">"));
+        assert_eq!(
+            html.matches("<input type=\"radio\" name=\"reason\" ")
+                .count(),
+            5
+        );
+        for reason in Reason::ALL {
+            let (english, german) = reason.labels();
+            assert!(html.contains(&format!(
+                "value=\"{}\" required> {english} / <span lang=\"de\">{german}</span></label></p>\n",
+                reason.as_str()
+            )));
+        }
+        assert!(html.contains("<label for=\"note\">"));
+        assert!(
+            html.contains("<textarea id=\"note\" name=\"note\" rows=\"6\" maxlength=\"1000\" ")
+        );
+        assert!(html.contains("<legend>") && !html.contains("autofocus"));
+        for page in [REPORTED, TOO_MANY_REPORTS, NOT_REPORTED] {
+            assert!(!page.html().contains("<form"));
+        }
+    }
+
+    #[test]
     fn a_page_says_the_same_in_both_languages() {
         let html = MISSING.html();
         assert!(html.contains("<title>Not found</title>"));
@@ -346,6 +478,18 @@ mod tests {
                 LOCKED,
                 "This text is locked at the moment",
                 "Dieser Text ist gerade gesperrt",
+            ),
+            (REPORT_SITE, "Report this site", "Diese Seite melden"),
+            (REPORTED, "Thank you", "Danke"),
+            (
+                TOO_MANY_REPORTS,
+                "Your report was not saved",
+                "Deine Meldung wurde nicht gespeichert",
+            ),
+            (
+                NOT_REPORTED,
+                "Your report was not saved",
+                "Deine Meldung wurde nicht gespeichert",
             ),
         ] {
             assert_eq!((page.english.0, page.german.0), (english, german));
@@ -396,6 +540,10 @@ mod tests {
             READ_ONCE,
             ALREADY_READ,
             LOCKED,
+            REPORT_SITE,
+            REPORTED,
+            TOO_MANY_REPORTS,
+            NOT_REPORTED,
         ] {
             let html = page.html();
             assert!(!html.contains(['{', '}']) && !html.contains("<script"));

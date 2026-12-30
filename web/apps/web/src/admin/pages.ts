@@ -2,6 +2,7 @@ import type { Component } from 'svelte';
 import { ADMIN_PATH } from '../account/paths.ts';
 import type { SessionStore } from '../account/session.ts';
 import type { AdminKey } from '../i18n/pages/admin.ts';
+import type { Role } from './resources.ts';
 
 /** What the frame gives the page of an admin address. */
 export interface AdminPageProps {
@@ -21,6 +22,8 @@ export interface AdminPage {
   readonly id: string;
   readonly title: AdminKey;
   readonly about: AdminKey;
+  /** Whether the server lets moderators do what is on it. */
+  readonly forModerators?: true;
   readonly load: () => Promise<{ readonly default: Component<AdminPageProps> }>;
 }
 
@@ -105,6 +108,13 @@ export const ADMIN_PAGES: readonly AdminPage[] = [
     load: () => import('./pages/Usage.svelte'),
   },
   {
+    id: 'reports',
+    title: 'admin.reports.title',
+    about: 'admin.reports.about',
+    forModerators: true,
+    load: () => import('./pages/Reports.svelte'),
+  },
+  {
     id: 'lifetimes',
     title: 'admin.lifetimes.title',
     about: 'admin.lifetimes.about',
@@ -165,6 +175,13 @@ export const ADMIN_PAGES: readonly AdminPage[] = [
     load: () => import('./pages/Season.svelte'),
   },
 ];
+
+/** The pages of an account with this role; none for a user. */
+export function pagesFor(role: Role): readonly AdminPage[] {
+  return role === 'admin'
+    ? ADMIN_PAGES
+    : ADMIN_PAGES.filter(({ forModerators }) => role === 'moderator' && forModerators === true);
+}
 
 export function adminPath(page: AdminPage): string {
   return `${ADMIN_PATH}/${page.id}`;

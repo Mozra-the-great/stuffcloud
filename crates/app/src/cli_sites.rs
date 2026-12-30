@@ -115,4 +115,4 @@ pub(crate) fn work(
 
 #[cfg(test)]
 #[path = "cli_sites_tests.rs"]
-mod tests;
+pub(crate) mod tests;

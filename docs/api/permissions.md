@@ -89,12 +89,17 @@ tokens pass public routes only: every other one answers 403 `provider-login-requ
 | POST | `/api/v1/admin/invitations` | `admin:users:write` | 16 KiB | no |
 | DELETE | `/api/v1/admin/invitations/{id}` | `admin:users:write` | none | no |
 | POST | `/api/v1/admin/pass-keys/replace` | `admin:zones:write` | none | no |
+| GET | `/api/v1/admin/reports` | `moderation:read` | none | no |
+| GET | `/api/v1/admin/reports/{id}` | `moderation:read` | none | no |
+| POST | `/api/v1/admin/reports/{id}/handle` | `moderation:write` | 16 KiB | no |
 | GET | `/api/v1/admin/secrets` | `admin:settings:read` | none | no |
 | POST | `/api/v1/admin/secrets/rewrap` | `admin:settings:write` | none | no |
 | GET | `/api/v1/admin/service-accounts` | `admin:users:read` | none | no |
 | DELETE | `/api/v1/admin/service-accounts/{login}` | `admin:users:write` | none | no |
 | GET | `/api/v1/admin/service-accounts/{login}` | `admin:users:read` | none | no |
 | PUT | `/api/v1/admin/service-accounts/{login}` | `admin:users:write`, with step-up for a session | 16 KiB | no |
+| GET | `/api/v1/admin/site-blocks` | `moderation:read` | none | no |
+| DELETE | `/api/v1/admin/site-blocks/{site}` | `moderation:write` | none | no |
 | GET | `/api/v1/admin/sites` | `admin:zones:read` | none | no |
 | DELETE | `/api/v1/admin/sites/{id}` | `admin:zones:write` | none | no |
 | GET | `/api/v1/admin/sites/{id}` | `admin:zones:read` | none | no |

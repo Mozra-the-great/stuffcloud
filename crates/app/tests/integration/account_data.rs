@@ -181,6 +181,18 @@ fn fill(app: &TestApp, name: &str, n: i64) {
     .unwrap();
     app.sql(&sql);
     fill_admin_side(app, &id, at(29), at(36));
+    fill_moderation(app, name, &id, (at(37), at(38)));
+}
+
+/// A site of the account that was reported and blocked.
+fn fill_moderation(app: &TestApp, name: &str, id: &str, (blocked, reported): (i64, i64)) {
+    app.sql(&format!(
+        "INSERT INTO report_cases (site_id, owner_id, address, opened_at, last_at)
+         SELECT id, {id}, name || '.sites.example.org', {reported}, {reported} FROM sites WHERE owner_id = {id};
+         INSERT INTO site_reports (case_id, file_id, reason, note, reported_at)
+         SELECT id, randomblob(16), 'other', '{name}-accusation', {reported} FROM report_cases WHERE owner_id = {id};
+         INSERT INTO site_blocks (site_id, blocked_at) SELECT id, {blocked} FROM sites WHERE owner_id = {id};",
+    ));
 }
 
 /// What an admin set for the account, and the time it had for a second factor.
@@ -412,6 +424,8 @@ async fn the_copy_holds_all_that_is_stored_and_no_secret() {
     assert_eq!(changed["by"], "somebody_else");
     assert_eq!(changed["before"], "user");
     assert_eq!(changed["after"], "moderator");
+    // That others reported the site is for the moderators.
+    assert!(!text.contains("alice-accusation") && !text.contains("report"));
     // Nothing about the others: not the guest, not the admin.
     for other in ["guest-of", "bob", "sct_00000002"] {
         assert!(!text.contains(other), "{other}");
@@ -568,7 +582,7 @@ async fn a_deleted_account_leaves_nothing() {
     assert_eq!(told["deleted"]["reset_links"], 1);
     assert_eq!(told["deleted"]["sign_in_changes"], 1);
     assert_eq!(told["deleted"]["sites"], 1);
-    assert_eq!(told["deleted"]["held_names"], 1);
+    assert_eq!(told["deleted"]["held_names"], 2);
     assert_eq!(
         told["affected_tokens"][0]["meta"]["name"],
         "zora-quill-laptop"
@@ -589,6 +603,9 @@ async fn a_deleted_account_leaves_nothing() {
     for removal in app.db.site_removals(0, 9).unwrap() {
         assert!(app.db.removal_done(removal.id).unwrap());
     }
+    // It was blocked, so it is held for nobody after that.
+    assert!(files_hold(&app, "zora-quill"));
+    assert_eq!(app.db.purge_ended_name_holds(i64::MAX).unwrap(), 2);
     assert_eq!(clean_file(&app.state).await, Some(Traces::Gone));
     assert!(!files_hold(&app, "zora-quill"));
     for table in TABLES {

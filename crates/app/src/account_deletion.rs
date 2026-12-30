@@ -66,7 +66,7 @@ pub struct DeletedData {
     /// Sites.
     pub sites: u64,
     /// Names the account chose for sites that were published at least 24 hours before their deletion, also for those
-    /// it deleted before. They do not go: nobody can take them until 90 days after their site was deleted.
+    /// it deleted before, and the names of its sites that are blocked. They do not go: nobody can take them until 90 days after their site was deleted.
     pub held_names: u64,
 }
 

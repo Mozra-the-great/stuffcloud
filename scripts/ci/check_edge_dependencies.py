@@ -27,7 +27,7 @@ START = "stuffcloud-edge"
 OURS = frozenset({START, "stuffcloud-edge-db", "stuffcloud-core"})
 # Everything else that they name. Before a new entry: what does it bring into the process that faces the internet?
 REVIEWED = {
-    START: frozenset({"argon2", "http-body-util", "hyper", "hyper-util", "tokio", "tracing", "tracing-subscriber"}),
+    START: frozenset({"argon2", "getrandom", "http-body-util", "hyper", "hyper-util", "tokio", "tracing", "tracing-subscriber"}),
     "stuffcloud-edge-db": frozenset({"rusqlite", "thiserror"}),
 }
 

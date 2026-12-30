@@ -66,6 +66,8 @@
 //! password ([`password_form`]) and the cookie that remembers it ([`site_pass`]); the pages of stuffcloud on a site
 //! address are [`platform_page`]. The copy that an account gets of its sites is a ZIP archive ([`zip`]), and a new version
 //! of a site can come as one ([`unzip`]).
+//!
+//! What a visitor reports about a site is [`site_report`], and what a moderator does with it [`moderation`] (H-11, ADR 0082).
 
 pub mod account;
 pub mod account_limits;
@@ -97,6 +99,7 @@ pub mod legal;
 pub mod lifetime;
 pub mod list_query;
 pub mod mail;
+pub mod moderation;
 pub mod oidc;
 pub mod oidc_login;
 pub mod passkey;
@@ -117,6 +120,7 @@ pub mod settings;
 pub mod sign_in_change;
 pub mod site_address;
 pub mod site_pass;
+pub mod site_report;
 pub mod site_request;
 pub mod site_route;
 pub mod site_state;

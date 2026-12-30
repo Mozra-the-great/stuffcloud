@@ -100,6 +100,7 @@ describe('who gets into the admin area', () => {
       '/admin/zones',
       '/admin/quotas',
       '/admin/usage',
+      '/admin/reports',
       '/admin/lifetimes',
       '/admin/texts',
       '/admin/archives',

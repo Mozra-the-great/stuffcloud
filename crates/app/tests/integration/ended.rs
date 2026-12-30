@@ -148,6 +148,9 @@ fn provider_request(path: &str, method: &str) -> (Option<&'static str>, Option<V
     }
 }
 
+/// What the paths have that [`site_request`] knows.
+const SITES: [&str; 3] = ["/sites", "/admin/reports/", "/admin/site-blocks/"];
+
 /// [`write_request`] for the routes of sites: `alice` has `garden`, which is online and has a new version, and `lawn`, which is a text.
 fn site_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value>) {
     match (path, method) {
@@ -233,6 +236,13 @@ fn site_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value
             None,
         ),
         ("/api/v1/admin/sites/{id}", "DELETE") => (Some("/api/v1/admin/sites/1"), None),
+        ("/api/v1/admin/reports/{id}/handle", "POST") => (
+            Some("/api/v1/admin/reports/1/handle"),
+            Some(json!({"take_down": true})),
+        ),
+        ("/api/v1/admin/site-blocks/{site}", "DELETE") => {
+            (Some("/api/v1/admin/site-blocks/2"), None)
+        }
         ("/api/v1/admin/sites/{id}/take-down", "POST") => {
             (Some("/api/v1/admin/sites/1/take-down"), None)
         }
@@ -437,7 +447,9 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ("/api/v1/tokens/{name}", "PUT") => (Some("/api/v1/tokens/new"), Some(token)),
         ("/api/v1/tokens/{name}", "DELETE") => (Some("/api/v1/tokens/own"), None),
         ("/api/v1/tokens/{name}/rotate", "POST") => (Some("/api/v1/tokens/own/rotate"), None),
-        (path, method) if path.contains("/sites") => site_request(path, method),
+        (path, method) if SITES.iter().any(|part| path.contains(part)) => {
+            site_request(path, method)
+        }
         (
             "/api/v1/admin/pass-keys/replace"
             | "/api/v1/admin/texts/presume-read"
@@ -520,6 +532,11 @@ async fn scene() -> Scene {
             .await;
         assert_eq!(reply.status, 201, "{path}: {}", reply.text());
     }
+    app.sql(
+        "INSERT INTO report_cases (site_id, owner_id, address, opened_at, last_at)
+         SELECT id, owner_id, 'garden.example.net', 0, 0 FROM sites WHERE id = 1;
+         INSERT INTO site_blocks (site_id, blocked_at) VALUES (2, 0)",
+    );
     for group in declared_routes() {
         if group.method == Method::PUT && group.path.starts_with("/api/v1/settings/") {
             let (path, body) = write_request(&group);
@@ -633,6 +650,8 @@ fn has_dry_run(route: &Declared) -> bool {
         || route.path.contains("/passkeys/{id}")
         || route.path.contains("/identities/{id}")
         || route.path.contains("/secrets/")
+        || route.path.starts_with("/api/v1/admin/reports/")
+        || route.path.starts_with("/api/v1/admin/site-blocks/")
         || (route.path.contains("/sites") && !route.path.contains("/files/"))
 }
 

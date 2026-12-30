@@ -46,6 +46,7 @@ mod process;
 #[path = "../../../oidc/tests/provider/mod.rs"]
 mod provider;
 mod provider_only;
+mod reports;
 mod required_factor;
 mod second_factor;
 mod secrets;

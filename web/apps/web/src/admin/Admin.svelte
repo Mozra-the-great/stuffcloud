@@ -10,12 +10,18 @@
   import { MASCOT_URLS } from '../app/mascots.ts';
   import type { RouteParams } from '../app/router/match.ts';
   import { t } from '../i18n/pages/admin.ts';
-  import { ADMIN_PAGES, adminPath, type AdminPageProps } from './pages.ts';
+  import {
+    ADMIN_PAGES,
+    adminPath,
+    pagesFor,
+    type AdminPage,
+    type AdminPageProps,
+  } from './pages.ts';
   import type { Component } from 'svelte';
 
   /**
    * The frame of the admin area: finds out who is there and loads the page of the address. It shows the area
-   * only to an admin so that nobody meets forms that cannot work; the server decides about every request.
+   * only to an admin, and to a moderator the pages for that role, so that nobody meets forms that cannot work; the server decides about every request.
    */
   interface Props {
     params?: RouteParams;
@@ -38,6 +44,7 @@
 
   let status = $state<State>(known ? 'checking' : 'ready');
   let login = $state('');
+  let pages = $state.raw<readonly AdminPage[]>([]);
   let Content = $state.raw<Component<AdminPageProps> | undefined>();
   let open = true;
   /** Asked again after every answer: the visitor may have left meanwhile. */
@@ -65,7 +72,8 @@
       status = 'silent';
       return;
     }
-    if (profile.role !== 'admin') {
+    pages = pagesFor(profile.role);
+    if (page === undefined ? pages.length === 0 : !pages.includes(page)) {
       status = 'forbidden';
       return;
     }
@@ -119,7 +127,7 @@
       <p><a href={ADMIN_PATH}>{t('admin.back')}</a></p>
     {:else}
       <ul>
-        {#each ADMIN_PAGES as entry (entry.id)}
+        {#each pages as entry (entry.id)}
           <li>
             <a href={adminPath(entry)}>{t(entry.title)}</a>
             <span>{t(entry.about)}</span>

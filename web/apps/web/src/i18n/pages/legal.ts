@@ -100,6 +100,10 @@ const en = {
     'A name you picked is held for {time} after its site was deleted, if the site was first published at least {after} before that, so that nobody else can take over the address. In that time only your account can use it again. An admin sees the name with the login name of your account and can release it earlier.',
   'privacy.sites.limit':
     'If an admin gives your account limits of its own for sites and their files, those numbers and when they were set are stored, until the admin takes them away or the account is deleted.',
+  'privacy.sites.reports':
+    'Every visitor can report a site. Stored are the address of the site, the reason, the time and the note, if there is one, and nothing about who sent it: the page asks for no name, and the IP address is only counted in memory for a few hours, so that nobody sends reports without end. Moderators and admins of this server see the report together with the login name of the account that the site belongs to. A report that somebody has dealt with is deleted after {time} at the latest, one that nobody has dealt with waits until then, and all of them go with the account that has the site.',
+  'privacy.sites.blocked':
+    'If a moderator takes your site down, it is stored since when. You see that in the list of your sites. It is deleted when the site is released or deleted. If a site is deleted while it is blocked, or while a report about it waits, its address is stored for {hold} without your account, and nobody can use it in that time, you neither. The note of the moderator and the reports are not part of a copy of your data, because they are the words of others.',
 
   'privacy.audit.title': 'The audit log',
   'privacy.audit.text':
@@ -258,6 +262,10 @@ const de: Readonly<Record<keyof typeof en, string>> = {
     'Ein Name, den du gewählt hast, bleibt nach dem Löschen der Seite für {time} reserviert, wenn sie mindestens {after} vorher zum ersten Mal veröffentlicht wurde, damit niemand anderes die Adresse übernimmt. In dieser Zeit kann nur dein Konto ihn wieder benutzen. Ein Admin sieht den Namen mit dem Anmeldenamen deines Kontos und kann ihn früher freigeben.',
   'privacy.sites.limit':
     'Gibt ein Admin deinem Konto eigene Grenzen für Seiten und ihre Dateien, wird gespeichert, welche Zahlen das sind und wann sie gesetzt wurden, bis der Admin sie wegnimmt oder das Konto gelöscht wird.',
+  'privacy.sites.reports':
+    'Jeder Besucher kann eine Seite melden. Gespeichert werden die Adresse der Seite, der Grund, die Zeit und die Notiz, falls es eine gibt, und nichts darüber, wer die Meldung gesendet hat: Das Formular fragt nach keinem Namen, und die IP-Adresse wird nur einige Stunden lang im Arbeitsspeicher gezählt, damit niemand endlos Meldungen sendet. Moderatoren und Admins dieses Servers sehen die Meldung zusammen mit dem Anmeldenamen des Kontos, dem die Seite gehört. Eine bearbeitete Meldung wird spätestens nach {time} gelöscht, eine unbearbeitete wartet bis zur Bearbeitung, und alle gehen mit dem Konto, dem die Seite gehört.',
+  'privacy.sites.blocked':
+    'Sperrt ein Moderator deine Seite, wird gespeichert, seit wann. Du siehst das in der Liste deiner Seiten. Es wird gelöscht, wenn die Seite freigegeben oder gelöscht wird. Wird eine Seite gelöscht, während sie gesperrt ist oder eine Meldung zu ihr wartet, wird ihre Adresse für {hold} ohne dein Konto gespeichert, und niemand kann sie in dieser Zeit benutzen, auch du nicht. Die Notiz des Moderators und die Meldungen sind nicht Teil einer Kopie deiner Daten, weil sie die Worte anderer sind.',
 
   'privacy.audit.title': 'Das Audit-Log',
   'privacy.audit.text':

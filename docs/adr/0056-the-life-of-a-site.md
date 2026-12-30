@@ -91,6 +91,7 @@
 - [#50](https://github.com/Mozra-the-great/stuffcloud/issues/50) compares the counted usage with limits.
 - [#55](https://github.com/Mozra-the-great/stuffcloud/issues/55): a block by a moderator is a condition of its own next to the state, because the owner can put an
   `unpublished` site up again.
+  *Done with [ADR 0082](0082-reports-about-sites.md).*
 
 ## Alternatives considered
 

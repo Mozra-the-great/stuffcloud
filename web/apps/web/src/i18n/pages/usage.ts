@@ -23,6 +23,9 @@ export const en = {
   'usage.state.published': 'Online',
   'usage.state.expired': 'Expired',
   'usage.state.unpublished': 'Taken offline',
+  'usage.state.blocked': 'Blocked',
+  'usage.blocked':
+    'A moderator of this server took a site of yours down. It is offline until they release it. Nothing of it is deleted.',
   'usage.version': 'Published version',
   'usage.newVersion': 'New version',
   'usage.noVersion': 'None',
@@ -59,6 +62,9 @@ export const de: Readonly<Record<UsageKey, Message>> = {
   'usage.state.published': 'Online',
   'usage.state.expired': 'Abgelaufen',
   'usage.state.unpublished': 'Offline genommen',
+  'usage.state.blocked': 'Gesperrt',
+  'usage.blocked':
+    'Ein Moderator dieses Servers hat eine deiner Seiten gesperrt. Sie ist offline, bis er sie freigibt. Nichts davon ist gelöscht.',
   'usage.version': 'Veröffentlichte Version',
   'usage.newVersion': 'Neue Version',
   'usage.noVersion': 'Keine',

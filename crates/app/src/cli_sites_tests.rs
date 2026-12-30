@@ -48,7 +48,7 @@ fn ok(args: &[&str], env: &MapEnvironment) -> Value {
 }
 
 /// An instance where `alice` has the site `garden`, online for good for two days, and the empty site `meadow`.
-fn instance() -> (tempfile::TempDir, MapEnvironment, Database) {
+pub(crate) fn instance() -> (tempfile::TempDir, MapEnvironment, Database) {
     let dir = tempfile::tempdir().unwrap();
     let served = dir.path().join("served");
     std::fs::create_dir(&served).unwrap();

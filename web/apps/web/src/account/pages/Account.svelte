@@ -264,7 +264,7 @@
       <p class="hint"><a href={USAGE_PATH}>{t('account.usage')}</a></p>
       <p class="hint"><a href={TOKENS_PATH}>{t('account.manageTokens')}</a></p>
       <p class="hint"><a href={DATA_PATH}>{t('account.manageData')}</a></p>
-      {#if profile?.role === 'admin'}
+      {#if profile?.role === 'admin' || profile?.role === 'moderator'}
         <p class="hint"><a href={ADMIN_PATH}>{t('account.admin')}</a></p>
       {/if}
       <Checkbox

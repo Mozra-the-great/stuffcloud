@@ -48,6 +48,11 @@ use crate::passkeys::{
     RequestOptions,
 };
 use crate::problem::ProblemBody;
+use crate::report_files::Intake;
+use crate::reports::{
+    self, HandlingDocument, ReasonCount, ReportCaseDocument, ReportCaseSummary, ReportDocument,
+    ReportHandled, ReportList, ReportedSite, SiteBlockEnded, SiteBlockList,
+};
 use crate::resource::{FieldChange, ResourceMeta, WriteChange};
 use crate::second_factor::{
     self, RecoveryCodes, RotatedSession, SecondFactorChallenge, SecondFactorState, StepUpState,
@@ -91,6 +96,7 @@ use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
 use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::hosting_period::LossCause;
 use stuffcloud_core::mail::ResetMailRequest;
+use stuffcloud_core::moderation::HandleReportRequest;
 use stuffcloud_core::oidc_login::{ProviderAccountRequest, ProviderAnswer};
 use stuffcloud_core::passkey::{
     AssertionAnswer, AttestationAnswer, NewCredential, PasskeyAssertionRequest,
@@ -101,6 +107,7 @@ use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, To
 use stuffcloud_core::secret::SecretField;
 use stuffcloud_core::session::SignedInWith;
 use stuffcloud_core::sign_in_change::SignInChange;
+use stuffcloud_core::site_report::Reason;
 use stuffcloud_core::site_request::{
     LifetimeRequest, NewSiteRequest, PublishRequest, SitePasswordRequest, SiteSpec, ToFilesRequest,
 };
@@ -279,6 +286,11 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         sites::get_any_site,
         sites::delete_any_site,
         sites::take_any_site_down,
+        reports::list_reports,
+        reports::get_report,
+        reports::handle_report,
+        reports::list_site_blocks,
+        reports::end_site_block,
     ),
     components(schemas(
         HealthStatus,
@@ -459,6 +471,19 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         LinkedTextMeta,
         LinkedTextSpec,
         LinkedTextWritten,
+        Reason,
+        HandleReportRequest,
+        Intake,
+        ReportedSite,
+        HandlingDocument,
+        ReportDocument,
+        ReasonCount,
+        ReportCaseSummary,
+        ReportCaseDocument,
+        ReportList,
+        ReportHandled,
+        SiteBlockList,
+        SiteBlockEnded,
     )),
     tags(
         (name = "operations", description = "Probes, metrics and the API description"),
@@ -468,6 +493,7 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         (name = "admin", description = "Administration: the accounts of persons, the audit log, invitations, reset links, every account's API tokens, service accounts and the state of the stored secrets (SPEC 6, 10.2 and 10.4)"),
         (name = "zones", description = "The zones that sites are hosted on: who may host there, with which visibility, and reserved names (SPEC 5.2 and 10.3, ADR 0047)"),
         (name = "sites", description = "Hosted sites: create, send files, publish, extend, take offline and delete; and everybody's sites for admins (SPEC 8 and 9, ADR 0057)"),
+        (name = "moderation", description = "Reported sites and the block of a site, for moderators and admins (SPEC 8.6, ADR 0082)"),
         (name = "edit-link", description = "The text that an edit link opens, for whoever has the link and without an account (SPEC 8.1, ADR 0069)"),
         (name = "settings", description = "Instance-wide settings groups (SPEC 10.3)"),
     ),

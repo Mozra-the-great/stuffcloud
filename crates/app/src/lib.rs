@@ -44,6 +44,8 @@
 //!   (H-03, ADR 0050).
 //! - [`site_passwords`]: the password of a site (H-04); [`edge_file`]: the file that tells `edge` about it (ADR 0063);
 //!   [`text_reads`]: texts that can be read once, and the marks of `edge` that say that one was (#53, ADR 0074).
+//! - [`report_files`]: takes over what `edge` leaves about reported sites; [`reports`]: the queue of the moderators and the
+//!   blocked sites (H-11, #55, ADR 0082).
 //! - [`sampler`]: the rate limit of log lines a client can trigger (refused cross-site requests).
 //! - [`problem`]: RFC 9457 problem details, the only error format.
 //! - [`health`], [`metrics`], [`telemetry`]: probes, Prometheus metrics, structured logs
@@ -74,6 +76,7 @@ mod cli_audit;
 mod cli_identities;
 mod cli_invitations;
 mod cli_limits;
+mod cli_reports;
 mod cli_sessions;
 mod cli_settings;
 mod cli_sign_in_changes;
@@ -107,6 +110,8 @@ pub mod passkeys;
 pub mod password;
 pub mod problem;
 pub mod provider_client;
+pub mod report_files;
+pub mod reports;
 pub mod request_body;
 pub mod request_places;
 pub mod resource;

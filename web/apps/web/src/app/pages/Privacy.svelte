@@ -130,7 +130,13 @@
     ],
     [
       'privacy.sites.title',
-      ['privacy.sites.text', ['privacy.sites.held', held], 'privacy.sites.limit'],
+      [
+        'privacy.sites.text',
+        ['privacy.sites.held', held],
+        'privacy.sites.limit',
+        ['privacy.sites.reports', { time: text(days(facts.reportDays)) }],
+        ['privacy.sites.blocked', { hold: held.time }],
+      ],
     ],
     ['privacy.audit.title', [['privacy.audit.text', { time: text(days(periods.audit_log_days)) }]]],
     [

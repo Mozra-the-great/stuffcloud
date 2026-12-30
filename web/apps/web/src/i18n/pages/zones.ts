@@ -103,7 +103,7 @@ export const en = {
     'When a site is deleted a day or more after it first went online, only its last owner can take its name again for 90 days, so that nobody else gets its visitors. An address this server had is kept just as long, for nobody. When a name is needed earlier, you can release it.',
   'zones.heldEmpty': 'No name is kept in this zone.',
   'zones.heldFor': 'Kept for',
-  'zones.heldForNobody': 'Nobody, the account is deleted',
+  'zones.heldForNobody': 'Nobody: the account is deleted, or the site was blocked or reported',
   'zones.heldFormerApp': 'Nobody, this server was at {addresses}',
   'zones.heldUntil': 'Until',
   'zones.heldShowMore': 'Show more names',
@@ -271,7 +271,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Wird eine Seite einen Tag oder später nach ihrer ersten Veröffentlichung gelöscht, kann 90 Tage lang nur ihr letzter Besitzer den Namen wieder nehmen, damit niemand anderes ihre Besucher bekommt. Eine Adresse, die dieser Server hatte, ist genauso lange aufgehoben, für niemanden. Wird ein Name früher gebraucht, kannst du ihn freigeben.',
   'zones.heldEmpty': 'In dieser Zone ist kein Name aufgehoben.',
   'zones.heldFor': 'Aufgehoben für',
-  'zones.heldForNobody': 'Niemanden, das Konto ist gelöscht',
+  'zones.heldForNobody':
+    'Niemanden: Das Konto ist gelöscht, oder die Seite war gesperrt oder gemeldet',
   'zones.heldFormerApp': 'Niemanden, dieser Server lag unter {addresses}',
   'zones.heldUntil': 'Bis',
   'zones.heldShowMore': 'Weitere Namen zeigen',

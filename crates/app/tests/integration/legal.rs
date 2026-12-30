@@ -168,6 +168,7 @@ fn the_facts_of_the_privacy_page_are_those_of_the_code() {
             "nameHoldAfterHours": stuffcloud_core::zone::NAME_HOLD_AFTER_HOURS,
             "providerLoginMinutes": stuffcloud_core::oidc_login::FLOW_TTL_MS / MINUTE_MS,
             "rebuildPauseMinutes": stuffcloud_db::REBUILD_PAUSE_MS / MINUTE_MS,
+            "reportDays": stuffcloud_db::CASES_KEPT_MS / (24 * HOUR_MS),
             "changesKept": stuffcloud_core::sign_in_change::KEPT_PER_KIND,
         })
     );
@@ -209,6 +210,8 @@ fn the_privacy_page_was_written_for_these_tables() {
         // A counter for the clean-up of the file.
         "plain_text_traces",
         "recovery_codes",
+        // Reported sites.
+        "report_cases",
         // Settings of the instance.
         "resources",
         // About the versions of the database.
@@ -219,10 +222,12 @@ fn the_privacy_page_was_written_for_these_tables() {
         "secrets",
         "sessions",
         "sign_in_changes",
+        "site_blocks",
         "site_drafts",
         "site_edit_links",
         "site_name_holds",
         "site_removals",
+        "site_reports",
         "site_texts",
         "sites",
         "users",

@@ -974,7 +974,11 @@ describe('the names that are kept in a zone', () => {
     expect(document.activeElement).toBe(await heading(NAMES));
     expect(rows().map((row) => row.slice(0, 3))).toEqual([
       ['garden.example.org', 'alice', 'Mar 20, 2027'],
-      ['shed.example.org', 'Nobody, the account is deleted', 'Mar 20, 2027'],
+      [
+        'shed.example.org',
+        'Nobody: the account is deleted, or the site was blocked or reported',
+        'Mar 20, 2027',
+      ],
     ]);
     await press(opened.user, 'Show more names');
     await waitFor(() => {

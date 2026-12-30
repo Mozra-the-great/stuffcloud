@@ -1,4 +1,5 @@
-//! Periodic housekeeping (A-03): expired sessions, invitations, reset tokens, API tokens and holds of site names (ADR 0047) are deleted
+//! Periodic housekeeping (A-03): expired sessions, invitations, reset tokens, API tokens, holds of site names (ADR 0047) and handled
+//! reports (ADR 0082) are deleted
 //! every [`PURGE_INTERVAL`], not only when a login or a lookup happens to see them, so the
 //! tables do not grow with sessions nobody returns to. The API tokens go in batches with a
 //! [`BATCH_PAUSE`] after each, because the whole server shares one connection (#337). The same run sweeps the forgotten keys
@@ -22,7 +23,7 @@ use std::time::Duration;
 
 use tokio::task::JoinHandle;
 
-use stuffcloud_db::Traces;
+use stuffcloud_db::{CASES_KEPT_MS, Traces};
 
 use crate::access::flush_audit_gap;
 use crate::state::AppState;
@@ -59,7 +60,7 @@ pub async fn forget_future_logins(state: &AppState) {
     }
 }
 
-/// One purge: expired sessions (one audit row each), expired tokens and ended holds of names, and the throttles'
+/// One purge: expired sessions (one audit row each), expired tokens, ended holds of names and the reports that were handled half a year ago ([`CASES_KEPT_MS`], ADR 0082), and the throttles'
 /// forgotten keys, and logins that lie in the future ([`forget_future_logins`]). Returns how many rows went; a failure is logged and the next run tries
 /// again.
 pub async fn purge_once(state: &AppState) -> usize {
@@ -83,7 +84,10 @@ async fn purge_with<F: AsyncFn()>(state: &AppState, between: F) -> usize {
             let sessions = db.purge_expired_sessions(&timeouts, now)?;
             let tokens = db.purge_expired_tokens(now)?;
             let names = db.purge_ended_name_holds(now)?;
-            Ok(sessions.saturating_add(tokens).saturating_add(names))
+            let cases = db.purge_cases(now.saturating_sub(CASES_KEPT_MS))?;
+            Ok([sessions, tokens, names, cases]
+                .into_iter()
+                .fold(0, usize::saturating_add))
         })
         .await
         .unwrap_or(0);
@@ -99,7 +103,7 @@ async fn purge_with<F: AsyncFn()>(state: &AppState, between: F) -> usize {
         between().await;
     }
     if worth_logging(purged) {
-        tracing::info!(target: "stuffcloud::maintenance", purged, "expired sessions, tokens and name holds purged");
+        tracing::info!(target: "stuffcloud::maintenance", purged, "expired sessions, tokens, name holds and old reports purged");
     }
     purged
 }

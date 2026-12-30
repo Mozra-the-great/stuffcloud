@@ -389,6 +389,8 @@ pub struct ExportedSite {
     pub expires_at: Option<String>,
     /// Since when the account may not host it where it is any more, and when it goes offline for that; null: it may.
     pub hosting_lost: Option<HostingLostDocument>,
+    /// Since when it is offline because a moderator took it down (RFC 3339, UTC); null: nobody did.
+    pub blocked_since: Option<String>,
     /// What the published version uses.
     pub usage: ExportedUsage,
     /// Where its files are; null: there is no published version.
@@ -623,6 +625,7 @@ fn site((site, files): (Site, SiteFiles)) -> Result<ExportedSite, Problem> {
             .hosting_lost
             .map(HostingLostDocument::new)
             .transpose()?,
+        blocked_since: time(site.blocked_at)?,
         usage: site.usage.into(),
         files: files.published,
         draft: site

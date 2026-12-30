@@ -68,6 +68,7 @@ const GARDEN: OwnText = {
   address: 'garden.example.org',
   title: 'Notes',
   state: 'published',
+  blocked: false,
   since: undefined,
 };
 
@@ -657,6 +658,15 @@ describe('the page of the owner', () => {
     await press(user, 'Load again');
     await screen.findByText('garden.example.org');
     expect(cells()).toEqual(['Without a title', 'Taken offline', 'None: only you']);
+  });
+
+  it('says that a moderator took a text down', async () => {
+    open('texts', (server) => {
+      server.on(READ, signedIn());
+      server.on(SITES, sites([site(1, { blocked_since: SINCE })]));
+    });
+    await screen.findByText('garden.example.org');
+    expect(cells()).toEqual(['Notes', 'Blocked by a moderator', 'None: only you']);
   });
 });
 

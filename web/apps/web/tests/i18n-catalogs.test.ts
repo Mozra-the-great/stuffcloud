@@ -104,6 +104,14 @@ function scopeNameOf(path: string): string | undefined {
   ) {
     return 'pages/zones';
   }
+  if (
+    parts[0] === 'admin' &&
+    /^(?:reports(?:\.ts)?|Reports\.svelte)$/.test(
+      parts[1] === 'pages' ? (parts[2] ?? '') : (parts[1] ?? ''),
+    )
+  ) {
+    return 'pages/reports';
+  }
   if (parts[0] === 'admin') {
     return 'pages/admin';
   }

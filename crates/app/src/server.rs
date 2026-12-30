@@ -47,6 +47,10 @@ use crate::passkey_api::{
     get_passkey, list_passkeys, login_passkey, put_passkey, step_up_passkey,
 };
 use crate::problem::{Problem, ProblemKind};
+use crate::reports::{
+    HANDLE_REPORT_PATH, REPORT_PATH, REPORTS_PATH, SITE_BLOCK_PATH, SITE_BLOCKS_PATH,
+    end_site_block, get_report, handle_report, list_reports, list_site_blocks,
+};
 use crate::request_body::{
     LEGAL, NAMES, NEW_PASSKEY, PASSKEY_ANSWER, PROVIDER, PROVIDER_ANSWER, SMALL, Takes, ZONE,
 };
@@ -777,6 +781,8 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
     let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
     let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
     let read_zones = Requirement::Permit(Permission::new(Area::AdminZones, Level::Read));
+    let read_reports = Requirement::Permit(Permission::new(Area::Moderation, Level::Read));
+    let handle_reports = Requirement::Permit(Permission::new(Area::Moderation, Level::Write));
     let write_zones = Requirement::Permit(Permission::new(Area::AdminZones, Level::Write));
     let read_tokens = Requirement::Permit(Permission::new(Area::Tokens, Level::Read));
     let write_tokens = Requirement::Permit(Permission::new(Area::Tokens, Level::Write));
@@ -846,6 +852,16 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
         .delete(&v1(ZONE_PATH), write_zones, delete_zone)
         .get(&v1(HELD_NAMES_PATH), read_zones, list_held_names)
         .delete(&v1(HELD_NAME_PATH), write_zones, release_held_name)
+        .get(&v1(REPORTS_PATH), read_reports, list_reports)
+        .get(&v1(REPORT_PATH), read_reports, get_report)
+        .post(
+            &v1(HANDLE_REPORT_PATH),
+            handle_reports,
+            Takes::Json(SMALL),
+            handle_report,
+        )
+        .get(&v1(SITE_BLOCKS_PATH), read_reports, list_site_blocks)
+        .delete(&v1(SITE_BLOCK_PATH), handle_reports, end_site_block)
 }
 
 /// The routes with a guard in front of each (what [`router`] serves).

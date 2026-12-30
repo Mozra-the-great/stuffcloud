@@ -22,6 +22,7 @@ use crate::mail::Mailer;
 use crate::metrics::Metrics;
 use crate::passkeys::Passkeys;
 use crate::problem::{Problem, ProblemKind};
+use crate::report_files::ReportFiles;
 use crate::request_places::{RequestLimits, Requests};
 use crate::sampler::{KeyedLimiter, LogSampler};
 use crate::secrets::Vault;
@@ -96,6 +97,7 @@ pub struct AppState {
     audit_retention_days: i64,
     site_routes: Arc<SiteRoutes>,
     hosting: Arc<Hosting>,
+    report_files: Arc<ReportFiles>,
     requests: Arc<Requests>,
 }
 
@@ -160,6 +162,7 @@ impl AppState {
             audit_retention_days: DEFAULT_RETENTION_DAYS,
             site_routes: Arc::default(),
             hosting: Arc::default(),
+            report_files: Arc::default(),
         }
     }
 
@@ -197,6 +200,21 @@ impl AppState {
     #[must_use]
     pub const fn hosting(&self) -> &Arc<Hosting> {
         &self.hosting
+    }
+
+    /// The same state that takes the reports about sites from here (ADR 0082).
+    #[must_use]
+    pub fn with_report_files(self, report_files: Arc<ReportFiles>) -> Self {
+        Self {
+            report_files,
+            ..self
+        }
+    }
+
+    /// The reports about sites that `edge` left.
+    #[must_use]
+    pub const fn report_files(&self) -> &Arc<ReportFiles> {
+        &self.report_files
     }
 
     /// The route files of the sites.

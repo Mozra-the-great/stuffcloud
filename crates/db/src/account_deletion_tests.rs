@@ -124,8 +124,11 @@ fn nothing_personal_is_left_of_a_deleted_account() {
             table.name
         );
     }
-    // The name of a site stays until its files are gone, without the account.
-    assert_eq!(found_in_rows(&db, &texts, &hashes), ["site_removals.name"]);
+    // The name of a site stays until its files are gone, without the account, and longer when the site was blocked or reported.
+    assert_eq!(
+        found_in_rows(&db, &texts, &hashes),
+        ["site_name_holds.name", "site_removals.name"]
+    );
     for removal in db.site_removals(0, 9).unwrap() {
         if removal
             .site
@@ -134,6 +137,15 @@ fn nothing_personal_is_left_of_a_deleted_account() {
             assert!(db.removal_done(removal.id).unwrap());
         }
     }
+    assert_eq!(
+        found_in_rows(&db, &texts, &hashes),
+        ["site_name_holds.name"]
+    );
+    let ended = db.lock().unwrap().execute(
+        "DELETE FROM site_name_holds WHERE owner_id IS NULL AND name LIKE ?1 || '%'",
+        [WANDA],
+    );
+    assert_eq!(ended.unwrap(), 1);
     assert_eq!(found_in_rows(&db, &texts, &hashes), Vec::<String>::new());
     // The log still has the old pages: this is what the clean-up is for.
     assert_ne!(
@@ -179,7 +191,8 @@ fn a_deletion_says_what_went() {
         identities: linked,
         sign_in_changes: 1,
         sites: 1,
-        held_names: 1,
+        // The one from before, and that of the blocked site.
+        held_names: 2,
         service_accounts_to_check: Vec::new(),
         service_token_untold: false,
     };

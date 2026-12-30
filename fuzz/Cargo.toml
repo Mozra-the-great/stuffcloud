@@ -238,3 +238,17 @@ path = "fuzz_targets/zip_reader.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "report_form"
+path = "fuzz_targets/report_form.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "report_file"
+path = "fuzz_targets/report_file.rs"
+test = false
+doc = false
+bench = false

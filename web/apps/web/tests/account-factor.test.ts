@@ -129,6 +129,7 @@ describe('the writes', () => {
     ['a stale session', problem(403, 'step-up-required'), { kind: 'step-up-needed' }],
     ['another state', problem(409, 'conflict'), { kind: 'changed' }],
     ['the last factor', problem(409, 'last-second-factor'), { kind: 'last-factor' }],
+    ['a restricted account', problem(409, 'provider-only'), { kind: 'provider-only' }],
     ['nothing there', problem(404, 'not-found'), { kind: 'changed' }],
     ['an ended session', problem(401, 'unauthenticated'), { kind: 'signed-out' }],
     ['a refusal', problem(403, 'forbidden'), { kind: 'refused' }],

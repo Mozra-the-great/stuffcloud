@@ -60,6 +60,7 @@ mod account_archive;
 pub mod account_data;
 pub mod account_deletion;
 pub mod account_limits;
+pub mod account_sign_in;
 pub mod account_usage;
 pub mod accounts;
 pub mod admin_accounts;

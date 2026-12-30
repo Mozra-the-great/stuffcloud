@@ -102,6 +102,8 @@ const PERSON: Person = {
   factorUntil: undefined,
   factorOverdue: false,
   formerAdmin: false,
+  providerOnly: false,
+  accessUntil: undefined,
   etag: '"user-active"',
   created: new Date(CREATED),
 };

@@ -678,6 +678,7 @@ pub fn problem_for(denial: Denial, requirement: Requirement, by_token: bool) -> 
         ),
         Denial::SecondFactorMissing => Problem::factor_missing(by_token),
         Denial::SecondFactorOverdue => Problem::factor_overdue(),
+        Denial::ProviderLoginRequired => Problem::provider_login_required(),
     }
 }
 
@@ -808,6 +809,10 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
          then, and an API token of such an account passes public routes only. `until locked`: only as long as the account has\n\
          time to set one up (`deadline_days`, ADR 0080); after that the answer is 403 `second-factor-overdue`.\n\
          \n\
+         An account that logs in through the provider only (`PUT /api/v1/admin/users/{login}/sign-in`, ADR 0081) can be used for\n\
+         `access_days` after its last login there (settings group `provider-only`). Then its sessions are over, and its API\n\
+         tokens pass public routes only: every other one answers 403 `provider-login-required` until the next login.\n\
+         \n\
          | Method | Path | Requirement | Body | Without the factor |\n\
          |---|---|---|---|---|\n",
     );
@@ -832,7 +837,7 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
             route.path,
             route.takes.label(),
             match (route.requirement, route.open_to) {
-                (Requirement::Public, _) | (_, Hold::Locked) => "yes",
+                (Requirement::Public, _) | (_, Hold::Locked | Hold::AwaitsProvider) => "yes",
                 (_, Hold::SettingUp) => "until locked",
                 (_, Hold::None) => "no",
             }

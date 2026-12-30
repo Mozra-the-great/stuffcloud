@@ -269,6 +269,9 @@ cannot have passkeys either (an IP address, or `http://`), everybody without a f
 Whoever has set up none after `deadline_days` (30 by default, counted while the app runs) is locked until an admin gives new time in the list of accounts, or
 `stuffcloud-app user release <login>` does on the host (ADR 0080). An admin is locked only while another admin who can log in is in time or has a factor, and one that nobody uses counts too:
 when that one cannot help, `user release` on the host does.
+With single sign-on an admin can restrict an account to the login through the provider, in the list of accounts or with `stuffcloud-app user sign-in <login> provider-only`:
+everything else it could log in with is removed, and whoever is locked at the provider is out here a week after the last login there (ADR 0081, [docs/OIDC.md](docs/OIDC.md#accounts-for-the-provider-only)).
+`stuffcloud-app user sign-in <login> any` lifts it, also when the provider is gone; then `reset-link <login>` gives a password.
 
 An admin switches tools off at `/admin/tools`. On the host, settings groups are read and written with `stuffcloud-app settings get|put|delete <group>`; `put` reads the
 JSON document of the API from stdin, for example `echo '{"disabled": ["jwt"]}' | stuffcloud-app settings put

@@ -614,7 +614,7 @@ async fn begin_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         (status = 201, description = "A new secret is stored as pending and shown now, once; confirm it with a code from the app, from this session, before `expires_at` (15 minutes; an earlier pending secret is replaced)", body = TotpEnrolment),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The account has an active authenticator; remove it first", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The account has an active authenticator; remove it first. Or it logs in through the sign-in provider only (provider-only)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "The account started too many enrolments; see Retry-After, at most a minute", body = ProblemBody, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds until the next start is accepted"))),
         (status = 503, description = "The server cannot encrypt the secret, because its secrets key is not usable (second-factor-unavailable); nothing was stored. After six starts in a row the next ones of the same account get this answer without another look, until Retry-After", body = ProblemBody, content_type = "application/problem+json"),

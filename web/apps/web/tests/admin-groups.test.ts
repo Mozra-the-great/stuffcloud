@@ -17,6 +17,7 @@ import {
   reservedNames,
   SEASONS,
   seasonText,
+  providerOnly,
   requiredFactor,
   FACTOR_CHOICES,
   signup,
@@ -542,6 +543,45 @@ describe('who needs a second factor', () => {
   });
 });
 
+describe('the accounts of the provider only', () => {
+  const few = { access_days: 1, new_accounts: true };
+
+  it('is read, shown and written as it is', () => {
+    expect(providerOnly.api.parse(few)).toEqual(few);
+    expect(providerOnly.api.parse({ ...few, access_days: '1' })).toBeUndefined();
+    expect(providerOnly.api.parse({ ...few, new_accounts: null })).toBeUndefined();
+    expect(providerOnly.defaults).toEqual({ access_days: 7, new_accounts: false });
+    expect(providerOnly.toDraft(few)).toEqual({ access_days: '1', new_accounts: true });
+    expect(providerOnly.toDraft(undefined)).toEqual({ access_days: '7', new_accounts: false });
+    expect(providerOnly.toValue({ access_days: ' 14 ', new_accounts: true })).toEqual({
+      access_days: 14,
+      new_accounts: true,
+    });
+    expect(providerOnly.describe(few)).toEqual([
+      { label: 'admin.provider.days', text: '1 day' },
+      { label: 'admin.provider.fresh', text: 'Yes' },
+    ]);
+    expect(providerOnly.describe(providerOnly.defaults).map(({ text }) => text)).toEqual([
+      '7 days',
+      'No',
+    ]);
+    expect(providerOnly.describe(undefined)).toEqual([]);
+  });
+
+  it('gives from a day to ninety', () => {
+    const problemOf = (days: string): string | undefined =>
+      providerOnly.check({ access_days: days, new_accounts: false })['access_days']?.();
+    for (const fine of ['1', '7', '90']) {
+      expect(problemOf(fine)).toBeUndefined();
+    }
+    const text = 'Enter a whole number from 1 to 90.';
+    for (const wrong of ['', '0', '91', '-1', '1.5', 'x']) {
+      expect(problemOf(wrong)).toBe(text);
+    }
+    expect(providerOnly.invalid['access_days']?.([])).toBe(text);
+  });
+});
+
 describe('the pages of the admin area', () => {
   it('have an address each, and a component', async () => {
     expect(ADMIN_PAGES.map(adminPath)).toEqual([
@@ -549,6 +589,7 @@ describe('the pages of the admin area', () => {
       '/admin/sign-up',
       '/admin/second-factor',
       '/admin/single-sign-on',
+      '/admin/provider-only',
       '/admin/invitations',
       '/admin/reset-link',
       '/admin/mail',
@@ -574,6 +615,7 @@ describe('the pages of the admin area', () => {
         'signup',
         'factor',
         'sso',
+        'provider',
         'invite',
         'resetLink',
         'smtp',

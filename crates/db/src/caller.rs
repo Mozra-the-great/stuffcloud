@@ -27,6 +27,9 @@
 //! ([`DbError::SecondFactorMissing`]); one that lacked it then came in through a route that is open for that. A session
 //! whose account was locked meanwhile, because its time for that is over (ADR 0080), may not go on either
 //! ([`DbError::SecondFactorOverdue`]).
+//!
+//! An account that logs in through the provider only can be used for some days after its last login there ([`crate::provider_only`],
+//! ADR 0081). When they are over, a session of it has ended and a token of it waits: neither writes ([`DbError::CredentialEnded`]).
 
 use std::sync::OnceLock;
 
@@ -37,6 +40,7 @@ use stuffcloud_core::session::UserKind;
 
 use crate::auth::User;
 use crate::edit_links::{ActingLink, still_opens};
+use crate::provider_only::{access_is_over, session_access_is_over};
 use crate::required_factors::session_hold;
 use crate::tokens::{ActingToken, acting_row, effective_scopes};
 use crate::{Database, DbError, TokenHash};
@@ -124,6 +128,9 @@ impl Acting {
                 let hold = session_hold(conn, session.id, &session.token_hash[..])?
                     .filter(|_hold| self.now < session.expires_at)
                     .ok_or(DbError::CredentialEnded(CredentialKind::Session))?;
+                if session_access_is_over(conn, session.id, self.now)? {
+                    return Err(DbError::CredentialEnded(CredentialKind::Session));
+                }
                 self.check_hold(CredentialKind::Session, hold, session.held)
             }
             Credential::EditLink(link) => {
@@ -140,6 +147,9 @@ impl Acting {
             } => {
                 let row = acting_row(conn, token, self.now)?
                     .ok_or(DbError::CredentialEnded(CredentialKind::Token))?;
+                if access_is_over(conn, row.owner.id, self.now)? {
+                    return Err(DbError::CredentialEnded(CredentialKind::Token));
+                }
                 let may = effective_scopes(&row.owner, &row.scopes);
                 if !beyond(may.as_set(), permissions.iter()).is_empty() {
                     let _first = self.lost.get_or_init(|| Lost::Permissions);

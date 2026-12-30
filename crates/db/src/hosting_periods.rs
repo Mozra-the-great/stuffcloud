@@ -338,11 +338,15 @@ pub(crate) fn follow_role(
     sync(tx, Scope::Account(user_id), Some(LossCause::Role), &ctx)
 }
 
+const _: () = assert!(2 * NOTICE_ATTEMPT_MS == 2_400_000);
+
 /// The sites whose mail is due at `?1`, of the account `?2` or of all. One whose days are over or whose owner has the right again needs
 /// none any more, and nobody reads the mail of an account that is disabled.
+/// No wait is longer than [`NOTICE_ATTEMPT_MS`]: a time later than twice that comes from a clock that was ahead, and is not waited
+/// for. The room between the two is for a clock that is set back a little during an attempt: the mail does not go out twice.
 const DUE: &str =
     "FROM hosting_periods h JOIN sites s ON s.id = h.site_id JOIN users u ON u.id = s.owner_id
-     WHERE h.mail = 1 AND h.mail_next_at <= ?1 AND h.over_after IS NULL AND h.ends_at > ?1
+     WHERE h.mail = 1 AND NOT h.mail_next_at BETWEEN ?1 + 1 AND ?1 + 2400000 AND h.over_after IS NULL AND h.ends_at > ?1
        AND s.state = 'published' AND u.disabled_at IS NULL AND (?2 IS NULL OR u.id = ?2)";
 
 impl Database {

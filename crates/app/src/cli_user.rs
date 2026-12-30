@@ -6,13 +6,14 @@ use std::io::Write;
 
 use stuffcloud_core::admin_account::{AccountQuery, AccountState, AdminAccountSpec, PARAMETERS};
 use stuffcloud_core::list_query::Parameter;
+use stuffcloud_core::provider_only::AccountSignIn;
 use stuffcloud_core::session::Role;
 use stuffcloud_db::Preconditions;
 
 use crate::account_data::Piece;
 use crate::admin_accounts;
 use crate::cli::{CommandError, Opener, json, operator_context, problem_text};
-use crate::{account_data, account_deletion};
+use crate::{account_data, account_deletion, account_sign_in};
 
 /// The arguments of a command with a list: words, the filters of the list and `--dry-run`.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -112,6 +113,32 @@ pub(crate) fn work(open: &Opener<'_>, args: &[String]) -> Result<String, Command
             )
             .map_err(failed)?,
         ),
+        (["sign-in", login], [], false) => {
+            let now = operator_context(false).now;
+            json(&account_sign_in::read(&(open.read)()?, login, now).map_err(failed)?)
+        }
+        (["sign-in", login, way], [], dry_run) => {
+            let provider_only = match *way {
+                "provider-only" => true,
+                "any" => false,
+                other => {
+                    return Err(CommandError::Failed(format!(
+                        "{other:?} is not a way to log in (any or provider-only)"
+                    )));
+                }
+            };
+            json(
+                &account_sign_in::put(
+                    &(open.write)()?,
+                    login,
+                    AccountSignIn { provider_only },
+                    None,
+                    &Preconditions::default(),
+                    &operator_context(dry_run),
+                )
+                .map_err(failed)?,
+            )
+        }
         _ => Err(CommandError::Usage),
     }
 }

@@ -13,7 +13,7 @@
 //! ```
 //!
 //! Only the resources that exist so far are accepted (the settings groups `reserved-names`,
-//! `signup`, `second-factor`, `smtp`, `oidc`, `appearance`, `legal`, `tokens`, `quotas`, `lifetimes`, `texts`, `archives` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
+//! `signup`, `second-factor`, `smtp`, `oidc`, `provider-only`, `appearance`, `legal`, `tokens`, `quotas`, `lifetimes`, `texts`, `archives` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
 //! the app refuses to start. The file never holds secrets (ADR 0010 decision 4). YAML
 //! arrives with the CLI's `validate`/`plan`/`apply` (H-13, #57), which shares this format.
 //! The first admin (`STUFFCLOUD_BOOTSTRAP_ADMIN_*`, the local break-glass admin) is created in
@@ -36,6 +36,7 @@ use stuffcloud_core::field::{FieldError, FieldErrorCode, JsonPointer};
 use stuffcloud_core::legal::Legal;
 use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::oidc::Oidc;
+use stuffcloud_core::provider_only::ProviderOnly;
 use stuffcloud_core::required_factor::RequiredFactor;
 use stuffcloud_core::scope::Permission;
 use stuffcloud_core::secret::{stored_in, values_in};
@@ -179,6 +180,11 @@ fn parse_group(
         Some((
             RequiredFactor::GROUP,
             parse_resource::<RequiredFactor>(document, at),
+        ))
+    } else if group == ProviderOnly::GROUP {
+        Some((
+            ProviderOnly::GROUP,
+            parse_resource::<ProviderOnly>(document, at),
         ))
     } else if group == Signup::GROUP {
         Some((Signup::GROUP, parse_resource::<Signup>(document, at)))

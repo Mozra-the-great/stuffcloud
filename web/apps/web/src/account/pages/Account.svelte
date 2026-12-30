@@ -136,6 +136,10 @@
     return i18n.date(new Date(time), { dateStyle: 'medium' });
   }
 
+  function moment(time: string): string {
+    return i18n.date(new Date(time), { dateStyle: 'medium', timeStyle: 'short' });
+  }
+
   function report(
     result: Exclude<SignOutResult, { kind: 'unreachable' | 'refused' }>,
     links: boolean,
@@ -214,6 +218,10 @@
             })}
           </dd>
         {/if}
+        {#if profile?.provider_only === true}
+          <dt>{t('account.signIn')}</dt>
+          <dd>{t('account.providerOnly')}</dd>
+        {/if}
         {#if factor !== undefined && hasFactor}
           <dt>{t('account.factor')}</dt>
           <dd>{factorText(factor)}</dd>
@@ -230,13 +238,23 @@
       {#if profileMissing}
         <p class="hint">{t('account.profileMissing')}</p>
       {/if}
+      {#if profile?.provider_only === true}
+        <p class="hint">{t('account.providerOnlyWhat')}</p>
+        {#if typeof profile.provider_access_until === 'string'}
+          <p class="hint">
+            {t('account.providerUntil', { date: moment(profile.provider_access_until) })}
+          </p>
+        {/if}
+      {/if}
       {#if profile?.has_password === true}
         <p class="hint"><a href={PASSWORD_PATH}>{t('account.changePassword')}</a></p>
       {/if}
       {#if hasFactor}
         <p class="hint"><a href={SECOND_FACTOR_PATH}>{t('account.manageFactor')}</a></p>
       {/if}
-      <p class="hint"><a href={PASSKEYS_PATH}>{t('account.managePasskeys')}</a></p>
+      {#if profile?.provider_only !== true}
+        <p class="hint"><a href={PASSKEYS_PATH}>{t('account.managePasskeys')}</a></p>
+      {/if}
       {#if provider}
         <p class="hint"><a href={LINKS_PATH}>{t('account.manageProvider')}</a></p>
       {/if}

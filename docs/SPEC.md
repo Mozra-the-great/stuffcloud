@@ -376,6 +376,13 @@ Authentication
   An admin releases it (`POST /api/v1/admin/users/{login}/second-factor/release`, `stuffcloud-app user release <login>`), which gives the
   whole time again and ends the sessions from before; being disabled gives none. An admin is never locked while no other usable admin is in time. The page of the second factor says until when there is
   time, a mail reminds once, and the list of accounts says who lacks a factor and who is locked.
+- **Accounts that log in through the provider only** (#526, ADR 0081): `PUT /api/v1/admin/users/{login}/sign-in` with `provider_only`
+  (`stuffcloud-app user sign-in <login> any|provider-only`, the list of accounts). It removes the password, the passkeys, the authenticator app, the recovery
+  codes and the reset link for good and ends all sessions; the dry run names them. The database refuses to store any of them again and a session that did not begin
+  at the provider (`409 provider-only`). Such an account can be used for `access_days` (settings group `provider-only`, 1 to 90, 7 by default) after its last login,
+  confirmation or link there, decided at each request: then its sessions are over and its API tokens wait (`403 provider-login-required`) for the next login. Lifting it gives nothing back and
+  revokes tokens that waited; the others go on without that limit. An account without a link to the provider of the settings cannot be restricted (`409 no-linked-provider`), nor the last admin with a password
+  (`409 last-admin`), nor the own account. Whether a second factor is asked for is the provider's business then. `new_accounts` of the group, off by default, restricts accounts that a first login makes.
 - **Passkeys** (A-04, ADR 0031; API, host CLI and web pages): user verification is always
   required, so a passkey is two factors in one. It **logs in alone**, without a login name and without a
   code (`POST /api/v1/auth/passkey/options`, then `POST /api/v1/auth/passkey`), completes the second
@@ -732,7 +739,7 @@ run at once, 4 for one account; lists of files come in pages (ADR 0057).
 
 ## 9. Data model (sketch)
 
-`users` (login name, kind `person`/`service`, role, when it was disabled), `credentials` (password/TOTP), `passkeys` (credential id, public key, counter, user handle, relying party id, name), `oidc_identities`,
+`users` (login name, kind `person`/`service`, role, when it was disabled, since when it logs in through the provider only, when the provider last vouched for it), `credentials` (password/TOTP), `passkeys` (credential id, public key, counter, user handle, relying party id, name), `oidc_identities`,
 `recovery_codes` (hashes), `sessions` (token and CSRF token as hashes, a random public id, timestamps, the way of the login),
 `invitations` and `password_resets` (token hashes, expiry, single use),
 `api_tokens` (owner, name, scopes, expiry), `sites` (id, owner?, zone, name, kind, state, expires_at, visibility,
@@ -777,7 +784,7 @@ configuration can be managed as code.
 - Every configurable object is a resource with a stable natural key: zone by domain, site by
   zone and name, user by login name, passkey by account and id, role by name (the four roles are read-only),
   token by owner and name, blocklist entry by hash or pattern, settings
-  groups by name (`signup`, `second-factor`, `oidc`, `smtp`, `quotas`, `lifetimes`, `texts`, `archives`, `tools`, `reserved-names`, `legal`,
+  groups by name (`signup`, `second-factor`, `oidc`, `provider-only`, `smtp`, `quotas`, `lifetimes`, `texts`, `archives`, `tools`, `reserved-names`, `legal`,
   `appearance`).
   Keys are immutable (a rename is an explicit action); internal IDs are returned but never
   needed.
@@ -843,7 +850,7 @@ configuration can be managed as code.
   account that is deleted leaves the lists. The lists are sets: another order is no change.
 - A site's visibility is a field of the site resource and passes the same `core` policy as
   in the UI; anonymous sites stay internal (section 5.3).
-- Instance-wide settings (sign-up mode, who needs a second factor, OIDC, SMTP, quota defaults, lifetimes of sites, limits and pictures of texts, limits of archives, tool toggles, reserved
+- Instance-wide settings (sign-up mode, who needs a second factor, OIDC, how long an account that logs in through the provider only can be used, SMTP, quota defaults, lifetimes of sites, limits and pictures of texts, limits of archives, tool toggles, reserved
   names, legal and abuse contact) are the settings groups of section 10.2.
 
 ### 10.4 Tokens and service accounts
@@ -911,7 +918,7 @@ configuration can be managed as code.
   host's database as the operator: `stuffcloud-app token list|get|put|rotate|revoke|revoke-all` and
   `service-account list|get|put|delete` (A-08) cover every token and service-account
   operation with the API's JSON documents, and a test keeps them in step with the OpenAPI
-  document; so do `user list|get|put` and `reset-link` for the accounts of persons, `session list|end|end-all` for their sessions (#512) and
+  document; so do `user list|get|put|sign-in` and `reset-link` for the accounts of persons, `session list|end|end-all` for their sessions (#512) and
   `settings get|put|delete <group>` for every settings group (A-09, ADR 0038; `put --managed <true|false>` for the mark of section
   10.2), `zone list|get|put|delete` for the zones (H-02; a command that changes what is served warns when it does not know `STUFFCLOUD_ROUTES_DIR`), and `invitation list|create|revoke` for the invitations.
   `site list|get|take-down|delete` is for the sites of everybody (H-05; `list --hosting lost` shows those whose owners may not host them any more, ADR 0078), and so are `site set-password|remove-password` and `site set-edit-link|remove-edit-link` (ADR 0069); `site replace-keys` ends all access that was given for a password (ADR 0063), and `site settle-texts read|unread` says what the unread texts are that can be read once, after a restore or a lost file of `edge` (ADR 0074). It has no upload: the storage belongs to the running app, which also deletes

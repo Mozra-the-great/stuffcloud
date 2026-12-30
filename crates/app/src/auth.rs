@@ -146,6 +146,8 @@ pub struct ApiCaller {
     pub token_hash: TokenHash,
     /// Whether the owner lacks the second factor it needs, as stored now (ADR 0077).
     pub owner_lacks_factor: bool,
+    /// Whether the owner logs in through the provider only and has to do so again before the token works, as stored now (ADR 0081).
+    pub awaits_provider: bool,
 }
 
 /// An edit link that opens a text (ADR 0069). Never its secret, and nobody knows who has it.
@@ -257,13 +259,14 @@ impl Authentication {
         }
     }
 
-    /// What is left to the account behind the request for lack of a second factor, as stored now
-    /// (ADR 0077, ADR 0080). An edit link says nothing about who has it, so it lacks none. A token does nothing in either
+    /// What is left to the account behind the request for lack of a second factor or of a login through the provider, as stored now
+    /// (ADR 0077, ADR 0080, ADR 0081). An edit link says nothing about who has it, so it lacks none. A token does nothing in either
     /// case, so nobody asks which of the two it is.
     #[must_use]
     pub const fn hold(&self) -> Hold {
         match self {
             Self::Session(session) => session.hold,
+            Self::Token(caller) if caller.awaits_provider => Hold::AwaitsProvider,
             Self::Token(caller) if caller.owner_lacks_factor => Hold::SettingUp,
             Self::Anonymous | Self::EditLink(_) | Self::Token(_) => Hold::None,
         }
@@ -569,19 +572,24 @@ async fn resolve_token(
     };
     let found = find_token(state, hash, now).await;
     // Every other outcome is a token that is none: the place counts it when it is dropped.
-    if matches!(found, Ok(TokenLookup::Active(_)) | Err(_))
-        && let Some(place) = place
+    if matches!(
+        found,
+        Ok(TokenLookup::Active(_) | TokenLookup::Waiting(_)) | Err(_)
+    ) && let Some(place) = place
     {
         place.refund();
     }
-    let TokenLookup::Active(token) = found? else {
-        return Ok(TokenCheck::Refused);
+    let (token, awaits_provider) = match found? {
+        TokenLookup::Active(token) => (token, false),
+        TokenLookup::Waiting(token) => (token, true),
+        TokenLookup::Expired | TokenLookup::Unknown => return Ok(TokenCheck::Refused),
     };
     if let Err(wait_ms) = state.token_paces().admit(token.id, now) {
         return Ok(TokenCheck::Paced(wait_ms));
     }
     Ok(TokenCheck::Accepted(ApiCaller {
         owner_lacks_factor: token.owner_lacks_factor,
+        awaits_provider,
         owner: token.owner,
         scopes: token.scopes,
         token_id: token.id,
@@ -1207,6 +1215,7 @@ mod tests {
             expires_at: None,
             token_hash: [0; 32].into(),
             owner_lacks_factor: false,
+            awaits_provider: false,
         });
         assert_eq!(token.actor().as_deref(), Some("user:3/token:8"));
     }
@@ -1235,6 +1244,7 @@ mod tests {
             expires_at: None,
             token_hash: [7; 32].into(),
             owner_lacks_factor: false,
+            awaits_provider: false,
         });
         assert_eq!(
             token.credential(&timeouts),

@@ -22,6 +22,8 @@ const TEXTS: Readonly<Record<Kind, AccountKey>> = {
   service_token_changed: 'changes.serviceTokenChanged',
   provider_linked: 'changes.providerLinked',
   provider_unlinked: 'changes.providerUnlinked',
+  provider_only_on: 'changes.providerOnlyOn',
+  provider_only_off: 'changes.providerOnlyOff',
 };
 
 /** One kind of change with its times. */

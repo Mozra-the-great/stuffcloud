@@ -188,8 +188,8 @@ impl Requirement {
     }
 }
 
-/// What an account may do for lack of the second factor the instance asks of it, as stored now (ADR 0077, ADR 0080). The later
-/// ones leave less.
+/// What an account may do for lack of the second factor the instance asks of it, or of a login through the provider, as stored now
+/// (ADR 0077, ADR 0080, ADR 0081). The later ones leave less.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Hold {
     /// It lacks none: everything.
@@ -199,16 +199,24 @@ pub enum Hold {
     SettingUp,
     /// The time for that is over: it can log out, until an admin releases it.
     Locked,
+    /// Not for lack of a factor: it logs in through the provider only, and the last login there was too long ago (ADR 0081). Its API
+    /// tokens wait until the next one. A session of it is over, so none is ever in this state.
+    AwaitsProvider,
 }
 
 impl Hold {
     /// All of them.
-    pub const ALL: [Self; 3] = [Self::None, Self::SettingUp, Self::Locked];
+    pub const ALL: [Self; 4] = [
+        Self::None,
+        Self::SettingUp,
+        Self::Locked,
+        Self::AwaitsProvider,
+    ];
 
     /// Whether the account lacks the factor it needs.
     #[must_use]
     pub const fn lacks_factor(self) -> bool {
-        !matches!(self, Self::None)
+        matches!(self, Self::SettingUp | Self::Locked)
     }
 }
 
@@ -273,6 +281,9 @@ pub enum Denial {
     /// The account needs a second factor, and its time for setting one up is over (ADR 0080): answer 403, an admin
     /// releases it.
     SecondFactorOverdue,
+    /// The account logs in through the provider only, and the last login there was too long ago (ADR 0081): answer 403, the person
+    /// logs in.
+    ProviderLoginRequired,
 }
 
 impl Denial {
@@ -288,6 +299,7 @@ impl Denial {
             Self::StepUpRequired => "step_up_required",
             Self::SecondFactorMissing => "second_factor_missing",
             Self::SecondFactorOverdue => "second_factor_overdue",
+            Self::ProviderLoginRequired => "provider_login_required",
         }
     }
 
@@ -386,7 +398,7 @@ pub fn decide(subject: &Subject<'_>, requirement: Requirement) -> Decision {
 }
 
 /// The decision for a route: [`decide`], and what is left to an account that needs a second factor and
-/// has none (`hold`, as stored now).
+/// has none, or that has to log in through the provider again (`hold`, as stored now).
 ///
 /// Such an account passes only a public route and, with a session, one that is open to it
 /// ([`Access::open_to`]). A refusal that a second factor would not change stays what it is,
@@ -403,13 +415,11 @@ pub fn admit(subject: &Subject<'_>, access: Access, hold: Hold) -> Decision {
         return decision;
     }
     match decision {
-        Decision::Allow | Decision::Deny(Denial::StepUpRequired) => {
-            Decision::Deny(if is_session && hold == Hold::Locked {
-                Denial::SecondFactorOverdue
-            } else {
-                Denial::SecondFactorMissing
-            })
-        }
+        Decision::Allow | Decision::Deny(Denial::StepUpRequired) => Decision::Deny(match hold {
+            Hold::AwaitsProvider => Denial::ProviderLoginRequired,
+            Hold::Locked if is_session => Denial::SecondFactorOverdue,
+            Hold::None | Hold::SettingUp | Hold::Locked => Denial::SecondFactorMissing,
+        }),
         refused @ Decision::Deny(_) => refused,
     }
 }
@@ -608,6 +618,13 @@ mod tests {
                 for hold in [Hold::SettingUp, Hold::Locked] {
                     assert_eq!(admit(&token, access, hold), refused);
                 }
+                // For want of a login through the provider it is told what to do (ADR 0081), and so would a session be.
+                let waits = Decision::Deny(Denial::ProviderLoginRequired);
+                assert_eq!(
+                    admit(&token, access, Hold::AwaitsProvider),
+                    if usual.is_allowed() { waits } else { usual }
+                );
+                assert_eq!(admit(&sessions[1], access, Hold::AwaitsProvider), waits);
             }
         }
         for subject in sessions.iter().chain([&token]) {
@@ -654,7 +671,7 @@ mod tests {
         }
         assert_eq!(
             Hold::ALL.map(Hold::lacks_factor),
-            [false, true, true],
+            [false, true, true, false],
             "which holds are for want of a factor"
         );
         assert_eq!(Hold::default(), Hold::None);
@@ -1095,6 +1112,11 @@ mod tests {
             (Denial::StepUpRequired, "step_up_required", false),
             (Denial::SecondFactorMissing, "second_factor_missing", false),
             (Denial::SecondFactorOverdue, "second_factor_overdue", false),
+            (
+                Denial::ProviderLoginRequired,
+                "provider_login_required",
+                false,
+            ),
         ];
         for (denial, code, unauthenticated) in all {
             assert_eq!(denial.code(), code);

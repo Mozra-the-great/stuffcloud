@@ -88,7 +88,7 @@ the application.
 - No second factor is asked for here after a login through the provider: demand it there. That holds for everybody who has a link, also
   when they turn on a second factor here, and the app does not check how the provider let somebody in (`acr`, `amr`).
 - The setting that asks for a second factor (`/admin/second-factor`, ADR 0077) does not reach accounts that have no password here: demand the
-  factor at the provider for them. An account that has a password as well needs one here, however it logs in. The answer to a
+  factor at the provider for them. That includes every account that logs in [through the provider only](#accounts-for-the-provider-only). An account that has a password as well needs one here, however it logs in. The answer to a
   change of the setting says how many accounts are left to the provider.
 - Deleting an account does not lock the person out: with `create`, the next login through the provider makes a new, empty
   account. To keep somebody out, take them out of the application at the provider, or disable the account instead.
@@ -96,6 +96,34 @@ the application.
   when somebody else had an account in their hands, look at its links too, and remove those the owner does not know. Do that also
   while single sign-on is off: the links stay, and count again as soon as the same issuer is switched on. The owner finds them at
   `/account/provider`, which the account page names below the last changes.
+
+## Accounts for the provider only
+
+An admin can restrict an account to the login through the provider ([ADR 0081](adr/0081-accounts-that-log-in-through-the-provider-only.md)): in the
+list of accounts with "Provider only" (and "Allow other ways" to lift it), with `PUT /api/v1/admin/users/{login}/sign-in`, or on the host:
+
+```sh
+stuffcloud-app user sign-in alice provider-only --dry-run   # what would be removed and what would end
+stuffcloud-app user sign-in alice provider-only
+stuffcloud-app user sign-in alice any                       # lifts it
+```
+
+- **What the account has besides the link is removed for good**: password, passkeys, authenticator app, recovery codes, an open reset link. All
+  sessions end. Nothing of it can be set up again while the restriction holds, by nobody. A step-up goes through the provider, so it has to send
+  [`auth_time`](#what-the-provider-must-do). Check that first: without it such a person can log in, but confirm nothing.
+- **The account can be used for some days after its last login at the provider**: 7 by default, `access_days` in the settings group `provider-only`
+  (`/admin/provider-only`), 1 to 90. Then its sessions are over, and its API tokens wait with `403 provider-login-required` until the next login there.
+  An API token of a person therefore needs that person now and then; for a machine alone use a service account.
+- With `new_accounts` in the same group, accounts that a first login through the provider makes begin restricted.
+- The account has to be linked with the provider of the settings, and its last link cannot be removed. One admin with a password always stays, so
+  the last one cannot be restricted. Nobody restricts the own account.
+- The demand for a second factor (`/admin/second-factor`) does not reach restricted accounts: they have no password. Demand it at the provider.
+- **Lifting it gives nothing back.** The person logs in through the provider and sets up what they want, or gets a password with a reset link. API tokens
+  that waited at that moment are revoked. **Those that did not wait go on, and from then on without the limit of `access_days`**: until their own end, or
+  without one. The dry run, the answer (`continuing_tokens`) and the question on the page say how many. If the person has left, disable the account instead.
+- **When you change or remove the provider**, restricted accounts stay restricted, and nobody can log in to them. The dry run counts them
+  (`lost_logins.without_other_login`). With the same issuer again they work as before; for another one lift the restriction and give a reset link:
+  `stuffcloud-app user sign-in <login> any`, then `stuffcloud-app reset-link <login>`. Both work on the host without any login.
 
 ## Roles from groups
 
@@ -116,15 +144,25 @@ claim is a list of texts or one text; authentik sends `groups` with the scope `p
 
 ## When somebody leaves
 
-**Removing or locking somebody at the provider does not lock them out here.** The provider tells the app nothing between two logins, so
-only the login through the provider ends. All of this goes on, with the role the account had, an admin's too:
+**Removing or locking somebody at the provider does not lock them out here at once.** The provider tells the app nothing between two logins, so
+only the login through the provider ends. The rest goes on, with the role the account had, an admin's too:
 
-| What | How long |
-|---|---|
-| Sessions that are open | until they time out: 8 hours without use, 7 days at most (the defaults) |
-| Passkeys, and the password if there is one | without limit |
-| API tokens | until their own end, or without limit |
-| Links to another provider login | they count again when that issuer is configured again |
+| What | How long | An account [for the provider only](#accounts-for-the-provider-only) |
+|---|---|---|
+| Sessions that are open | until they time out: 8 hours without use, 7 days at most (the defaults) | the same, and never longer than `access_days` after the last login at the provider (7 by default) |
+| Passkeys, and the password if there is one | without limit | it has none |
+| API tokens | until their own end, or without limit | until `access_days` after the last login at the provider; then they wait |
+| Links to another provider login | they count again when that issuer is configured again | the same |
+| Invitations that an admin made | until their own end, 720 hours at most; whoever has one can still make an account with it | the same |
+| Reset links that an admin made for others | 60 minutes | the same |
+| Edit links of texts, hosted sites | until their own end | the same |
+
+**End the sessions at the provider too when you lock somebody there.** As long as one is open, a login here can pass without a question, and each one extends
+the `access_days`. Many providers end them when the account is locked, not all do.
+
+So nobody can log in to a restricted account or use it some days later, without anybody doing something here. Its invitations, reset links for others, edit
+links and sites are not part of that. Do the following when it must not wait, for every other account, and for what nobody
+can close by itself (points 2 and 4).
 
 What to do, in this order:
 
@@ -144,6 +182,8 @@ Whoever only **leaves a group** keeps the role until their next login through th
 
 The login with a password always works, and one admin with a password always remains. Keep that password (and
 the second factor) where you find it without the provider. On the host, `stuffcloud-app reset-link <login>` helps too.
+Accounts [for the provider only](#accounts-for-the-provider-only) cannot log in while it is down; whoever logged in lately goes on working. For somebody who cannot wait, lift the
+restriction and give a reset link.
 
 ## What the provider must do
 

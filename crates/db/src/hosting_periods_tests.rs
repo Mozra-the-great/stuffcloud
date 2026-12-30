@@ -1046,6 +1046,38 @@ fn nobody_is_told_of_what_is_over() {
     assert_eq!(begin(NOW), None);
 }
 
+/// The wait for the next attempt is a time of day. One from a clock that was far ahead is not waited for (#570).
+#[test]
+fn a_clock_that_was_ahead_does_not_swallow_the_mail() {
+    let scene = Scene::new();
+    let _garden = scene.site("garden", scene.alice);
+    let _lost = scene.users("example.org", false, NOW);
+    for (wait, due) in [
+        (0, true),
+        (1, false),
+        (2 * NOTICE_ATTEMPT_MS, false),
+        (2 * NOTICE_ATTEMPT_MS + 1, true),
+        (4_000 * DAY, true),
+    ] {
+        scene.sql(&format!(
+            "UPDATE hosting_periods SET mail_next_at = {}",
+            NOW + wait
+        ));
+        let found = scene.due(Round::First, NOW);
+        assert_eq!(found == [scene.alice], due, "{wait}");
+    }
+    let begun = |now: i64| {
+        let notice = scene.db.begin_hosting_notice(scene.alice, now).unwrap();
+        notice.is_some()
+    };
+    // The last wait of the loop is the one that is ignored.
+    assert!(begun(NOW));
+    // Set back during the attempt: by a little it is still under way, by more than an attempt takes it is not waited for.
+    assert!(!begun(NOW - 1));
+    assert!(!begun(NOW - NOTICE_ATTEMPT_MS));
+    assert!(begun(NOW - NOTICE_ATTEMPT_MS - 1));
+}
+
 #[test]
 fn a_site_whose_own_end_comes_first_has_it() {
     let scene = Scene::new();

@@ -480,6 +480,15 @@ describe('turning it off', () => {
     expect(alertText()).toMatch(/look here whether the second factor is off/);
   });
 
+  it('says that a restricted account has no factor here', async () => {
+    const { user } = await ask((s) => {
+      s.on(OFF, problem(409, 'provider-only'));
+    });
+    await press(user, 'Turn off');
+    await heading('The second factor is on');
+    expect(alertText()).toMatch(/^Nothing was changed: an admin has restricted your account/);
+  });
+
   it('says why the last factor stays', async () => {
     const { user } = await ask((s) => {
       s.on(OFF, problem(409, 'last-second-factor'));

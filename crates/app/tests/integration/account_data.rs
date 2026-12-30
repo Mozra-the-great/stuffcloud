@@ -87,7 +87,7 @@ fn fill(app: &TestApp, name: &str, n: i64) {
     let mut sql = String::new();
     write!(
         sql,
-        "UPDATE users SET updated_at = {}, admin_until = {} WHERE id = {id};
+        "UPDATE users SET updated_at = {}, admin_until = {}, provider_seen_at = {} WHERE id = {id};
          UPDATE credentials SET created_at = {}, last_used_at = {} WHERE user_id = {id};
          INSERT INTO credentials (user_id, kind, data, created_at, last_used_at, confirmed_at,
                                   failed_attempts, last_failed_at)
@@ -100,6 +100,7 @@ fn fill(app: &TestApp, name: &str, n: i64) {
          VALUES (randomblob(32), randomblob(32), {id}, {}, {}, {});",
         at(1),
         at(2),
+        at(14),
         at(3),
         at(4),
         at(5),
@@ -276,7 +277,7 @@ fn found_in_copy(app: &TestApp, id: i64, text: &str) -> BTreeSet<String> {
 }
 
 /// The columns whose values in the copy are compared one by one: numbers, which a search of the text would find anywhere.
-const CHECKED_BY_HAND: [&str; 21] = [
+const CHECKED_BY_HAND: [&str; 22] = [
     "account_limits.sites",
     "account_limits.storage_megabytes",
     "account_limits.site_megabytes",
@@ -297,6 +298,7 @@ const CHECKED_BY_HAND: [&str; 21] = [
     "sites.files",
     "sites.folders",
     "users.disabled_at",
+    "users.provider_only_since",
     "zone_hosters.zone_id",
 ];
 
@@ -363,6 +365,8 @@ async fn the_copy_holds_all_that_is_stored_and_no_secret() {
     assert_eq!(document["second_factor"]["failed_attempts"], 2);
     assert_eq!(document["passkeys"][0]["synced"], true);
     assert!(document["profile"]["disabled_at"].is_null());
+    // Of an account that is restricted: `provider_only`.
+    assert!(document["profile"]["provider_only_since"].is_null());
     assert_eq!(
         document["sites"][0]["address"],
         "alice-site.sites.example.org"

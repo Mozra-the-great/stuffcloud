@@ -450,6 +450,7 @@ describe('addPasskey', () => {
     ['another answer', json({ hello: 1 }), { kind: 'unreachable', orphan: false }],
     ['a plain 403', problem(403, 'forbidden'), { kind: 'refused', orphan: true }],
     ['401', problem(401, 'unauthenticated'), { kind: 'signed-out', orphan: true }],
+    ['a restriction', problem(409, 'provider-only'), { kind: 'provider-only', orphan: true }],
     ['too many', problem(409, 'limit-reached'), { kind: 'limit', orphan: true }],
     ['no passkeys', problem(409, 'passkeys-unavailable'), { kind: 'passkeys-off', orphan: true }],
     ['one it has', problem(409, 'conflict'), { kind: 'prompt', problem: 'exists', orphan: false }],

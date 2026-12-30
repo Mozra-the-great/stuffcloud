@@ -480,6 +480,7 @@ async fn reset_inner(
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account lacks the permission admin:users:write, the request is an API token's (only a browser session may ask), the session needs a fresh step-up (step-up-required), the account is a service account, or it is or was an admin (its links come only from `stuffcloud-app reset-link`; `detail` says which), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "No account has this login name", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The account logs in through the sign-in provider only (provider-only)", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn create_reset_link(
@@ -635,6 +636,7 @@ mod tests {
             expires_at: None,
             token_hash: [0; 32].into(),
             owner_lacks_factor: false,
+            awaits_provider: false,
         }));
         assert_eq!(
             admin_actor(&parts).unwrap(),

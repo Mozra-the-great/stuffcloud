@@ -6,6 +6,7 @@ import {
   lifetimes,
   quotas,
   reservedNames,
+  providerOnly,
   requiredFactor,
   signup,
   texts,
@@ -261,6 +262,7 @@ describe('the requests of the groups', () => {
     ['appearance', appearance, { season: 'winter' }],
     ['signup', signup, { mode: 'open' }],
     ['second-factor', requiredFactor, { required_for: 'administrators', deadline_days: 14 }],
+    ['provider-only', providerOnly, { access_days: 3, new_accounts: true }],
     [
       'smtp',
       smtp,

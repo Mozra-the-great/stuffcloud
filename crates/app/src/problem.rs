@@ -46,6 +46,8 @@ pub enum ProblemKind {
     SecondFactorSetupRequired,
     /// 403: the time in which the account could set one up is over; an admin releases it (ADR 0080).
     SecondFactorOverdue,
+    /// 403: the owner of the API token logs in through the provider only and has to do so again (ADR 0081).
+    ProviderLoginRequired,
     /// 403: a state-changing request failed the `Origin` / CSRF checks (SPEC 5.5).
     CsrfRejected,
     /// 403: the sign-up mode does not allow this registration.
@@ -82,6 +84,10 @@ pub enum ProblemKind {
     ProviderWithoutLoginTime,
     /// 409: the passkey is the only way left to log in, so it is not removed (A-04).
     LastLoginMethod,
+    /// 409: the account logs in through the provider only, so it gets no other way in (ADR 0081).
+    ProviderOnly,
+    /// 409: the account is not linked with the provider of the settings, so it cannot depend on it (ADR 0081).
+    NoLinkedProvider,
     /// 409: without this factor nothing would be left to pass the second step that stays on (ADR 0042).
     LastSecondFactor,
     /// 409: the setting would ask a second factor of whoever changes it, who has none (ADR 0077).
@@ -152,6 +158,7 @@ impl ProblemKind {
             | Self::StepUpRequired
             | Self::SecondFactorSetupRequired
             | Self::SecondFactorOverdue
+            | Self::ProviderLoginRequired
             | Self::CsrfRejected
             | Self::SignupClosed
             | Self::SecondFactorLocked => StatusCode::FORBIDDEN,
@@ -165,6 +172,8 @@ impl ProblemKind {
             | Self::OidcNotConfigured
             | Self::ProviderWithoutLoginTime
             | Self::LastLoginMethod
+            | Self::ProviderOnly
+            | Self::NoLinkedProvider
             | Self::LastSecondFactor
             | Self::OwnSecondFactorMissing
             | Self::SecretsNotConfigured
@@ -218,6 +227,8 @@ impl ProblemKind {
             Self::ProviderUnavailable => Some("provider-unavailable"),
             Self::ProviderWithoutLoginTime => Some("provider-without-login-time"),
             Self::LastLoginMethod => Some("last-login-method"),
+            Self::ProviderOnly => Some("provider-only"),
+            Self::NoLinkedProvider => Some("no-linked-provider"),
             Self::LastSecondFactor => Some("last-second-factor"),
             Self::OwnSecondFactorMissing => Some("own-second-factor-missing"),
             Self::SecretsNotConfigured => Some("secrets-not-configured"),
@@ -237,6 +248,7 @@ impl ProblemKind {
             Self::StepUpRequired => Some("step-up-required"),
             Self::SecondFactorSetupRequired => Some("second-factor-setup-required"),
             Self::SecondFactorOverdue => Some("second-factor-overdue"),
+            Self::ProviderLoginRequired => Some("provider-login-required"),
             Self::CsrfRejected => Some("csrf-rejected"),
             Self::NotFound => Some("not-found"),
             Self::MethodNotAllowed => Some("method-not-allowed"),
@@ -285,6 +297,8 @@ impl ProblemKind {
             Self::ProviderUnavailable => "Sign-in provider unavailable",
             Self::ProviderWithoutLoginTime => "Sign-in provider without login time",
             Self::LastLoginMethod => "Last login method",
+            Self::ProviderOnly => "Login through the provider only",
+            Self::NoLinkedProvider => "Not linked with the provider",
             Self::LastSecondFactor => "Last second factor",
             Self::OwnSecondFactorMissing => "Own second factor missing",
             Self::SecretsNotConfigured => "Secrets not configured",
@@ -304,6 +318,7 @@ impl ProblemKind {
             Self::StepUpRequired => "Step-up required",
             Self::SecondFactorSetupRequired => "Second factor setup required",
             Self::SecondFactorOverdue => "Second factor overdue",
+            Self::ProviderLoginRequired => "Login through the provider required",
             Self::CsrfRejected => "Cross-site request refused",
             Self::NotFound => "Not found",
             Self::MethodNotAllowed => "Method not allowed",
@@ -674,7 +689,8 @@ impl Problem {
     /// ran ([`DbError::CredentialEnded`], the one place that maps it, #327), 403 when its API token
     /// lost a permission meanwhile ([`DbError::PermissionsReduced`], #334) or its account has to set up a
     /// second factor since ([`DbError::SecondFactorMissing`], ADR 0077) or its time for that is over
-    /// ([`DbError::SecondFactorOverdue`], ADR 0080), the 401 of a failed login
+    /// ([`DbError::SecondFactorOverdue`], ADR 0080), 409 when the account logs in through the provider only and the write would have
+    /// given it another way in ([`DbError::ProviderOnly`], ADR 0081), the 401 of a failed login
     /// when it would have started a session for a disabled account, otherwise an internal error.
     #[must_use]
     pub fn database(error: &DbError) -> Self {
@@ -687,6 +703,7 @@ impl Problem {
                 Self::factor_missing(*kind == CredentialKind::Token)
             }
             DbError::SecondFactorOverdue => Self::factor_overdue(),
+            DbError::ProviderOnly => Self::provider_only(),
             // Whatever proved who the person is: the answer does not say that the account exists.
             DbError::AccountDisabled(_) => {
                 Self::with_detail(ProblemKind::InvalidCredentials, INVALID_CREDENTIALS)
@@ -715,6 +732,25 @@ impl Problem {
         Self::with_detail(
             ProblemKind::SecondFactorOverdue,
             "this instance asks a second factor of this account, and the time for setting one up is over: the account is locked until an admin releases it; nothing was changed",
+        )
+    }
+
+    /// The answer to a write that would give an account another way in than the provider it is restricted to (ADR 0081). Only the person
+    /// itself, an admin or the operator can get it.
+    #[must_use]
+    pub fn provider_only() -> Self {
+        Self::with_detail(
+            ProblemKind::ProviderOnly,
+            "this account logs in through the sign-in provider only: it gets no password, reset link, passkey or authenticator app until an admin (PUT /api/v1/admin/users/{login}/sign-in) or the operator (stuffcloud-app user sign-in <login> any) lifts that; nothing was changed",
+        )
+    }
+
+    /// The answer to an API token whose owner has to log in through the provider again (ADR 0081).
+    #[must_use]
+    pub fn provider_login_required() -> Self {
+        Self::with_detail(
+            ProblemKind::ProviderLoginRequired,
+            "this API token waits: its owner has to log in through the sign-in provider in a browser, then the token works again; nothing was changed",
         )
     }
 
@@ -774,7 +810,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 51] = [
+    const ALL: [ProblemKind; 54] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -783,6 +819,9 @@ mod tests {
         ProblemKind::StepUpRequired,
         ProblemKind::SecondFactorSetupRequired,
         ProblemKind::SecondFactorOverdue,
+        ProblemKind::ProviderLoginRequired,
+        ProblemKind::ProviderOnly,
+        ProblemKind::NoLinkedProvider,
         ProblemKind::CsrfRejected,
         ProblemKind::SignupClosed,
         ProblemKind::SecondFactorLocked,
@@ -828,6 +867,13 @@ mod tests {
         ProblemKind::Other(StatusCode::IM_A_TEAPOT),
     ];
 
+    /// The kinds of an account that logs in through the provider only, in a table of their own.
+    const OF_RESTRICTED: [ProblemKind; 3] = [
+        ProblemKind::ProviderLoginRequired,
+        ProblemKind::ProviderOnly,
+        ProblemKind::NoLinkedProvider,
+    ];
+
     /// The mark of a refusal is for the server only (#367).
     #[tokio::test]
     async fn the_rule_of_a_refusal_is_not_in_the_answer() {
@@ -844,9 +890,36 @@ mod tests {
     }
 
     #[test]
+    fn statuses_titles_and_types_of_a_restricted_account() {
+        let of = |kind: ProblemKind| (kind.status().as_u16(), kind.title(), kind.slug());
+        assert_eq!(
+            OF_RESTRICTED.map(of),
+            [
+                (
+                    403,
+                    "Login through the provider required",
+                    Some("provider-login-required")
+                ),
+                (
+                    409,
+                    "Login through the provider only",
+                    Some("provider-only")
+                ),
+                (
+                    409,
+                    "Not linked with the provider",
+                    Some("no-linked-provider")
+                ),
+            ]
+        );
+        assert!(OF_RESTRICTED.iter().all(|kind| ALL.contains(kind)));
+    }
+
+    #[test]
     fn statuses_titles_and_types() {
         let table: Vec<(u16, &str, String)> = ALL
             .iter()
+            .filter(|kind| !OF_RESTRICTED.contains(kind))
             .map(|k| (k.status().as_u16(), k.title(), k.type_uri()))
             .collect();
         let t = |slug: &str| format!("{TYPE_BASE}{slug}");
@@ -1156,6 +1229,22 @@ mod tests {
             overdue.body().detail.as_deref(),
             Some(
                 "this instance asks a second factor of this account, and the time for setting one up is over: the account is locked until an admin releases it; nothing was changed"
+            )
+        );
+        let provider_only = Problem::database(&DbError::ProviderOnly);
+        assert_eq!(provider_only.kind(), ProblemKind::ProviderOnly);
+        assert_eq!(
+            provider_only.body().detail.as_deref(),
+            Some(
+                "this account logs in through the sign-in provider only: it gets no password, reset link, passkey or authenticator app until an admin (PUT /api/v1/admin/users/{login}/sign-in) or the operator (stuffcloud-app user sign-in <login> any) lifts that; nothing was changed"
+            )
+        );
+        let waits = Problem::provider_login_required();
+        assert_eq!(waits.kind(), ProblemKind::ProviderLoginRequired);
+        assert_eq!(
+            waits.body().detail.as_deref(),
+            Some(
+                "this API token waits: its owner has to log in through the sign-in provider in a browser, then the token works again; nothing was changed"
             )
         );
         let other = Problem::database(&DbError::UnknownUser(3));

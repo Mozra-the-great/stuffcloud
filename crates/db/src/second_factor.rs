@@ -66,6 +66,7 @@ use crate::auth::{
 };
 use crate::factor_times::deadline_of;
 use crate::passkeys::{IsUsable, count_passkeys, remove_all, second_step_is_stuck, second_step_on};
+use crate::provider_only::access_of;
 use crate::sign_in_changes::record as record_change;
 use crate::totp_secrets;
 use crate::{Database, DbError, NewSession, Rotation, Session, TokenHash};
@@ -1297,7 +1298,7 @@ impl Database {
     ///
     /// # Errors
     ///
-    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    /// [`DbError::ProviderOnly`], [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
     pub fn step_up(
         &self,
         session_id: i64,
@@ -1311,6 +1312,10 @@ impl Database {
         let tx = self.begin(&mut conn)?;
         if stored_password(&tx, user_id)?.as_deref() != verified {
             return Ok(StepUpOutcome::PasswordChanged);
+        }
+        // It confirms at the provider, whatever a caller took for a check of the password it does not have (ADR 0081).
+        if access_of(&tx, user_id)?.is_some() {
+            return Err(DbError::ProviderOnly);
         }
         let mut accepted = None;
         if second_step_on(&tx, user_id)? {

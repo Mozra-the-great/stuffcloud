@@ -11,6 +11,7 @@ use stuffcloud_core::legal::Legal;
 use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::list_query::Parameter;
 use stuffcloud_core::oidc::Oidc;
+use stuffcloud_core::provider_only::ProviderOnly;
 use stuffcloud_core::required_factor::RequiredFactor;
 use stuffcloud_core::settings::{Appearance, Quotas, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::smtp::Smtp;
@@ -58,12 +59,13 @@ impl Group {
 }
 
 /// Every settings group (a test compares them with the `OpenAPI` document).
-const GROUPS: [Group; 13] = [
+const GROUPS: [Group; 14] = [
     Group::new::<Appearance>(Appearance::GROUP),
     Group::new::<ArchiveSettings>(ArchiveSettings::GROUP),
     Group::new::<Legal>(Legal::GROUP),
     Group::new::<Lifetimes>(Lifetimes::GROUP),
     Group::new::<Oidc>(Oidc::GROUP),
+    Group::new::<ProviderOnly>(ProviderOnly::GROUP),
     Group::new::<Quotas>(Quotas::GROUP),
     Group::new::<ReservedNames>(ReservedNames::GROUP),
     Group::new::<RequiredFactor>(RequiredFactor::GROUP),

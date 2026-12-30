@@ -26,6 +26,7 @@ use stuffcloud_core::oidc_login::{ProviderAccountRequest, ProviderAnswer};
 use stuffcloud_core::passkey::{
     PasskeyAssertionRequest, PasskeyLoginOptionsRequest, PasskeyRegistrationRequest, PasskeySpec,
 };
+use stuffcloud_core::provider_only::{AccountSignIn, ProviderOnly};
 use stuffcloud_core::required_factor::RequiredFactor;
 use stuffcloud_core::scope::Permission;
 use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest};
@@ -178,6 +179,9 @@ fn largest(method: &Method, path: &str) -> Largest {
         ("PUT", "/admin/users/{login}/limits") => resource::<AccountLimits>(json!({
             "sites": 100_000, "site_megabytes": 100_000, "site_files": 100_000, "site_folders": 100_000, "storage_megabytes": 100_000_000,
         })),
+        ("PUT", "/admin/users/{login}/sign-in") => {
+            resource::<AccountSignIn>(json!({"provider_only": false}))
+        }
         ("PUT", "/admin/service-accounts/{login}") => {
             resource::<ServiceAccountSpec>(json!({"role": "moderator"}))
         }
@@ -258,6 +262,9 @@ fn largest(method: &Method, path: &str) -> Largest {
             Some("second-factor") => resource::<RequiredFactor>(
                 json!({"required_for": "administrators", "deadline_days": 30}),
             ),
+            Some("provider-only") => {
+                resource::<ProviderOnly>(json!({"access_days": 90, "new_accounts": false}))
+            }
             Some("signup") => resource::<Signup>(json!({"mode": "invite-only"})),
             Some("smtp") => resource::<Smtp>(json!({
                 "host": domain(253), "port": 65_535, "security": "starttls", "username": "u".repeat(256), "password": {"value": password},

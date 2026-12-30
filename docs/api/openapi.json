@@ -2392,6 +2392,354 @@
         }
       }
     },
+    "/api/v1/admin/reports": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "`GET /api/v1/admin/reports`.",
+        "operationId": "listReports",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "`open` (default): the reports that wait for a moderator, the oldest first. `handled`: the others, the newest first",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Cases on the page, 1 to 200 (default 50)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Continue after this case (`next` of the page before)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the reported sites",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query (an unknown or repeated parameter, a value that is not allowed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission moderation:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reports/{id}": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "`GET /api/v1/admin/reports/{id}`.",
+        "operationId": "getReport",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The id of the case",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The case with its reports",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Entity tag of the case"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportCaseDocument"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission moderation:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such case",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/reports/{id}/handle": {
+      "post": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "`POST /api/v1/admin/reports/{id}/handle`.",
+        "operationId": "handleReport",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The id of the case",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Check only, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches: no report came in since the case was read. Leave it out to take a site down, or reports that keep coming hold that up",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Write only if the current ETag does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandleReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The case is closed (or a dry run). With `take_down` its site is blocked: it is offline until a moderator ends that, whatever its owner does. A report after this opens a new case",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Entity tag of the case"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportHandled"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header, query or body",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission moderation:write, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such case",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Somebody has dealt with it already, or the site to take down is deleted (conflict)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is no JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The case is closed and the site is blocked, but the web server may still serve it (still-served)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/secrets": {
       "get": {
         "tags": [
@@ -2904,6 +3252,207 @@
           },
           "412": {
             "description": "If-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/site-blocks": {
+      "get": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "`GET /api/v1/admin/site-blocks`.",
+        "operationId": "listSiteBlocks",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Sites on the page, 1 to 200 (default 50)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Continue after this site (`next` of the page before)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the sites that a moderator took down",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteBlockList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query (an unknown or repeated parameter, a value that is not allowed)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission moderation:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/site-blocks/{site}": {
+      "delete": {
+        "tags": [
+          "moderation"
+        ],
+        "summary": "`DELETE /api/v1/admin/site-blocks/{site}`.",
+        "operationId": "endSiteBlock",
+        "parameters": [
+          {
+            "name": "site",
+            "in": "path",
+            "description": "The id of the site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Check only, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag of the site matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Write only if the current ETag of the site does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Not blocked any more (or a dry run). It is online again when its state is `published` and nothing else keeps it offline",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteBlockEnded"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission moderation:write, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such site, or it is not blocked",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16906,7 +17455,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A page of the names of deleted sites that are held for their last owner (those that were published at least 24 hours before), and of former addresses of this app, by name",
+            "description": "A page of the names of deleted sites that are held for their last owner (those that were published at least 24 hours before) or for nobody (those that were blocked or reported), and of former addresses of this app, by name",
             "content": {
               "application/json": {
                 "schema": {
@@ -18480,7 +19029,7 @@
           "held_names": {
             "type": "integer",
             "format": "int64",
-            "description": "Names the account chose for sites that were published at least 24 hours before their deletion, also for those\nit deleted before. They do not go: nobody can take them until 90 days after their site was deleted.",
+            "description": "Names the account chose for sites that were published at least 24 hours before their deletion, also for those\nit deleted before, and the names of its sites that are blocked. They do not go: nobody can take them until 90 days after their site was deleted.",
             "minimum": 0
           },
           "identities": {
@@ -19804,6 +20353,13 @@
             "description": "Where it is.",
             "example": "garden.example.org"
           },
+          "blocked_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Since when it is offline because a moderator took it down (RFC 3339, UTC); null: nobody did."
+          },
           "chosen_name": {
             "type": "boolean",
             "description": "Whether the account chose the name; otherwise it was drawn."
@@ -20292,6 +20848,48 @@
         },
         "additionalProperties": false
       },
+      "HandleReportRequest": {
+        "type": "object",
+        "description": "`POST /api/v1/admin/reports/{id}/handle`: what came of the reports about a site.",
+        "required": [
+          "take_down"
+        ],
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "Why, for the other moderators. The owner of the site does not see it.",
+            "example": "It copies the login page of a bank."
+          },
+          "take_down": {
+            "type": "boolean",
+            "description": "`true`: the site is blocked. It goes offline, and nothing that its owner does brings it back until a moderator releases it.\n`false`: nothing happens to it."
+          }
+        },
+        "additionalProperties": false
+      },
+      "HandlingDocument": {
+        "type": "object",
+        "description": "What came of a case.",
+        "required": [
+          "handled_at",
+          "taken_down",
+          "note"
+        ],
+        "properties": {
+          "handled_at": {
+            "type": "string",
+            "description": "When (RFC 3339, UTC). Who it was says the audit log."
+          },
+          "note": {
+            "type": "string",
+            "description": "What the moderator noted."
+          },
+          "taken_down": {
+            "type": "boolean",
+            "description": "Whether the site was taken down."
+          }
+        }
+      },
       "HealthStatus": {
         "type": "object",
         "description": "Answer of the probes.",
@@ -20340,7 +20938,7 @@
               "string",
               "null"
             ],
-            "description": "The login name of the account that can take it; absent when that account is deleted or there was no site, then\nnobody can.",
+            "description": "The login name of the account that can take it; absent when that account is deleted, the site was blocked or reported, or there was\nno site: then nobody can.",
             "example": "alice"
           }
         }
@@ -20635,6 +21233,15 @@
             "description": "What happened (or would, in a dry run)."
           }
         }
+      },
+      "Intake": {
+        "type": "string",
+        "description": "Whether reports about sites arrive.",
+        "enum": [
+          "off",
+          "on",
+          "failing"
+        ]
       },
       "InvitationCreated": {
         "allOf": [
@@ -21902,6 +22509,37 @@
           "unknown"
         ]
       },
+      "Reason": {
+        "type": "string",
+        "description": "What is wrong with the site. A visitor chooses one of them.",
+        "enum": [
+          "phishing",
+          "malware",
+          "illegal",
+          "rights",
+          "other"
+        ]
+      },
+      "ReasonCount": {
+        "type": "object",
+        "description": "How often a reason was given.",
+        "required": [
+          "reason",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many reports had it, those included that were only counted.",
+            "minimum": 0
+          },
+          "reason": {
+            "$ref": "#/components/schemas/Reason",
+            "description": "The reason."
+          }
+        }
+      },
       "RecoveryCodes": {
         "type": "object",
         "description": "`POST /api/v1/account/recovery-codes`: the one time the codes are shown.",
@@ -22009,6 +22647,236 @@
           "reset_link": {
             "type": "boolean",
             "description": "Whether a password reset link for it still worked."
+          }
+        }
+      },
+      "ReportCaseDocument": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ReportCaseSummary",
+            "description": "The case."
+          },
+          {
+            "type": "object",
+            "required": [
+              "reports",
+              "not_kept"
+            ],
+            "properties": {
+              "not_kept": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How many others there were; only their number is kept.",
+                "minimum": 0
+              },
+              "reports": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReportDocument"
+                },
+                "description": "The first reports, and at least one of each reason; the oldest first."
+              }
+            }
+          }
+        ],
+        "description": "A case with its reports."
+      },
+      "ReportCaseSummary": {
+        "type": "object",
+        "description": "Everything that was reported about one site until a moderator dealt with it, without the reports themselves.",
+        "required": [
+          "id",
+          "address",
+          "count",
+          "reasons",
+          "first_reported_at",
+          "last_reported_at",
+          "etag"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address of the site when it was reported first.",
+            "example": "garden.example.org"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many reports there were.",
+            "minimum": 0
+          },
+          "etag": {
+            "type": "string",
+            "description": "The entity tag. It changes with every report that is kept."
+          },
+          "first_reported_at": {
+            "type": "string",
+            "description": "When the first one came (RFC 3339, UTC)."
+          },
+          "handling": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HandlingDocument",
+                "description": "What came of it; absent: it waits for a moderator."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Never used again.",
+            "example": 12
+          },
+          "last_reported_at": {
+            "type": "string",
+            "description": "When the last one came."
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReasonCount"
+            },
+            "description": "The reasons that were given, each once."
+          },
+          "site": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportedSite",
+                "description": "The site as it is now; absent: it is deleted, or its row cannot be read."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ReportDocument": {
+        "type": "object",
+        "description": "One report. It proves nothing about who sent it, and a script of the site itself can send some.",
+        "required": [
+          "reason",
+          "note",
+          "reported_at"
+        ],
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "What somebody wrote about it, or nothing. Plain text of a stranger: never markup, and links in it can lead anywhere."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/Reason",
+            "description": "What is wrong, as somebody chose it."
+          },
+          "reported_at": {
+            "type": "string",
+            "description": "When (RFC 3339, UTC)."
+          }
+        }
+      },
+      "ReportHandled": {
+        "type": "object",
+        "description": "The answer to [`HandleReportRequest`].",
+        "required": [
+          "dry_run",
+          "case"
+        ],
+        "properties": {
+          "case": {
+            "$ref": "#/components/schemas/ReportCaseDocument",
+            "description": "The case as it is now (or would be)."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          }
+        }
+      },
+      "ReportList": {
+        "type": "object",
+        "description": "`GET /api/v1/admin/reports`.",
+        "required": [
+          "intake",
+          "cases"
+        ],
+        "properties": {
+          "cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportCaseSummary"
+            },
+            "description": "The cases: open ones, the oldest first, or handled ones, the newest first."
+          },
+          "intake": {
+            "$ref": "#/components/schemas/Intake",
+            "description": "Whether reports arrive at all."
+          },
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The `after` of the next page; absent on the last one."
+          }
+        }
+      },
+      "ReportedSite": {
+        "type": "object",
+        "description": "A site as a moderator sees it.",
+        "required": [
+          "id",
+          "address",
+          "visibility",
+          "has_password",
+          "state",
+          "etag"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Where it is.",
+            "example": "garden.example.org"
+          },
+          "blocked_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Since when it is blocked (RFC 3339, UTC); absent: it is not."
+          },
+          "etag": {
+            "type": "string",
+            "description": "For `If-Match` when the block is ended."
+          },
+          "has_password": {
+            "type": "boolean",
+            "description": "Whether visitors have to give a password."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its id.",
+            "example": 7
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The login name of the owner; absent for a site of nobody.",
+            "example": "alice"
+          },
+          "state": {
+            "$ref": "#/components/schemas/SiteState",
+            "description": "Its state without the block."
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/Visibility",
+            "description": "Who gets it."
           }
         }
       },
@@ -23053,6 +23921,56 @@
         ],
         "description": "The answer to an archive."
       },
+      "SiteBlockEnded": {
+        "type": "object",
+        "description": "The answer to the end of a block.",
+        "required": [
+          "dry_run",
+          "site"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then it is still blocked)."
+          },
+          "site": {
+            "$ref": "#/components/schemas/ReportedSite",
+            "description": "The site as it is now (or would be). It is online when its `state` is `published` and nothing else keeps it offline."
+          }
+        }
+      },
+      "SiteBlockList": {
+        "type": "object",
+        "description": "`GET /api/v1/admin/site-blocks`.",
+        "required": [
+          "sites"
+        ],
+        "properties": {
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The `after` of the next page; absent on the last one."
+          },
+          "sites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportedSite"
+            },
+            "description": "The blocked sites, by id."
+          },
+          "unreadable": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The ids of blocked sites on this page that cannot be read."
+          }
+        }
+      },
       "SiteDocument": {
         "allOf": [
           {
@@ -23129,6 +24047,13 @@
                 "description": "Where it is.",
                 "example": "garden.example.org"
               },
+              "blocked_since": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "A moderator took the site down at this time (RFC 3339, UTC): it is offline, whatever its state is, until a moderator ends that. Absent: nobody did."
+              },
               "expires_at": {
                 "type": [
                   "string",
@@ -23170,7 +24095,7 @@
               },
               "state": {
                 "$ref": "#/components/schemas/SiteState",
-                "description": "`draft`: never published. `published`: online, unless its zone is switched off, its account disabled or\n`hosting_lost` over. `expired`: its\nend has come; a new end brings it back until it is deleted. `unpublished`: somebody took it offline."
+                "description": "`draft`: never published. `published`: online, unless its zone is switched off, its account disabled or\n`hosting_lost` over, or `blocked_since` is there. `expired`: its\nend has come; a new end brings it back until it is deleted. `unpublished`: somebody took it offline."
               },
               "text": {
                 "oneOf": [
@@ -23343,7 +24268,7 @@
               "string",
               "null"
             ],
-            "description": "After a deletion: until when only its owner can take the name again (RFC 3339, UTC). Absent when everybody can as soon as\nthe files are gone."
+            "description": "After a deletion: until when only its owner can take the name again (RFC 3339, UTC), or nobody when the site was blocked. Absent\nwhen everybody can as soon as the files are gone. The name of a site that somebody reported can be held for nobody without a word of it here."
           },
           "resource": {
             "oneOf": [
@@ -25648,6 +26573,10 @@
     {
       "name": "sites",
       "description": "Hosted sites: create, send files, publish, extend, take offline and delete; and everybody's sites for admins (SPEC 8 and 9, ADR 0057)"
+    },
+    {
+      "name": "moderation",
+      "description": "Reported sites and the block of a site, for moderators and admins (SPEC 8.6, ADR 0082)"
     },
     {
       "name": "edit-link",

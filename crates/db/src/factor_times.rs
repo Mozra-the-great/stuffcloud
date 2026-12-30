@@ -237,12 +237,13 @@ fn counted(tx: &Transaction<'_>) -> Result<Vec<Counted>, DbError> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-const _: () = assert!(NOTICE_ATTEMPT_MS == 1_200_000);
+const _: () = assert!(2 * NOTICE_ATTEMPT_MS == 2_400_000);
 
 /// The accounts whose reminder is due when the time of day is `?1` and the count is not over: of the account `?2` or of all.
-/// No wait is longer than [`NOTICE_ATTEMPT_MS`]: a later time comes from a clock that was ahead, and is not waited for.
+/// No wait is longer than [`NOTICE_ATTEMPT_MS`]: a time later than twice that comes from a clock that was ahead, and is not waited
+/// for. The room between the two is for a clock that is set back a little during an attempt: the reminder does not go out twice.
 const DUE: &str = "FROM factor_times f JOIN users u ON u.id = f.user_id
-     WHERE f.mail = 1 AND NOT f.mail_next_at BETWEEN ?1 + 1 AND ?1 + 1200000 AND f.running_from IS NOT NULL AND u.disabled_at IS NULL
+     WHERE f.mail = 1 AND NOT f.mail_next_at BETWEEN ?1 + 1 AND ?1 + 2400000 AND f.running_from IS NOT NULL AND u.disabled_at IS NULL
        AND (?2 IS NULL OR u.id = ?2)";
 
 impl Database {

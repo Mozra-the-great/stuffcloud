@@ -265,8 +265,6 @@ async fn log_in(
         .await
 }
 
-/// The answer to a login that ended: with a session, or with the one refusal, booked for the client address
-/// and for the account it names.
 /// Says that a login took the role of an admin away and service accounts stay that may have to go too.
 fn report_demotion(user_id: i64, service_accounts: &[String]) {
     if !service_accounts.is_empty() {
@@ -279,6 +277,8 @@ fn report_demotion(user_id: i64, service_accounts: &[String]) {
     }
 }
 
+/// The answer to a login that ended: with a session, or with the one refusal, booked for the client address
+/// and for the account it names.
 async fn answer_login(
     state: &AppState,
     mut reservation: Reservation<'_>,

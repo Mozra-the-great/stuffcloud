@@ -730,8 +730,8 @@ fn a_clock_that_was_ahead_does_not_swallow_the_reminder() {
     for (at, due) in [
         (right, true),
         (right + 1, false),
-        (right + NOTICE_ATTEMPT_MS, false),
-        (right + NOTICE_ATTEMPT_MS + 1, true),
+        (right + 2 * NOTICE_ATTEMPT_MS, false),
+        (right + 2 * NOTICE_ATTEMPT_MS + 1, true),
         (right + 4_000 * DAY, true),
     ] {
         next_at(at);
@@ -741,8 +741,12 @@ fn a_clock_that_was_ahead_does_not_swallow_the_reminder() {
             .unwrap();
         assert_eq!(found == [alice], due, "{}", at - right);
     }
-    let begun = app.db.begin_factor_reminder(alice, right).unwrap();
-    assert!(begun.is_some());
+    let begun = |now: i64| app.db.begin_factor_reminder(alice, now).unwrap().is_some();
+    assert!(begun(right));
+    // Set back during the attempt: by a little it is still under way, by more than an attempt takes it is not waited for.
+    assert!(!begun(right - 1));
+    assert!(!begun(right - NOTICE_ATTEMPT_MS));
+    assert!(begun(right - NOTICE_ATTEMPT_MS - 1));
 }
 
 /// What an admin and the account read.

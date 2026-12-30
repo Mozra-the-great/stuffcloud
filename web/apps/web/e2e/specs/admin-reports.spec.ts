@@ -67,6 +67,9 @@ test('a moderator takes a site down and releases it, with the keyboard alone', a
   await a11y.check(page, 'open reports');
   await attachScreenshot(page, testInfo, 'admin-reports');
   await expectNoHorizontalScroll(page);
+  // From the start of the document, as somebody who opens the address.
+  await page.reload();
+  await expect(row).toBeVisible();
   await expectKeyboardOnly(page, 'open reports');
 
   await hit(page, 'View the reports about garden.example.org');
@@ -78,10 +81,14 @@ test('a moderator takes a site down and releases it, with the keyboard alone', a
   await a11y.check(page, 'the reports about a site');
   await attachScreenshot(page, testInfo, 'admin-report');
   await expectNoHorizontalScroll(page);
-  await expectKeyboardOnly(page, 'the reports about a site');
-
-  await page.getByRole('textbox', { name: 'Note' }).focus();
+  // On from the heading: the note, and what can be done.
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('textbox', { name: 'Note' })).toBeFocused();
   await page.keyboard.type('a copy of a bank');
+  for (const name of ['Take the site down', 'Close without a measure', 'Back to the list']) {
+    await page.keyboard.press('Tab');
+    await expect(button(page, name)).toBeFocused();
+  }
   await hit(page, 'Take the site down');
   await expect(step(page, 'Take garden.example.org down?')).toBeFocused();
   await a11y.check(page, 'question before a site is taken down');

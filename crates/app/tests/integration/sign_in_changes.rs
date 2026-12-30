@@ -300,12 +300,11 @@ async fn a_restriction_to_the_provider_and_its_end_are_told() {
     let admin = admin(&app).await;
     configure(&app, &admin).await;
     let alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
-    let id = alice.id;
-    app.sql(&format!(
-        "INSERT INTO oidc_identities (user_id, issuer, subject, created_at) VALUES ({id}, 'https://id.example.com', 'alice', 1);
+    app.sql(
+        "INSERT INTO oidc_identities (user_id, issuer, subject, created_at) SELECT id, 'https://id.example.com', 'alice', 1 FROM users WHERE login = 'alice';
          INSERT INTO resources (kind, key, body, etag, created_at, updated_at)
-         VALUES ('settings', 'oidc', '{{\"issuer\":\"https://id.example.com\"}}', 'x', 0, 0)"
-    ));
+         VALUES ('settings', 'oidc', '{\"issuer\":\"https://id.example.com\"}', 'x', 0, 0)",
+    );
     let path = "/api/v1/admin/users/alice/sign-in";
     for (provider_only, count, said) in [
         (
@@ -331,7 +330,7 @@ async fn a_restriction_to_the_provider_and_its_end_are_told() {
         assert_eq!(app.mail.sent().len(), count);
     }
     assert_nothing_acts(&app, "no passkey", &[]);
-    let listed = kinds(&app, &app.session_for(id)).await;
+    let listed = kinds(&app, &app.session_for(alice.id)).await;
     assert_eq!(listed, ["provider_only_off", "provider_only_on"]);
 }
 

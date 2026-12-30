@@ -98,7 +98,8 @@ added to `ACCOUNT_PAGES` of the e2e privacy check. Mutated like `src/tools`, nev
 - `service-accounts.ts`: the accounts of programs
 - `settings.ts`: reads and writes a settings group with ETag, dry run and conflict
 - `SettingsForm.svelte`: the one form for all settings groups
-- `sign-in.ts`: accounts that sign in through the provider only: the state in the list, and the change with what goes (ADR 0081)
+- `sign-in.ts`: accounts that sign in through the provider only: the state in the list, and the change with
+  what goes (ADR 0081)
 - `smtp.ts`: describes the group `smtp`
 - `tokens.ts`: the tokens of one or of all accounts
 - `tools.ts`: the tool switches

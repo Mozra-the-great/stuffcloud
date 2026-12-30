@@ -10,6 +10,7 @@ Domain types and validation, API building blocks. No I/O.
 - `headers.rs`: the response headers of the app and of sites, a table of `docs/security/hosting.md`
 - `held_name.rs`: the query of the held names
 - `hosting.rs`: zone rules, `may_host`
+- `hosting_period.rs`: the seven days a site stays online after its owner lost the right to host it; ADR 0078
 - `lifetime.rs`: how long a site may last, the settings group `lifetimes`
 - `password_form.rs`: the form for the password of a site; ADR 0060
 - `path.rs`: `SafeRelPath`, the relative path of a file in a site
@@ -105,6 +106,8 @@ Property tests (proptest), one file per topic, and the attack corpus:
   target
 - `easy_password_properties.rs`
 - `hidden_char_properties.rs`
+- `hosting_period_properties.rs`: the days that a site stays online without the right to host, with clocks that are wrong;
+  ADR 0078
 - `mail_properties.rs`
 - `oidc_properties.rs`
 - `passkey_properties.rs`

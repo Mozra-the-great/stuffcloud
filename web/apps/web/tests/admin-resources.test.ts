@@ -376,7 +376,7 @@ describe('service accounts', () => {
     const [found, request] = await sent(`PUT ${path}`, json({ result: 'created' }), (session) =>
       putServiceAccount(session, 'backup-bot', 'admin'),
     );
-    expect(found).toEqual({ kind: 'done', tokens: [], woken: [] });
+    expect(found).toEqual({ kind: 'done', tokens: [], woken: [], hosting: {} });
     expect(request).toMatchObject({ based: 'new', body: '{"role":"admin"}' });
     expect(request?.url).not.toContain('?');
     const [, change] = await sent(`PUT ${path}`, json({ result: 'updated' }), (session) =>
@@ -402,11 +402,12 @@ describe('service accounts', () => {
         putServiceAccount(session, 'backup-bot', 'user', ACCOUNT, true),
       );
     const [found, request] = await ask({ affected_tokens: [child] });
-    expect(found).toEqual({ kind: 'done', tokens: [TOKEN], woken: [] });
+    expect(found).toEqual({ kind: 'done', tokens: [TOKEN], woken: [], hosting: {} });
     expect((await ask({ woken_tokens: [child] }))[0]).toEqual({
       kind: 'done',
       tokens: [],
       woken: [TOKEN],
+      hosting: {},
     });
     expect((await ask({ woken_tokens: [{}] }))[0]).toEqual({ kind: 'unreachable' });
     expect(request?.url).toMatch(/\/backup-bot\?dry_run=true$/);

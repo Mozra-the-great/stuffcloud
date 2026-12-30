@@ -8,6 +8,8 @@
 //! change leaves a row in the database, and `notify_once` looks for due ones every [`NOTICE_INTERVAL`]. So no
 //! handler has to think of it, a restart loses none, and what the operator does on the host is mailed too.
 //!
+//! The mail to somebody whose sites go offline in some days (#525, ADR 0078) waits in the database the same way (`hosting`).
+//!
 //! - **Optional.** The mailer works only while the settings group `smtp` exists
 //!   ([`smtp_settings`]); it is read for every job and every attempt, so an admin who sets
 //!   mail up (or fixes it) changes what happens to mail already waiting. Without it nothing in
@@ -68,6 +70,9 @@ use crate::resource::rfc3339;
 use crate::secrets::{Unavailable, Vault};
 use crate::settings::KIND as SETTINGS_KIND;
 use crate::state::AppState;
+
+#[path = "mail_hosting.rs"]
+mod hosting;
 
 /// Metric label and log word: the mail was delivered to the server.
 pub const RESULT_SENT: &str = "sent";
@@ -376,6 +381,7 @@ where
 async fn notify(state: AppState, delivery: Delivery, round: Round) {
     loop {
         notify_once(&state, &delivery, round).await;
+        hosting::notify_once(&state, &delivery, round).await;
         tokio::time::sleep(delivery.notice_interval).await;
     }
 }
@@ -1932,6 +1938,122 @@ mod tests {
             )
             .unwrap();
         assert!(matches!(written, stuffcloud_db::TokenWrite::Written(_)));
+    }
+
+    /// Lets only admins host in `example.org`, or everybody.
+    fn who_hosts(state: &AppState, everybody: bool) {
+        let mut zone = stuffcloud_core::zone::Zone::default();
+        if !everybody {
+            zone.hosting_roles = vec![Role::Admin];
+        }
+        let domain = stuffcloud_core::zone::Domain::parse("example.org").unwrap();
+        let ctx = write_context(state.now_millis());
+        let written =
+            state
+                .database()
+                .put_zone(&domain, &zone, None, &Preconditions::default(), &ctx);
+        assert!(matches!(
+            written.unwrap(),
+            stuffcloud_db::ZoneWrite::Written(_)
+        ));
+    }
+
+    /// A published site of the account in `example.org`.
+    fn site_of(state: &AppState, user_id: i64, name: &str) {
+        let db = state.database();
+        let owner = stuffcloud_db::SiteOwner::Session { user_id };
+        let ctx = write_context(state.now_millis());
+        let new = stuffcloud_db::NewSite {
+            zone: &stuffcloud_core::zone::Domain::parse("example.org").unwrap(),
+            name: stuffcloud_db::SiteName::Chosen(
+                &stuffcloud_core::Subdomain::parse(name).unwrap(),
+            ),
+            visibility: stuffcloud_core::hosting::Visibility::Internal,
+            app_host: "app.example.com",
+        };
+        let made = db.create_site(&new, &owner.into(), &ctx).unwrap();
+        let stuffcloud_db::SiteCreation::Created { site, .. } = made else {
+            panic!("the site was not made");
+        };
+        let draft = format!("{:032x}", site.id);
+        let usage = stuffcloud_db::SiteUsage::default();
+        let forever = Some(stuffcloud_core::lifetime::Lifetime::Preset(
+            stuffcloud_core::lifetime::Preset::Permanent,
+        ));
+        for step in [
+            db.start_version(site.id, &draft, &owner, &ctx),
+            db.begin_publish(site.id, &draft, forever, &owner, &ctx),
+            db.finish_publish(site.id, &draft, &usage, &ctx),
+        ] {
+            assert!(matches!(step.unwrap(), stuffcloud_db::SiteStep::Done(..)));
+        }
+    }
+
+    /// #525: one mail for all sites, tried again when the server defers it, and no name or address in the log.
+    #[tokio::test]
+    async fn the_owner_of_sites_that_go_offline_gets_one_mail() {
+        let log = capture();
+        let recording = Recording::new();
+        recording.fail_next(SendError::answered(FailureKind::Deferred, 451));
+        let state = state_with_recording(&log, &recording);
+        let alice = person(&state, "alice", "example.org");
+        let nameless = state
+            .database()
+            .create_user(
+                "nameless",
+                stuffcloud_core::session::UserKind::Person,
+                Role::User,
+                None,
+                1,
+            )
+            .unwrap()
+            .id;
+        who_hosts(&state, true);
+        for name in ["garden", "meadow"] {
+            site_of(&state, alice, name);
+        }
+        site_of(&state, nameless, "pond");
+        who_hosts(&state, false);
+        // Nobody has set up mail yet, and nothing is lost by that.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(recording.attempts(), 0);
+        store(&state, &smtp());
+        until(|| !recording.sent().is_empty()).await;
+        until(|| metrics_of(&state).contains(&counter("sent", 1))).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(recording.attempts(), 2);
+        assert!(metrics_of(&state).contains(&counter("retry", 1)));
+        let sent = recording.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].to.as_str(), "alice@example.org");
+        assert!(sent[0].subject.contains("offline"), "{}", sent[0].subject);
+        let text = &sent[0].text;
+        assert!(text.contains("go offline: 2\n"), "{text}");
+        assert!(text.contains("\"alice\""), "{text}");
+        assert!(!text.contains("garden"), "{text}");
+        let sites = state
+            .database()
+            .sites_page(
+                stuffcloud_db::Whose::Account(alice),
+                &stuffcloud_core::site_request::SiteQuery::default(),
+            )
+            .unwrap()
+            .sites;
+        let end = sites[0].0.hosting_lost.unwrap().until;
+        assert!(text.contains(&rfc3339(end).unwrap()), "{text}");
+        let lines = log.text();
+        for word in ["alice", "garden", "example.org"] {
+            assert!(!lines.contains(word), "{word}");
+        }
+        // The account without an address waits for nothing.
+        let due = |round| {
+            let later = state.now_millis() + 3_600_000;
+            state
+                .database()
+                .due_hosting_notices(round, 10, later)
+                .unwrap()
+        };
+        until(|| due(Round::First).is_empty() && due(Round::Again).is_empty()).await;
     }
 
     /// The mails to alice as (reset links, notices).

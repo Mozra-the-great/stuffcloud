@@ -13,6 +13,7 @@
   import { i18n } from '../../i18n/index.ts';
   import { t, type AdminKey } from '../../i18n/pages/admin.ts';
   import Finder from '../Finder.svelte';
+  import { hostingMovesText } from '../hosting-moves.ts';
   import { readLimits, type AccountLimits } from '../limits.ts';
   import LimitsStep from '../limits/LimitsStep.svelte';
   import type { AdminPageProps } from '../pages.ts';
@@ -606,7 +607,10 @@
         <p>
           {what === undefined ? t('admin.people.endsNothing') : t('admin.people.ends', { what })}
         </p>
-        {#if outcome.sites.offline > 0}
+        {#each hostingMovesText(outcome.hosting) as line (line)}
+          <p>{line}</p>
+        {/each}
+        {#if outcome.sites.offline > 0 && change.state === 'disabled'}
           <p>{t('admin.people.sitesOffline', { count: outcome.sites.offline })}</p>
         {/if}
         {#if outcome.sites.online > 0}

@@ -33,6 +33,7 @@ use stuffcloud_core::session::{
 use stuffcloud_core::token::Token;
 
 use crate::admin_accounts::{is_disabled, revoke_own_invitations};
+use crate::hosting_periods::{HostingMoves, follow_role};
 use crate::required_factors::{lacks_factor, lacks_factor_column};
 use crate::second_factor::forget_challenges;
 use crate::site_life::restart_grace_of_account;
@@ -705,14 +706,14 @@ pub(crate) fn insert_session(
 }
 
 /// Gives an account another role and ends what the old one leaves behind
-/// ([`Database::set_role`] says what). Returns how many sessions ended and the live tokens revoked.
+/// ([`Database::set_role`] says what). Returns how many sessions ended, the live tokens revoked, and what it means for the sites.
 pub(crate) fn change_role(
     tx: &Transaction<'_>,
     user: &User,
     role: Role,
     actor: Option<&str>,
     now: i64,
-) -> Result<(usize, Vec<ApiToken>), DbError> {
+) -> Result<(usize, Vec<ApiToken>, HostingMoves), DbError> {
     let _rows = tx.execute(
         "UPDATE users SET role = ?1, updated_at = ?2,
              admin_until = CASE WHEN ?1 = 'admin' THEN NULL
@@ -723,6 +724,7 @@ pub(crate) fn change_role(
     )?;
     restart_grace_of_account(tx, user.id)?;
     audit_role(tx, user, role, actor, now)?;
+    let hosting = follow_role(tx, user.id, actor, now)?;
     let ended = end_all(tx, user.id, actor, "session.ended_by_role_change", now)?;
     // A login that the password step started under the old role finishes under the new one
     // only after the password is given again.
@@ -745,7 +747,7 @@ pub(crate) fn change_role(
     // beyond what they may do under the new role, also for other accounts (#320).
     let mut revoked = revoke_own_beyond(tx, user, role, actor, now)?;
     revoked.extend(narrow_account_tokens(tx, user.id, actor, now)?);
-    Ok((ended, revoked))
+    Ok((ended, revoked, hosting))
 }
 
 /// Audits a new role of `user` as `user.role_changed`, with the one before and the one after.
@@ -842,7 +844,7 @@ impl Database {
                 ended_sessions: 0,
             });
         }
-        let (ended_sessions, _revoked) = change_role(&tx, &user, role, actor, now)?;
+        let (ended_sessions, _revoked, _hosting) = change_role(&tx, &user, role, actor, now)?;
         tx.commit()?;
         Ok(RoleChange {
             previous: user.role,

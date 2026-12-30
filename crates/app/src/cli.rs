@@ -80,7 +80,7 @@
 //! stuffcloud-app zone release-name <domain> <name> [--former-app] [--dry-run]
 //!                            the zones that sites are hosted on (H-02, ADR 0047): `put` reads the document of the
 //!                            API from stdin; a change that sites are in the way of is refused with their list
-//! stuffcloud-app site list [--after <id>] [--limit <n>]
+//! stuffcloud-app site list [--after <id>] [--limit <n>] [--hosting allowed|lost]
 //! stuffcloud-app site get <id>
 //! stuffcloud-app site take-down <id> [--dry-run]
 //! stuffcloud-app site delete <id> [--dry-run]
@@ -180,7 +180,7 @@ use crate::problem::Problem;
 use crate::secrets::{KEY_FILE_VARIABLE, Stored, Vault, log_problems, protect_totp};
 use crate::site_passwords::not_configured;
 use crate::site_routes::{CHECK_EVERY, SiteRoutes, TICK, spawn_keeper};
-use crate::site_work::{self, spawn_store_keeper, spawn_time_keeper};
+use crate::site_work::{self, report_hosting, spawn_store_keeper, spawn_time_keeper};
 use crate::state::{AppState, Clock, SystemClock};
 use crate::stranded::{AffectedSites, check_app_address, report_site_settings};
 use crate::text_reads::lacks_marks;
@@ -201,7 +201,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | caddyfile | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | session list <login> | session end <login> <id> | session end-all <login> [--revoke-tokens] [--end-edit-links] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | limits get <login> | limits put <login> [--dry-run] < <document> | usage list [--after <next>] [--limit <n>] | usage disk | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | zone held-names <domain> [--after <name>] [--limit <n>] | zone release-name <domain> <name> [--former-app] [--dry-run] | site list [--after <id>] [--limit <n>] | site get <id> | site take-down <id> [--dry-run] | site delete <id> [--dry-run] | site set-password <id> [--dry-run] < <document> | site remove-password <id> [--dry-run] | site set-edit-link <id> [--dry-run] | site remove-edit-link <id> [--dry-run] | site replace-keys [--dry-run] | site settle-texts read [--dry-run] | site settle-texts unread [--dry-run] | site check-archive <file> | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]\n\nsettings put texts: texts above 2000 text_kilobytes need more memory of the server, up to 40 MB for each 1000 more";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | caddyfile | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | session list <login> | session end <login> <id> | session end-all <login> [--revoke-tokens] [--end-edit-links] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | limits get <login> | limits put <login> [--dry-run] < <document> | usage list [--after <next>] [--limit <n>] | usage disk | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | zone held-names <domain> [--after <name>] [--limit <n>] | zone release-name <domain> <name> [--former-app] [--dry-run] | site list [--after <id>] [--limit <n>] [--hosting allowed|lost] | site get <id> | site take-down <id> [--dry-run] | site delete <id> [--dry-run] | site set-password <id> [--dry-run] < <document> | site remove-password <id> [--dry-run] | site set-edit-link <id> [--dry-run] | site remove-edit-link <id> [--dry-run] | site replace-keys [--dry-run] | site settle-texts read [--dry-run] | site settle-texts unread [--dry-run] | site check-archive <file> | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]\n\nsettings put texts: texts above 2000 text_kilobytes need more memory of the server, up to 40 MB for each 1000 more";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -559,9 +559,24 @@ fn follow_routes<E: Environment + ?Sized>(
         })
 }
 
-/// The routes at the start. Whatever goes wrong is in the log and in the readiness; the app starts, because
+/// Takes the sites offline whose days without the right to host ended while the app did not run (ADR 0078), before anything is
+/// written for the web server. An error is no reason to refuse the start: the time keeper tries again within a minute, and until then
+/// the sites whose days are over are left out. No days begin here: the clock may not be set yet.
+fn settle_hosting(db: &Database, now: i64) {
+    match db.settle_hosting(now, false) {
+        Ok(pass) => {
+            let _said = report_hosting(&pass);
+        }
+        Err(error) => {
+            tracing::error!(target: "stuffcloud::hosting", %error, "cannot look for sites whose owners may not host them any more; trying again soon");
+        }
+    }
+}
+
+/// The routes at the start, after a look at which sites are still to be served. Whatever goes wrong is in the log and in the readiness; the app starts, because
 /// without it nobody could take a site down.
-fn start_routes(config: &Config, db: &Database) -> Arc<SiteRoutes> {
+fn start_routes(config: &Config, db: &Database, now: i64) -> Arc<SiteRoutes> {
+    settle_hosting(db, now);
     let routes = config.site_routes();
     if routes.enabled() {
         let _said = routes.apply(db);
@@ -1308,7 +1323,7 @@ pub fn start(config: &Config) -> Result<(), String> {
     // settings group `smtp` exists.
     let (mailer, mail_worker) = Mailer::queue(QUEUE_CAPACITY);
     let vault = load_vault(&ProcessEnvironment, &db)?;
-    let site_routes = start_routes(config, &db);
+    let site_routes = start_routes(config, &db, clock.now_millis());
     let state = AppState::new(
         Arc::new(db),
         Arc::new(MatrixPolicy),
@@ -1419,15 +1434,70 @@ mod tests {
         let env = MapEnvironment::default()
             .with("STUFFCLOUD_APP_URL", "https://stuff.example.org")
             .with("STUFFCLOUD_DATA_DIR", data.to_str().unwrap());
-        assert!(!start_routes(&config::from_env(&env).unwrap(), &db).enabled());
+        assert!(!start_routes(&config::from_env(&env).unwrap(), &db, 1).enabled());
         assert!(!warn_about_zones_without_routes(&db));
         crate::stranded::tests::with_a_site(&db);
         assert!(warn_about_zones_without_routes(&db));
         let missing = dir.path().join("missing");
         let env = env.with("STUFFCLOUD_ROUTES_DIR", missing.to_str().unwrap());
-        let routes = start_routes(&config::from_env(&env).unwrap(), &db);
+        let routes = start_routes(&config::from_env(&env).unwrap(), &db, 1);
         assert!(routes.enabled() && routes.standing().is_unsafe());
         assert!(!missing.exists(), "a mount that is missing is not made up");
+    }
+
+    /// #525: nothing that is over is served again by a start, not even until the first pass.
+    #[test]
+    fn a_start_looks_first_at_who_may_still_host() {
+        const NOW: i64 = 1_800_000_000_000;
+        const PERIOD: i64 = 604_800_000;
+        let dir = tempfile::tempdir().unwrap();
+        let [data, served] = ["data", "served"].map(|name| {
+            let path = dir.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            path
+        });
+        let db = Database::open(&data.join("stuffcloud.sqlite3")).unwrap();
+        let _ = db.migrate().unwrap();
+        crate::stranded::tests::with_a_published_site(&db);
+        let env = MapEnvironment::default()
+            .with("STUFFCLOUD_APP_URL", "https://stuff.example.org")
+            .with("STUFFCLOUD_DATA_DIR", data.to_str().unwrap())
+            .with("STUFFCLOUD_ROUTES_DIR", served.to_str().unwrap());
+        let config = config::from_env(&env).unwrap();
+        let routes = |now| {
+            let _routes = start_routes(&config, &db, now);
+            let serving = db.serving().unwrap().routes;
+            let should: Vec<String> = serving.into_values().flatten().collect();
+            let is = std::fs::read_dir(served.join("example.org"))
+                .map_or(0, |files| files.flatten().count());
+            assert_eq!(is, should.len());
+            should
+                .iter()
+                .filter(|file| file.starts_with("garden"))
+                .count()
+        };
+        assert_eq!(routes(NOW), 1);
+        let ctx = WriteContext {
+            now: NOW,
+            actor: None,
+            dry_run: false,
+        };
+        let staff = stuffcloud_core::zone::Zone {
+            hosting_roles: vec![Role::Admin],
+            ..stuffcloud_core::zone::Zone::default()
+        };
+        let zone = stuffcloud_core::zone::Domain::parse("example.org").unwrap();
+        let none = Preconditions::default();
+        let _written = db.put_zone(&zone, &staff, None, &none, &ctx).unwrap();
+        assert_eq!(routes(NOW + PERIOD - 1), 1);
+        // Not even when the end cannot be written.
+        let other = rusqlite::Connection::open(config.database_path()).unwrap();
+        let full = "CREATE TRIGGER full BEFORE UPDATE ON hosting_periods BEGIN SELECT RAISE(ABORT, 'full'); END";
+        other.execute_batch(full).unwrap();
+        assert_eq!(routes(NOW + PERIOD), 0);
+        assert_eq!(routes(NOW + PERIOD - 1), 1);
+        other.execute_batch("DROP TRIGGER full").unwrap();
+        assert_eq!(routes(NOW + PERIOD), 0);
     }
 
     #[cfg(unix)]

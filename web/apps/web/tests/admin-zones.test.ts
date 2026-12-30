@@ -200,8 +200,18 @@ describe('writing a zone', () => {
     });
     const put = (base?: Zone, dry = false): Promise<unknown> =>
       putZone(session, 'example.org', NEW_ZONE, base, dry);
-    await expect(put()).resolves.toEqual({ kind: 'done', unchanged: false, zone: ZONE });
-    await expect(put(ZONE, true)).resolves.toEqual({ kind: 'done', unchanged: true, zone: ZONE });
+    await expect(put()).resolves.toEqual({
+      kind: 'done',
+      unchanged: false,
+      zone: ZONE,
+      hosting: {},
+    });
+    await expect(put(ZONE, true)).resolves.toEqual({
+      kind: 'done',
+      unchanged: true,
+      zone: ZONE,
+      hosting: {},
+    });
     await expect(deleteZone(session, ZONE, true)).resolves.toEqual({ kind: 'done' });
     await expect(deleteZone(session, ZONE, false)).resolves.toEqual({ kind: 'done' });
     const body = JSON.stringify(NEW_ZONE);
@@ -922,6 +932,27 @@ describe('the names that are kept in a zone', () => {
       );
     }, zones());
     const hint = 'There was a site at garden.example.org until a short time ago';
+    await create(opened);
+    await press(opened.user, 'Continue');
+    await heading('Add the zone example.org?');
+    expect(texts()).toContain(hint);
+    await press(opened.user, 'Cancel');
+    await press(opened.user, 'Continue');
+    await heading('Add the zone example.org?');
+    expect(texts()).not.toContain(hint);
+  });
+
+  it('come with the sites whose owners may not host there any more', async () => {
+    const until = '2027-03-20T12:00:00Z';
+    const lost = { sites: 2, accounts: 1, first_until: until, last_until: until };
+    const opened = await page((server) => {
+      server.on(
+        PUT,
+        json({ result: 'created', diff: [], resource: zone(), hosting_lost: lost }),
+        written(zone()),
+      );
+    }, zones());
+    const hint = '2 published sites of 1 account may no longer be hosted';
     await create(opened);
     await press(opened.user, 'Continue');
     await heading('Add the zone example.org?');

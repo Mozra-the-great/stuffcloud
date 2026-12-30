@@ -234,6 +234,11 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
         &[&id, &hash(10), &(NOW + 38)],
     );
     run(
+        "INSERT INTO hosting_periods (site_id, cause, used_ms, lost_at, lost_from)
+         SELECT id, 'zone', 4723, ?2, 4724 FROM sites WHERE owner_id = ?1",
+        &[&id, &(NOW + 39)],
+    );
+    run(
         "INSERT INTO site_removals (site_base, name, owner_id, requested_at)
          VALUES ('example.org', ?1, ?2, ?3)",
         &[&format!("removed{first}"), &id, &(NOW + 36)],
@@ -483,6 +488,15 @@ fn an_account_is_read_with_all_that_is_stored_about_it() {
     assert_eq!(
         site.password,
         Some(stuffcloud_core::site_pass::PasswordVersion([0; 16]))
+    );
+    assert_eq!(
+        site.hosting_lost,
+        Some(crate::HostingLoss {
+            cause: stuffcloud_core::hosting_period::LossCause::Zone,
+            since: NOW + 39,
+            until: NOW + 39 + 604_800_000 - 4723,
+            over: false,
+        })
     );
     has_text(site);
     has_usage(site);

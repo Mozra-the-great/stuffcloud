@@ -43,6 +43,7 @@ use utoipa::ToSchema;
 use crate::account_archive::{self, Copy, is_published};
 use crate::accounts::throttled;
 use crate::auth::Authentication;
+use crate::hosting_loss::HostingLostDocument;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::rfc3339;
 use crate::second_factor::{SecondFactorState, describe_state};
@@ -382,6 +383,8 @@ pub struct ExportedSite {
     pub text: Option<ExportedText>,
     /// When it ends or ended; null: never, or not published yet.
     pub expires_at: Option<String>,
+    /// Since when the account may not host it where it is any more, and when it goes offline for that; null: it may.
+    pub hosting_lost: Option<HostingLostDocument>,
     /// What the published version uses.
     pub usage: ExportedUsage,
     /// Where its files are; null: there is no published version.
@@ -612,6 +615,10 @@ fn site((site, files): (Site, SiteFiles)) -> Result<ExportedSite, Problem> {
             .map(|text| ExportedText::new(text, site.edit_link_at))
             .transpose()?,
         expires_at: time(site.expires_at)?,
+        hosting_lost: site
+            .hosting_lost
+            .map(HostingLostDocument::new)
+            .transpose()?,
         usage: site.usage.into(),
         files: files.published,
         draft: site

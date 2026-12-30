@@ -60,6 +60,7 @@ use utoipa::ToSchema;
 use crate::access;
 use crate::account_deletion::files_remain;
 use crate::auth::{Authentication, new_token, token_ended};
+use crate::hosting_loss::{SitesLosingDocument, SitesReturningDocument};
 use crate::problem::{Problem, ProblemKind};
 use crate::resource::{FieldChange, WriteChange, diff, rfc3339};
 use crate::settings::KIND as SETTINGS_KIND;
@@ -485,6 +486,13 @@ pub struct ServiceAccountWritten {
     /// dry run), because the role before held back some of their scopes. Absent when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub woken_tokens: Vec<TokenDocument>,
+    /// The published sites whose owners may not host them any more after this change (or would not, in a dry run). They stay online
+    /// until the times given here. Absent when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hosting_lost: Option<SitesLosingDocument>,
+    /// The published sites whose owners may host them again: they stay online, or come back. Absent when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hosting_returned: Option<SitesReturningDocument>,
 }
 
 /// Who issues (creates, changes or rotates) a token.
@@ -1096,6 +1104,7 @@ pub fn put_service_account(
             current,
             revoked,
             woken,
+            hosting,
         } => Ok(ServiceAccountWritten {
             result: change.into(),
             dry_run: ctx.dry_run,
@@ -1107,6 +1116,8 @@ pub fn put_service_account(
             resource: Some(service_document(&current)?),
             affected_tokens: cascaded(&revoked)?,
             woken_tokens: cascaded(&woken)?,
+            hosting_lost: SitesLosingDocument::new(&hosting)?,
+            hosting_returned: SitesReturningDocument::new(&hosting),
         }),
         ServiceWrite::PreconditionFailed => Err(precondition_failed()),
         ServiceWrite::PersonExists => Err(Problem::with_detail(
@@ -1144,6 +1155,8 @@ pub fn delete_service_account(
             resource: None,
             affected_tokens: Vec::new(),
             woken_tokens: Vec::new(),
+            hosting_lost: None,
+            hosting_returned: None,
         }),
         ServiceDelete::Stranded(found) => Err(stranded(found)),
         ServiceDelete::FilesRemain => Err(files_remain()),

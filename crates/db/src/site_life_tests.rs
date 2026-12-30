@@ -1438,7 +1438,12 @@ fn a_site_is_kept_while_its_owner_may_not_host() {
         assert_eq!(scene.state(id), SiteState::Expired);
         assert_eq!(scene.settle(long + GRACE), (0, 1));
         assert_eq!(scene.state(forever), SiteState::Published);
-        assert_eq!(scene.site(other.id), *other);
+        // Bob may have lost the right too, which changes nothing else (ADR 0078).
+        let pond = Site {
+            hosting_lost: None,
+            ..scene.site(other.id)
+        };
+        assert_eq!(pond, *other);
     }
 }
 

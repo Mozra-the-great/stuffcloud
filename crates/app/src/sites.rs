@@ -37,6 +37,7 @@ use utoipa::ToSchema;
 use crate::accounts::parse_body;
 use crate::auth::Authentication;
 use crate::hosting::site_limits;
+use crate::hosting_loss::HostingLostDocument;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{
     FieldChange, ResourceMeta, WriteChange, not_found, parse_document, precondition_failed,
@@ -271,12 +272,16 @@ pub struct SiteMeta {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(example = "alice")]
     pub owner: Option<String>,
-    /// `draft`: never published. `published`: online, unless its zone is switched off or its account disabled. `expired`: its
+    /// `draft`: never published. `published`: online, unless its zone is switched off, its account disabled or
+    /// `hosting_lost` over. `expired`: its
     /// end has come; a new end brings it back until it is deleted. `unpublished`: somebody took it offline.
     pub state: SiteState,
     /// When its time is over (RFC 3339, UTC); absent for one that is permanent, and for one that was never published.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<String>,
+    /// The owner may not host the site where it is any more, so it goes offline after seven days, or is by now. Absent: the owner may.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hosting_lost: Option<HostingLostDocument>,
     /// What the published version uses.
     pub usage: UsageDocument,
     /// Whether visitors have to give a password. Nobody is shown which.
@@ -319,6 +324,10 @@ impl SiteDocument {
                 },
                 state: site.state,
                 expires_at: site.expires_at.map(rfc3339).transpose()?,
+                hosting_lost: site
+                    .hosting_lost
+                    .map(HostingLostDocument::new)
+                    .transpose()?,
                 usage: site.usage.into(),
                 has_password: site.password.is_some(),
                 text: site
@@ -576,6 +585,7 @@ pub(crate) fn anybodys(db: &Database, id: i64) -> Result<Option<(Site, Option<St
     let query = SiteQuery {
         after: id.saturating_sub(1),
         limit: 1,
+        hosting: None,
     };
     let page = db.sites_page(Whose::Everybody, &query).map_err(failed)?;
     if page.unreadable.contains(&id) {
@@ -926,6 +936,7 @@ async fn list_inner(state: &AppState, parts: &Parts, everybody: bool) -> Result<
     params(
         ("after" = Option<i64>, Query, description = "Continue after the site with this id (`next` of the page before)"),
         ("limit" = Option<u16>, Query, description = "Sites per page, 1 to 200; default 50"),
+        ("hosting" = Option<String>, Query, description = "`lost`: only sites whose owner may not host them where they are any more (`meta.hosting_lost`). `allowed`: only the others"),
     ),
     responses(
         (status = 200, description = "A page of the caller's sites, the oldest first", body = SiteList),
@@ -1368,6 +1379,7 @@ pub async fn put_site_up(
     params(
         ("after" = Option<i64>, Query, description = "Continue after the site with this id (`next` of the page before)"),
         ("limit" = Option<u16>, Query, description = "Sites per page, 1 to 200; default 50"),
+        ("hosting" = Option<String>, Query, description = "`lost`: only sites whose owner may not host them where they are any more (`meta.hosting_lost`). `allowed`: only the others"),
     ),
     responses(
         (status = 200, description = "A page of everybody's sites with the login names of their owners, the oldest first", body = SiteList),

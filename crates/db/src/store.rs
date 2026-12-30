@@ -17,6 +17,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 use stuffcloud_core::etag::{Condition, EntityTag};
 
+use crate::hosting_periods::HostingMoves;
 use crate::identities::{LostLogins, lost_logins};
 use crate::migrate::hex;
 use crate::required_factors::{FactorDemand, factor_demand};
@@ -151,6 +152,8 @@ pub struct Written {
     pub lost_logins: Option<LostLogins>,
     /// How many accounts the settings ask a second factor of (settings group `second-factor` only).
     pub factor_demand: Option<FactorDemand>,
+    /// What it means for the published sites (zones only).
+    pub hosting: Option<Box<HostingMoves>>,
 }
 
 /// Result of [`Database::put`].
@@ -384,6 +387,7 @@ pub(crate) fn put_in(
         repaired: foreign,
         lost_logins: lost_logins(tx, (kind, key), before, Some(body))?,
         factor_demand: factor_demand(tx, (kind, key))?,
+        hosting: None,
         change,
         previous,
         current,

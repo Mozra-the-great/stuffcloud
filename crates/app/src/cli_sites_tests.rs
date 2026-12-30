@@ -231,6 +231,11 @@ fn the_operator_cleans_up_sites() {
     let next = ok(&["list", "--after", "1", "--limit", "1"], &env);
     assert_eq!(next, json!({"sites": [list["sites"][1]]}));
     assert_eq!(ok(&["get", "1"], &env), list["sites"][0]);
+    assert_eq!(ok(&["list", "--hosting", "allowed"], &env), list);
+    assert_eq!(
+        ok(&["list", "--hosting", "lost"], &env),
+        json!({"sites": []})
+    );
 
     let planned = ok(&["take-down", "1", "--dry-run"], &env);
     assert_eq!(
@@ -570,7 +575,10 @@ fn wrong_arguments_print_the_usage() {
 #[test]
 fn every_operation_on_sites_has_a_command_or_a_reason() {
     let commands = [
-        ("listAllSites", "site list [--after <id>] [--limit <n>]"),
+        (
+            "listAllSites",
+            "site list [--after <id>] [--limit <n>] [--hosting allowed|lost]",
+        ),
         ("getAnySite", "site get <id>"),
         ("takeAnySiteDown", "site take-down <id> [--dry-run]"),
         ("deleteAnySite", "site delete <id> [--dry-run]"),

@@ -396,6 +396,7 @@ fn a_write_changes_role_and_state_and_says_what_was() {
             ended: Ended::default(),
             revoked: Vec::new(),
             sites: MovedSites::default(),
+            hosting: HostingMoves::default(),
             service_accounts_to_check: Vec::new(),
         }
     );
@@ -474,6 +475,7 @@ fn the_same_values_change_nothing_not_even_for_oneself() {
             ended: Ended::default(),
             revoked: Vec::new(),
             sites: MovedSites::default(),
+            hosting: HostingMoves::default(),
             service_accounts_to_check: Vec::new(),
         }
     );

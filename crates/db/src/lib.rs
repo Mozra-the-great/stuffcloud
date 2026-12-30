@@ -33,6 +33,7 @@
 //! - [`zones`] holds the zones (H-02): their settings, and the refusal of every write that would strand a site.
 //! - [`sites`] holds the sites: who has which name with which visibility, and the names that stay with their last
 //!   owner after a deletion. [`site_life`] is their life (H-05): drafts, publishing, the end, the files that have to go.
+//! - [`hosting_periods`] lets a site go offline seven days after its owner lost the right to host it (#525, ADR 0078).
 //! - [`site_passwords`] holds the passwords of sites (H-04), and which file `edge` got from this database (ADR 0060).
 //! - [`site_conversions`] turns a text into a site with files, and back (ADR 0071).
 //! - [`site_texts`] holds which sites are a text (H-07): their titles and files, and whose page has to be written again.
@@ -57,6 +58,7 @@ pub mod caller;
 pub mod edit_links;
 pub mod files;
 pub mod held_names;
+pub mod hosting_periods;
 pub mod identities;
 pub mod migrate;
 pub mod passkeys;
@@ -79,6 +81,7 @@ pub mod totp_secrets;
 pub mod zones;
 
 use std::path::Path;
+use std::sync::atomic::AtomicI64;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::Duration;
 
@@ -110,6 +113,10 @@ pub use caller::{ActingSession, Credential, CredentialKind, Lost};
 pub use edit_links::{ActingLink, EDIT_LINK_REMOVED, EDIT_LINK_SET, EditLink, edit_link_actor};
 pub use held_names::{
     APP_ADDRESS_KIND, HELD_NAME_KIND, HeldNamePage, NameRelease, NameReleased, OwnedHold, RELEASED,
+};
+pub use hosting_periods::{
+    HostingLoss, HostingMoves, HostingNotice, HostingPass, SITE_HOSTING_ENDED, SITE_HOSTING_LOST,
+    SITE_HOSTING_RESUMED, SITE_HOSTING_RETURNED,
 };
 pub use identities::{
     IDENTITY_KIND, Identity, IdentityLink, IdentityStepUp, IdentityUnlink,
@@ -289,6 +296,8 @@ pub struct Database {
     acting: Option<caller::Acting>,
     /// The keys that encrypt TOTP secrets ([`totp_secrets`]), shared by every handle.
     cipher: Arc<RwLock<Option<Arc<dyn SecretCipher>>>>,
+    /// The time of the last [`Database::settle_hosting`] when it failed, shared by every handle; `i64::MIN`: it did not.
+    unsettled_at: Arc<AtomicI64>,
 }
 
 impl Database {
@@ -329,6 +338,7 @@ impl Database {
             conn: Arc::new(Mutex::new(conn)),
             acting: None,
             cipher: Arc::default(),
+            unsettled_at: Arc::new(AtomicI64::new(i64::MIN)),
         })
     }
 
@@ -614,14 +624,14 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 35
+                expected: 36
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36
             ]
         );
         db.check_schema().unwrap();

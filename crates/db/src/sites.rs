@@ -41,6 +41,7 @@ use crate::account_limits::quotas_of;
 use crate::admin_accounts::is_disabled;
 use crate::app_addresses::former_hosts;
 use crate::auth::read_user;
+use crate::hosting_periods::{HostingLoss, loss_of};
 use crate::routes::answers_for_routes;
 use crate::site_life::SiteStep;
 use crate::site_texts::pictures_allowed;
@@ -96,6 +97,8 @@ pub struct Site {
     pub text: Option<SavedText>,
     /// When the edit link of the text was made; `None`: it has none, and only its owner changes it ([`crate::edit_links`]).
     pub edit_link_at: Option<i64>,
+    /// Its owner may not host it where it is any more; `None`: the owner may, or it has none ([`crate::hosting_periods`]).
+    pub hosting_lost: Option<HostingLoss>,
 }
 
 /// What the files of a site or of a draft use, as the store counts it.
@@ -163,7 +166,7 @@ impl Site {
     }
 
     /// The opaque value of its strong entity tag. It changes with everything somebody can do to the site, with a new
-    /// password, and with a new
+    /// password, with the right of its owner to host it, and with a new
     /// version that begins, is dropped or goes online, but not with each file that arrives. It has the id in it: the
     /// next site of this name has another one.
     #[must_use]
@@ -172,11 +175,14 @@ impl Site {
             .version
             .as_ref()
             .map(|version| (version.draft.as_str(), version.stage));
+        let hosting = self
+            .hosting_lost
+            .map_or_else(String::new, |loss| format!(" {loss:?}"));
         etag_for(
             SITE_KIND,
             &self.id.to_string(),
             &format!(
-                "{} {} {:?} {} {version:?} {:?}",
+                "{} {} {:?} {} {version:?} {:?}{hosting}",
                 self.visibility.as_str(),
                 self.state.as_str(),
                 self.expires_at,
@@ -480,9 +486,11 @@ const SELECT_SITE: &str = "SELECT s.id, z.dns_name, z.site_base, s.name, s.chose
             d.sets_end, d.ends_at, s.password_version,
             EXISTS (SELECT 1 FROM instance_state i WHERE i.name = 'site_archive:' || d.draft),
             d.text, t.record, t.renderer, t.pictures, t.rewrite_failed_at, l.created_at,
-            t.read_at, t.read_presumed, t.read_unknown
+            t.read_at, t.read_presumed, t.read_unknown,
+            h.cause, h.lost_at, h.ends_at, h.over_after IS NOT NULL
      FROM sites s JOIN zones z ON z.id = s.zone_id LEFT JOIN site_drafts d ON d.site_id = s.id
-          LEFT JOIN site_texts t ON t.site_id = s.id LEFT JOIN site_edit_links l ON l.site_id = s.id";
+          LEFT JOIN site_texts t ON t.site_id = s.id LEFT JOIN site_edit_links l ON l.site_id = s.id
+          LEFT JOIN hosting_periods h ON h.site_id = s.id";
 
 struct RawSite {
     id: i64,
@@ -507,6 +515,7 @@ struct RawSite {
     /// That of the published text, and the rest of [`SavedText`].
     text: Option<RawText>,
     edit_link_at: Option<i64>,
+    hosting_lost: Option<HostingLoss>,
 }
 
 struct RawText {
@@ -596,6 +605,12 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawSite> {
             None => None,
         },
         edit_link_at: row.get(34)?,
+        hosting_lost: loss_of(
+            row.get::<_, Option<String>>(38)?.as_deref(),
+            row.get(39)?,
+            row.get(40)?,
+            row.get(41)?,
+        ),
     })
 }
 
@@ -669,6 +684,7 @@ impl RawSite {
             password: self.password,
             text,
             edit_link_at: self.edit_link_at,
+            hosting_lost: self.hosting_lost,
         })
     }
 }

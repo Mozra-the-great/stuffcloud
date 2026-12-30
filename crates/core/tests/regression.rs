@@ -1736,3 +1736,74 @@ fn bodies_of_tiny_values_are_answered_as_before() {
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].detail, "duplicate field `password`");
 }
+
+/// The clock was two days ahead for five hours, and the seven days ended by it in between: from the second wrong look on, the look
+/// before was wrong too, and the site stayed offline for two days after the clock was right again (#525, review of #568).
+#[test]
+fn an_end_between_two_wrong_looks_is_taken_back() {
+    use stuffcloud_core::hosting_period::{HostingPeriod, Reading};
+    use stuffcloud_core::site_state::GraceClock;
+
+    const START: i64 = 1_800_000_000_000;
+    const MINUTE: i64 = 60_000;
+    const DAY: i64 = 1440 * MINUTE;
+    let mut clock = GraceClock::default().read(START);
+    let mut period = HostingPeriod::lose(
+        None,
+        Reading {
+            now: START,
+            shows: 0,
+        },
+    );
+    let (ahead, right) = (4 * DAY + 21 * 60 * MINUTE, 5 * DAY + 2 * 60 * MINUTE);
+    let mut was_over = false;
+    for passed in (MINUTE..=8 * DAY).step_by(60_000) {
+        let wrong = (ahead..right).contains(&passed);
+        let now = START + passed + if wrong { 2 * DAY } else { 0 };
+        let last = clock.read_at;
+        clock = clock.read(now);
+        period = period.look(
+            Reading {
+                now,
+                shows: clock.shows,
+            },
+            last,
+        );
+        was_over |= wrong && period.is_over();
+        if !wrong {
+            assert_eq!(
+                period.is_over(),
+                passed >= 7 * DAY,
+                "minute {}",
+                passed / MINUTE
+            );
+        }
+    }
+    assert!(was_over);
+}
+
+/// The right came back while the clock was a year ahead: that year counted as used up, and as the time of the return. So the next
+/// loss took the site offline at once, months later (#525, review of #568).
+#[test]
+fn a_return_under_a_clock_that_is_ahead_uses_nothing_up() {
+    use stuffcloud_core::hosting_period::{HostingPeriod, Reading, STAYS_ONLINE_MS};
+
+    const START: i64 = 1_800_000_000_000;
+    const HOUR: i64 = 3_600_000;
+    const DAY: i64 = 24 * HOUR;
+    let at = |now: i64, shows: i64| Reading {
+        now: START + now,
+        shows,
+    };
+    let lost = HostingPeriod::lose(None, at(0, 0));
+    let year = at(365 * DAY, HOUR);
+    // Whether a look has seen the wrong clock before the return, or not.
+    for lost in [lost, lost.look(year, Some(START))] {
+        let back = lost.give_back(year).look(at(HOUR, HOUR), Some(year.now));
+        let soon = HostingPeriod::lose(Some(back), at(2 * HOUR, 2 * HOUR));
+        assert!(!soon.is_over());
+        assert_eq!(soon.until(), Some(START + HOUR + STAYS_ONLINE_MS));
+        let late = HostingPeriod::lose(Some(back), at(90 * DAY, 2 * HOUR));
+        assert_eq!(late.until(), Some(START + 90 * DAY + STAYS_ONLINE_MS));
+    }
+}

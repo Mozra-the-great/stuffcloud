@@ -24,6 +24,7 @@ use stuffcloud_db::{AccountDetails, Database, Ended, PersonWrite, Preconditions,
 use utoipa::ToSchema;
 
 use crate::access::{LAST_ADMIN, OWN_ACCOUNT};
+use crate::hosting_loss::{SitesLosingDocument, SitesReturningDocument};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{
     FieldChange, WriteChange, diff, parse_document, preconditions, read_body, require_json, rfc3339,
@@ -137,13 +138,20 @@ pub struct AdminAccountWritten {
     /// there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub affected_tokens: Vec<TokenDocument>,
-    /// How many sites of the account go offline, because it is disabled. They are not changed and come back as they
-    /// were when it is enabled. Absent when there are none.
+    /// How many sites of the account go offline at once: it is disabled, or it may not host them any more and their days without that
+    /// right were used up before. They are not changed and come back as they were. Absent when there are none.
     #[serde(skip_serializing_if = "is_zero")]
     pub sites_offline: u64,
-    /// How many sites of the account are served again, because it is enabled. Absent when there are none.
+    /// How many sites of the account are served again, because it is enabled or may host them again. Absent when there are none.
     #[serde(skip_serializing_if = "is_zero")]
     pub sites_online: u64,
+    /// The published sites whose owners may not host them any more after this change (or would not, in a dry run). They stay online
+    /// until the times given here. Absent when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hosting_lost: Option<SitesLosingDocument>,
+    /// The published sites whose owners may host them again: they stay online, or come back. Absent when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hosting_returned: Option<SitesReturningDocument>,
     /// When an admin is demoted or disabled: the login names of the service accounts with more than
     /// the role `user`, or with a live token that has a scope beyond the role (it works again when the
     /// role is raised). They and their tokens stay, also when this admin made them, so check them if
@@ -244,6 +252,7 @@ pub fn put(
             ended,
             revoked,
             sites,
+            hosting,
             service_accounts_to_check,
         } => Ok(AdminAccountWritten {
             result: change.into(),
@@ -257,6 +266,8 @@ pub fn put(
             affected_tokens: cascaded(&revoked)?,
             sites_offline: sites.offline,
             sites_online: sites.online,
+            hosting_lost: SitesLosingDocument::new(&hosting)?,
+            hosting_returned: SitesReturningDocument::new(&hosting),
             service_accounts_to_check,
             resource: document(&current)?,
         }),

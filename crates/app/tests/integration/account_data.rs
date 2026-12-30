@@ -180,6 +180,15 @@ fn fill(app: &TestApp, name: &str, n: i64) {
     .unwrap();
     app.sql(&sql);
     fill_admin_side(app, &id, at(29), at(36));
+    app.sql(&format!(
+        "INSERT INTO report_cases (site_id, owner_id, address, opened_at, last_at)
+         SELECT id, {id}, name || '.sites.example.org', {reported}, {reported} FROM sites WHERE owner_id = {id};
+         INSERT INTO site_reports (case_id, file_id, reason, note, reported_at)
+         SELECT id, randomblob(16), 'other', '{name}-accusation', {reported} FROM report_cases WHERE owner_id = {id};
+         INSERT INTO site_blocks (site_id, blocked_at) SELECT id, {} FROM sites WHERE owner_id = {id};",
+        at(37),
+        reported = at(38),
+    ));
 }
 
 /// What an admin set for the account, and the time it had for a second factor.
@@ -408,6 +417,8 @@ async fn the_copy_holds_all_that_is_stored_and_no_secret() {
     assert_eq!(changed["by"], "somebody_else");
     assert_eq!(changed["before"], "user");
     assert_eq!(changed["after"], "moderator");
+    // That others reported the site is for the moderators.
+    assert!(!text.contains("alice-accusation") && !text.contains("report"));
     // Nothing about the others: not the guest, not the admin.
     for other in ["guest-of", "bob", "sct_00000002"] {
         assert!(!text.contains(other), "{other}");

@@ -668,6 +668,19 @@ const REQUIREMENTS: [(&str, &str, &str); 158] = [
         "DELETE",
         "admin:zones:write",
     ),
+    ("/api/v1/admin/reports", "GET", "moderation:read"),
+    ("/api/v1/admin/reports/{id}", "GET", "moderation:read"),
+    (
+        "/api/v1/admin/reports/{id}/handle",
+        "POST",
+        "moderation:write",
+    ),
+    ("/api/v1/admin/site-blocks", "GET", "moderation:read"),
+    (
+        "/api/v1/admin/site-blocks/{site}",
+        "DELETE",
+        "moderation:write",
+    ),
     (
         "/api/v1/settings/lifetimes",
         "DELETE",

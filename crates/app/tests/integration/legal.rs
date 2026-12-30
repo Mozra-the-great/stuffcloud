@@ -209,6 +209,8 @@ fn the_privacy_page_was_written_for_these_tables() {
         // A counter for the clean-up of the file.
         "plain_text_traces",
         "recovery_codes",
+        // Reported sites.
+        "report_cases",
         // Settings of the instance.
         "resources",
         // About the versions of the database.
@@ -219,10 +221,12 @@ fn the_privacy_page_was_written_for_these_tables() {
         "secrets",
         "sessions",
         "sign_in_changes",
+        "site_blocks",
         "site_drafts",
         "site_edit_links",
         "site_name_holds",
         "site_removals",
+        "site_reports",
         "site_texts",
         "sites",
         "users",

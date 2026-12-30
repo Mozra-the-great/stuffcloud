@@ -30,8 +30,7 @@ struct App {
 impl App {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("times.sqlite3")).unwrap();
-        let _ = db.migrate().unwrap();
+        let db = crate::tests::migrated(&dir.path().join("times.sqlite3"));
         Self {
             _dir: dir,
             db,

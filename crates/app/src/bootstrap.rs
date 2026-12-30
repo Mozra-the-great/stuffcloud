@@ -13,7 +13,7 @@
 //! ```
 //!
 //! Only the resources that exist so far are accepted (the settings groups `reserved-names`,
-//! `signup`, `second-factor`, `smtp`, `oidc`, `appearance`, `legal`, `tokens`, `quotas`, `lifetimes`, `texts`, `archives` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
+//! `signup`, `second-factor`, `smtp`, `oidc`, `provider-only`, `appearance`, `legal`, `tokens`, `quotas`, `lifetimes`, `texts`, `archives` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
 //! the app refuses to start. The file never holds secrets (ADR 0010 decision 4). YAML
 //! arrives with the CLI's `validate`/`plan`/`apply` (H-13, #57), which shares this format.
 //! The first admin (`STUFFCLOUD_BOOTSTRAP_ADMIN_*`, the local break-glass admin) is created in

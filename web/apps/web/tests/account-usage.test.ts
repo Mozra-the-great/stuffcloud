@@ -60,6 +60,7 @@ const SITE: OwnSite = {
   id: 1,
   address: 'site-1.example.org',
   state: 'published',
+  blocked: false,
   files: { bytes: 1000, files: 2, folders: 1 },
   version: undefined,
 };
@@ -149,6 +150,7 @@ describe('reading the sites', () => {
           id: 2,
           address: 'site-2.example.org',
           state: 'draft',
+          blocked: false,
           version: { bytes: 7, files: 1, folders: 0 },
         },
       ],
@@ -228,12 +230,27 @@ describe('the page', () => {
     expect(screen.getByText(/^Each file and each folder counts 4,096 bytes/)).toBeTruthy();
     expect(screen.queryByText(/more than your limits allow/)).toBeNull();
     expect(screen.queryByText(/cannot read/)).toBeNull();
+    expect(screen.queryByText(/moderator/)).toBeNull();
     expect(cells('site-1')).toEqual(['Online', '1 kB, 2 files', 'None', '13.3 kB']);
     expect(cells('site-2')).toEqual(['Not published yet', 'None', '4 byte, 1 file', '4.1 kB']);
     expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Back to your account' }).getAttribute('href')).toBe(
       '/account',
     );
+  });
+
+  it('says which site a moderator took down', async () => {
+    start((server) => {
+      server.on(LIMITS, limits());
+      server.on(HOSTING, hosting());
+      server.on(SITES, sites([site(1), site(2, { blocked_since: '2026-12-28T10:00:00Z' })]));
+    });
+    await screen.findByRole('heading', { level: 2, name: 'Your sites' });
+    expect(cells('site-1')[0]).toBe('Online');
+    expect(cells('site-2')[0]).toBe('Blocked');
+    expect(
+      screen.getByText(/^A moderator of this server took a site of yours down\./),
+    ).toBeTruthy();
   });
 
   it.each([

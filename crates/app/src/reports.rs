@@ -463,6 +463,7 @@ async fn handle_inner(
         (status = 413, description = "The body is too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "The body is no JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 503, description = "The case is closed and the site is blocked, but the web server may still serve it (still-served)", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn handle_report(

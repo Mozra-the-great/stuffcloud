@@ -153,6 +153,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/admin/zones',
   '/admin/quotas',
   '/admin/usage',
+  '/admin/reports',
   '/admin/lifetimes',
   '/admin/texts',
   '/admin/archives',
@@ -237,6 +238,15 @@ const USAGE = `${API_PREFIX}admin/usage`;
 const USAGE_PAGE = '/admin/usage';
 const USAGE_TURN: Readonly<Record<string, RegExp>> = { after: /^\d{1,19}-[a-z0-9._-]+$/ };
 
+/** The reports about sites and the blocked ones (#55): the page picks a list and turns it. */
+const REPORTS = `${API_PREFIX}admin/reports`;
+const REPORTS_PAGE = '/admin/reports';
+const REPORTS_TURN: Readonly<Record<string, RegExp>> = {
+  state: /^(?:open|handled)$/,
+  after: /^\d{1,19}$/,
+};
+const SITE_BLOCKS = `${API_PREFIX}admin/site-blocks`;
+
 /** Whether every parameter of `url` is one of `known`, once, with a value it takes. */
 function hasOnly(url: URL, known: Readonly<Record<string, RegExp>>): boolean {
   const filters = [...url.searchParams];
@@ -320,6 +330,9 @@ function isListSearch(request: RecordedRequest, url: URL, page: URL): boolean {
       ([OWN_USAGE_PAGE, UPLOAD_PAGE, TEXTS_PAGE].includes(page.pathname) &&
         url.pathname === SITES &&
         hasOnly(url, OWN_SITES_TURN)) ||
+      (page.pathname === REPORTS_PAGE &&
+        ((url.pathname === REPORTS && hasOnly(url, REPORTS_TURN)) ||
+          (url.pathname === SITE_BLOCKS && hasOnly(url, OWN_SITES_TURN)))) ||
       (page.pathname === USAGE_PAGE && url.pathname === USAGE && hasOnly(url, USAGE_TURN)))
   );
 }

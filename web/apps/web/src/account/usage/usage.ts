@@ -20,6 +20,8 @@ export interface OwnSite {
   readonly id: number;
   readonly address: string;
   readonly state: SiteState;
+  /** A moderator took it down (#55): it is offline, whatever its state is. */
+  readonly blocked: boolean;
   /** The published version. */
   readonly files: Files;
   /** The one that is not published yet. */
@@ -92,6 +94,10 @@ export async function readWhole(session: SessionStore): Promise<Whole | undefine
     : undefined;
 }
 
+/** Whether the `meta` of an own site says that a moderator took it down. */
+export const isBlocked = (meta: Readonly<Record<string, unknown>>): boolean =>
+  typeof meta['blocked_since'] === 'string';
+
 function siteOf({ meta }: Readonly<Record<string, unknown>>): OwnSite | undefined {
   if (!isRecord(meta)) {
     return undefined;
@@ -106,7 +112,7 @@ function siteOf({ meta }: Readonly<Record<string, unknown>>): OwnSite | undefine
     state !== undefined &&
     files !== undefined &&
     isRecord(version) === (coming !== undefined)
-    ? { id, address, state, files, version: coming }
+    ? { id, address, state, blocked: isBlocked(meta), files, version: coming }
     : undefined;
 }
 

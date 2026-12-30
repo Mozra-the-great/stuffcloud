@@ -141,7 +141,7 @@
               rows={items.map((text) => ({
                 address: text.address,
                 title: text.title === '' ? t('texts.untitled') : text.title,
-                state: t(STATE_TEXTS[text.state]),
+                state: t(text.blocked ? 'texts.state.blocked' : STATE_TEXTS[text.state]),
                 link:
                   text.since === undefined
                     ? t('texts.noLink')

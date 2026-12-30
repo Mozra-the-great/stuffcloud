@@ -127,6 +127,9 @@
             {#if unreadable > 0}
               <p>{t('usage.unreadable', { count: unreadable })}</p>
             {/if}
+            {#if items.some((one) => one.blocked)}
+              <p>{t('usage.blocked')}</p>
+            {/if}
             <Table
               stack
               caption={t('usage.list')}
@@ -141,7 +144,7 @@
               ]}
               rows={items.map((one) => ({
                 address: one.address,
-                state: t(STATE_TEXTS[one.state]),
+                state: t(one.blocked ? 'usage.state.blocked' : STATE_TEXTS[one.state]),
                 online: one.state === 'draft' ? t('usage.noVersion') : filesText(one.files),
                 coming: one.version === undefined ? t('usage.noVersion') : filesText(one.version),
                 counts: amountText(storageOfSite(one, entryBytes)),

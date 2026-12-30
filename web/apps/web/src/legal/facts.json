@@ -35,5 +35,6 @@
   "nameHoldDays": 90,
   "nameHoldAfterHours": 24,
   "providerLoginMinutes": 10,
+  "reportDays": 183,
   "rebuildPauseMinutes": 60
 }

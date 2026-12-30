@@ -743,6 +743,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/admin/zones',
       '/admin/quotas',
       '/admin/usage',
+      '/admin/reports',
       '/admin/lifetimes',
       '/admin/texts',
       '/admin/archives',
@@ -1043,6 +1044,33 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
     expect(turn(own, `${accounts}?after=1-bob`)).toEqual(['path']);
     expect(turn(own, `${sites}/x?after=12`)).toEqual(['path']);
     expect(turn(own, `${sites}?after=12`, 'PUT')).toEqual(['method', 'path']);
+  });
+
+  it('lets the page of the reports pick and turn its lists, and nothing wider', () => {
+    const page = `${ORIGIN}/admin/reports`;
+    const reports = `${ORIGIN}/api/v1/admin/reports`;
+    const blocks = `${ORIGIN}/api/v1/admin/site-blocks`;
+    const turn = (url: string, from = page, method = 'GET'): Rule[] =>
+      check(call({ page: from, url, method, body: null }));
+    for (const query of ['?state=open', '?state=handled', '?state=open&after=12']) {
+      expect(turn(`${reports}${query}`), query).toEqual([]);
+    }
+    expect(turn(`${blocks}?after=12`)).toEqual([]);
+    for (const query of [
+      '?state=',
+      '?state=opened',
+      '?state=xopen',
+      '?after=x',
+      '?after=',
+      '?note=1',
+    ]) {
+      expect(turn(`${reports}${query}`), query).toEqual(['path']);
+    }
+    expect(turn(`${blocks}?state=open`)).toEqual(['path']);
+    expect(turn(`${reports}/1?state=open`)).toEqual(['path']);
+    expect(turn(`${blocks}/1?after=1`)).toEqual(['path']);
+    expect(turn(`${reports}?state=open`, `${ORIGIN}/admin/usage`)).toEqual(['path']);
+    expect(turn(`${reports}?state=open`, page, 'PUT')).toEqual(['method', 'path']);
   });
 
   it('lets the page of the upload list the sites and send an archive, and nothing wider', () => {

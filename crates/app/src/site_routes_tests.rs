@@ -1066,6 +1066,47 @@ async fn a_write_waits_for_the_routes_and_says_when_a_site_stays() {
     assert!(keep(&state, true).await);
 }
 
+/// #525: the days of a site are over, and that cannot be written, say because the disk is full. The next look of the keeper takes its route
+/// away all the same, and the one after a pass that succeeds goes by the database again.
+#[tokio::test]
+async fn the_keeper_takes_away_what_is_over_when_that_cannot_be_written() {
+    let scene = Scene::new();
+    make_site(&scene.db, scene.alice, "garden");
+    let path = scene.dir.path().join("test.sqlite3");
+    let state = crate::state::tests::state_on(
+        Database::open(&path).unwrap(),
+        Arc::new(crate::state::SystemClock),
+    )
+    .with_site_routes(Arc::new(scene.routes()));
+    let staff = Zone {
+        hosting_roles: vec![Role::Admin],
+        ..public_zone()
+    };
+    put_zone(&scene.db, &staff);
+    let there = files(&[(ZONE, &["garden.internal-account"])]);
+    assert!(keep(&state, true).await);
+    assert_eq!(scene.files(), there);
+
+    let other = rusqlite::Connection::open(&path).unwrap();
+    let full = "CREATE TRIGGER full BEFORE UPDATE ON hosting_periods BEGIN SELECT RAISE(ABORT, 'full'); END";
+    other.execute_batch(full).unwrap();
+    let until = context().now + 604_800_000;
+    let settle = |now| state.database().settle_hosting(now, true);
+    assert!(settle(until).is_err());
+    assert!(keep(&state, true).await);
+    assert!(
+        !scene
+            .files()
+            .values()
+            .flatten()
+            .any(|file| file.starts_with("garden"))
+    );
+    // That clock was ahead.
+    assert!(settle(until - 1).is_ok());
+    assert!(keep(&state, true).await);
+    assert_eq!(scene.files(), there);
+}
+
 /// Nobody knows what is served then, so a write that promises nothing is no success either: it may be one that takes
 /// a site away and was never noted as such.
 #[tokio::test]

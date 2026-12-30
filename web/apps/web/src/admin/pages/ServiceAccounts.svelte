@@ -13,6 +13,7 @@
   import TokenTable from '../../account/tokens/TokenTable.svelte';
   import { i18n } from '../../i18n/index.ts';
   import { t, type AdminKey } from '../../i18n/pages/admin.ts';
+  import { hostingMovesText, type HostingMoves } from '../hosting-moves.ts';
   import { readLimits, type AccountLimits } from '../limits.ts';
   import LimitsStep from '../limits/LimitsStep.svelte';
   import type { AdminPageProps } from '../pages.ts';
@@ -45,6 +46,7 @@
         readonly role: Role;
         readonly tokens: readonly ApiToken[];
         readonly woken: readonly ApiToken[];
+        readonly hosting: HostingMoves;
       };
 
   const uid = $props.id();
@@ -123,8 +125,8 @@
       return;
     }
     if (answer.kind === 'done') {
-      const { tokens, woken } = answer;
-      await show({ kind: 'confirm', account, role: wanted, tokens, woken });
+      const { tokens, woken, hosting } = answer;
+      await show({ kind: 'confirm', account, role: wanted, tokens, woken, hosting });
     } else if (answer.kind === 'step-up-needed') {
       phase = { kind: 'step-up', again: () => review(account) };
     } else {
@@ -360,7 +362,7 @@
         {@render back(t('factor.cancel'))}
       </Step>
     {:else if phase.kind === 'confirm'}
-      {@const { account, role: wanted, tokens, woken } = phase}
+      {@const { account, role: wanted, tokens, woken, hosting } = phase}
       {@const lower = isLower(account.role, wanted)}
       <Ask
         {desk}
@@ -371,6 +373,9 @@
         onconfirm={() => changeRole(account, wanted)}
         oncancel={() => void show('list')}
       >
+        {#each hostingMovesText(hosting) as line (line)}
+          <p>{line}</p>
+        {/each}
         {#if tokens.length > 0}
           <TokenTable caption={t('admin.people.willGo')} {tokens} />
         {/if}

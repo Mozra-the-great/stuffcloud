@@ -11,6 +11,7 @@
   import { t, type ZonesKey } from '../../i18n/pages/zones.ts';
   import { errorsOf } from '../compare.ts';
   import { readHeldNames, type HeldName, type HeldNames } from '../held-names.ts';
+  import { hostingMovesText, type HostingMoves } from '../hosting-moves.ts';
   import type { AdminPageProps } from '../pages.ts';
   import {
     changesOf,
@@ -51,6 +52,8 @@
     readonly after: Zone | undefined;
     /** The name of a deleted site that the zone takes. */
     readonly held?: HeldName | undefined;
+    /** What the dry run says about sites whose owners may not host here any more, or may again. */
+    readonly hosting?: HostingMoves | undefined;
   }
 
   type Phase =
@@ -230,8 +233,8 @@
     } else if (answer.unchanged) {
       desk.result = (): string => t('admin.previewNone');
     } else {
-      const { zone: after, heldName: held } = answer;
-      await show({ kind: 'confirm', domain: name, base, wanted, after, held });
+      const { zone: after, heldName: held, hosting } = answer;
+      await show({ kind: 'confirm', domain: name, base, wanted, after, held, hosting });
     }
   }
 
@@ -493,6 +496,11 @@
           {/if}
           {#if plan.held !== undefined}
             <p>{t('zones.heldBase', { address: plan.held.address })}</p>
+          {/if}
+          {#if plan.hosting !== undefined}
+            {#each hostingMovesText(plan.hosting) as line (line)}
+              <p>{line}</p>
+            {/each}
           {/if}
           {@render managed(plan.base)}
           {#if plan.base === undefined}

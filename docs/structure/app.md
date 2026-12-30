@@ -73,6 +73,7 @@ Operator guide: `docs/OIDC.md`.
 
 - `mail.rs`: the optional mailer: in-memory queues, worker, places by sort of mail, retries, secret references
 - `mail_api.rs`: `GET /features`, `POST /auth/password-reset/request`
+- `mail_hosting.rs`: the mail to an owner who may no longer host sites that are online; ADR 0078
 - `mail_waiting.rs`: the mails that wait in memory for a retry
 
 ## Secrets (`src/`)
@@ -88,6 +89,7 @@ Operator guide: `docs/OIDC.md`.
 - `edit_links.rs`: the edit link of a text: making and withdrawing one, shared by the routes and `cli_sites.rs`; ADR 0069
 - `held_names.rs`: the names held after a deletion, shared with `cli_zones.rs`
 - `hosting.rs`: the open store, places for uploads and for other calls, paces, free room, what a store error means; ADR 0057
+- `hosting_loss.rs`: what the API says about sites whose owners lost the right to host; ADR 0078
 - `incoming.rs`: the body of an upload: exactly as long as announced, never endless or crawling
 - `site_archive.rs`: a new version from one archive; ADR 0065
 - `site_conversions.rs`: a text becomes a site with files; ADR 0071
@@ -159,6 +161,7 @@ One test binary, `tests/integration/`:
 - `fake_provider.rs`: a provider that can misbehave, for `oidc.rs`
 - `hosted.rs`: the scene of `sites.rs`, `site_store.rs`, `site_archive.rs`, `account_archive.rs` and
   `account_files.rs`: a real store that can fail or stop at each step
+- `hosting_loss.rs`: owners who lose the right to host: every way to lose it, the end, the return, the mail; ADR 0078
 - `legal.rs`: the settings group `legal`, the facts of the privacy page
 - `limits.rs`: the limits of one account
 - `mail.rs`: the reset mail end to end + the `smtp` group

@@ -34,6 +34,7 @@ mod edit_links;
 mod ended;
 mod fake_provider;
 mod hosted;
+mod hosting_loss;
 mod legal;
 mod limits;
 mod mail;

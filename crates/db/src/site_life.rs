@@ -51,6 +51,11 @@ pub const SITE_END_CHANGED: &str = "site.end_changed";
 const GRACE_CLOCK_SHOWS: &str = "grace_clock_shows";
 /// [`GraceClock::read_at`].
 const GRACE_CLOCK_READ_AT: &str = "grace_clock_read_at";
+/// The clock of the grace.
+const GRACE_CLOCK: ClockNames = (GRACE_CLOCK_SHOWS, GRACE_CLOCK_READ_AT);
+
+/// Where `instance_state` has a [`GraceClock`]: what it shows, and when it was read.
+pub(crate) type ClockNames = (&'static str, &'static str);
 
 /// Result of a change of a site.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,16 +157,28 @@ fn state_number(conn: &Connection, name: &str) -> Result<Option<i64>, DbError> {
 
 /// The grace clock as it was read last.
 pub(crate) fn grace_clock(conn: &Connection) -> Result<GraceClock, DbError> {
+    clock(conn, GRACE_CLOCK)
+}
+
+/// A clock as it was read last.
+pub(crate) fn clock(
+    conn: &Connection,
+    (shows, read_at): ClockNames,
+) -> Result<GraceClock, DbError> {
     Ok(GraceClock {
-        shows: state_number(conn, GRACE_CLOCK_SHOWS)?.unwrap_or_default(),
-        read_at: state_number(conn, GRACE_CLOCK_READ_AT)?,
+        shows: state_number(conn, shows)?.unwrap_or_default(),
+        read_at: state_number(conn, read_at)?,
     })
 }
 
-/// Reads the grace clock at `now`.
-fn read_grace_clock(tx: &Transaction<'_>, now: i64) -> Result<GraceClock, DbError> {
-    let clock = grace_clock(tx)?.read(now);
-    for (name, value) in [(GRACE_CLOCK_SHOWS, clock.shows), (GRACE_CLOCK_READ_AT, now)] {
+/// Reads a clock at `now`.
+pub(crate) fn read_clock(
+    tx: &Transaction<'_>,
+    names: ClockNames,
+    now: i64,
+) -> Result<GraceClock, DbError> {
+    let clock = clock(tx, names)?.read(now);
+    for (name, value) in [(names.0, clock.shows), (names.1, now)] {
         let _rows = tx.execute(
             "INSERT INTO instance_state (name, value) VALUES (?1, CAST(?2 AS TEXT))
              ON CONFLICT (name) DO UPDATE SET value = excluded.value",
@@ -901,7 +918,7 @@ impl Database {
         if !work {
             return Ok(settled);
         }
-        let clock = read_grace_clock(&tx, now)?;
+        let clock = read_clock(&tx, GRACE_CLOCK, now)?;
         let full = usize::try_from(limit.get()).unwrap_or(usize::MAX);
         let mut after = 0;
         while settled.ended < full {

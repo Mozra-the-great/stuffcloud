@@ -88,6 +88,7 @@ pub mod health;
 pub mod held_names;
 mod held_time;
 pub mod hosting;
+pub mod hosting_loss;
 pub mod identities;
 mod incoming;
 pub mod invitations;

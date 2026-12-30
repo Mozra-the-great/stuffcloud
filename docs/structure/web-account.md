@@ -84,6 +84,7 @@ added to `ACCOUNT_PAGES` of the e2e privacy check. Mutated like `src/tools`, nev
 - `filters.ts`, `Finder.svelte`: the filters of a long list, closed at first
 - `groups.ts`: describes the settings groups
 - `held-names.ts`: the held names of a zone
+- `hosting-moves.ts`: how many sites a change of a zone or role takes the right from or gives it back to; ADR 0078
 - `legal.ts`: describes the group `legal`
 - `limits.ts`, `limits/`: the limits of one account
 - `links.ts`: invitations and reset links

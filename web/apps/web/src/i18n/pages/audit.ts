@@ -127,6 +127,11 @@ export const en = {
   'audit.action.siteTextReadUnknown':
     'Text that can be read once closed: unclear whether it was read',
   'audit.action.siteTextConfirmedUnread': 'Text that can be read once opened again as unread',
+  'audit.action.siteHostingLost': 'Owner may no longer host a site; it stays online for some days',
+  'audit.action.siteHostingEnded': 'Site offline: its owner may no longer host it',
+  'audit.action.siteHostingResumed':
+    'Site online again: its days were not over, the clock was wrong',
+  'audit.action.siteHostingReturned': 'Owner may host a site again',
   'audit.action.sitePasswordRemoved': 'Password of a site removed',
   'audit.action.sitePasswordSet': 'Password of a site set or changed',
   'audit.action.sitePublished': 'Site published',
@@ -294,6 +299,12 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'audit.action.siteTextPresumedRead': 'Einmal lesbarer Text gilt als gelesen',
   'audit.action.siteTextReadUnknown': 'Einmal lesbarer Text gesperrt: unklar, ob er gelesen wurde',
   'audit.action.siteTextConfirmedUnread': 'Einmal lesbarer Text wieder als ungelesen freigegeben',
+  'audit.action.siteHostingLost':
+    'Besitzer darf eine Seite nicht mehr hosten; sie bleibt noch einige Tage online',
+  'audit.action.siteHostingEnded': 'Seite offline: Ihr Besitzer darf sie nicht mehr hosten',
+  'audit.action.siteHostingResumed':
+    'Seite wieder online: Ihre Tage waren nicht um, die Uhr ging falsch',
+  'audit.action.siteHostingReturned': 'Besitzer darf eine Seite wieder hosten',
   'audit.action.sitePasswordRemoved': 'Passwort einer Seite entfernt',
   'audit.action.sitePasswordSet': 'Passwort einer Seite gesetzt oder geändert',
   'audit.action.sitePublished': 'Seite veröffentlicht',

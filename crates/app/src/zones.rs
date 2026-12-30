@@ -22,6 +22,7 @@ use stuffcloud_db::{
 use utoipa::ToSchema;
 
 use crate::held_names::HeldNameDocument;
+use crate::hosting_loss::{SitesLosingDocument, SitesReturningDocument};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{
     FieldChange, ResourceMeta, WriteChange, actor_of, changes, not_found, parse_document,
@@ -93,6 +94,13 @@ pub struct ZoneWritten {
     /// is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held_name: Option<HeldNameDocument>,
+    /// The published sites whose owners may not host them any more after this change (or would not, in a dry run). They stay online
+    /// until the times given here. Absent when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hosting_lost: Option<SitesLosingDocument>,
+    /// The published sites whose owners may host them again: they stay online, or come back. Absent when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hosting_returned: Option<SitesReturningDocument>,
     /// The zone after the write; absent after a delete.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resource: Option<ZoneDocument>,
@@ -272,11 +280,14 @@ pub(crate) fn put(
         None
     };
     let around = Around::read(db, request.app_host, request.ctx.now)?;
+    let hosting = written.hosting.unwrap_or_default();
     Ok(ZoneWritten {
         result: written.change.into(),
         dry_run: request.ctx.dry_run,
         diff,
         held_name,
+        hosting_lost: SitesLosingDocument::new(&hosting)?,
+        hosting_returned: SitesReturningDocument::new(&hosting),
         resource: Some(document(current, &around)?),
     })
 }
@@ -301,6 +312,8 @@ pub(crate) fn delete(db: &Database, request: &ZoneRequest<'_>) -> Result<ZoneWri
         dry_run: request.ctx.dry_run,
         diff: changes::<Zone>(Some(&previous), None),
         held_name: None,
+        hosting_lost: None,
+        hosting_returned: None,
         resource: None,
     })
 }

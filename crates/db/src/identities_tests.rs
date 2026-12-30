@@ -398,6 +398,39 @@ fn disable(db: &Database, name: &str) {
         .unwrap();
 }
 
+/// A login that takes the role away takes the right to host with it (#525).
+#[test]
+fn the_groups_take_the_right_to_host_too() {
+    let (_dir, db) = db();
+    let _root = local(&db, "root", Role::Admin);
+    let alice = local(&db, "alice", Role::Admin);
+    let _linked = link(&db, alice, "s-1", 1);
+    db.lock()
+        .unwrap()
+        .execute_batch(&format!(
+            "INSERT INTO zones (id, dns_name, enabled, hosting_roles, accounts_only, anonymous_hosting,
+                                public_sites, interstitial, managed, created_at, updated_at)
+             VALUES (1, 'example.org', 1, 'admin', 0, 0, 1, 1, 0, 1, 1);
+             INSERT INTO sites (id, zone_id, name, chosen, owner_id, visibility, state, first_published_at, created_at,
+                                updated_at)
+             VALUES (7, 1, 'garden', 0, {alice}, 'internal', 'published', 1, 1, 1);"
+        ))
+        .unwrap();
+    let loss = |db: &Database| {
+        let site = db.site_by_id(7, crate::Whose::Everybody).unwrap().unwrap();
+        site.hosting_lost.map(|loss| loss.cause)
+    };
+    let _session = logged_in(complete(&db, &with_role("s-1", Role::Admin), 2));
+    assert_eq!(loss(&db), None);
+    let _session = logged_in(complete(&db, &with_role("s-1", Role::User), 3));
+    assert_eq!(
+        loss(&db),
+        Some(stuffcloud_core::hosting_period::LossCause::Role)
+    );
+    let _session = logged_in(complete(&db, &with_role("s-1", Role::Admin), 4));
+    assert_eq!(loss(&db), None);
+}
+
 #[test]
 fn the_groups_set_the_role_before_the_session_starts() {
     let (_dir, db) = db();

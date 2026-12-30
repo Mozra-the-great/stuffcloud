@@ -572,6 +572,19 @@ export const en = {
     'Then nobody can sign in with this account. The account and what belongs to it stay, and an admin can enable it again. What ends now does not come back with that.',
   'admin.people.enableWhat':
     'Then the account can be used again, with the same password, authenticator app and passkeys as before. Sessions, API tokens, links and invitations that ended do not come back.',
+  'admin.hosting.accounts': { one: '{count} account', other: '{count} accounts' },
+  'admin.hosting.lost': {
+    one: '{count} published site of {accounts} may no longer be hosted where it is. It stays online for the rest of its 7 days, and nothing is deleted. It comes back when its owner may host there again.',
+    other:
+      '{count} published sites of {accounts} may no longer be hosted where they are. They stay online for the rest of their 7 days, and nothing is deleted. They come back when their owners may host there again.',
+  },
+  'admin.hosting.until': 'Offline from: {first}.',
+  'admin.hosting.between': 'Offline from: {first} the first, {last} the last.',
+  'admin.hosting.returned': {
+    one: '{count} published site of {accounts} may be hosted again. It stays online or comes back.',
+    other:
+      '{count} published sites of {accounts} may be hosted again. They stay online or come back.',
+  },
   'admin.people.sitesOffline': {
     one: '{count} site of this account goes offline. It comes back when the account is enabled again.',
     other:
@@ -1256,6 +1269,19 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Dann kann sich niemand mehr mit diesem Konto anmelden. Das Konto und was dazu gehört bleiben, und ein Admin kann es wieder entsperren. Was jetzt endet, kommt damit nicht zurück.',
   'admin.people.enableWhat':
     'Dann kann das Konto wieder benutzt werden, mit demselben Passwort, derselben Authenticator-App und denselben Passkeys wie vorher. Beendete Sitzungen, API-Tokens, Links und Einladungen kommen nicht zurück.',
+  'admin.hosting.accounts': { one: '{count} Konto', other: '{count} Konten' },
+  'admin.hosting.lost': {
+    one: '{count} veröffentlichte Seite von {accounts} darf dort, wo sie ist, nicht mehr gehostet werden. Sie bleibt für den Rest ihrer 7 Tage online, und gelöscht wird nichts. Darf ihr Konto dort wieder hosten, kommt sie zurück.',
+    other:
+      '{count} veröffentlichte Seiten von {accounts} dürfen dort, wo sie sind, nicht mehr gehostet werden. Sie bleiben für den Rest ihrer 7 Tage online, und gelöscht wird nichts. Dürfen ihre Konten dort wieder hosten, kommen sie zurück.',
+  },
+  'admin.hosting.until': 'Offline ab: {first}.',
+  'admin.hosting.between': 'Offline ab: {first} die erste, {last} die letzte.',
+  'admin.hosting.returned': {
+    one: '{count} veröffentlichte Seite von {accounts} darf wieder gehostet werden. Sie bleibt online oder kommt zurück.',
+    other:
+      '{count} veröffentlichte Seiten von {accounts} dürfen wieder gehostet werden. Sie bleiben online oder kommen zurück.',
+  },
   'admin.people.sitesOffline': {
     one: '{count} Seite dieses Kontos geht offline. Sie kommt zurück, wenn das Konto wieder entsperrt wird.',
     other:

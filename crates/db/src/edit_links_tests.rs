@@ -362,6 +362,15 @@ fn a_link_opens_only_a_text_that_is_served() {
             ),
             "UPDATE zones SET public_sites = 1".to_owned(),
         ),
+        // Its owner lost the right to host it, and the days are over (ADR 0078).
+        (
+            format!(
+                "INSERT INTO hosting_periods (site_id, cause, used_ms, lost_at, lost_from, over_after)
+                 VALUES ({}, 'zone', 0, {NOW}, 0, 1)",
+                scene.garden
+            ),
+            "DELETE FROM hosting_periods".to_owned(),
+        ),
     ] {
         scene.sql(&change);
         assert!(!scene.opens(1, NOW), "{change}");
@@ -370,6 +379,14 @@ fn a_link_opens_only_a_text_that_is_served() {
         assert!(scene.opens(1, NOW), "{back}");
         assert!(scene.acting(1, NOW).check_caller().is_ok(), "{back}");
     }
+    // They count from the moment on too, before a pass has said so.
+    scene.sql(&format!(
+        "INSERT INTO hosting_periods (site_id, cause, used_ms, lost_at, lost_from) VALUES ({}, 'zone', 0, {NOW}, 0)",
+        scene.garden
+    ));
+    assert!(scene.opens(1, NOW + 7 * DAY - 1));
+    assert!(!scene.opens(1, NOW + 7 * DAY));
+    scene.sql("DELETE FROM hosting_periods");
     // Its end counts from the moment on, whatever the state says still.
     let end = scene.site(scene.garden).expires_at.unwrap();
     assert_eq!(end, NOW + 30 * DAY);

@@ -10,11 +10,18 @@ use stuffcloud_core::zone::{Domain, Zone};
 
 use super::*;
 use crate::routes::served;
-use crate::tests::{delete_site, publish};
-use crate::{NewSite, SiteCreation, SiteHost, SiteName, SiteOwner};
+use crate::tests::{delete_site, files_gone, publish};
+use crate::{
+    NameRelease, NewSite, PersonDeletion, SiteCreation, SiteFiles, SiteHost, SiteName, SiteOwner,
+};
 
 const NOW: i64 = 1_800_000_000_000;
 const GARDEN: &str = "garden.example.org";
+/// How long the name of a deleted site is held.
+const HOLD: i64 = 90 * DAY_MS;
+/// A name that is drawn.
+const DRAWN: [u8; stuffcloud_core::subdomain::RANDOM_LEN] =
+    [0; stuffcloud_core::subdomain::RANDOM_LEN];
 
 struct Scene {
     _dir: tempfile::TempDir,
@@ -104,6 +111,40 @@ impl Scene {
         };
         publish(&self.db, &org(), &label, 1);
         site.id
+    }
+
+    /// `user_id` asks for a chosen name.
+    fn ask(&self, name: &str, user_id: i64, now: i64) -> SiteCreation {
+        let label = Subdomain::parse(name).unwrap();
+        let site = NewSite {
+            zone: &org(),
+            name: SiteName::Chosen(&label),
+            visibility: Visibility::Internal,
+            app_host: "app.example.net",
+        };
+        let host = SiteHost::Session { user_id };
+        self.db.create_site(&site, &host, &ctx(now, false)).unwrap()
+    }
+
+    fn user(&self, login: &str) -> i64 {
+        let user = self
+            .db
+            .create_user(login, UserKind::Person, Role::User, None, 1);
+        user.unwrap().id
+    }
+
+    /// The account of alice goes with its sites. How many names it says are held then.
+    fn leave(&self, dry_run: bool) -> usize {
+        let login = stuffcloud_core::account::Login::parse("alice").unwrap();
+        let none = Preconditions::default();
+        let gone = self
+            .db
+            .delete_person(&login, None, &none, SiteFiles::Go, &ctx(NOW, dry_run))
+            .unwrap();
+        match gone {
+            PersonDeletion::Deleted(gone) => gone.held_names,
+            _ => panic!("the account stayed"),
+        }
     }
 
     fn take(&self, number: i64, host: &str) -> Taken {
@@ -554,6 +595,292 @@ fn handled_cases_go_after_half_a_year_and_open_ones_stay() {
         201
     );
     assert_eq!(scene.db.purge_cases(NOW).unwrap(), 1);
+}
+
+/// The ways in which a site goes, each with the site that it is about and when that one was published.
+type End = (&'static str, Option<i64>, fn(&Scene, i64));
+
+const ENDS: [End; 7] = [
+    ("months online", Some(1), |scene, site| scene.end(site)),
+    ("a moment online", Some(NOW - 1), |scene, site| {
+        scene.end(site)
+    }),
+    ("a drawn name", Some(1), |scene, site| {
+        scene.sql(&format!("UPDATE sites SET chosen = 0 WHERE id = {site}"));
+        scene.end(site);
+    }),
+    ("unreadable", Some(1), |scene, site| {
+        scene.sql("PRAGMA ignore_check_constraints = 1; UPDATE sites SET visibility = 'x' WHERE name = 'shed'");
+        let gone = scene
+            .db
+            .delete_unreadable_site(site.into(), &ctx(NOW, false))
+            .unwrap();
+        assert!(matches!(gone, SiteStep::Done(crate::Change::Deleted, _)));
+    }),
+    ("never published", None, |scene, _site| {
+        let limit = std::num::NonZeroU32::MIN;
+        let gone = scene.db.delete_empty_sites(NOW, 0, limit, NOW).unwrap();
+        assert_eq!(gone.deleted, 1);
+    }),
+    ("over", Some(1), |scene, site| {
+        scene.sql(&format!(
+            "UPDATE sites SET state = 'expired', expires_at = 1, grace_from = 1 WHERE id = {site}"
+        ));
+        for hour in (0..=24 * 30).rev() {
+            let now = NOW - hour * DAY_MS / 24;
+            let limit = std::num::NonZeroU32::MIN;
+            let _settled = scene.db.settle_sites(now, limit).unwrap();
+        }
+    }),
+    ("with its account", Some(1), |scene, _site| {
+        let _names = scene.leave(false);
+    }),
+];
+
+impl Scene {
+    fn end(&self, site: i64) {
+        let whose = Whose::Account(self.alice);
+        let gone = self.db.delete_site(site, whose, &ctx(NOW, false)).unwrap();
+        assert!(matches!(gone, SiteStep::Done(crate::Change::Deleted, _)));
+    }
+}
+
+/// Whoever deletes a site and makes it again would get rid of its block, or of the decision that a moderator is about to make.
+#[test]
+fn a_site_that_was_judged_does_not_come_back_under_its_name() {
+    for taken_down in [true, false] {
+        for (what, published, end) in ENDS {
+            let what = format!("{what}, taken down: {taken_down}");
+            let scene = Scene::new();
+            let SiteCreation::Created { site, .. } = scene.ask("shed", scene.alice, 1) else {
+                panic!("{what}");
+            };
+            if let Some(at) = published {
+                publish(&scene.db, &org(), &Subdomain::parse("shed").unwrap(), at);
+            }
+            assert_eq!(scene.take(1, "shed.example.org"), Taken::Kept);
+            if taken_down {
+                let _blocked = done(scene.handle(1, true, NOW - 1));
+            }
+            end(&scene, site.id);
+            files_gone(&scene.db);
+            let there = format!("SELECT count(*) FROM sites WHERE id = {}", site.id);
+            assert_eq!(scene.number(&there), 0, "{what}");
+            let bob = scene.user("bob");
+            let is_alice_there = scene.number("SELECT count(*) FROM users WHERE login = 'alice'");
+            let alice = if is_alice_there == 1 {
+                scene.alice
+            } else {
+                scene.user("alice")
+            };
+            // An expired site went up to some days before.
+            for user in [alice, bob] {
+                let now =
+                    scene.number("SELECT max(held_until) FROM site_name_holds WHERE name = 'shed'");
+                assert!(
+                    now > NOW + HOLD - 30 * DAY_MS && now <= NOW + HOLD,
+                    "{what}"
+                );
+                assert_eq!(
+                    scene.ask("shed", user, now - 1),
+                    SiteCreation::NameTaken,
+                    "{what}"
+                );
+            }
+            assert!(
+                matches!(
+                    scene.ask("shed", alice, NOW + HOLD),
+                    SiteCreation::Created { .. }
+                ),
+                "{what}"
+            );
+        }
+    }
+}
+
+/// Neither a name that somebody draws.
+#[test]
+fn a_drawn_name_of_a_judged_site_is_not_drawn_again() {
+    let scene = Scene::new();
+    let draw = || {
+        let site = NewSite {
+            zone: &org(),
+            name: SiteName::Random(&[DRAWN]),
+            visibility: Visibility::Internal,
+            app_host: "app.example.net",
+        };
+        let host = SiteHost::Session {
+            user_id: scene.alice,
+        };
+        scene
+            .db
+            .create_site(&site, &host, &ctx(NOW, false))
+            .unwrap()
+    };
+    let SiteCreation::Created { site, .. } = draw() else {
+        panic!("refused");
+    };
+    assert_eq!(scene.take(1, &site.address), Taken::Kept);
+    scene.end(site.id);
+    files_gone(&scene.db);
+    assert_eq!(draw(), SiteCreation::NoFreeDraw);
+}
+
+/// A site that nobody complains about any more is like every other one.
+#[test]
+fn a_released_site_and_a_closed_case_hold_nothing() {
+    let scene = Scene::new();
+    let SiteCreation::Created { site, .. } = scene.ask("shed", scene.alice, NOW) else {
+        panic!("refused");
+    };
+    assert_eq!(scene.take(1, "shed.example.org"), Taken::Kept);
+    let _closed = done(scene.handle(1, false, NOW));
+    assert_eq!(scene.take(2, "shed.example.org"), Taken::Kept);
+    let _blocked = done(scene.handle(2, true, NOW));
+    let _free = scene
+        .db
+        .release_site(site.id.into(), &ctx(NOW, false))
+        .unwrap();
+    // A case about another site does not count.
+    assert_eq!(scene.take(3, GARDEN), Taken::Kept);
+    scene.end(site.id);
+    files_gone(&scene.db);
+    let bob = scene.user("bob");
+    assert!(matches!(
+        scene.ask("shed", bob, NOW),
+        SiteCreation::Created { .. }
+    ));
+}
+
+/// The clock was set back: the hold that the owner had taken over ends later than a new one.
+#[test]
+fn a_longer_hold_stays_and_an_admin_can_end_it() {
+    let scene = Scene::new();
+    let site = scene.number("SELECT id FROM sites WHERE name = 'garden'");
+    scene.end(site);
+    files_gone(&scene.db);
+    let SiteCreation::Created { site, .. } = scene.ask("garden", scene.alice, NOW) else {
+        panic!("refused");
+    };
+    assert_eq!(scene.take(1, GARDEN), Taken::Kept);
+    let whose = Whose::Everybody;
+    let _gone = scene
+        .db
+        .delete_site(site.id, whose, &ctx(NOW - DAY_MS, false))
+        .unwrap();
+    files_gone(&scene.db);
+    let until = "SELECT held_until FROM site_name_holds WHERE owner_id IS NULL";
+    assert_eq!(scene.number(until), NOW + HOLD);
+    let release = NameRelease {
+        zone: &org(),
+        name: "garden",
+        app_host: "app.example.net",
+        former_app: false,
+    };
+    let _released = scene.db.release_name(&release, &ctx(NOW, false)).unwrap();
+    assert!(matches!(
+        scene.ask("garden", scene.alice, NOW),
+        SiteCreation::Created { .. }
+    ));
+}
+
+/// The owner knows of a block, but nothing that the server says before a deletion tells that somebody reported the site.
+#[test]
+fn a_trial_does_not_tell_of_a_report() {
+    let scene = Scene::new();
+    let _brief = scene.ask("shed", scene.alice, NOW);
+    let garden = scene.number("SELECT id FROM sites WHERE name = 'garden'");
+    let hold = |name: &str| {
+        let label = Subdomain::parse(name).unwrap();
+        let site = scene.db.site(&org(), &label, Whose::Everybody).unwrap();
+        site.unwrap().name_hold(NOW)
+    };
+    let before = (hold("garden"), hold("shed"), scene.leave(true));
+    assert_eq!(before, (Some(NOW + HOLD), None, 1));
+    assert_eq!(scene.take(1, GARDEN), Taken::Kept);
+    assert_eq!(scene.take(2, "shed.example.org"), Taken::Kept);
+    let after = (hold("garden"), hold("shed"), scene.leave(true));
+    assert_eq!(after, before);
+    let _blocked = done(scene.handle(2, true, NOW));
+    assert_eq!((hold("shed"), scene.leave(true)), (Some(NOW + HOLD), 2));
+    assert!(garden > 0);
+}
+
+/// The work of the moderators makes room, and the largest size stays the same.
+#[test]
+fn handled_reports_take_no_place_of_open_ones() {
+    let scene = Scene::new();
+    let _shed = scene.site("shed");
+    let fill = |case: i64, from: i64, to: i64| {
+        scene.sql(&format!(
+            "WITH RECURSIVE n (i) AS (SELECT {from} UNION ALL SELECT i + 1 FROM n WHERE i < {to})
+             INSERT INTO site_reports (case_id, file_id, reason, note, reported_at)
+             SELECT {case}, CAST(printf('%016d', i) AS BLOB), 'other', '', 1 FROM n"
+        ));
+    };
+    assert_eq!(scene.take(1, GARDEN), Taken::Kept);
+    fill(1, 1, 4_998);
+    let _done = done(scene.handle(1, false, NOW));
+    // Nothing of a handled case counts here.
+    assert_eq!(scene.take(2, GARDEN), Taken::Kept);
+    assert_eq!(scene.take(3, GARDEN), Taken::Kept);
+    fill(2, 4_999, 9_995);
+    assert_eq!(scene.take(4, "shed.example.org"), Taken::Kept);
+    assert_eq!(scene.take(5, "shed.example.org"), Taken::Counted);
+    assert_eq!(scene.number("SELECT count(*) FROM site_reports"), 9_999);
+    // There is a place for one more of the handled ones, and then the oldest case goes.
+    let _done = done(scene.handle(3, false, NOW + 1));
+    assert!(scene.db.report_case(1).unwrap().is_some());
+    assert_eq!(scene.take(6, "shed.example.org"), Taken::Kept);
+    let _dry = scene
+        .db
+        .handle_case(
+            4,
+            &Preconditions::default(),
+            (false, ""),
+            &ctx(NOW + 2, true),
+        )
+        .unwrap();
+    assert!(scene.db.report_case(1).unwrap().is_some());
+    let _done = done(scene.handle(4, false, NOW + 2));
+    assert_eq!(scene.db.report_case(1).unwrap(), None);
+    assert!(scene.db.report_case(3).unwrap().is_some());
+    // Also when the clock was set back, the case that was closed just now stays.
+    let _done = done(scene.handle(2, false, 5));
+    assert!(scene.db.report_case(2).unwrap().is_some());
+    assert_eq!(scene.number("SELECT count(*) FROM report_cases"), 1);
+}
+
+/// A flood of harmless reports hides none that says something else.
+#[test]
+fn the_first_report_of_each_reason_is_kept_and_seen() {
+    let scene = Scene::new();
+    let take = |number: i64, reason: Reason| {
+        let report = Report {
+            reason,
+            ..about(GARDEN, "a note", NOW)
+        };
+        scene.db.take_report(id(number), &report, NOW).unwrap()
+    };
+    for number in 1..=20 {
+        assert_eq!(take(number, Reason::Other), Taken::Kept);
+    }
+    let mut tag = scene.cases()[0].etag();
+    assert_eq!(take(21, Reason::Other), Taken::Counted);
+    assert_eq!(scene.cases()[0].etag(), tag);
+    let reasons = Reason::ALL
+        .into_iter()
+        .filter(|reason| *reason != Reason::Other);
+    for (number, reason) in (30..).step_by(2).zip(reasons) {
+        assert_eq!(take(number, reason), Taken::Kept, "{reason:?}");
+        let now = scene.cases()[0].etag();
+        assert_ne!(now, tag, "{reason:?}");
+        tag = now;
+        assert_eq!(take(number + 1, reason), Taken::Counted, "{reason:?}");
+        assert_eq!(scene.cases()[0].etag(), tag);
+    }
+    let case = scene.cases().remove(0);
+    assert_eq!((case.reports.len(), case.not_kept), (24, 5));
 }
 
 crate::tests::database_proptest! {

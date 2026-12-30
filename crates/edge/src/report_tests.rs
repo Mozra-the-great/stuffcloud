@@ -116,6 +116,40 @@ async fn what_our_page_does_not_send_is_refused() {
     assert_eq!(waiting(&fixture), []);
 }
 
+/// A script of the site can send its visitor's form only where the visitor sees it.
+#[tokio::test]
+async fn a_script_cannot_report_in_silence() {
+    let fixture = fixture();
+    let own = [
+        ("host", OPEN),
+        ("origin", "https://open.example.org"),
+        FORM,
+        ("x-forwarded-for", "192.0.2.1"),
+    ];
+    let mode = |value| ("sec-fetch-mode", value);
+    let dest = |value| ("sec-fetch-dest", value);
+    for more in [
+        &[mode("cors"), dest("empty")][..],
+        &[mode("no-cors"), dest("document")],
+        &[mode("same-origin")],
+        &[mode("")],
+        &[dest("empty")],
+        &[mode("navigate"), dest("iframe")],
+        &[mode("navigate"), mode("cors")],
+    ] {
+        let headers = [&own[..], more].concat();
+        let got = ask(&fixture.lan, NOW, SEND, &headers, FILLED).await;
+        assert_eq!(got, shows(403, &[], &ERROR), "{more:?}");
+    }
+    assert_eq!(waiting(&fixture), []);
+    // They used up nothing, and browsers that do not say it send as before.
+    for more in [&[mode("navigate"), dest("document")][..], &[]] {
+        let headers = [&own[..], more].concat();
+        let got = ask(&fixture.lan, NOW, SEND, &headers, FILLED).await;
+        assert_eq!(got, shows(200, &[], &REPORTED), "{more:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_slow_body_takes_a_place_and_no_more_time_than_others() {
     let fixture = fixture();

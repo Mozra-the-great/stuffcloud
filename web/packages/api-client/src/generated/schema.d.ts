@@ -364,6 +364,57 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/admin/reports": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/admin/reports`. */
+        readonly get: operations["listReports"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/admin/reports/{id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/admin/reports/{id}`. */
+        readonly get: operations["getReport"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/admin/reports/{id}/handle": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/admin/reports/{id}/handle`. */
+        readonly post: operations["handleReport"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/admin/secrets": {
         readonly parameters: {
             readonly query?: never;
@@ -429,6 +480,40 @@ export interface paths {
         readonly post?: never;
         /** `DELETE /api/v1/admin/service-accounts/{login}`. */
         readonly delete: operations["deleteServiceAccount"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/admin/site-blocks": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/admin/site-blocks`. */
+        readonly get: operations["listSiteBlocks"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/admin/site-blocks/{site}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /** `DELETE /api/v1/admin/site-blocks/{site}`. */
+        readonly delete: operations["endSiteBlock"];
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -2941,6 +3026,8 @@ export interface components {
              * @example garden.example.org
              */
             readonly address: string;
+            /** @description Since when it is offline because a moderator took it down (RFC 3339, UTC); null: nobody did. */
+            readonly blocked_since?: string | null;
             /** @description Whether the account chose the name; otherwise it was drawn. */
             readonly chosen_name: boolean;
             /** @description When it was made. */
@@ -3168,6 +3255,28 @@ export interface components {
             /** @description The role of its members. */
             readonly role: components["schemas"]["Role"];
         };
+        /** @description `POST /api/v1/admin/reports/{id}/handle`: what came of the reports about a site. */
+        readonly HandleReportRequest: {
+            /**
+             * @description Why, for the other moderators. The owner of the site does not see it.
+             * @example It copies the login page of a bank.
+             */
+            readonly note?: string;
+            /**
+             * @description `true`: the site is blocked. It goes offline, and nothing that its owner does brings it back until a moderator releases it.
+             *     `false`: nothing happens to it.
+             */
+            readonly take_down: boolean;
+        };
+        /** @description What came of a case. */
+        readonly HandlingDocument: {
+            /** @description When (RFC 3339, UTC). Who it was says the audit log. */
+            readonly handled_at: string;
+            /** @description What the moderator noted. */
+            readonly note: string;
+            /** @description Whether the site was taken down. */
+            readonly taken_down: boolean;
+        };
         /** @description Answer of the probes. */
         readonly HealthStatus: {
             /** @description `ok` (liveness) or `ready` (readiness). */
@@ -3349,6 +3458,11 @@ export interface components {
             /** @description What happened (or would, in a dry run). */
             readonly result: components["schemas"]["WriteChange"];
         };
+        /**
+         * @description Whether reports about sites arrive.
+         * @enum {string}
+         */
+        readonly Intake: "off" | "on" | "failing";
         /** @description `POST /api/v1/admin/invitations`: the only time the token is shown. */
         readonly InvitationCreated: components["schemas"]["InvitationView"] & {
             /** @description The registration link with the token. */
@@ -3983,6 +4097,11 @@ export interface components {
          * @enum {string}
          */
         readonly ReadState: "unread" | "read" | "presumed_read" | "unknown";
+        /**
+         * @description What is wrong with the site. A visitor chooses one of them.
+         * @enum {string}
+         */
+        readonly Reason: "phishing" | "malware" | "illegal" | "rights" | "other";
         /** @description `POST /api/v1/account/recovery-codes`: the one time the codes are shown. */
         readonly RecoveryCodes: {
             /**
@@ -4022,6 +4141,102 @@ export interface components {
             readonly id: string;
             /** @description What the browser shows: the same host. */
             readonly name: string;
+        };
+        /** @description A case with its reports. */
+        readonly ReportCaseDocument: components["schemas"]["ReportCaseSummary"] & {
+            /**
+             * Format: int64
+             * @description How many others there were; only their number is kept.
+             */
+            readonly not_kept: number;
+            /** @description The first reports, the oldest first. */
+            readonly reports: readonly components["schemas"]["ReportDocument"][];
+        };
+        /** @description Everything that was reported about one site until a moderator dealt with it, without the reports themselves. */
+        readonly ReportCaseSummary: {
+            /**
+             * @description The address of the site when it was reported first.
+             * @example garden.example.org
+             */
+            readonly address: string;
+            /**
+             * Format: int64
+             * @description How many reports there were.
+             */
+            readonly count: number;
+            /** @description The entity tag. It changes with every report that is kept. */
+            readonly etag: string;
+            /** @description When the first one came (RFC 3339, UTC). */
+            readonly first_reported_at: string;
+            readonly handling?: components["schemas"]["HandlingDocument"] | null;
+            /**
+             * Format: int64
+             * @description Never used again.
+             * @example 12
+             */
+            readonly id: number;
+            /** @description When the last one came. */
+            readonly last_reported_at: string;
+            /** @description The reasons in the reports that are kept, each once. */
+            readonly reasons: readonly components["schemas"]["Reason"][];
+            readonly site?: components["schemas"]["ReportedSite"] | null;
+        };
+        /** @description One report. It proves nothing about who sent it, and a script of the site itself can send some. */
+        readonly ReportDocument: {
+            /** @description What somebody wrote about it, or nothing. Plain text of a stranger: never markup, and links in it can lead anywhere. */
+            readonly note: string;
+            /** @description What is wrong, as somebody chose it. */
+            readonly reason: components["schemas"]["Reason"];
+            /** @description When (RFC 3339, UTC). */
+            readonly reported_at: string;
+        };
+        /** @description A site as a moderator sees it. */
+        readonly ReportedSite: {
+            /**
+             * @description Where it is.
+             * @example garden.example.org
+             */
+            readonly address: string;
+            /** @description Since when it is blocked (RFC 3339, UTC); absent: it is not. */
+            readonly blocked_since?: string | null;
+            /** @description For `If-Match` when the block is ended. */
+            readonly etag: string;
+            /** @description Whether visitors have to give a password. */
+            readonly has_password: boolean;
+            /**
+             * Format: int64
+             * @description Its id.
+             * @example 7
+             */
+            readonly id: number;
+            /**
+             * @description The login name of the owner; absent for a site of nobody.
+             * @example alice
+             */
+            readonly owner?: string | null;
+            /** @description Its state without the block. */
+            readonly state: components["schemas"]["SiteState"];
+            /** @description Who gets it. */
+            readonly visibility: components["schemas"]["Visibility"];
+        };
+        /** @description The answer to [`HandleReportRequest`]. */
+        readonly ReportHandled: {
+            /** @description The case as it is now (or would be). */
+            readonly case: components["schemas"]["ReportCaseDocument"];
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+        };
+        /** @description `GET /api/v1/admin/reports`. */
+        readonly ReportList: {
+            /** @description The cases: open ones, the oldest first, or handled ones, the newest first. */
+            readonly cases: readonly components["schemas"]["ReportCaseSummary"][];
+            /** @description Whether reports arrive at all. */
+            readonly intake: components["schemas"]["Intake"];
+            /**
+             * Format: int64
+             * @description The `after` of the next page; absent on the last one.
+             */
+            readonly next?: number | null;
         };
         /**
          * @description `PublicKeyCredentialRequestOptionsJSON`: hand it to
@@ -4524,6 +4739,25 @@ export interface components {
             /** @description What the archive came to. */
             readonly archive: components["schemas"]["ArchiveDocument"];
         };
+        /** @description The answer to the end of a block. */
+        readonly SiteBlockEnded: {
+            /** @description Whether this was a dry run (then it is still blocked). */
+            readonly dry_run: boolean;
+            /** @description The site as it is now (or would be). It is online when its `state` is `published` and nothing else keeps it offline. */
+            readonly site: components["schemas"]["ReportedSite"];
+        };
+        /** @description `GET /api/v1/admin/site-blocks`. */
+        readonly SiteBlockList: {
+            /**
+             * Format: int64
+             * @description The `after` of the next page; absent on the last one.
+             */
+            readonly next?: number | null;
+            /** @description The blocked sites, by id. */
+            readonly sites: readonly components["schemas"]["ReportedSite"][];
+            /** @description The ids of blocked sites on this page that cannot be read. */
+            readonly unreadable?: readonly number[];
+        };
         /** @description A site as `GET` returns it: the writable shape plus `meta`. */
         readonly SiteDocument: components["schemas"]["SiteSpec"] & {
             /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
@@ -4548,6 +4782,8 @@ export interface components {
              * @example garden.example.org
              */
             readonly address: string;
+            /** @description A moderator took the site down at this time (RFC 3339, UTC): it is offline, whatever its state is, until a moderator ends that. Absent: nobody did. */
+            readonly blocked_since?: string | null;
             /** @description When its time is over (RFC 3339, UTC); absent for one that is permanent, and for one that was never published. */
             readonly expires_at?: string | null;
             /** @description Whether visitors have to give a password. Nobody is shown which. */
@@ -4567,7 +4803,7 @@ export interface components {
             readonly owner?: string | null;
             /**
              * @description `draft`: never published. `published`: online, unless its zone is switched off, its account disabled or
-             *     `hosting_lost` over. `expired`: its
+             *     `hosting_lost` over, or `blocked_since` is there. `expired`: its
              *     end has come; a new end brings it back until it is deleted. `unpublished`: somebody took it offline.
              */
             readonly state: components["schemas"]["SiteState"];
@@ -7432,6 +7668,232 @@ export interface operations {
             };
         };
     };
+    readonly listReports: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Continue after this case (`next` of the page before) */
+                readonly after?: number;
+                /** @description Cases on the page, 1 to 200 (default 50) */
+                readonly limit?: number;
+                /** @description `open` (default): the reports that wait for a moderator, the oldest first. `handled`: the others, the newest first */
+                readonly state?: string;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description A page of the reported sites */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ReportList"];
+                };
+            };
+            /** @description Invalid query (an unknown or repeated parameter, a value that is not allowed) */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission moderation:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getReport: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /** @description The id of the case */
+                readonly id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The case with its reports */
+            readonly 200: {
+                headers: {
+                    /** @description Entity tag of the case */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ReportCaseDocument"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission moderation:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such case */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly handleReport: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Check only, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag matches: no report came in since the case was read. Leave it out to take a site down, or reports that keep coming hold that up */
+                readonly "If-Match"?: string | null;
+                /** @description Write only if the current ETag does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /** @description The id of the case */
+                readonly id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["HandleReportRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The case is closed (or a dry run). With `take_down` its site is blocked: it is offline until a moderator ends that, whatever its owner does. A report after this opens a new case */
+            readonly 200: {
+                headers: {
+                    /** @description Entity tag of the case */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ReportHandled"];
+                };
+            };
+            /** @description Malformed header, query or body */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission moderation:write, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such case */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Somebody has dealt with it already, or the site to take down is deleted (conflict) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is no JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly getSecretsStatus: {
         readonly parameters: {
             readonly query?: never;
@@ -7813,6 +8275,136 @@ export interface operations {
                 };
             };
             /** @description If-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly listSiteBlocks: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Continue after this site (`next` of the page before) */
+                readonly after?: number;
+                /** @description Sites on the page, 1 to 200 (default 50) */
+                readonly limit?: number;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description A page of the sites that a moderator took down */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteBlockList"];
+                };
+            };
+            /** @description Invalid query (an unknown or repeated parameter, a value that is not allowed) */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission moderation:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly endSiteBlock: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Check only, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag of the site matches */
+                readonly "If-Match"?: string | null;
+                /** @description Write only if the current ETag of the site does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /** @description The id of the site */
+                readonly site: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Not blocked any more (or a dry run). It is online again when its state is `published` and nothing else keeps it offline */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteBlockEnded"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission moderation:write, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such site, or it is not blocked */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
             readonly 412: {
                 headers: {
                     readonly [name: string]: unknown;

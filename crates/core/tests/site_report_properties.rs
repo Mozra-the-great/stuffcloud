@@ -47,7 +47,7 @@ proptest! {
             prop_assert!(!note.chars().any(|c| c != '\n' && is_hidden_char(c)));
             prop_assert_eq!(note.trim(), &note);
             // Cleaning a clean note changes nothing.
-            prop_assert_eq!(note_of(&note).as_ref(), Some(&note));
+            prop_assert_eq!(note_of(&note), Some(note.clone()));
             let report = Report { host: "a.example.org".to_owned(), reason, note, at };
             let file = report.to_file();
             prop_assert!(file.len() <= MAX_FILE_BYTES);

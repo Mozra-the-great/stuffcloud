@@ -75,6 +75,7 @@ pub mod site_files;
 pub mod site_life;
 pub mod site_passwords;
 pub mod site_reads;
+pub mod site_reports;
 pub mod site_texts;
 pub mod sites;
 pub mod store;
@@ -161,6 +162,10 @@ pub use site_passwords::{
 pub use site_reads::{
     EdgeOrigin, SITE_TEXT_CONFIRMED_UNREAD, SITE_TEXT_PRESUMED_READ, SITE_TEXT_READ,
     SITE_TEXT_READ_UNKNOWN, WIPE_AFTER_MS,
+};
+pub use site_reports::{
+    CASE_PURGE_BATCH, CASES_KEPT_MS, CasePage, CaseStep, Handling, KeptReport, REPORT_HANDLED,
+    REPORT_KIND, REPORTS_KEPT, REPORTS_PER_CASE, ReportCase, SITE_BLOCKED, SITE_RELEASED, Taken,
 };
 pub use site_texts::{NewText, TextStart};
 pub use sites::{

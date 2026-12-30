@@ -62,7 +62,7 @@ pub(crate) fn answers_for_routes(ctx: &WriteContext) {
 }
 
 /// Notes a committed change that decides about sites without a write to them, and the answer to it: one of an account that has
-/// some, of the keys of `edge`, or of the settings group `texts`. The hooks do not count it: they watch the zones, the sites and the days that sites stay online without a right, and accounts are written at
+/// some, of the keys of `edge`, or of the settings group `texts`. The hooks do not count it: they watch the zones, the sites, the days that sites stay online without a right and the blocks, and accounts are written at
 /// every turn for other reasons.
 pub(crate) fn moved_sites(ctx: &WriteContext) {
     if !ctx.dry_run {
@@ -88,7 +88,7 @@ pub(crate) fn moves_routes(resource: (&str, &str), written: bool, ctx: &WriteCon
 pub(crate) fn watch(conn: &mut Connection) -> Result<(), DbError> {
     conn.update_hook(Some(
         |_action: Action, _database: &str, table: &str, _row| {
-            if matches!(table, "zones" | "sites" | "hosting_periods") {
+            if matches!(table, "zones" | "sites" | "hosting_periods" | "site_blocks") {
                 WRITTEN.set(true);
             }
         },
@@ -183,10 +183,12 @@ struct Route {
 /// that, so it is as before once the account is enabled. The same holds for a site whose owner lost the right to host it more
 /// than seven days ago ([ADR 0078]). `?3` is for the pass that could not write that: at this time a site is over by its end alone; `i64::MIN`
 /// while the last pass succeeded. **Only a published site has a file** ([ADR 0056]): the files of
-/// one in any other state may lie in their place. What else keeps a site offline (a block, #55) is one more condition here.
+/// one in any other state may lie in their place. **A site that a moderator blocked is not served** ([ADR 0082]). What else keeps a site offline is one
+/// more condition here.
 ///
 /// **A text loads pictures only while the admin allows them** ([ADR 0068]), whatever is in its page. When the setting cannot be read, none does.
 ///
+/// [ADR 0082]: https://github.com/Mozra-the-great/stuffcloud/blob/main/docs/adr/0082-reports-about-sites.md
 /// [ADR 0078]: https://github.com/Mozra-the-great/stuffcloud/blob/main/docs/adr/0078-sites-without-the-right-to-host.md
 /// [ADR 0068]: https://github.com/Mozra-the-great/stuffcloud/blob/main/docs/adr/0068-pictures-in-texts.md
 /// [ADR 0056]: https://github.com/Mozra-the-great/stuffcloud/blob/main/docs/adr/0056-the-life-of-a-site.md
@@ -200,6 +202,7 @@ const SERVED: &str = "SELECT zones.site_base, zones.interstitial, zones.public_s
               SELECT 1 FROM users WHERE users.id = sites.owner_id AND users.disabled_at IS NOT NULL)
           AND NOT EXISTS (
               SELECT 1 FROM hosting_periods h WHERE h.site_id = sites.id AND (h.over_after IS NOT NULL OR h.ends_at <= ?3))
+          AND NOT EXISTS (SELECT 1 FROM site_blocks b WHERE b.site_id = sites.id)
           LEFT JOIN site_texts ON site_texts.site_id = sites.id
      WHERE zones.enabled = 1 AND (?1 IS NULL OR sites.owner_id = ?1)";
 

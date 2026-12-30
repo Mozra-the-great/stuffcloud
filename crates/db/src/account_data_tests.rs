@@ -239,6 +239,20 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
         &[&id, &(NOW + 39)],
     );
     run(
+        "INSERT INTO site_blocks (site_id, blocked_at) SELECT id, ?2 FROM sites WHERE owner_id = ?1",
+        &[&id, &(NOW + 40)],
+    );
+    run(
+        "INSERT INTO report_cases (site_id, owner_id, address, opened_at, last_at, not_kept)
+         SELECT id, owner_id, ?2, ?3, ?4, 4725 FROM sites WHERE owner_id = ?1",
+        &[&id, &format!("{name}-reported"), &(NOW + 41), &(NOW + 42)],
+    );
+    run(
+        "INSERT INTO site_reports (case_id, file_id, reason, note, reported_at)
+         SELECT id, zeroblob(8) || CAST(printf('%08d', id) AS BLOB), 'other', ?2, ?3 FROM report_cases WHERE owner_id = ?1",
+        &[&id, &format!("{name}-report"), &(NOW + 43)],
+    );
+    run(
         "INSERT INTO site_removals (site_base, name, owner_id, requested_at)
          VALUES ('example.org', ?1, ?2, ?3)",
         &[&format!("removed{first}"), &id, &(NOW + 36)],
@@ -502,6 +516,7 @@ fn an_account_is_read_with_all_that_is_stored_about_it() {
             over: false,
         })
     );
+    assert_eq!(site.blocked_at, Some(NOW + 40));
     has_text(site);
     has_usage(site);
     assert_eq!(

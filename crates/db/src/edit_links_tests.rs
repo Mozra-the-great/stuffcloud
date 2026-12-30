@@ -370,6 +370,11 @@ fn a_link_opens_only_a_text_that_is_served() {
             ),
             "DELETE FROM hosting_periods".to_owned(),
         ),
+        // A moderator blocked it (ADR 0082).
+        (
+            format!("INSERT INTO site_blocks (site_id, blocked_at) VALUES ({}, 1)", scene.garden),
+            "DELETE FROM site_blocks".to_owned(),
+        ),
     ] {
         scene.sql(&change);
         assert!(!scene.opens(1, NOW), "{change}");

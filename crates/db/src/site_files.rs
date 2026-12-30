@@ -252,6 +252,16 @@ impl Database {
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn sites_page(&self, whose: Whose, query: &SiteQuery) -> Result<SitePage, DbError> {
+        self.sites_where("1", whose, query)
+    }
+
+    /// The same, of those for which `condition` holds on `b` (the block of the site) too.
+    pub(crate) fn sites_where(
+        &self,
+        condition: &str,
+        whose: Whose,
+        query: &SiteQuery,
+    ) -> Result<SitePage, DbError> {
         let owner = match whose {
             Whose::Account(user_id) => Some(user_id),
             Whose::Everybody => None,
@@ -261,8 +271,10 @@ impl Database {
         // One more says whether there is another page.
         let (sites, unreadable) = select_readable(
             &conn,
-            "WHERE s.id > ?1 AND (?2 IS NULL OR s.owner_id = ?2)
-                 AND (?4 IS NULL OR (h.lost_at IS NOT NULL) = ?4) ORDER BY s.id LIMIT ?3",
+            &format!(
+                "WHERE {condition} AND s.id > ?1 AND (?2 IS NULL OR s.owner_id = ?2)
+                 AND (?4 IS NULL OR (h.lost_at IS NOT NULL) = ?4) ORDER BY s.id LIMIT ?3"
+            ),
             params![
                 query.after,
                 owner,

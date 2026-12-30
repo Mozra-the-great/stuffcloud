@@ -41,12 +41,21 @@ impl Default for CaseQuery {
     }
 }
 
-/// The parameters of the list; the command line takes the same as options.
-pub const PARAMETERS: [Parameter; 3] = [
-    Parameter::new("state", "open or handled"),
-    Parameter::new("after", "the id a page continues after"),
-    Parameter::new("limit", PAGE_RULE),
-];
+const AFTER: Parameter = Parameter::new("after", "the id a page continues after");
+const LIMIT: Parameter = Parameter::new("limit", PAGE_RULE);
+
+/// The parameters of the queue; the command line takes the same as options.
+pub const CASE_PARAMETERS: [Parameter; 3] =
+    [Parameter::new("state", "open or handled"), AFTER, LIMIT];
+
+/// Those of the list of blocked sites.
+pub const BLOCK_PARAMETERS: [Parameter; 2] = [AFTER, LIMIT];
+
+/// An id: digits only.
+fn id(value: &str) -> Option<i64> {
+    let digits = value.bytes().all(|byte| byte.is_ascii_digit());
+    value.parse().ok().filter(|_id| digits)
+}
 
 impl CaseQuery {
     /// Sets the parameter `name` to the decoded `value`, for the query string and for the options of the command line.
@@ -55,7 +64,7 @@ impl CaseQuery {
     ///
     /// [`ListQueryError::Unknown`] and [`ListQueryError::Invalid`].
     pub fn set(&mut self, name: &str, value: &str) -> Result<(), ListQueryError> {
-        let known = find(&PARAMETERS, name)?;
+        let known = find(&CASE_PARAMETERS, name)?;
         let invalid = ListQueryError::Invalid(known);
         match known.name {
             "state" => {
@@ -65,10 +74,7 @@ impl CaseQuery {
                     _ => return Err(invalid),
                 }
             }
-            "after" => {
-                let digits = value.bytes().all(|byte| byte.is_ascii_digit());
-                self.after = Some(value.parse().ok().filter(|_id| digits).ok_or(invalid)?);
-            }
+            "after" => self.after = Some(id(value).ok_or(invalid)?),
             _ => self.limit = page(value).ok_or(invalid)?,
         }
         Ok(())
@@ -81,7 +87,58 @@ impl CaseQuery {
     /// See [`ListQueryError`].
     pub fn parse(query: Option<&str>) -> Result<Self, ListQueryError> {
         let mut parsed = Self::default();
-        read(query, &PARAMETERS, |name, value| parsed.set(name, value))?;
+        read(query, &CASE_PARAMETERS, |name, value| {
+            parsed.set(name, value)
+        })?;
+        Ok(parsed)
+    }
+}
+
+/// The query string of the list of blocked sites, by id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockQuery {
+    /// Continue after the site with this id, which need not be blocked any more.
+    pub after: i64,
+    /// Most of them to return, 1 to [`crate::list_query::MAX_PAGE`].
+    pub limit: u16,
+}
+
+impl Default for BlockQuery {
+    fn default() -> Self {
+        Self {
+            after: 0,
+            limit: DEFAULT_PAGE,
+        }
+    }
+}
+
+impl BlockQuery {
+    /// Sets the parameter `name` to the decoded `value`, for the query string and for the options of the command line.
+    ///
+    /// # Errors
+    ///
+    /// [`ListQueryError::Unknown`] and [`ListQueryError::Invalid`].
+    pub fn set(&mut self, name: &str, value: &str) -> Result<(), ListQueryError> {
+        let known = find(&BLOCK_PARAMETERS, name)?;
+        let invalid = ListQueryError::Invalid(known);
+        if known.name == AFTER.name {
+            self.after = id(value).ok_or(invalid)?;
+        } else {
+            self.limit = page(value).ok_or(invalid)?;
+        }
+        Ok(())
+    }
+
+    /// Parses the query string (`None`: the URL had no `?`).
+    ///
+    /// # Errors
+    ///
+    /// See [`ListQueryError`].
+    pub fn parse(query: Option<&str>) -> Result<Self, ListQueryError> {
+        let mut parsed = Self::default();
+        read(query, &BLOCK_PARAMETERS, |name, value| {
+            parsed.set(name, value)
+        })?;
         Ok(parsed)
     }
 }
@@ -166,6 +223,33 @@ mod tests {
         assert!(CaseQuery::parse(Some("limit=0")).is_err());
         assert!(CaseQuery::parse(Some("limit=201")).is_err());
         assert!(CaseQuery::parse(Some("host=a")).is_err());
+    }
+
+    #[test]
+    fn the_query_of_the_blocked_sites() {
+        let first = BlockQuery {
+            after: 0,
+            limit: 50,
+        };
+        assert_eq!(BlockQuery::parse(None), Ok(first));
+        assert_eq!(
+            BlockQuery::parse(Some("after=7&limit=1")),
+            Ok(BlockQuery { after: 7, limit: 1 })
+        );
+        for (query, message) in [
+            (
+                "after=x",
+                "parameter \"after\" must be the id a page continues after",
+            ),
+            (
+                "limit=0",
+                "parameter \"limit\" must be a number from 1 to 200",
+            ),
+        ] {
+            let error = BlockQuery::parse(Some(query)).unwrap_err();
+            assert_eq!(error.to_string(), message, "{query}");
+        }
+        assert!(BlockQuery::parse(Some("state=open")).is_err());
     }
 
     #[test]

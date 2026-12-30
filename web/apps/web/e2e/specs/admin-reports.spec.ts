@@ -62,7 +62,9 @@ test('a moderator takes a site down and releases it, with the keyboard alone', a
   await a11y.check(page, 'admin area of a moderator');
   await page.getByRole('link', { name: 'Reports', exact: true }).focus();
   await page.keyboard.press('Enter');
-  const row = page.getByRole('row', { name: /^garden\.example\.org/ });
+  const row = page.getByRole('row').filter({
+    has: page.getByRole('rowheader', { name: 'garden.example.org', exact: true }),
+  });
   await expect(row).toContainText('Phishing or fraud, Something else');
   await a11y.check(page, 'open reports');
   await attachScreenshot(page, testInfo, 'admin-reports');

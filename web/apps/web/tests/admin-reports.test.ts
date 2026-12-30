@@ -35,7 +35,7 @@ import {
   type FakeServer,
 } from './account-helpers.ts';
 import { alertText, open, press, type Opened } from './account-page.ts';
-import { settle } from './app-helpers.ts';
+import { must, settle } from './app-helpers.ts';
 
 // What visitors reported about sites, and the sites that a moderator took down (#55, ADR 0082).
 
@@ -378,8 +378,10 @@ describe('the page', () => {
   };
   const status = (): string =>
     document.querySelector('main .k-status-message[role="status"]')?.textContent.trim() ?? '';
+  const rowOf = (name: string): HTMLElement =>
+    must(screen.getByRole('rowheader', { name }).closest('tr'));
   const cells = (): string[] =>
-    within(screen.getByRole('row', { name: /^garden\.example\.org/ }))
+    within(rowOf('garden.example.org'))
       .getAllByRole('cell')
       .map((cell) => cell.textContent.trim());
   const facts = (): string[] =>
@@ -750,7 +752,7 @@ describe('the page', () => {
     await heading('Blocked sites');
     await screen.findByRole('row', { name: /garden/ });
     expect(cells()).toEqual(['bob', 'Online', when(LAST), 'Release']);
-    expect(screen.getByRole('row', { name: /^b\.example\.org/ }).textContent).toContain('Nobody');
+    expect(rowOf('b.example.org').textContent).toContain('Nobody');
     expect(screen.getByText(/^A moderator took these sites down/)).toBeTruthy();
     expect(screen.getByText('The server cannot read 1 more site of this page.')).toBeTruthy();
     await press(user, 'Release garden.example.org');

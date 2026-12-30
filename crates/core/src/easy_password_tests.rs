@@ -324,9 +324,11 @@ fn the_lists_are_written_as_they_are_compared() {
     }
 }
 
-/// How often the check of one password looks at a piece (`Parts::cover`).
-fn work(password: &str, names: &[&str]) -> usize {
-    let parts = Parts::of(&without_separators(fold(password)), names);
+/// How often the check of one password looks at a piece (`Parts::cover`), and its verdict. As `easy_to_guess`, but the password is
+/// taken apart once for both: that is most of the time under Miri.
+fn work(password: &str, names: &[&str]) -> (usize, bool) {
+    let password = without_separators(fold(password));
+    let parts = Parts::of(&password, names);
     let count = |pieces: &[Vec<Piece>]| pieces.iter().map(Vec::len).sum::<usize>();
     // Twice without looking for a word, and once for each ordinary one between its places.
     let common = count(&parts.common);
@@ -334,7 +336,8 @@ fn work(password: &str, names: &[&str]) -> usize {
         .ordinary
         .iter()
         .flat_map(|word| [count(word), count(&parts.common[span(word)])]);
-    words.chain([common, common]).sum()
+    let easy = repeats_a_unit(&password) || parts.cover();
+    (words.chain([common, common]).sum(), easy)
 }
 
 #[test]
@@ -398,9 +401,8 @@ fn the_work_for_one_password_is_bounded() {
         ("a repetition", fill("a", 256), lengths("a")),
     ] {
         let names = ["alice", name.as_str(), "cloud.example.org"];
-        let work = work(&password, &names);
+        let (work, _verdict) = work(&password, &names);
         assert!(work <= 25_000, "{what}: {work}");
-        let _verdict = easy_to_guess(&password, &names);
     }
 }
 
@@ -428,9 +430,9 @@ fn the_most_work_that_was_found_is_bounded() {
     ] {
         let between = "1".repeat(MAX_PASSWORD_CHARS - before.len() - after.len());
         let password = format!("{before}{between}{after}");
-        let work = work(&password, &names);
+        let (work, easy) = work(&password, &names);
         assert!((least..=most).contains(&work), "{before} {after}: {work}");
-        assert!(!easy_to_guess(&password, &names), "{before} {after}");
+        assert!(!easy, "{before} {after}");
     }
 }
 

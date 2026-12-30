@@ -54,6 +54,10 @@ class Limits(unittest.TestCase):
     def test_every_job_has_its_own(self) -> None:
         self.assertEqual(job_times.limits(WORKFLOW), {"one": 100, "two-b": 5})
 
+    def test_the_jobs_begin_at_the_first_line_that_says_so(self) -> None:
+        again = f"{WORKFLOW}\njobs:\n  three:\n    timeout-minutes: 9\n"
+        self.assertEqual(job_times.limits(again), {"one": 100, "two-b": 5, "three": 9})
+
     def test_a_job_without_one_and_a_text_without_jobs_are_errors(self) -> None:
         with self.assertRaises(job_times.TimesError) as caught:
             job_times.limits("on: x\njobs:\n  one:\n    steps:\n      - timeout-minutes: 7\n")

@@ -125,7 +125,7 @@ everybody for a site":
 1. This decision, `crates/edge`, `crates/edge-db`, the image and its tests. Done (#509). They are in use since part 2.
 2. Done with [ADR 0063](0063-the-password-of-a-site.md): `app` writes the file (directory, lock, order, marks, keys, command), `edge` joins the dev stack with a user of its own, and `docker/caddy/Caddyfile.dev` gets the global options that the head of `serving.caddy` names; with the password of #53 in API and CLI
    (its page comes with #58), and the cookie on the privacy page.
-3. Reports: the form, the directory for them, the way into the queue of [#55](https://github.com/Mozra-the-great/stuffcloud/issues/55).
+3. Reports (#55): done with [ADR 0082](0082-reports-about-sites.md), which changes one detail of decision 14: `app` leaves files alone that do not have the name of a report.
 4. Burn after reading (#53): done with [ADR 0074](0074-a-text-that-can-be-read-once.md), which changes details of decisions 5, 14 and 15: `app` leaves files alone that are no marks, the marks need no largest number, and after a restore the texts are closed until the operator says what they are, instead of counting as read at once.
 
 ## Consequences

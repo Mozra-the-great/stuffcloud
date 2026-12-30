@@ -144,6 +144,9 @@ fn provider_request(path: &str, method: &str) -> (Option<&'static str>, Option<V
     }
 }
 
+/// What the paths have that [`site_request`] knows.
+const SITES: [&str; 3] = ["/sites", "/admin/reports/", "/admin/site-blocks/"];
+
 /// [`write_request`] for the routes of sites: `alice` has `garden`, which is online and has a new version, and `lawn`, which is a text.
 fn site_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value>) {
     match (path, method) {
@@ -229,6 +232,13 @@ fn site_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value
             None,
         ),
         ("/api/v1/admin/sites/{id}", "DELETE") => (Some("/api/v1/admin/sites/1"), None),
+        ("/api/v1/admin/reports/{id}/handle", "POST") => (
+            Some("/api/v1/admin/reports/1/handle"),
+            Some(json!({"take_down": true})),
+        ),
+        ("/api/v1/admin/site-blocks/{site}", "DELETE") => {
+            (Some("/api/v1/admin/site-blocks/2"), None)
+        }
         ("/api/v1/admin/sites/{id}/take-down", "POST") => {
             (Some("/api/v1/admin/sites/1/take-down"), None)
         }
@@ -430,13 +440,8 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ("/api/v1/tokens/{name}", "PUT") => (Some("/api/v1/tokens/new"), Some(token)),
         ("/api/v1/tokens/{name}", "DELETE") => (Some("/api/v1/tokens/own"), None),
         ("/api/v1/tokens/{name}/rotate", "POST") => (Some("/api/v1/tokens/own/rotate"), None),
-        (path, method) if path.contains("/sites") => site_request(path, method),
-        ("/api/v1/admin/reports/{id}/handle", "POST") => (
-            Some("/api/v1/admin/reports/1/handle"),
-            Some(json!({"take_down": true})),
-        ),
-        ("/api/v1/admin/site-blocks/{site}", "DELETE") => {
-            (Some("/api/v1/admin/site-blocks/2"), None)
+        (path, method) if SITES.iter().any(|part| path.contains(part)) => {
+            site_request(path, method)
         }
         (
             "/api/v1/admin/pass-keys/replace"

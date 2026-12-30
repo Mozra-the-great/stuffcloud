@@ -45,6 +45,10 @@ class Edge:
         self.marks = pathlib.Path(tempfile.mkdtemp(prefix="stuffcloud-marks-"))
         os.chown(self.marks, -1, GROUP)
         self.marks.chmod(0o770)
+        # Where it leaves the reports about sites (ADR 0082).
+        self.reports = pathlib.Path(tempfile.mkdtemp(prefix="stuffcloud-reports-"))
+        os.chown(self.reports, -1, GROUP)
+        self.reports.chmod(0o770)
         self.lan, self.tunnel = free_ports(2)
         self.log = tempfile.TemporaryFile()  # noqa: SIM115
 
@@ -64,6 +68,7 @@ class Edge:
         environment = {
             "STUFFCLOUD_EDGE_DIR": str(self.directory),
             "STUFFCLOUD_EDGE_MARKS_DIR": str(self.marks),
+            "STUFFCLOUD_EDGE_REPORTS_DIR": str(self.reports),
             "STUFFCLOUD_EDGE_LAN_LISTEN": f"127.0.0.1:{self.lan}",
             "STUFFCLOUD_EDGE_TUNNEL_LISTEN": f"127.0.0.1:{self.tunnel}",
             "STUFFCLOUD_LOG_LEVEL": "debug",
@@ -75,7 +80,7 @@ class Edge:
         return [
             "docker", "run", "--rm", "--network", "host", "--user", f"65531:{GROUP}", "--read-only", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges:true", "--volume", f"{self.directory}:{self.directory}:ro",
-            "--volume", f"{self.marks}:{self.marks}", *options, image, "serve",
+            "--volume", f"{self.marks}:{self.marks}", "--volume", f"{self.reports}:{self.reports}", *options, image, "serve",
         ], {}
 
     def start(self) -> None:
@@ -110,6 +115,15 @@ def view(listener: Listener, name: str, body: bytes = b"read=once", client: str 
         "Cf-Connecting-Ip": client, **{key.replace("_", "-"): value for key, value in more.items()},
     }
     return ask(listener, host(name), "/.stuffcloud/view", "POST", headers, body, source=CONNECTOR)
+
+
+def report(listener: Listener, name: str, body: bytes = b"reason=phishing&note=", client: str = "192.0.2.1", **more: str) -> Answer:
+    """What the form to report a site sends."""
+    headers = {
+        "Origin": f"https://{host(name)}", "Sec-Fetch-Site": "same-origin", "Content-Type": "application/x-www-form-urlencoded",
+        "Cf-Connecting-Ip": client, **{key.replace("_", "-"): value for key, value in more.items()},
+    }
+    return ask(listener, host(name), "/.stuffcloud/report", "POST", headers, body, source=CONNECTOR)
 
 
 def unlock(listener: Listener, name: str, word: str = WORD, client: str = "192.0.2.1", **more: str) -> Answer:

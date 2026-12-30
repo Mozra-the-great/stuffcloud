@@ -86,6 +86,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0077](0077-a-second-factor-that-the-instance-asks-for.md) | A setting asks admins or everybody for a second factor: without one an account sets one up, logs out or deletes itself, and nothing else; a passkey counts, what the provider says about its login does not; whoever turns it on needs one | Accepted | 2026-12-27 |
 | [0078](0078-sites-without-the-right-to-host.md) | A site whose owner may no longer host it stays online for seven more days; the right is compared every minute, the time is used up once, and nothing is deleted | Accepted | 2026-12-29 |
 | [0080](0080-a-deadline-for-the-second-factor.md) | Whoever lacks the second factor the instance asks for has 30 days for it by default, counted only while the app runs; then the account is locked until an admin releases it, and the last usable admin never is | Accepted | 2026-12-30 |
+| [0082](0082-reports-about-sites.md) | Reports about sites: `edge` leaves each as a file, `app` makes cases of them for the moderators; a site that a moderator takes down is blocked, whatever its owner does | Accepted | 2026-12-30 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

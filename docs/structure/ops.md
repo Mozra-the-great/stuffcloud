@@ -23,8 +23,8 @@
 - `caddy/Dockerfile`: web build baked in
 - `caddy/serving.caddy`: generated: what Caddy serves and with which headers, ADR 0049
 - `caddy/sites/`: three made-up sites
-- `edge/Dockerfile`: distroless, non-root, writes only empty marks into `STUFFCLOUD_EDGE_MARKS_DIR`, and has no
-  directory for them in the image; ADR 0060, ADR 0074
+- `edge/Dockerfile`: distroless, non-root, writes only empty marks into `STUFFCLOUD_EDGE_MARKS_DIR` and reports into
+  `STUFFCLOUD_EDGE_REPORTS_DIR`, and has no directory for them in the image; ADR 0060, ADR 0074, ADR 0082
 
 ## `.github/` and `.claude/`
 
@@ -74,6 +74,7 @@ Headers, content types and isolation of the serving layer against a real Caddy (
 - `password-hash.txt`: the password of `test_edge.py`, hashed; a test in `crates/edge` compares it
 - `test_edge.py`: sites with a password behind the real Caddy and the real `edge`
 - `test_hosting.py`: the life of a site with the real app and the real Caddy, up to the deletion of the account
+- `test_reports.py`: a report about a site, from the visitor to the block, with the real app, `edge` and Caddy; ADR 0082
 - `test_serving.py`: the tests
 - `test_site_passwords.py`: the password of a site with the real app, `edge` and Caddy; ADR 0063
 - `test_slow_clients.py`: half requests by the hundred, with the real app behind the real Caddy; ADR 0070

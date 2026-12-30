@@ -56,6 +56,7 @@ SQLite (rusqlite, WAL).
 - `site_passwords.rs`: the hash of the password of a site, what `edge` is told, the marks of its file; ADR 0063
 - `site_reads.rs`: which texts were read that could be read once, when their files go, which file of `edge` is ours; ADR
   0074
+- `site_reports.rs`: the reports about sites as cases, what came of them, the block of a site; ADR 0082
 - `site_texts.rs`: which sites are texts, the version of one, which pages are old; ADR 0067
 - `sites.rs`: names, visibility and holds of sites, names per account; ADR 0047
 - `zones.rs`: zones and what a write would strand

@@ -117,7 +117,7 @@ fn the_operator_takes_a_site_down_and_ends_that() {
     let actions = actions(&db);
     for action in ["report.handled", "site.blocked", "site.released"] {
         let row = actions.iter().find(|(name, _, _)| name == action).unwrap();
-        assert_eq!((row.1.as_str(), row.2.as_deref()), ("1", Some("operator")));
+        assert_eq!((row.1.as_str(), row.2.as_deref()), ("1", None));
     }
 }
 

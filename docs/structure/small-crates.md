@@ -13,6 +13,7 @@ visitor sends is parsed in `crates/core`. `app` writes its file (ADR 0063). Oper
 - `src/limits.rs`: attempts of clients, lines and sites, in memory and without addresses; password checks, a few at
   once and one of each site
 - `src/logging.rs`: the log; no site, address, path or cookie is in it
+- `src/report_limits.rs`: how often somebody can report a site, in memory and without addresses; ADR 0082
 - `src/server.rs`: one listener for each of Caddy's, limits of time, size and connections
 - `src/service.rs`: what a request gets; method and path count as they arrive
 - `tests/common/`: one side with a real listener
@@ -22,11 +23,12 @@ visitor sends is parsed in `crates/core`. `app` writes its file (ADR 0063). Oper
 
 ## `crates/edge-db`
 
-The file that `app` writes for `edge` (ADR 0060, ADR 0063): replaced as a whole, never changed. Nothing about accounts,
-sessions or files belongs in it.
+The file that `app` writes for `edge` (ADR 0060, ADR 0063): replaced as a whole, never changed. Nothing about accounts, sessions or files belongs in it.
+And the files that `edge` leaves for `app`: the marks (ADR 0074) and the reports (ADR 0082).
 
 - `src/lib.rs`: writer and reader; an error means that nobody gets in
 - `src/marks.rs`: the empty files that `edge` makes for texts that were read; ADR 0074
+- `src/reports.rs`: the files in which `edge` leaves reports about sites, never more than there is place for; ADR 0082
 - `src/schema.sql`: the schema; a change raises `FORMAT`
 
 ## `crates/mail`

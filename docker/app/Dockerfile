@@ -9,8 +9,10 @@
 # The runtime image has no shell and no package manager; it runs as the distroless `nonroot`
 # user (65532). The compose service adds the read-only root filesystem, `cap_drop: ALL` and
 # `no-new-privileges`; only /data (the database), /sites (the files of hosted sites), /routes (which
-# of them are served) and /edge (which of them have a password) are writable, and /marks (what `edge` notes about texts that were read).
-# A deployment mounts all of them and sets STUFFCLOUD_SITES_DIR, STUFFCLOUD_ROUTES_DIR, STUFFCLOUD_EDGE_DIR and STUFFCLOUD_EDGE_MARKS_DIR when it hosts sites (docs/EDGE.md).
+# of them are served) and /edge (which of them have a password) are writable, and /marks and /reports (what `edge`
+# notes about texts that were read, and the reports about sites that it leaves).
+# A deployment mounts all of them and sets STUFFCLOUD_SITES_DIR, STUFFCLOUD_ROUTES_DIR, STUFFCLOUD_EDGE_DIR, STUFFCLOUD_EDGE_MARKS_DIR and
+# STUFFCLOUD_EDGE_REPORTS_DIR when it hosts sites (docs/EDGE.md).
 
 # ── Stage 1: build ─────────────────────────────────────────────────────────────────────────
 FROM rust:1.97.0-slim-trixie@sha256:686a437ead83701e8f871e66e838c3ec55f46b5fc235b025756396ac823bdc51 AS build
@@ -30,7 +32,7 @@ RUN cargo build --release --locked -p stuffcloud-app --bin stuffcloud-app \
  && mkdir -p /out/data /out/sites /out/routes \
  && mkdir /out/for-edge /out/of-edge \
  && mkdir -m 0750 /out/for-edge/edge \
- && mkdir -m 0770 /out/of-edge/marks \
+ && mkdir -m 0770 /out/of-edge/marks /out/of-edge/reports \
  && cp target/release/stuffcloud-app /out/stuffcloud-app
 
 # ── Stage 2: runtime ───────────────────────────────────────────────────────────────────────
@@ -44,8 +46,8 @@ COPY --from=build --chown=65532:65532 /out/routes /routes
 # For the group of `edge`. The container needs that group as an additional one (`group_add: ["65531"]`), to give it the file.
 # Copied with the directory around it: `COPY` keeps the mode of what is in a directory, not of the directory itself.
 COPY --from=build --chown=65532:65531 /out/for-edge/ /
-# This one belongs to `edge`, which writes there; the app takes the marks away through the same additional group (ADR 0074).
-# It needs its mode for that too.
+# These two belong to `edge`, which writes there; the app takes the marks (ADR 0074) and the reports (ADR 0082) away through the same
+# additional group. They need their mode for that too.
 COPY --from=build --chown=65531:65531 /out/of-edge/ /
 
 # MALLOC_ARENA_MAX is for glibc: with a heap for each of up to 8 threads a core, large texts leave holes in all of them, and the

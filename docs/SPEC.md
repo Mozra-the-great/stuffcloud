@@ -725,7 +725,8 @@ run at once, 4 for one account; lists of files come in pages (ADR 0057).
 - Report page at the fixed path `/.stuffcloud/report` of every hosted site, linked from the
   interstitial and the other platform pages, never injected into the site's own files
   (rate-limited, no login needed); the report is received by `edge` and queued for the moderators in `app`.
-- Moderator queue; actions: unpublish, delete, ban user, block hash/domain.
+- Moderator queue; actions: unpublish, delete, ban user, block hash/domain. So far: close with a note, or take the site down, which **blocks** it: it stays offline, whatever its
+  owner does, until a moderator releases it ([ADR 0082](adr/0082-reports-about-sites.md)). Preview, delete, ban and blocklist are part 2 of #55.
 - Blocklist (content hashes, patterns) checked at publish time.
 - Abuse contact and legal pages are configuration for public instances.
 - Optional scanner integration is a later phase.
@@ -738,7 +739,7 @@ run at once, 4 for one account; lists of files come in pages (ADR 0057).
 `api_tokens` (owner, name, scopes, expiry), `sites` (id, owner?, zone, name, kind, state, expires_at, visibility,
 password_hash?, usage), `site_drafts` (the version on its way in), `site_removals` (files that have to go),
 `site_name_holds` (chosen names of deleted sites), `site_files`, `site_texts` (what is a text, whether it can be read once and when it was), `site_edit_links`
-(hash of the secret of an edit link), `builder_projects`, `reports`, `blocklist`, `zones` (domain,
+(hash of the secret of an edit link), `builder_projects`, `report_cases` (what was reported about one site until somebody dealt with it), `site_reports`, `site_blocks` (sites that a moderator took down), `blocklist`, `zones` (domain,
 sub-level?, enabled, hosting roles, anonymous allowed, public allowed, interstitial,
 DNS provider reference), `zone_reserved_names`, `zone_hosters` (allow-list of accounts),
 `settings`, `secrets` (write-only secret values, AEAD ciphertext only; section 10.2),
@@ -915,7 +916,7 @@ configuration can be managed as code.
   `settings get|put|delete <group>` for every settings group (A-09, ADR 0038; `put --managed <true|false>` for the mark of section
   10.2), `zone list|get|put|delete` for the zones (H-02; a command that changes what is served warns when it does not know `STUFFCLOUD_ROUTES_DIR`), and `invitation list|create|revoke` for the invitations.
   `site list|get|take-down|delete` is for the sites of everybody (H-05; `list --hosting lost` shows those whose owners may not host them any more, ADR 0078), and so are `site set-password|remove-password` and `site set-edit-link|remove-edit-link` (ADR 0069); `site replace-keys` ends all access that was given for a password (ADR 0063), and `site settle-texts read|unread` says what the unread texts are that can be read once, after a restore or a lost file of `edge` (ADR 0074). It has no upload: the storage belongs to the running app, which also deletes
-  the files after a command, and the API takes them from the host as from anywhere.
+  the files after a command, and the API takes them from the host as from anywhere. `report list|get|handle` and `site-block list|remove` are what moderators do (#55, ADR 0082).
 
 ### 10.6 Declarative configuration
 - A configuration file (`stuffcloud.yaml`, YAML or JSON, with a `version` field) lists the
@@ -988,8 +989,8 @@ zones:
 - Containers: one static binary per service on a `distroless` (or `scratch`)
   base, no shell, non-root user, read-only root filesystem, all capabilities
   dropped, `no-new-privileges`; only the data directory and the directories of the sites are writable, and `edge`
-  writes nothing but empty marks into the directory of `STUFFCLOUD_EDGE_MARKS_DIR`: it gets the directory of its own file read-only,
-  and never the data directory (ADR 0060, ADR 0074).
+  writes nothing but empty marks into the directory of `STUFFCLOUD_EDGE_MARKS_DIR` and reports into that of `STUFFCLOUD_EDGE_REPORTS_DIR`: it gets the directory of its own file read-only,
+  and never the data directory (ADR 0060, ADR 0074, ADR 0082).
 - Backups: a documented data directory (SQLite + site files) picked up by the
   homelab Restic job; temporary sites may be excluded. The database and the site files belong together: restore both from the same
   moment, or a site can show, and a copy of an account can have, files of another account (ADR 0058). Without a secrets key the database holds
@@ -1005,7 +1006,7 @@ zones:
   that has files of sites is not deleted, because nobody would delete them. What is stored about an account and for
   how long: [ACCOUNT-DATA.md](ACCOUNT-DATA.md).
 - Hosting needs `STUFFCLOUD_SITES_DIR` (the files) and `STUFFCLOUD_ROUTES_DIR` (which sites are served), writable for `app` and read-only for Caddy. One
-  process at a time uses the first. It must be neither `STUFFCLOUD_DATA_DIR` nor inside it nor around it (the start is refused): Caddy would get the database. The same holds for `STUFFCLOUD_ROUTES_DIR`, and between the two. Passwords for sites need `edge` and `STUFFCLOUD_EDGE_DIR`, a directory of its own apart from all of these, and texts that can be read once `STUFFCLOUD_EDGE_MARKS_DIR` too ([EDGE.md](EDGE.md)). `STUFFCLOUD_SITES_RESERVE_MB`
+  process at a time uses the first. It must be neither `STUFFCLOUD_DATA_DIR` nor inside it nor around it (the start is refused): Caddy would get the database. The same holds for `STUFFCLOUD_ROUTES_DIR`, and between the two. Passwords for sites need `edge` and `STUFFCLOUD_EDGE_DIR`, a directory of its own apart from all of these, and texts that can be read once `STUFFCLOUD_EDGE_MARKS_DIR` too, and reports about sites `STUFFCLOUD_EDGE_REPORTS_DIR` ([EDGE.md](EDGE.md)). `STUFFCLOUD_SITES_RESERVE_MB`
   (default 1000) stays free on its disk: with less, uploads and new versions are answered with `503`, while publishing and deleting go on. With an open sign-up give the sites a disk
   of their own that has enough inodes, and see what ADR 0057 (addendum) says about the limits. A copy of it and of the database belong together: with an older database the app deletes no more than 10 unknown versions, and no
   unknown site. When the directory has no site although the database knows sites with files, the app does not use it and says so: probably a disk is not mounted. Do not back
@@ -1253,8 +1254,8 @@ Test layers and what each must cover:
 - **Edge tests**: the public routes in isolation, with hostile `Host`, cookie and
   header combinations; the response headers (CSP, `nosniff`, COOP, `noindex`)
   asserted for every kind of hosted content. `tests/serving/test_edge.py` runs the real `edge` behind the real Caddy, `test_site_passwords.py` the real `app` too; fuzz
-  targets `site_address`, `password_form`, `read_once` and `site_pass`, and `forwarded_for` for the address of the client. Texts that can be read once (ADR 0074): of many visitors at one moment one gets it
-  (`test_texts_once.py`, with the real `app`, `edge` and Caddy), and no failure or crash at any step of `app` shows one twice (`crates/app/src/text_reads_tests.rs`).
+  targets `site_address`, `password_form`, `read_once`, `site_pass`, `report_form` and `report_file`, and `forwarded_for` for the address of the client. Texts that can be read once (ADR 0074): of many visitors at one moment one gets it
+  (`test_texts_once.py`, with the real `app`, `edge` and Caddy), and no failure or crash at any step of `app` shows one twice (`crates/app/src/text_reads_tests.rs`). Reports (ADR 0082): `test_reports.py`, from the visitor to the block and back.
 - **Text tests** (hosted texts, ADR 0064): one corpus of attacks goes into every place where a text of a stranger gets into a page (code in
   every language, Markdown, raw files, names, titles). A strict reader, which knows the few elements that a page may have, reads every page of
   the tests and of the fuzz target `text_page`. A test and the fuzz target `text_repeat` repeat short pieces up to the largest size: time and memory have to grow with the length only. The same site is served by the real Caddy and opened in both browsers, on a site whose headers

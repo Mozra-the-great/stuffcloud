@@ -30,8 +30,8 @@ pub const TAKE_EVERY: Duration = Duration::from_secs(5);
 /// The most files that one pass deals with.
 pub const FILES_PER_PASS: usize = 200;
 
-/// The most names that one pass looks at. `edge` puts far fewer there, see `stuffcloud_edge_db::reports::MOST`.
-const NAMES_PER_PASS: usize = 20_000;
+/// The most names that one pass looks at, twice as many as `edge` ever leaves there ([`stuffcloud_edge_db::reports::MOST`]).
+const NAMES_PER_PASS: usize = 4_000;
 
 /// A file that `edge` began and did not finish is given up after this time.
 const UNFINISHED_FOR: Duration = Duration::from_hours(1);
@@ -58,7 +58,8 @@ pub struct Pass {
     pub taken: usize,
     /// Files with the name of a report that were none.
     pub damaged: usize,
-    /// Files that could not be read or not be deleted. They stay, and the next pass tries again.
+    /// Files that could not be read or not be deleted. They stay, and the next pass tries again. One more when there are so many names that the pass
+    /// did not look at all of them.
     pub stuck: usize,
 }
 
@@ -174,6 +175,10 @@ impl ReportFiles {
             .into_iter()
             .filter_map(|name| name.into_string().ok())
             .collect();
+        if names.len() >= NAMES_PER_PASS {
+            // There may be reports among the others.
+            pass.stuck = 1;
+        }
         let mut done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
         let ids: Vec<ReportId> = names
             .iter()
@@ -229,7 +234,7 @@ impl ReportFiles {
                 ..
             }) => return,
             Ok(pass) => format!(
-                "{} files could not be read or deleted, and {} were damaged and are gone",
+                "{} files could not be read or deleted, or there are too many, and {} were damaged and are gone",
                 pass.stuck, pass.damaged
             ),
             Err(reason) => reason.clone(),

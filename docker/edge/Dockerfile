@@ -4,9 +4,10 @@
 # digest, the Rust image is the channel of rust-toolchain.toml (a test in crates/edge checks it), the runtime image is distroless
 # and runs as 65531 with a group of its own (65531).
 #
-# It writes nothing but empty files, into the directory of STUFFCLOUD_EDGE_MARKS_DIR (ADR 0074). That one is not in this image on purpose: without its
-# volume no text can be read, instead of one being read again after the next update. A deployment mounts the directory that `app` writes for it read-only at /edge, with a read-only root file
-# system, `cap_drop: ALL`, `no-new-privileges` and a network that reaches only Caddy. No third volume belongs here, least of all
+# It writes to two directories only: empty files into that of STUFFCLOUD_EDGE_MARKS_DIR (ADR 0074), and reports about sites into that of
+# STUFFCLOUD_EDGE_REPORTS_DIR (ADR 0082). Neither is in this image on purpose: without its volume no text can be read, instead of one being read again after
+# the next update, and nobody can report a site, instead of a report being lost. A deployment mounts the directory that `app` writes for it read-only at /edge, with a read-only root file
+# system, `cap_drop: ALL`, `no-new-privileges` and a network that reaches only Caddy. No other volume belongs here, least of all
 # the data directory of `app`. Neither the user nor the group is one of `app`: it cannot change its file even where the
 # mount would let it, and it reads it because `app` gives the file to this group (0640, ADR 0072, docs/EDGE.md).
 

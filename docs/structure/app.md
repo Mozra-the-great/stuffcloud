@@ -92,6 +92,8 @@ Operator guide: `docs/OIDC.md`.
 - `hosting.rs`: the open store, places for uploads and for other calls, paces, free room, what a store error means; ADR 0057
 - `hosting_loss.rs`: what the API says about sites whose owners lost the right to host; ADR 0078
 - `incoming.rs`: the body of an upload: exactly as long as announced, never endless or crawling
+- `report_files.rs`: takes the reports about sites over that `edge` left, and trusts nothing in that directory; ADR 0082
+- `reports.rs`: what moderators see and do about reported sites, the blocked sites; shared with `cli_reports.rs`; ADR 0082
 - `site_archive.rs`: a new version from one archive; ADR 0065
 - `site_conversions.rs`: a text becomes a site with files; ADR 0071
 - `site_files.rs`: the routes of versions and files, the publish that outlives its request
@@ -121,6 +123,7 @@ with the OpenAPI document.
 - `openapi`: `cli.rs`
 - `passkey ...`: `cli_passkeys.rs`
 - `permissions`: `cli.rs`
+- `report ...`, `site-block ...`: `cli_reports.rs`
 - `reset-link`: `cli.rs`
 - `secrets generate-key|status|rewrap`: `cli_secrets.rs`
 - `serve`: `cli.rs`

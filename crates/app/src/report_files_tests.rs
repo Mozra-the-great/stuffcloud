@@ -139,6 +139,18 @@ fn a_pass_has_an_end() {
     assert_eq!((scene.names(), scene.known()), (Vec::new(), (20, 181)));
 }
 
+/// More names than `edge` would ever leave there may hide a report.
+#[test]
+fn too_many_names_are_said() {
+    let scene = Scene::new();
+    for number in 0..3_999 {
+        fs::write(scene.reports.join(format!("x{number}")), "").unwrap();
+    }
+    assert_eq!(scene.pass(), Pass::default());
+    fs::write(scene.reports.join("one-more"), "").unwrap();
+    assert_eq!(scene.pass(), passed(0, 0, 1));
+}
+
 #[test]
 fn a_directory_that_cannot_be_read_is_said() {
     let scene = Scene::new();

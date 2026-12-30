@@ -6,7 +6,7 @@
 ## What is in it
 
 - [ ] No new dependency without a reason in `scripts/ci/check_edge_dependencies.py`. Never `stuffcloud-app` or `stuffcloud-db`.
-- [ ] No outgoing connection, no process that is started, no file that is written, except empty ones into the directory of the marks ([ADR 0074](../adr/0074-a-text-that-can-be-read-once.md)), and later reports into theirs.
+- [ ] No outgoing connection, no process that is started, no file that is written, except empty ones into the directory of the marks ([ADR 0074](../adr/0074-a-text-that-can-be-read-once.md)), and reports into theirs ([ADR 0082](../adr/0082-reports-about-sites.md)).
 - [ ] No new column in `crates/edge-db/src/schema.sql` that says something about an account, and none that `edge` does not need. A change of the schema raises `FORMAT`.
 
 ## What `app` writes for it
@@ -29,6 +29,16 @@ For every pull request that touches `crates/edge-db/src/marks.rs`, `crates/app/s
 - [ ] `app` takes the marks before it reads the database for the file, and removes one only when neither the file on the disk nor the database takes its text for unread.
 - [ ] Every new way to a file of `edge` that is not ours, and every new way that `app` replaces or deletes its own, has a test for whether the unread texts are closed. The app never opens one again by itself.
 - [ ] No path leads to a file of such a text, and Caddy believes `X-Stuffcloud-Text` from `edge` alone.
+
+## Reports about sites
+
+For every pull request that touches `crates/edge/src/report_limits.rs`, `crates/edge-db/src/reports.rs`, `crates/core/src/site_report.rs` or `crates/app/src/report_files.rs` ([ADR 0082](../adr/0082-reports-about-sites.md)).
+
+- [ ] The page and the answers are the same for every address. Nothing says whether there is a site, or that it has a password.
+- [ ] A visitor reads that the report was sent only when it is on the disk.
+- [ ] The directory never has more files than its largest number (one more for the second side), and no file goes to make room for another.
+- [ ] `app` follows no link, waits for no pipe, believes no length and no name, and deletes a file only when the report is in the database or the file is none.
+- [ ] The note is made harmless in `core`, and shown as text. It is in no log line, metric or audit row.
 
 ## Requests
 

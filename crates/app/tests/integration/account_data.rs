@@ -180,14 +180,17 @@ fn fill(app: &TestApp, name: &str, n: i64) {
     .unwrap();
     app.sql(&sql);
     fill_admin_side(app, &id, at(29), at(36));
+    fill_moderation(app, name, &id, (at(37), at(38)));
+}
+
+/// A site of the account that was reported and blocked.
+fn fill_moderation(app: &TestApp, name: &str, id: &str, (blocked, reported): (i64, i64)) {
     app.sql(&format!(
         "INSERT INTO report_cases (site_id, owner_id, address, opened_at, last_at)
          SELECT id, {id}, name || '.sites.example.org', {reported}, {reported} FROM sites WHERE owner_id = {id};
          INSERT INTO site_reports (case_id, file_id, reason, note, reported_at)
          SELECT id, randomblob(16), 'other', '{name}-accusation', {reported} FROM report_cases WHERE owner_id = {id};
-         INSERT INTO site_blocks (site_id, blocked_at) SELECT id, {} FROM sites WHERE owner_id = {id};",
-        at(37),
-        reported = at(38),
+         INSERT INTO site_blocks (site_id, blocked_at) SELECT id, {blocked} FROM sites WHERE owner_id = {id};",
     ));
 }
 

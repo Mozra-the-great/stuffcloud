@@ -2726,6 +2726,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The case is closed and the site is blocked, but the web server may still serve it (still-served)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }

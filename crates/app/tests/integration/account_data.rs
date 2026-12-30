@@ -164,10 +164,7 @@ fn fill(app: &TestApp, name: &str, n: i64) {
          INSERT INTO site_removals (site_base, name, owner_id, requested_at)
          VALUES ('sites.example.org', 'removed-{n}', {id}, {EPOCH});
          INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
-         VALUES ('sites.example.org', 'held-{n}', {id}, {});
-         INSERT INTO account_limits (user_id, sites, storage_megabytes, site_megabytes, site_files, site_folders, updated_at)
-         VALUES ({id}, 4711, 4718, 4719, 4720, 4721, {});
-         INSERT INTO factor_times (user_id, length_ms, used_ms, running_from, over_at) VALUES ({id}, 4731, 4730, 4729, {});",
+         VALUES ('sites.example.org', 'held-{n}', {id}, {});",
         at(26),
         at(27),
         at(30),
@@ -179,11 +176,20 @@ fn fill(app: &TestApp, name: &str, n: i64) {
         at(34),
         at(35),
         live(28),
-        at(29),
-        at(36),
     )
     .unwrap();
     app.sql(&sql);
+    fill_admin_side(app, &id, at(29), at(36));
+}
+
+/// What an admin set for the account, and the time it had for a second factor.
+fn fill_admin_side(app: &TestApp, id: &str, limits_at: i64, over_at: i64) {
+    app.sql(&format!(
+        "INSERT INTO account_limits (user_id, sites, storage_megabytes, site_megabytes, site_files, site_folders, updated_at)
+         VALUES ({id}, 4711, 4718, 4719, 4720, 4721, {limits_at});
+         INSERT INTO factor_times (user_id, length_ms, used_ms, running_from, over_at)
+         VALUES ({id}, 4731, 4730, 4729, {over_at})"
+    ));
 }
 
 fn connection(app: &TestApp) -> rusqlite::Connection {

@@ -232,7 +232,8 @@ fn a_factor_for_a_moment_extends_nothing() {
     app.add_app(alice);
     assert_eq!(app.hold(alice), Hold::None);
     let _pass = app.pass();
-    let _pass = app.run(DAY - HOUR_MS);
+    // The passes here are an hour apart, and the next one notices that the factor is gone.
+    let _pass = app.run(DAY - 2 * HOUR_MS);
     app.drop_app(alice);
     assert_eq!(app.left(alice), Some(4 * HOUR_MS));
     let _pass = app.run(HOUR_MS);

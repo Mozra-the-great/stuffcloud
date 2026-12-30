@@ -330,6 +330,22 @@ fn settings_document(path: &str) -> Value {
     }
 }
 
+/// The writes about an account of somebody else that have no body.
+fn of_bob(path: &str, method: &str) -> Option<&'static str> {
+    match (path, method) {
+        ("/api/v1/admin/users/{login}/password-reset", "POST") => {
+            Some("/api/v1/admin/users/bob/password-reset")
+        }
+        ("/api/v1/admin/users/{login}/second-factor/release", "POST") => {
+            Some("/api/v1/admin/users/bob/second-factor/release")
+        }
+        ("/api/v1/admin/users/{login}/sessions", "DELETE") => {
+            Some("/api/v1/admin/users/bob/sessions")
+        }
+        _ => None,
+    }
+}
+
 /// Every declared route that changes something for an authenticated caller, as a request that would
 /// succeed or conflict: the declared path, the method, the path to ask and the body.
 fn write_request(route: &Declared) -> (String, Option<Value>) {
@@ -368,16 +384,8 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ("/api/v1/settings/oidc", "PUT") => provider_request("/api/v1/settings/oidc", "PUT"),
         ("/api/v1/admin/invitations", "POST") => (None, Some(json!({}))),
         ("/api/v1/admin/invitations/{id}", "DELETE") => (Some("/api/v1/admin/invitations/1"), None),
-        ("/api/v1/admin/users/{login}/password-reset", "POST") => {
-            (Some("/api/v1/admin/users/bob/password-reset"), None)
-        }
-        ("/api/v1/admin/users/{login}/second-factor/release", "POST") => {
-            (Some("/api/v1/admin/users/bob/second-factor/release"), None)
-        }
+        (path, method) if of_bob(path, method).is_some() => (of_bob(path, method), None),
         ("/api/v1/admin/users/{login}", "DELETE") => (Some("/api/v1/admin/users/bob"), None),
-        ("/api/v1/admin/users/{login}/sessions", "DELETE") => {
-            (Some("/api/v1/admin/users/bob/sessions"), None)
-        }
         ("/api/v1/account/sessions/{id}", "DELETE") => (
             Some("/api/v1/account/sessions/0000000000000000000000000000000b"),
             None,

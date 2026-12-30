@@ -271,7 +271,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Wird eine Seite einen Tag oder später nach ihrer ersten Veröffentlichung gelöscht, kann 90 Tage lang nur ihr letzter Besitzer den Namen wieder nehmen, damit niemand anderes ihre Besucher bekommt. Eine Adresse, die dieser Server hatte, ist genauso lange aufgehoben, für niemanden. Wird ein Name früher gebraucht, kannst du ihn freigeben.',
   'zones.heldEmpty': 'In dieser Zone ist kein Name aufgehoben.',
   'zones.heldFor': 'Aufgehoben für',
-  'zones.heldForNobody': 'Niemanden: Das Konto ist gelöscht, oder die Seite war gesperrt oder gemeldet',
+  'zones.heldForNobody':
+    'Niemanden: Das Konto ist gelöscht, oder die Seite war gesperrt oder gemeldet',
   'zones.heldFormerApp': 'Niemanden, dieser Server lag unter {addresses}',
   'zones.heldUntil': 'Bis',
   'zones.heldShowMore': 'Weitere Namen zeigen',

@@ -5,6 +5,7 @@ import { ADMIN_PAGES, pagesFor } from '../src/admin/pages.ts';
 import {
   caseOf,
   handleCase,
+  REASONS,
   readBlocked,
   readCase,
   readCases,
@@ -469,7 +470,12 @@ describe('the page', () => {
       server.on(LIST, list([summary()]));
     }, 'admin');
     await heading('Open reports');
-    expect(cells()).toEqual(['Phishing or fraud (3), Something else (20)', '23', when(FIRST), 'View']);
+    expect(cells()).toEqual([
+      'Phishing or fraud (3), Something else (20)',
+      '23',
+      when(FIRST),
+      'View',
+    ]);
     expect(screen.getByText(/^What visitors reported about sites, and/)).toBeTruthy();
     expect(screen.getByText(/^One line for each reported site/)).toBeTruthy();
     expect(screen.queryByText(/at the moment/)).toBeNull();
@@ -533,9 +539,11 @@ describe('the page', () => {
     expect(quote?.children.length).toBe(0);
     expect(quote?.getAttribute('dir')).toBe('auto');
     expect(within(items[1] ?? document.body).getByText('Without a note')).toBeTruthy();
-    expect(screen.getByText(
+    expect(
+      screen.getByText(
         '21 more reports were only counted. All reasons: Phishing or fraud (3), Something else (20).',
-      )).toBeTruthy();
+      ),
+    ).toBeTruthy();
     expect(screen.getByText(/^If you want to look at the site/)).toBeTruthy();
     expect(screen.queryByRole('link', { name: /garden/ })).toBeNull();
   });

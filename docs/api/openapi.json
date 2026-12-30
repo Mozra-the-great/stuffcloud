@@ -18318,7 +18318,7 @@
           "held_names": {
             "type": "integer",
             "format": "int64",
-            "description": "Names the account chose for sites that were published at least 24 hours before their deletion, also for those\nit deleted before. They do not go: nobody can take them until 90 days after their site was deleted.",
+            "description": "Names the account chose for sites that were published at least 24 hours before their deletion, also for those\nit deleted before, and the names of its sites that are blocked. They do not go: nobody can take them until 90 days after their site was deleted.",
             "minimum": 0
           },
           "identities": {

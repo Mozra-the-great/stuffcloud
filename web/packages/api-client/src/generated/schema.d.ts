@@ -2426,7 +2426,7 @@ export interface components {
             /**
              * Format: int64
              * @description Names the account chose for sites that were published at least 24 hours before their deletion, also for those
-             *     it deleted before. They do not go: nobody can take them until 90 days after their site was deleted.
+             *     it deleted before, and the names of its sites that are blocked. They do not go: nobody can take them until 90 days after their site was deleted.
              */
             readonly held_names: number;
             /**
@@ -18118,7 +18118,7 @@ export interface operations {
         };
         readonly requestBody?: never;
         readonly responses: {
-            /** @description A page of the names of deleted sites that are held for their last owner (those that were published at least 24 hours before), and of former addresses of this app, by name */
+            /** @description A page of the names of deleted sites that are held for their last owner (those that were published at least 24 hours before) or for nobody (those that were blocked or reported), and of former addresses of this app, by name */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;

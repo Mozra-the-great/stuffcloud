@@ -1,7 +1,7 @@
 import { i18n } from '../../i18n/index.ts';
 import { t, type ReportsKey } from '../../i18n/pages/reports.ts';
 import type { SiteState } from '../../account/usage/usage.ts';
-import type { Handling, Reason, ReportedSite } from '../reports.ts';
+import type { Handling, Reason, ReasonCount, ReportedSite } from '../reports.ts';
 
 /** The words for what the pages of the reports show (#55). */
 
@@ -20,8 +20,12 @@ export const STATE_TEXTS: Readonly<Record<SiteState, ReportsKey>> = {
   unpublished: 'reports.state.unpublished',
 };
 
-export function reasonsText(reasons: readonly Reason[]): string {
-  return reasons.map((reason) => t(REASON_TEXTS[reason])).join(', ');
+export function reasonsText(reasons: readonly ReasonCount[]): string {
+  return reasons
+    .map(({ reason, count }) =>
+      t('reports.reasonCount', { reason: t(REASON_TEXTS[reason]), count: i18n.number(count) }),
+    )
+    .join(', ');
 }
 
 export function whenText(time: Date | undefined): string {

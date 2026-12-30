@@ -262,6 +262,11 @@ impl Service {
         }
     }
 
+    /// Forgets who may report again as if nothing had been. A new report does that too, but none may come for a long time.
+    pub(crate) fn tidy(&self) {
+        self.report_paces.tidy(now_ms());
+    }
+
     /// Answers a request and logs it: what was asked for, the status and the time, nothing that says who or which site.
     pub async fn handle<B>(&self, request: Request<B>) -> Answer
     where

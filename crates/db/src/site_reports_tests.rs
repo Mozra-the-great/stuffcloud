@@ -607,10 +607,8 @@ fn handled_cases_go_after_half_a_year_and_open_ones_stay() {
 type End = (&'static str, Option<i64>, fn(&Scene, i64));
 
 const ENDS: [End; 7] = [
-    ("months online", Some(1), |scene, site| scene.end(site)),
-    ("a moment online", Some(NOW - 1), |scene, site| {
-        scene.end(site)
-    }),
+    ("months online", Some(1), Scene::end),
+    ("a moment online", Some(NOW - 1), Scene::end),
     ("a drawn name", Some(1), |scene, site| {
         scene.sql(&format!("UPDATE sites SET chosen = 0 WHERE id = {site}"));
         scene.end(site);

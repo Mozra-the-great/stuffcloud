@@ -7,7 +7,7 @@
   import type { SessionStore } from '../../account/session.ts';
   import { t } from '../../i18n/pages/reports.ts';
   import { handleCase, MAX_NOTE, readCase, type Case, type WholeCase } from '../reports.ts';
-  import { outcomeText, REASON_TEXTS, STATE_TEXTS, whenText, whoText } from './texts.ts';
+  import { outcomeText, REASON_TEXTS, reasonsText, STATE_TEXTS, whenText, whoText } from './texts.ts';
 
   /**
    * What was reported about one site, and what a moderator can do about it (#55, ADR 0082). The notes come from
@@ -144,7 +144,9 @@
       {/each}
     </ol>
     {#if shown.notKept > 0}
-      <p>{t('reports.notKept', { count: shown.notKept })}</p>
+      <p>{t('reports.notKept', { count: shown.notKept })} {t('reports.allReasons', {
+          reasons: reasonsText(shown.reasons),
+        })}</p>
     {/if}
     {#if shown.handling !== undefined}
       {@const { at, note: words } = shown.handling}

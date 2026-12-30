@@ -59,13 +59,19 @@ export interface Handling {
   readonly note: string;
 }
 
+/** How often a reason was given. */
+export interface ReasonCount {
+  readonly reason: Reason;
+  readonly count: number;
+}
+
 /** Everything that was reported about one site until somebody dealt with it. */
 export interface Case {
   readonly id: number;
   /** The address when the site was reported first. */
   readonly address: string;
   readonly count: number;
-  readonly reasons: readonly Reason[];
+  readonly reasons: readonly ReasonCount[];
   readonly first: Date;
   readonly last: Date;
   /** `undefined`: it is deleted, or the server cannot read it. */
@@ -90,6 +96,11 @@ export interface WholeCase extends Case {
 type Fields = Readonly<Record<string, unknown>>;
 
 const reasonOf = (value: unknown): Reason | undefined => REASONS.find((one) => one === value);
+
+function reasonCountOf({ reason: name, count }: Fields): ReasonCount | undefined {
+  const reason = reasonOf(name);
+  return reason !== undefined && typeof count === 'number' ? { reason, count } : undefined;
+}
 
 export function siteOf(entry: Fields): ReportedSite | undefined {
   const { id, address, owner, has_password: hasPassword, blocked_since: blocked, etag } = entry;
@@ -127,12 +138,7 @@ function handlingOf(entry: Fields): Handling | undefined {
 
 export function caseOf(entry: Fields): Case | undefined {
   const { id, address, count, etag } = entry;
-  const reasons = every(
-    Array.isArray(entry['reasons'])
-      ? entry['reasons'].map((reason: unknown) => ({ reason }))
-      : undefined,
-    ({ reason }) => reasonOf(reason),
-  );
+  const reasons = every(entry['reasons'], reasonCountOf);
   const first = timeOf(entry['first_reported_at']);
   const last = timeOf(entry['last_reported_at']);
   // Both are missing (or null) when there is none.

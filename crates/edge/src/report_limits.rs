@@ -1,6 +1,7 @@
 //! How often somebody may report a site (H-11, ADR 0082).
 //!
-//! In memory only and under hashes, as in [`crate::limits`]: neither an address nor a name is kept, and a restart forgets everything.
+//! In memory only and under hashes, as in [`crate::limits`]: neither an address nor a name is kept, and a restart forgets everything. A hash goes
+//! once its pace is over, two hours after two reports about one site at the latest, and [`Paces::tidy`] looks for those without a new report.
 //!
 //! - **A line** (an IPv4 address, or a /56 of IPv6) can report one site twice, and then once an hour. Over all sites it has ten reports, and then one in
 //!   ten minutes.
@@ -95,6 +96,20 @@ impl Paces {
             remember(map, key, spent, self.capacity, |spent| *spent);
         }
         Ok(())
+    }
+
+    /// Forgets everything that slows nobody down at `now`.
+    pub fn tidy(&self, now: i64) {
+        let mut maps = self.spent.lock().unwrap_or_else(PoisonError::into_inner);
+        for (map, rule) in maps.iter_mut().zip(RULES) {
+            forget_idle(map, rule, now);
+        }
+    }
+
+    /// How many hashes there are of each kind.
+    #[cfg(test)]
+    pub(crate) fn remembered(&self) -> [usize; 4] {
+        self.spent.lock().unwrap().each_ref().map(HashMap::len)
     }
 }
 
@@ -201,6 +216,19 @@ mod tests {
         let sites = |number| (one, format!("site{number}"));
         assert_eq!(many(&paces, NOW, sites), 10);
         assert_eq!(paces.admit(one, "a", NOW), Err(600_000));
+    }
+
+    /// What docs/ACCOUNT-DATA.md says.
+    #[test]
+    fn nothing_is_remembered_longer_than_two_hours() {
+        let paces = Paces::new(100);
+        let one = Some(ip("192.0.2.1"));
+        assert_eq!(many(&paces, NOW, |_| (one, "a".to_owned())), 2);
+        assert_eq!(paces.remembered(), [1; 4]);
+        paces.tidy(NOW + 2 * HOUR - 1);
+        assert_eq!(paces.remembered(), [1, 0, 0, 0]);
+        paces.tidy(NOW + 2 * HOUR);
+        assert_eq!(paces.remembered(), [0; 4]);
     }
 
     #[test]

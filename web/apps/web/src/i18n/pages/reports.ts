@@ -12,7 +12,7 @@ export const en = {
   'reports.openWhat':
     'One line for each reported site, the one that waits longest first. A report is a hint and no proof: anybody can send one, and a script of the site itself can too.',
   'reports.handledWhat':
-    'The latest first. They are deleted six months after somebody has dealt with them.',
+    'The latest first. They are deleted at the latest six months after somebody has dealt with them.',
   'reports.off':
     'Nobody can report a site at the moment: the operator has not set up a directory for the reports (STUFFCLOUD_EDGE_REPORTS_DIR).',
   'reports.failing':
@@ -31,6 +31,7 @@ export const en = {
   'reports.reason.illegal': 'Illegal content',
   'reports.reason.rights': 'Violation of rights',
   'reports.reason.other': 'Something else',
+  'reports.reasonCount': '{reason} ({count})',
   'reports.view': 'View',
   'reports.viewOne': 'View the reports about {address}',
   'reports.one': 'Reports about {address}',
@@ -57,6 +58,7 @@ export const en = {
     one: '{count} more report was only counted.',
     other: '{count} more reports were only counted.',
   },
+  'reports.allReasons': 'All reasons: {reasons}.',
   'reports.note': 'Note',
   'reports.noteHint':
     'For the other moderators, at most {max} characters. The owner of the site does not see it.',
@@ -66,7 +68,7 @@ export const en = {
   'reports.close': 'Close without a measure',
   'reports.askTakeDown': 'Take {address} down?',
   'reports.whatTakeDown':
-    'It goes offline and stays offline, whatever its owner does, until a moderator releases it. Nothing is deleted. The reports are closed.',
+    'It goes offline and stays offline, whatever its owner does, until a moderator releases it. If it is deleted, nobody can take its address for 90 days, its owner neither; an admin can free it earlier. Nothing is deleted now. The reports are closed.',
   'reports.handledAt': '{result} on {date}.',
   'reports.itsNote': 'Note: {note}',
   'reports.back': 'Back to the list',
@@ -102,7 +104,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'reports.openWhat':
     'Eine Zeile für jede gemeldete Seite, die am längsten wartende zuerst. Eine Meldung ist ein Hinweis und kein Beweis: Jeder kann eine senden, auch ein Skript der Seite selbst.',
   'reports.handledWhat':
-    'Die neuesten zuerst. Sie werden sechs Monate nach der Bearbeitung gelöscht.',
+    'Die neuesten zuerst. Sie werden spätestens sechs Monate nach der Bearbeitung gelöscht.',
   'reports.off':
     'Zurzeit kann niemand eine Seite melden: Der Betreiber hat kein Verzeichnis für die Meldungen eingerichtet (STUFFCLOUD_EDGE_REPORTS_DIR).',
   'reports.failing':
@@ -121,6 +123,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'reports.reason.illegal': 'Illegale Inhalte',
   'reports.reason.rights': 'Verletzung von Rechten',
   'reports.reason.other': 'Etwas anderes',
+  'reports.reasonCount': '{reason} ({count})',
   'reports.view': 'Ansehen',
   'reports.viewOne': 'Meldungen zu {address} ansehen',
   'reports.one': 'Meldungen zu {address}',
@@ -147,6 +150,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     one: '{count} weitere Meldung wurde nur gezählt.',
     other: '{count} weitere Meldungen wurden nur gezählt.',
   },
+  'reports.allReasons': 'Alle Gründe: {reasons}.',
   'reports.note': 'Notiz',
   'reports.noteHint':
     'Für die anderen Moderatoren, höchstens {max} Zeichen. Der Besitzer der Seite sieht sie nicht.',
@@ -156,7 +160,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'reports.close': 'Ohne Maßnahme schließen',
   'reports.askTakeDown': '{address} sperren?',
   'reports.whatTakeDown':
-    'Sie geht offline und bleibt es, egal was ihr Besitzer tut, bis ein Moderator sie freigibt. Nichts wird gelöscht. Die Meldungen werden geschlossen.',
+    'Sie geht offline und bleibt es, egal was ihr Besitzer tut, bis ein Moderator sie freigibt. Wird sie gelöscht, bekommt 90 Tage lang niemand ihre Adresse, auch ihr Besitzer nicht; ein Admin kann sie früher freigeben. Jetzt wird nichts gelöscht. Die Meldungen werden geschlossen.',
   'reports.handledAt': '{result} am {date}.',
   'reports.itsNote': 'Notiz: {note}',
   'reports.back': 'Zurück zur Liste',

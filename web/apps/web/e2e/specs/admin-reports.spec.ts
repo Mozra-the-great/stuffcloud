@@ -27,7 +27,10 @@ const GARDEN: MockCase = {
   id: 12,
   address: 'garden.example.org',
   count: 23,
-  reasons: ['phishing', 'other'],
+  reasons: [
+    { reason: 'phishing', count: 3 },
+    { reason: 'other', count: 20 },
+  ],
   first_reported_at: '2026-12-20T08:00:00Z',
   last_reported_at: '2026-12-21T09:00:00Z',
   site: {
@@ -65,7 +68,7 @@ test('a moderator takes a site down and releases it, with the keyboard alone', a
   const row = page.getByRole('row').filter({
     has: page.getByRole('rowheader', { name: 'garden.example.org', exact: true }),
   });
-  await expect(row).toContainText('Phishing or fraud, Something else');
+  await expect(row).toContainText('Phishing or fraud (3), Something else (20)');
   await a11y.check(page, 'open reports');
   await attachScreenshot(page, testInfo, 'admin-reports');
   await expectNoHorizontalScroll(page);

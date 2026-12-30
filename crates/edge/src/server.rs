@@ -30,6 +30,8 @@ pub struct Limits {
     pub header_bytes: usize,
     /// Time for open connections after the signal to stop.
     pub stop_time: Duration,
+    /// How often what means nothing any more about who reported a site is forgotten.
+    pub tidy_every: Duration,
 }
 
 /// The limits of the process. The total time is longer than the wait for a password check
@@ -41,6 +43,7 @@ pub const LIMITS: Limits = Limits {
     total_time: Duration::from_secs(15),
     header_bytes: 65_536,
     stop_time: Duration::from_secs(8),
+    tidy_every: Duration::from_mins(10),
 };
 
 /// The pause after a connection could not be taken, for example because there are no file handles left.
@@ -72,6 +75,7 @@ pub async fn serve(
     let places = Arc::new(Semaphore::new(
         usize::try_from(limits.connections).unwrap_or(1),
     ));
+    let mut tidy = tokio::time::interval(limits.tidy_every);
     loop {
         let next = async {
             let place = Arc::clone(&places).acquire_owned().await;
@@ -79,6 +83,10 @@ pub async fn serve(
         };
         let (place, accepted) = tokio::select! {
             _changed = stop.changed() => break,
+            _tick = tidy.tick() => {
+                service.tidy();
+                continue;
+            }
             next = next => next,
         };
         match accepted {

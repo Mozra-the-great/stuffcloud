@@ -64,7 +64,10 @@ const summary = (more: object = {}): object => ({
   id: 12,
   address: 'garden.example.org',
   count: 23,
-  reasons: ['phishing', 'other'],
+  reasons: [
+    { reason: 'phishing', count: 3 },
+    { reason: 'other', count: 20 },
+  ],
   first_reported_at: FIRST,
   last_reported_at: LAST,
   site: site(),
@@ -101,7 +104,10 @@ const CASE: Case = {
   id: 12,
   address: 'garden.example.org',
   count: 23,
-  reasons: ['phishing', 'other'],
+  reasons: [
+    { reason: 'phishing', count: 3 },
+    { reason: 'other', count: 20 },
+  ],
   first: new Date(FIRST),
   last: new Date(LAST),
   site: SITE,
@@ -181,7 +187,9 @@ describe('what the server says', () => {
     { address: null },
     { count: '1' },
     { reasons: undefined },
-    { reasons: ['phishing', 'spam'] },
+    { reasons: ['phishing'] },
+    { reasons: [{ reason: 'spam', count: 1 }] },
+    { reasons: [{ reason: 'phishing', count: '1' }] },
     { first_reported_at: 'x' },
     { last_reported_at: 'x' },
     { site: {} },
@@ -351,8 +359,8 @@ describe('the words', () => {
   });
 
   it('name reasons, times and visitors', () => {
-    expect(reasonsText(['phishing', 'malware', 'illegal', 'rights', 'other'])).toBe(
-      'Phishing or fraud, Malware, Illegal content, Violation of rights, Something else',
+    expect(reasonsText(REASONS.map((reason, index) => ({ reason, count: index * 1000 + 1 })))).toBe(
+      'Phishing or fraud (1), Malware (1,001), Illegal content (2,001), Violation of rights (3,001), Something else (4,001)',
     );
     expect(reasonsText([])).toBe('');
     expect(whenText(undefined)).toBe('');
@@ -461,7 +469,7 @@ describe('the page', () => {
       server.on(LIST, list([summary()]));
     }, 'admin');
     await heading('Open reports');
-    expect(cells()).toEqual(['Phishing or fraud, Something else', '23', when(FIRST), 'View']);
+    expect(cells()).toEqual(['Phishing or fraud (3), Something else (20)', '23', when(FIRST), 'View']);
     expect(screen.getByText(/^What visitors reported about sites, and/)).toBeTruthy();
     expect(screen.getByText(/^One line for each reported site/)).toBeTruthy();
     expect(screen.queryByText(/at the moment/)).toBeNull();
@@ -525,7 +533,9 @@ describe('the page', () => {
     expect(quote?.children.length).toBe(0);
     expect(quote?.getAttribute('dir')).toBe('auto');
     expect(within(items[1] ?? document.body).getByText('Without a note')).toBeTruthy();
-    expect(screen.getByText('21 more reports were only counted.')).toBeTruthy();
+    expect(screen.getByText(
+        '21 more reports were only counted. All reasons: Phishing or fraud (3), Something else (20).',
+      )).toBeTruthy();
     expect(screen.getByText(/^If you want to look at the site/)).toBeTruthy();
     expect(screen.queryByRole('link', { name: /garden/ })).toBeNull();
   });
@@ -630,7 +640,7 @@ describe('the page', () => {
     });
     await user.type(note(), 'mine');
     await press(user, 'Close without a measure');
-    expect(await screen.findByText('22 more reports were only counted.')).toBeTruthy();
+    expect(await screen.findByText(/^22 more reports were only counted\./)).toBeTruthy();
     expect(alertText()).toMatch(text);
     expect(note().value).toBe('mine');
   });
@@ -689,7 +699,7 @@ describe('the page', () => {
     await heading('Handled reports');
     await screen.findByRole('row', { name: /garden/ });
     expect(cells()).toEqual([
-      'Phishing or fraud, Something else',
+      'Phishing or fraud (3), Something else (20)',
       '23',
       when(FIRST),
       'Site taken down',

@@ -229,3 +229,35 @@ async fn what_cannot_be_kept_is_not_thanked_for() {
     assert_eq!(page, refused);
     assert_eq!(report(&without, OPEN, "192.0.2.1", FILLED).await, refused);
 }
+
+/// Without a new report the hash of an address does not stay either.
+#[tokio::test]
+async fn who_reported_is_forgotten_in_time() {
+    let fixture = fixture();
+    let service = service(Side::Lan, fixture.directory.path(), Scheme::Https);
+    let one = Some("192.0.2.1".parse().unwrap());
+    assert_eq!(service.report_paces.admit(one, OPEN, 1), Ok(()));
+    assert_eq!(service.report_paces.remembered(), [1; 4]);
+    let service = Arc::new(service);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let limits = crate::server::Limits {
+        tidy_every: Duration::from_millis(1),
+        ..crate::server::LIMITS
+    };
+    let serving = tokio::spawn(crate::server::serve(
+        listener,
+        Arc::clone(&service),
+        limits,
+        stopped,
+    ));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while service.report_paces.remembered() != [0; 4] {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .unwrap();
+    stop.send(true).unwrap();
+    serving.await.unwrap();
+}

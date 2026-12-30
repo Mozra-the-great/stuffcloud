@@ -65,6 +65,16 @@ async fn the_log_says_nothing_about_who_and_where() {
     for _ in 0..2 {
         let _closed = rest(send(edge.address, &unnamed).await).await;
     }
+    // There is no directory for reports.
+    let form = "reason=other&note=canary-note";
+    let report = format!(
+        "POST /.stuffcloud/report HTTP/1.1\r\nHost: canary.example.org\r\nOrigin: https://canary.example.org\r\nX-Forwarded-For: 192.0.2.77\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{form}",
+        form.len()
+    );
+    for _ in 0..2 {
+        let answer = rest(send(edge.address, &report).await).await;
+        assert!(answer.starts_with("HTTP/1.1 503"));
+    }
     let _nothing = rest(
         send(
             edge.address,
@@ -96,6 +106,7 @@ async fn the_log_says_nothing_about_who_and_where() {
     // A form is worth a line in every log, a file of a site only when somebody looks for a mistake.
     for (request, level) in [
         ("unlock", "INFO"),
+        ("report", "INFO"),
         ("authorize", "DEBUG"),
         ("nothing", "DEBUG"),
     ] {
@@ -113,6 +124,9 @@ async fn the_log_says_nothing_about_who_and_where() {
     assert_eq!(count(r#""request":"unlock","status":503"#), 3, "{text}");
     assert_eq!(count(r#""request":"nothing","status":404"#), 1, "{text}");
     assert_eq!(count("a password could not be checked"), 3);
+    assert_eq!(count(r#""request":"report","status":503"#), 2, "{text}");
+    assert_eq!(count("a report about a site was lost"), 1);
+    assert_eq!(count("STUFFCLOUD_EDGE_REPORTS_DIR is not set"), 1);
     assert_eq!(count("nobody can tell the visitors apart"), 1);
     assert_eq!(
         count("the file of the app cannot be read"),

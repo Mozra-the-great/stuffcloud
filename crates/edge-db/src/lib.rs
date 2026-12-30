@@ -13,6 +13,7 @@
 //! The functions block; `edge` calls them on the thread pool for that.
 
 pub mod marks;
+pub mod reports;
 
 use std::fs;
 use std::io;

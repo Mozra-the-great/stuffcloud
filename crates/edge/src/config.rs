@@ -4,6 +4,7 @@
 //! |---|---|---|
 //! | `STUFFCLOUD_EDGE_DIR` | required | directory of the file that `app` writes for `edge` (ADR 0060); mount it read-only |
 //! | `STUFFCLOUD_EDGE_MARKS_DIR` | unset | directory in which `edge` notes that a text was read that can be read once (ADR 0074); writable for `edge` and `app`, and on a disk that outlasts a restart. Unset: nobody can read such a text |
+//! | `STUFFCLOUD_EDGE_REPORTS_DIR` | unset | directory in which `edge` puts the reports about sites until `app` takes them over (ADR 0082); as the one above, and another one. Unset: nobody can report a site |
 //! | `STUFFCLOUD_EDGE_LAN_LISTEN` | `127.0.0.1:8001` | address for the LAN listener of Caddy |
 //! | `STUFFCLOUD_EDGE_TUNNEL_LISTEN` | unset | address for the tunnel listener of Caddy, another port. What arrives here is from the internet. Unset: there is no tunnel |
 //! | `STUFFCLOUD_EDGE_SITE_SCHEME` | `https` | how visitors reach the sites; `http` for the dev stack only |
@@ -32,6 +33,8 @@ pub struct Config {
     pub directory: PathBuf,
     /// The directory of the marks of the texts that were read.
     pub marks: Option<PathBuf>,
+    /// The directory of the reports that wait for `app`.
+    pub reports: Option<PathBuf>,
     /// The address for the LAN listener.
     pub lan: SocketAddr,
     /// The address for the tunnel listener.
@@ -93,6 +96,8 @@ impl Reader<'_> {
 
 const MARKS_DIR: &str = "STUFFCLOUD_EDGE_MARKS_DIR";
 
+const REPORTS_DIR: &str = "STUFFCLOUD_EDGE_REPORTS_DIR";
+
 const TUNNEL_LISTEN: &str = "STUFFCLOUD_EDGE_TUNNEL_LISTEN";
 
 /// The address for the LAN side alone, for the health check.
@@ -119,6 +124,9 @@ pub fn read(variables: Variables<'_>) -> Result<Config, Vec<String>> {
     let marks = reader
         .text(MARKS_DIR)
         .and_then(|_set| reader.directory(MARKS_DIR));
+    let reports = reader
+        .text(REPORTS_DIR)
+        .and_then(|_set| reader.directory(REPORTS_DIR));
     let lan = reader.address(LAN_LISTEN, DEFAULT_LAN_LISTEN);
     let tunnel = reader
         .text(TUNNEL_LISTEN)
@@ -177,6 +185,7 @@ pub fn read(variables: Variables<'_>) -> Result<Config, Vec<String>> {
             Ok(Config {
                 directory,
                 marks,
+                reports,
                 lan,
                 tunnel,
                 scheme,
@@ -213,6 +222,7 @@ mod tests {
         let expected = Config {
             directory: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
             marks: None,
+            reports: None,
             lan: "127.0.0.1:8001".parse().unwrap(),
             tunnel: None,
             scheme: Scheme::Https,
@@ -232,6 +242,7 @@ mod tests {
         let config = read_with(&[
             DIRECTORY,
             (MARKS_DIR, env!("CARGO_MANIFEST_DIR")),
+            (REPORTS_DIR, concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
             (LAN_LISTEN, "0.0.0.0:81"),
             (TUNNEL_LISTEN, "[::]:82"),
             ("STUFFCLOUD_EDGE_SITE_SCHEME", "http"),
@@ -241,6 +252,7 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(config.marks, Some(config.directory.clone()));
+        assert_eq!(config.reports, Some(config.directory.join("src")));
         assert_eq!(config.lan, "0.0.0.0:81".parse().unwrap());
         assert_eq!(config.tunnel, Some("[::]:82".parse().unwrap()));
         assert_eq!((config.scheme, config.checks), (Scheme::Http, 16));
@@ -307,6 +319,10 @@ mod tests {
                 .unwrap_err()
                 .len(),
             1
+        );
+        assert_eq!(
+            problems(REPORTS_DIR, missing),
+            ["STUFFCLOUD_EDGE_REPORTS_DIR must be a directory that exists"]
         );
     }
 

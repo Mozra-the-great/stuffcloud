@@ -8,8 +8,8 @@ use hyper::{Response, StatusCode};
 use stuffcloud_core::cookie::SetCookie;
 use stuffcloud_core::headers::HeaderSet;
 use stuffcloud_core::platform_page::{
-    ALREADY_READ, ERROR, Form, LOCKED, MISSING, PASSWORD, Page, READ_ONCE, UNKNOWN, WRONG_PASSWORD,
-    WaitTexts,
+    ALREADY_READ, ERROR, Form, LOCKED, MISSING, NOT_REPORTED, PASSWORD, Page, READ_ONCE,
+    REPORT_SITE, REPORTED, TOO_MANY_REPORTS, UNKNOWN, WRONG_PASSWORD, WaitTexts,
 };
 use stuffcloud_core::read_once::{ReadId, TEXT_HEADER};
 
@@ -33,7 +33,7 @@ fn with_headers(status: StatusCode, set: HeaderSet, body: String) -> Answer {
 fn page(status: StatusCode, page: &Page<'_>) -> Answer {
     let set = match page.form {
         Form::None => HeaderSet::Page,
-        Form::Password | Form::ReadOnce => HeaderSet::PageForm,
+        Form::Password | Form::ReadOnce | Form::Report => HeaderSet::PageForm,
     };
     let mut answer = with_headers(status, set, page.html());
     let html = HeaderValue::from_static("text/html; charset=utf-8");
@@ -121,16 +121,49 @@ pub fn wrong_password() -> Answer {
     page(StatusCode::FORBIDDEN, &WRONG_PASSWORD)
 }
 
-/// The password was not looked at. `wait_ms` is the time until the next attempt.
-#[must_use]
-pub fn too_many_attempts(wait_ms: i64) -> Answer {
-    let seconds = wait_ms.max(1).unsigned_abs().div_ceil(1000);
-    let texts = WaitTexts::new(seconds);
-    let mut answer = page(StatusCode::TOO_MANY_REQUESTS, &texts.page());
+/// The seconds in a wait, rounded up.
+fn seconds(wait_ms: i64) -> u64 {
+    wait_ms.max(1).unsigned_abs().div_ceil(1000)
+}
+
+/// The answer to one of too many, with the time until the next one.
+fn wait(shown: &Page<'_>, seconds: u64) -> Answer {
+    let mut answer = page(StatusCode::TOO_MANY_REQUESTS, shown);
     let _new = answer
         .headers_mut()
         .insert(RETRY_AFTER, HeaderValue::from(seconds));
     answer
+}
+
+/// The password was not looked at. `wait_ms` is the time until the next attempt.
+#[must_use]
+pub fn too_many_attempts(wait_ms: i64) -> Answer {
+    let seconds = seconds(wait_ms);
+    wait(&WaitTexts::new(seconds).page(), seconds)
+}
+
+/// The page on which a visitor can report the site.
+#[must_use]
+pub fn ask_report() -> Answer {
+    page(StatusCode::OK, &REPORT_SITE)
+}
+
+/// The report is on the disk.
+#[must_use]
+pub fn reported() -> Answer {
+    page(StatusCode::OK, &REPORTED)
+}
+
+/// The report was not kept, because there were too many. `wait_ms` is the time until the next one.
+#[must_use]
+pub fn too_many_reports(wait_ms: i64) -> Answer {
+    wait(&TOO_MANY_REPORTS, seconds(wait_ms))
+}
+
+/// No report can be kept. It does not say why: how much waits for the operator is nobody's business.
+#[must_use]
+pub fn not_reported() -> Answer {
+    page(StatusCode::SERVICE_UNAVAILABLE, &NOT_REPORTED)
 }
 
 /// The password was right: the cookie, and the way to the site.

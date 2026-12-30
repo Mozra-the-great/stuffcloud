@@ -22,6 +22,9 @@ use crate::answer::COOKIE_HEADER;
 #[path = "once_tests.rs"]
 mod once;
 
+#[path = "report_tests.rs"]
+mod report;
+
 const NOW: i64 = 1_800_000_000_500;
 const OPEN: &str = "open.example.org";
 const HOME: &str = "home.example.org";
@@ -58,11 +61,14 @@ fn contents(version: u8, keys: Vec<DatedKey>) -> Contents {
 
 /// Below the directory of the file, to have one temporary directory; a deployment has two.
 const MARKS: &str = "marks";
+/// The same for the reports.
+const REPORTS: &str = "reports";
 
 fn service(side: Side, directory: &Path, scheme: Scheme) -> Service {
     let config = Config {
         directory: directory.to_owned(),
         marks: Some(directory.join(MARKS)),
+        reports: Some(directory.join(REPORTS)),
         lan: "127.0.0.1:0".parse().unwrap(),
         tunnel: None,
         scheme,
@@ -81,7 +87,9 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     let directory = tempfile::tempdir().unwrap();
-    std::fs::create_dir(directory.path().join(MARKS)).unwrap();
+    for name in [MARKS, REPORTS] {
+        std::fs::create_dir(directory.path().join(name)).unwrap();
+    }
     write(directory.path(), &contents(1, vec![key(1)])).unwrap();
     Fixture {
         lan: service(Side::Lan, directory.path(), Scheme::Https),
@@ -334,6 +342,8 @@ async fn only_the_exact_method_and_path_are_known() {
         "no origin"
     );
     assert_eq!(status("POST", "/.stuffcloud/view?a=b").await, 403);
+    assert_eq!(status("POST", "/.stuffcloud/report?a=b").await, 403);
+    assert_eq!(status("GET", "/.stuffcloud/report?a=b").await, 200);
     for (method, target) in [
         ("HEAD", "/authorize"),
         ("POST", "/authorize"),
@@ -353,9 +363,13 @@ async fn only_the_exact_method_and_path_are_known() {
         ("POST", "/.stuffcloud//unlock"),
         ("POST", "/.stuffcloud/%75nlock"),
         ("POST", "/.stuffcloud/x/../unlock"),
-        // Not built yet: nothing may look as if it worked.
-        ("GET", "/.stuffcloud/report"),
-        ("POST", "/.stuffcloud/report"),
+        // A report.
+        ("HEAD", "/.stuffcloud/report"),
+        ("PUT", "/.stuffcloud/report"),
+        ("post", "/.stuffcloud/report"),
+        ("GET", "/.stuffcloud/report/"),
+        ("POST", "/.stuffcloud//report"),
+        ("POST", "/.stuffcloud/%72eport"),
         // A text that can be read once.
         ("GET", "/.stuffcloud/view"),
         ("HEAD", "/.stuffcloud/view"),
@@ -491,7 +505,7 @@ impl Body for Pieces {
 
 #[tokio::test]
 async fn a_body_has_a_largest_size_and_a_time() {
-    let read = async |left, end, time| read(pieces(left, end).0, time).await;
+    let read = async |left, end, time| read(pieces(left, end).0, MAX_BODY_BYTES, time).await;
     let long = Duration::from_mins(1);
     assert_eq!(read(4, End::Ends, long).await.unwrap().len(), 4_096);
     let refused = async |left, end, time| read(left, end, time).await.unwrap_err();

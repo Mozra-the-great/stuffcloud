@@ -248,7 +248,7 @@ pub struct Attempts {
 }
 
 /// What is known of `key`; nothing at first.
-fn state<V: Copy + Default>(map: &HashMap<u64, V>, key: u64) -> V {
+pub(crate) fn state<V: Copy + Default>(map: &HashMap<u64, V>, key: u64) -> V {
     map.get(&key).copied().unwrap_or_default()
 }
 
@@ -263,7 +263,7 @@ fn failures(map: &HashMap<u64, Wrong>, key: u64) -> Failures {
 }
 
 /// Forgets who could start anew.
-fn forget_idle(map: &mut HashMap<u64, i64>, pace: Pace, now: i64) {
+pub(crate) fn forget_idle(map: &mut HashMap<u64, i64>, pace: Pace, now: i64) {
     map.retain(|_, spent| {
         *spent = pace.current(*spent, now);
         !pace.is_idle(*spent, now)
@@ -278,7 +278,7 @@ fn take_back(map: &mut HashMap<u64, Wrong>, key: u64, number: Number) {
 }
 
 /// Puts `value` into `map` and keeps it at `capacity` entries: the one with the smallest `age` goes.
-fn remember<V>(
+pub(crate) fn remember<V>(
     map: &mut HashMap<u64, V>,
     key: u64,
     value: V,

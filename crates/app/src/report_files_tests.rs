@@ -217,6 +217,31 @@ fn only_files_are_read() {
     assert!(open(&path(4)).is_err());
 }
 
+/// Without the first flag a pipe that nobody writes into would hold the app up for ever.
+#[cfg(unix)]
+#[test]
+fn a_file_is_opened_without_waiting_and_not_for_other_programs() {
+    use rustix::fs::{OFlags, fcntl_getfl};
+    use rustix::io::{FdFlags, fcntl_getfd};
+    let scene = Scene::new();
+    scene.leave(1, &about(HOST));
+    let file = open(&scene.reports.join(id(1).file_name())).unwrap();
+    assert!(fcntl_getfl(&file).unwrap().contains(OFlags::NONBLOCK));
+    assert!(fcntl_getfd(&file).unwrap().contains(FdFlags::CLOEXEC));
+}
+
+/// `edge` or the operator may delete a file while a pass is at work.
+#[test]
+fn a_file_that_is_gone_is_no_error() {
+    let scene = Scene::new();
+    let path = scene.reports.join(id(1).file_name());
+    assert_eq!(read(&path).unwrap(), Content::Gone);
+    assert!(delete(&path));
+    fs::create_dir(&path).unwrap();
+    assert_eq!(read(&path).unwrap(), Content::Damaged);
+    assert!(!delete(&path));
+}
+
 /// The root of a container can write everywhere, so this one asks the file system.
 #[cfg(unix)]
 fn is_held_by(mode: u32, directory: &Path) -> bool {

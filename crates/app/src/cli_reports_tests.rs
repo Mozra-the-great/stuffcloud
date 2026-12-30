@@ -245,6 +245,8 @@ fn every_operation_of_moderators_has_a_command() {
     }
     // The program knows the commands, and says whether reports arrive.
     let (dir, env, _db) = instance();
+    // Only the list of all sites has the one that is not blocked.
+    assert!(whole(&["site", "list"], &env).contains("garden"));
     assert!(whole(&["site-block", "list"], &env).contains("\"sites\": []"));
     assert!(whole(&["report", "list"], &env).contains("\"intake\": \"off\""));
     let reports = dir.path().join("reports");

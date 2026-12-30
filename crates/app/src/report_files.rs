@@ -83,23 +83,38 @@ impl Default for ReportFiles {
 enum Content {
     Report(Report),
     Damaged,
+    /// Somebody has deleted it since the directory was read.
+    Gone,
 }
 
-#[cfg(unix)]
+/// Opens a file, never a link. A pipe does not hold the pass up either.
 fn open(path: &Path) -> io::Result<File> {
-    use rustix::fs::{Mode, OFlags, open};
-    // `NONBLOCK`: a pipe would hold the pass up for ever.
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    Ok(File::from(open(path, flags, Mode::empty())?))
-}
-
-#[cfg(not(unix))]
-fn open(path: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{Mode, OFlags, open};
+        // Read-only is the default (`RDONLY` is 0).
+        let flags = OFlags::NOFOLLOW
+            .union(OFlags::NONBLOCK)
+            .union(OFlags::CLOEXEC);
+        Ok(File::from(open(path, flags, Mode::empty())?))
+    }
+    #[cfg(not(unix))]
     File::open(path)
 }
 
 /// Reads one file.
 fn read(path: &Path) -> io::Result<Content> {
+    content_of(path).or_else(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            Ok(Content::Gone)
+        } else {
+            Err(error)
+        }
+    })
+}
+
+/// What is in a file that is there.
+fn content_of(path: &Path) -> io::Result<Content> {
     if !fs::symlink_metadata(path)?.is_file() {
         return Ok(Content::Damaged);
     }
@@ -125,12 +140,7 @@ fn is_given_up(path: &Path, now: SystemTime) -> bool {
 
 /// Deletes a file; one that is gone already is no error.
 fn delete(path: &Path) -> bool {
-    fs::remove_file(path)
-        .or_else(|error| match error.kind() {
-            io::ErrorKind::NotFound => Ok(()),
-            _ => Err(error),
-        })
-        .is_ok()
+    fs::remove_file(path).map_or_else(|error| error.kind() == io::ErrorKind::NotFound, |()| true)
 }
 
 impl ReportFiles {
@@ -199,7 +209,7 @@ impl ReportFiles {
                         pass.taken = pass.taken.saturating_add(1);
                     }
                     Ok(Content::Damaged) => pass.damaged = pass.damaged.saturating_add(1),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                    Ok(Content::Gone) => continue,
                     Err(_unreadable) => {
                         pass.stuck = pass.stuck.saturating_add(1);
                         continue;

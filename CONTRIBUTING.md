@@ -118,7 +118,7 @@ and fails on a survivor, on a mutant without any test, and on an empty run.
 ### Mutation testing of the Rust code
 
 `cargo mutants --workspace --all-features` changes the code and expects a test to fail for every change. A pull
-request tests the changed lines (6 shards), the nightly run everything (36 shards), and a push to `main` nothing (ADR 0007).
+request tests the changed lines (6 shards), the nightly run everything (48 shards), and a push to `main` nothing (ADR 0007).
 `.cargo/mutants.toml` selects the profile `mutants` of the root `Cargo.toml`: the test profile, built
 incrementally, without debug data and with optimised dependencies. Rebuilding was two thirds of the
 time: measured on 2026-12-23, the same shard of 216 mutants took 24 minutes instead of 51 with the same result for
@@ -169,7 +169,9 @@ reruns the Vitest tests that cover that line; a mutant that no test notices fail
   under Stryker and leaves it alone everywhere else. A mutant that makes a run endless ends at the time
   limit of Stryker (`timeoutMS`) and counts as caught, like with `cargo mutants`.
 - **Code that runs while a file loads:** a mutant in it is *static*. Stryker then runs the whole suite for it,
-  with the time limit of the whole suite. So call the code under test inside `it`, not in the body of `describe` or
+  with the time limit of the whole suite, until one test fails. `web/stryker.sequencer.ts` puts the test files that import the
+  mutated file first, so a test that notices the mutant should import the file itself and not only a page that uses it: with
+  the order of Vitest `groups.ts` took 41 minutes for 164 such mutants (#563). So call the code under test inside `it`, not in the body of `describe` or
   at the top of a test file: one such call made `json.ts` take 53 minutes (#381).
 - **`RuntimeError`:** the mutant kept the test runner from working, and no test failed. There are two usual causes. An error while
   a module loads stops every test file that imports it before its first test: load that module within a test, as

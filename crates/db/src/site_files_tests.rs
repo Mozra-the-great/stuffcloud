@@ -49,8 +49,7 @@ impl Scene {
     /// Two accounts with `megabytes` of storage each.
     fn new(megabytes: u32) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("files.sqlite3")).unwrap();
-        let _ = db.migrate().unwrap();
+        let db = crate::tests::migrated(&dir.path().join("files.sqlite3"));
         let user = |login: &str| SiteOwner::Session {
             user_id: db
                 .create_user(login, UserKind::Person, Role::User, None, 1)

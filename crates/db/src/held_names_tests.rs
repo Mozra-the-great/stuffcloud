@@ -37,8 +37,7 @@ fn org() -> Domain {
 impl Scene {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("held.sqlite3")).unwrap();
-        let _ = db.migrate().unwrap();
+        let db = crate::tests::migrated(&dir.path().join("held.sqlite3"));
         let account = |login| {
             db.create_user(login, UserKind::Person, Role::User, None, 1)
                 .unwrap()

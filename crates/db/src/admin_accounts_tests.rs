@@ -46,8 +46,7 @@ const fn off(role: Role) -> AdminAccountSpec {
 
 fn db() -> (tempfile::TempDir, Database) {
     let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(&dir.path().join("accounts.sqlite3")).unwrap();
-    let _ = db.migrate().unwrap();
+    let db = crate::tests::migrated(&dir.path().join("accounts.sqlite3"));
     (dir, db)
 }
 

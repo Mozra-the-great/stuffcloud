@@ -324,15 +324,48 @@ fn the_lists_are_written_as_they_are_compared() {
     }
 }
 
-/// The pieces that all questions about one password look at, one after the other.
-fn work(password: &str, names: &[&str]) -> usize {
-    let count = |pieces: &Pieces| pieces.iter().map(Vec::len).sum::<usize>();
-    let parts = Parts::of(&without_separators(fold(password)), names);
+/// How often the check of one password looks at a piece (`Parts::cover`), and its verdict. As `easy_to_guess`, but the password is
+/// taken apart once for both: that is most of the time under Miri.
+fn work(password: &str, names: &[&str]) -> (usize, bool) {
+    let password = without_separators(fold(password));
+    let parts = Parts::of(&password, names);
+    let count = |pieces: &[Vec<Piece>]| pieces.iter().map(Vec::len).sum::<usize>();
+    // Twice without looking for a word, and once for each ordinary one between its places.
     let common = count(&parts.common);
-    let words: usize = parts.ordinary.iter().map(count).sum();
-    // Once without an ordinary word, and once for each that is in the password.
-    let questions = parts.ordinary.len().saturating_add(1);
-    common.saturating_mul(questions).saturating_add(words)
+    let words = parts
+        .ordinary
+        .iter()
+        .flat_map(|word| [count(word), count(&parts.common[span(word)])]);
+    let easy = repeats_a_unit(&password) || parts.cover();
+    (words.chain([common, common]).sum(), easy)
+}
+
+#[test]
+fn a_word_is_looked_for_from_its_first_to_its_last_place() {
+    let word = |password: &str| {
+        let password: Vec<char> = password.chars().collect();
+        span(&Parts::of(&password, &[]).ordinary[0])
+    };
+    assert_eq!(word("monkey"), 0..=0);
+    assert_eq!(word("12monkey345"), 2..=2);
+    assert_eq!(word("1monkey2monkey3monkey4"), 1..=15);
+    assert_eq!(span(&vec![Vec::new(); 3]), 0..=0);
+}
+
+/// Each of two ordinary words covers a part of the password, and none of them all of it.
+#[test]
+fn two_ordinary_words_do_not_help_each_other() {
+    for (text, verdict) in [
+        ("tigerdragontiger", false),
+        ("tiger12345dragon", false),
+        ("tiger12345tiger", true),
+        ("tiger12345tiger12345tiger", true),
+        ("12345tiger12345dragon12345", false),
+        ("tigerpassword12345", true),
+        ("passwordtigerlogin", true),
+    ] {
+        assert_eq!(easy(text), verdict, "{text}");
+    }
 }
 
 /// The number of ways to take a password apart grows without end; the work must not, whatever the names are. It is counted in
@@ -368,24 +401,20 @@ fn the_work_for_one_password_is_bounded() {
         ("a repetition", fill("a", 256), lengths("a")),
     ] {
         let names = ["alice", name.as_str(), "cloud.example.org"];
-        let work = work(&password, &names);
-        assert!(work <= 200_000, "{what}: {work}");
-        let _verdict = easy_to_guess(&password, &names);
+        let (work, _verdict) = work(&password, &names);
+        assert!(work <= 25_000, "{what}: {work}");
     }
 }
 
-/// The most work that a search for it has found: a digit that stands for two letters, names of all lengths out of both, and
-/// 63 ordinary words that lie over each other.
+/// The most work that is known: a digit that stands for two letters, names of all lengths out of both, and as many ordinary
+/// words as fit that are at the beginning and at the end, so each of them is looked for in all that lies between.
 #[test]
 fn the_most_work_that_was_found_is_bounded() {
-    let password = format!(
-        "{}{}",
-        "1".repeat(142),
-        "vju11ane1enaw1111amscaro11namer1kar1navypferdemonday1sabe11as1adam1ange1skypek1ngamer1came1kevajan1najoanna1eon1ea"
-    );
-    assert_eq!(password.chars().count(), MAX_PASSWORD_CHARS);
+    // 63 words that lie over each other.
+    let words = "vju11ane1enaw1111amscaro11namer1kar1navypferdemonday1sabe11as1adam1ange1skypek1ngamer1came1kevajan1najoanna1eon1ea";
+    let half = "vju11ane1enaw1111amscaro11namer1kar1navypferdemond";
     let login = format!("{}.{}", "l".repeat(24), "l".repeat(6));
-    let parts = |lengths: std::ops::RangeInclusive<usize>| -> String {
+    let parts = |lengths: RangeInclusive<usize>| -> String {
         lengths
             .map(|n| if n % 2 == 0 { "i" } else { "l" }.repeat(n))
             .collect::<Vec<_>>()
@@ -393,9 +422,18 @@ fn the_most_work_that_was_found_is_bounded() {
     };
     let address = format!("{}@{}", parts(3..=10), parts(11..=21));
     let names = [login.as_str(), address.as_str(), "cloud.example.org"];
-    let work = work(&password, &names);
-    assert!((300_000..=450_000).contains(&work), "{work}");
-    let _verdict = easy_to_guess(&password, &names);
+    for (before, after, least, most) in [
+        (half, half, 150_000, 250_000),
+        // Words that are at one side only cost next to nothing.
+        ("", words, 10_000, 30_000),
+        (words, "", 10_000, 30_000),
+    ] {
+        let between = "1".repeat(MAX_PASSWORD_CHARS - before.len() - after.len());
+        let password = format!("{before}{between}{after}");
+        let (work, easy) = work(&password, &names);
+        assert!((least..=most).contains(&work), "{before} {after}: {work}");
+        assert!(!easy, "{before} {after}");
+    }
 }
 
 /// From one place there are never more pieces than there are places to go to, for each kind of piece.

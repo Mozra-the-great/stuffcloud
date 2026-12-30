@@ -14,8 +14,7 @@ const NOW: i64 = 1_800_000_000_000;
 
 fn db() -> (tempfile::TempDir, Database) {
     let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(&dir.path().join("zones.sqlite3")).unwrap();
-    let _ = db.migrate().unwrap();
+    let db = crate::tests::migrated(&dir.path().join("zones.sqlite3"));
     (dir, db)
 }
 

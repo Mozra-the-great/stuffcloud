@@ -4,7 +4,7 @@
 
 - `perf-budgets.json`: budgets of the shell and of `pages`, Lighthouse minimums
 - `stryker.config.mjs`, `vitest.stryker.config.ts`: mutation testing; shared options and the scope helper in
-  `web/stryker.shared.mjs`
+  `web/stryker.shared.mjs`, the order of the test files for a mutant in `web/stryker.sequencer.ts`
 - `tests/`: unit and component tests
 
 ## `web/apps/web/e2e`
@@ -51,3 +51,4 @@ Large-file measurements.
 
 - `lint-config.test.ts`: a deliberate `any` must fail lint
 - `stryker-scope.test.ts`: the shares of the mutation run are the whole scope
+- `stryker-sequencer.test.ts`: the tests of the mutated file run first, and none is left out

@@ -11,10 +11,16 @@
 //!   largely made of them (`without_separators`). What is hashed does not change.
 //! - The words are a choice of ours (German and English), not a list that was taken over; ADR 0076 says how they were found.
 //! - The time is bounded: at most [`MAX_PASSWORD_CHARS`] characters are looked at, and the ways to take them apart are counted
-//!   place by place (`covered`), not tried one after the other. How many pieces begin at a place is bounded by the length of
+//!   place by place (`follow`), not tried one after the other. How many pieces begin at a place is bounded by the length of
 //!   the password, however many names there are (`Parts::of`).
+//! - The lists are read once (`Listed`). From each place of a password only the words and rows are followed that go on with
+//!   the next character, so a word more in a list costs next to nothing.
 //!
 //! Nothing here says which piece it was: an answer never repeats a part of the password.
+
+use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
+use std::sync::LazyLock;
 
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
@@ -241,6 +247,10 @@ const ROWS: &[&str] = &[
 
 /// The form in which passwords and words are compared: without case and accents.
 fn fold(text: &str) -> Vec<char> {
+    if text.is_ascii() {
+        // Nothing else changes in such a text, and nearly all names and most passwords are one.
+        return text.chars().map(|c| c.to_ascii_lowercase()).collect();
+    }
     normalize_password(text)
         .to_lowercase()
         .replace('ß', "ss")
@@ -280,20 +290,24 @@ fn without_separators(text: Vec<char>) -> Vec<char> {
     }
 }
 
+/// The letters for which a digit or sign is often written.
+const fn written_for(typed: char) -> &'static [char] {
+    match typed {
+        '4' | '@' => &['a'],
+        '8' => &['b'],
+        '3' | '€' => &['e'],
+        '!' => &['i'],
+        '1' | '|' => &['i', 'l'],
+        '0' => &['o'],
+        '5' | '$' => &['s'],
+        '7' => &['t'],
+        _ => &[],
+    }
+}
+
 /// Whether `typed` is the letter, or a digit or sign that is often written for it.
-const fn stands_for(typed: char, letter: char) -> bool {
-    typed == letter
-        || matches!(
-            (typed, letter),
-            ('4' | '@', 'a')
-                | ('8', 'b')
-                | ('3' | '€', 'e')
-                | ('1' | '!' | '|', 'i')
-                | ('1' | '|', 'l')
-                | ('0', 'o')
-                | ('5' | '$', 's')
-                | ('7', 't')
-        )
+fn stands_for(typed: char, letter: char) -> bool {
+    typed == letter || written_for(typed).contains(&letter)
 }
 
 /// The words of a name: each part between its signs, and all of them together.
@@ -341,45 +355,113 @@ fn begins_with(text: &[char], letters: &[char]) -> bool {
             .all(|(typed, letter)| stands_for(*typed, *letter))
 }
 
-/// Adds every place where the word `letters` is in the password, and says whether there is one.
-fn add_word(pieces: &mut Pieces, password: &[char], letters: &[char], kind: Kind) -> bool {
-    let mut found = false;
-    for (from, here) in pieces.iter_mut().enumerate() {
-        let rest = password.get(from..).unwrap_or_default();
-        if !begins_with(rest, letters) {
-            continue;
-        }
-        found = true;
-        let to = from.saturating_add(letters.len());
-        here.push(Piece { to, kind });
-        if from
-            .checked_sub(letters.len())
-            .and_then(|before| password.get(before..))
-            .is_some_and(|before| begins_with(before, letters))
-        {
-            here.push(Piece {
-                to,
-                kind: Kind::Again,
-            });
-        }
+/// Adds the word `letters`, which is in the password from the place `from` on, to the pieces that begin `here`.
+fn add_word(here: &mut Vec<Piece>, password: &[char], from: usize, letters: &[char], kind: Kind) {
+    let to = from.saturating_add(letters.len());
+    here.push(Piece { to, kind });
+    if from
+        .checked_sub(letters.len())
+        .and_then(|before| password.get(before..))
+        .is_some_and(|before| begins_with(before, letters))
+    {
+        here.push(Piece {
+            to,
+            kind: Kind::Again,
+        });
     }
-    found
 }
 
-/// How far the beginning of `rest` is a row, up to [`LONGEST_STEP`].
-fn row_length(rest: &[char], rows: &[Vec<char>]) -> usize {
-    let rest = rest.get(..LONGEST_STEP).unwrap_or(rest);
-    rows.iter()
-        .flat_map(|row| (0..row.len()).filter_map(|at| row.get(at..)))
-        .map(|row| {
-            rest.iter()
-                .zip(row)
-                .take_while(|(typed, key)| typed == key)
-                .count()
-        })
-        .max()
-        .unwrap_or_default()
+/// Words or rows by their letters: a step of the tree for each letter, shared by all that begin alike.
+#[derive(Debug, Default)]
+struct Tree {
+    next: BTreeMap<char, Self>,
+    /// The word that ends here.
+    word: Option<(&'static str, Kind)>,
 }
+
+impl Tree {
+    /// The step after these letters, made when nothing begins like this yet.
+    fn at(&mut self, letters: impl Iterator<Item = char>) -> &mut Self {
+        letters.fold(self, |step, letter| step.next.entry(letter).or_default())
+    }
+
+    /// The tree of the words of these lists.
+    fn of_words(lists: &[(&'static str, Kind)]) -> Self {
+        let mut tree = Self::default();
+        for (words, kind) in lists {
+            for word in words.split_whitespace() {
+                tree.at(word.chars()).word = Some((word, *kind));
+            }
+        }
+        tree
+    }
+
+    /// The tree of every part of [`ROWS`] in both directions, up to [`LONGEST_STEP`].
+    fn of_rows() -> Self {
+        let mut tree = Self::default();
+        for row in ROWS {
+            let there: Vec<char> = row.chars().collect();
+            let back: Vec<char> = row.chars().rev().collect();
+            for row in [there, back] {
+                for at in 0..row.len() {
+                    let _end = tree.at(row.iter().skip(at).take(LONGEST_STEP).copied());
+                }
+            }
+        }
+        tree
+    }
+
+    /// Every word with which `text` begins, as [`stands_for`] says.
+    fn words(&self, text: &[char]) -> Vec<(&'static str, Kind)> {
+        let mut found = Vec::new();
+        let mut steps = vec![self];
+        for typed in text {
+            steps = steps
+                .iter()
+                .flat_map(|step| {
+                    [typed]
+                        .into_iter()
+                        .chain(written_for(*typed))
+                        .filter_map(|letter| step.next.get(letter))
+                })
+                .collect();
+            if steps.is_empty() {
+                break;
+            }
+            found.extend(steps.iter().filter_map(|step| step.word));
+        }
+        found
+    }
+
+    /// How many characters from the beginning of `text` on are in the tree one after the other.
+    fn depth(&self, text: &[char]) -> usize {
+        text.iter()
+            .scan(self, |step, typed| {
+                *step = step.next.get(typed)?;
+                Some(())
+            })
+            .count()
+    }
+}
+
+/// The lists in the form in which passwords are compared with them.
+struct Listed {
+    /// Words that may be combined freely.
+    common: Tree,
+    /// Words of which a password has one at most.
+    ordinary: Tree,
+    rows: Tree,
+}
+
+static LISTED: LazyLock<Listed> = LazyLock::new(|| Listed {
+    common: Tree::of_words(&[
+        (SOFTWARE, Kind::Word),
+        (LOGIN_WORDS, Kind::Word),
+        (SMALL_WORDS, Kind::SmallWord),
+    ]),
+    ordinary: Tree::of_words(&[(ORDINARY_WORDS, Kind::Word), (FIRST_NAMES, Kind::Word)]),
+    rows: Tree::of_rows(),
+});
 
 /// The number that these digits write; `None` with anything else among them.
 fn number(digits: &[char]) -> Option<u32> {
@@ -420,10 +502,6 @@ fn is_short_date(digits: &[char]) -> bool {
 
 /// Every piece that is no word: rows, repetitions, years, dates, and single characters. From each place there are ten at most.
 fn other_pieces(password: &[char]) -> Pieces {
-    let rows: Vec<Vec<char>> = ROWS
-        .iter()
-        .flat_map(|row| [row.chars().collect(), row.chars().rev().collect()])
-        .collect();
     (0..password.len())
         .map(|from| {
             let rest = password.get(from..).unwrap_or_default();
@@ -442,7 +520,7 @@ fn other_pieces(password: &[char]) -> Pieces {
                 .take(LONGEST_STEP)
                 .take_while(|c| Some(*c) == rest.first())
                 .count();
-            for length in MIN_ROW..=row_length(rest, &rows).max(same) {
+            for length in MIN_ROW..=LISTED.rows.depth(rest).max(same) {
                 piece(length, Kind::Other(0));
             }
             // Two equal letters are in many words.
@@ -519,22 +597,27 @@ impl Fewest {
     }
 }
 
-/// Whether pieces of `common` and `word` cover the password from the first to the last character, with few enough words and free
-/// characters. Each piece is looked at once.
-fn covered(common: &Pieces, word: &Pieces) -> bool {
-    let mut places = vec![Fewest::NONE; common.len().saturating_add(1)];
-    if let Some(start) = places.first_mut() {
-        start.without = [0; MAX_WORDS + 1];
-    }
+/// Goes on from each of the places `from` with every piece that begins there.
+fn follow(ways: &mut [Fewest], common: &Pieces, word: &Pieces, from: &RangeInclusive<usize>) {
     for (place, (common, word)) in common.iter().zip(word).enumerate() {
-        let from = places.get(place).copied().unwrap_or(Fewest::NONE);
+        if !from.contains(&place) {
+            continue;
+        }
+        let here = ways.get(place).copied().unwrap_or(Fewest::NONE);
         for piece in common.iter().chain(word) {
-            if let Some(to) = places.get_mut(piece.to) {
-                to.arrive(&from, piece.kind);
+            if let Some(to) = ways.get_mut(piece.to) {
+                to.arrive(&here, piece.kind);
             }
         }
     }
-    places.last().is_some_and(Fewest::is_easy)
+}
+
+/// From the first to the last place where a word begins. Before them every way is one without the word, and after them the
+/// word is not looked for any more.
+fn span(word: &Pieces) -> RangeInclusive<usize> {
+    let first = word.iter().position(|pieces| !pieces.is_empty());
+    let last = word.iter().rposition(|pieces| !pieces.is_empty());
+    first.unwrap_or_default()..=last.unwrap_or_default()
 }
 
 /// Whether the text is one short unit again and again, the last time perhaps cut off.
@@ -548,11 +631,6 @@ fn repeats_a_unit(password: &[char]) -> bool {
     })
 }
 
-/// The words of a list, as they are compared.
-fn listed(words: &str) -> impl Iterator<Item = Vec<char>> + '_ {
-    words.split_whitespace().map(|word| word.chars().collect())
-}
-
 /// The pieces of a password: those that may be combined freely, and for each ordinary word that is in it its places.
 struct Parts {
     common: Pieces,
@@ -564,35 +642,54 @@ impl Parts {
     /// the length of the password and not on how many names there are.
     fn of(password: &[char], names: &[&str]) -> Self {
         let mut common = other_pieces(password);
-        for letters in names
-            .iter()
-            .chain([&SOFTWARE])
-            .flat_map(|name| name_words(name))
-            .chain(listed(LOGIN_WORDS))
-        {
-            let _found = add_word(&mut common, password, &letters, Kind::Word);
+        let names: Vec<Vec<char>> = names.iter().flat_map(|name| name_words(name)).collect();
+        let mut ordinary: BTreeMap<&str, Pieces> = BTreeMap::new();
+        for (from, here) in common.iter_mut().enumerate() {
+            let rest = password.get(from..).unwrap_or_default();
+            for letters in names.iter().filter(|name| begins_with(rest, name)) {
+                add_word(here, password, from, letters, Kind::Word);
+            }
+            for (word, kind) in LISTED.common.words(rest) {
+                let letters: Vec<char> = word.chars().collect();
+                add_word(here, password, from, &letters, kind);
+            }
+            here.sort_unstable();
+            here.dedup();
+            for (word, kind) in LISTED.ordinary.words(rest) {
+                let letters: Vec<char> = word.chars().collect();
+                let places = ordinary
+                    .entry(word)
+                    .or_insert_with(|| vec![Vec::new(); password.len()]);
+                if let Some(here) = places.get_mut(from) {
+                    add_word(here, password, from, &letters, kind);
+                }
+            }
         }
-        for letters in listed(SMALL_WORDS) {
-            let _found = add_word(&mut common, password, &letters, Kind::SmallWord);
-        }
-        for pieces in &mut common {
-            pieces.sort_unstable();
-            pieces.dedup();
-        }
-        let ordinary = listed(ORDINARY_WORDS)
-            .chain(listed(FIRST_NAMES))
-            .filter_map(|letters| {
-                let mut pieces = vec![Vec::new(); password.len()];
-                add_word(&mut pieces, password, &letters, Kind::Word).then_some(pieces)
-            })
-            .collect();
+        let ordinary = ordinary.into_values().collect();
         Self { common, ordinary }
     }
 
-    /// Whether they cover the password, with one ordinary word at most.
+    /// Whether they cover the password from the first to the last character, with one ordinary word at most and few enough free
+    /// characters. The common pieces are looked at twice, and once more for each ordinary word between its places.
     fn cover(&self) -> bool {
         let none = vec![Vec::new(); self.common.len()];
-        covered(&self.common, &none) || self.ordinary.iter().any(|word| covered(&self.common, word))
+        let everywhere = 0..=self.common.len();
+        let mut without = vec![Fewest::NONE; self.common.len().saturating_add(1)];
+        if let Some(start) = without.first_mut() {
+            start.without = [0; MAX_WORDS + 1];
+        }
+        follow(&mut without, &self.common, &none, &everywhere);
+        // The best of the ways with any of the words. They go on alike when the word does not come any more.
+        let mut all = without.clone();
+        for word in &self.ordinary {
+            let mut with = without.clone();
+            follow(&mut with, &self.common, word, &span(word));
+            for (all, with) in all.iter_mut().zip(&with) {
+                all.arrive(with, Kind::Again);
+            }
+        }
+        follow(&mut all, &self.common, &none, &everywhere);
+        all.last().is_some_and(Fewest::is_easy)
     }
 }
 

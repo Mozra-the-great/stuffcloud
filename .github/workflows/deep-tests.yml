@@ -85,8 +85,9 @@ jobs:
 
   # The only full run (a pull request tests the mutants of its lines, a push to main none; ADR 0007).
   # Sharded like the job `mutants` in ci.yml: the app crate's mutants each rebuild it and run its
-  # integration tests, which is too much for one runner. 24 shards took 73 to 120 of the 120 minutes
-  # on 2026-12-26 and one was cut off; add shards, not time, when they come near the limit again.
+  # integration tests, which is too much for one runner. The slowest runners need more than twice the time of the
+  # fastest ones for the same tests, so a shard has to stay far below the limit on average (#563). When they come
+  # near it, first look at the time of the tests (`Unmutated baseline` in the log), then add shards, not time.
   mutants-full:
     name: mutants-full (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
@@ -94,7 +95,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
     # The files of the tests lie in memory, because each commit of a database waits for the disk (ci.yml, job `test`).
     env:
       CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: env TMPDIR=/dev/shm
@@ -244,7 +245,8 @@ jobs:
 
   # One leg per group of test binaries, grouped by their times (2026-12-22): together they do not
   # fit into the limit. A new file in crates/core/tests goes into a leg;
-  # scripts/ci/test_deep_tests.py fails when one is in none.
+  # scripts/ci/test_deep_tests.py fails when one is in none. The unit tests are three legs: `tests` holds a
+  # part of the names, and what one leg leaves out with --skip the next one runs (#563).
   miri:
     name: miri (${{ matrix.leg }})
     runs-on: ubuntu-latest
@@ -255,7 +257,14 @@ jobs:
         include:
           - leg: unit
             targets: --lib --test account_properties --test api_token_properties --test auth_properties
+            tests: --skip easy_password
             doc: true
+          - leg: easy-password
+            targets: --lib
+            tests: easy_password --skip _work_
+          - leg: easy-password-work
+            targets: --lib
+            tests: _work_
           - leg: mail
             targets: --test mail_properties --test api_properties --test easy_password_properties
           - leg: paths
@@ -283,9 +292,11 @@ jobs:
           MIRIFLAGS: -Zmiri-disable-isolation -Zmiri-strict-provenance
           PROPTEST_CASES: '16'
           TARGETS: ${{ matrix.targets }}
+          TESTS: ${{ matrix.tests }}
         run: |
           read -ra targets <<< "$TARGETS"
-          cargo +"$NIGHTLY" miri test -p stuffcloud-core --all-features --locked "${targets[@]}"
+          read -ra tests <<< "$TESTS"
+          cargo +"$NIGHTLY" miri test -p stuffcloud-core --all-features --locked "${targets[@]}" -- "${tests[@]}"
       # Cargo does not take --doc together with other targets.
       - name: Miri, documentation tests
         if: ${{ matrix.doc }}
@@ -349,6 +360,40 @@ jobs:
           cargo +beta test --workspace --all-targets --all-features --locked
           cargo +beta clippy --workspace --all-targets --all-features --locked --keep-going -- -D warnings
 
+  # Warns about a job that needed more than 80 % of its time limit, before it is cut off (#563): on the page of the
+  # run, and in the issue of a red night. The times come from the API, the limits from this file.
+  times:
+    needs: [fuzz-long, mutants-full, mutation-python, web-mutants-full, miri, proptest-deep, advisories, beta]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      near: ${{ steps.times.outputs.near }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the times with the limits
+        id: times
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[]' > "$RUNNER_TEMP/jobs.jsonl"
+          python3 scripts/ci/job_times.py .github/workflows/deep-tests.yml "$RUNNER_TEMP/jobs.jsonl" "$RUNNER_TEMP/near.md"
+          {
+            echo 'near<<END_OF_LIST'
+            cat "$RUNNER_TEMP/near.md"
+            echo 'END_OF_LIST'
+          } >> "$GITHUB_OUTPUT"
+          if [ -s "$RUNNER_TEMP/near.md" ]; then
+            { printf 'More than 80 %% of the time limit:\n\n'; cat "$RUNNER_TEMP/near.md"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   # Makes a red night visible: one open issue, opened by the first red night, updated by the
   # following ones (an edit of its text, no comment, so no mail every night) and closed by the
   # next green one. Runs by hand change nothing. The only job that may write issues, so it runs no
@@ -356,7 +401,7 @@ jobs:
   # `needs` (scripts/ci/test_deep_tests.py). A job at its time limit counts as `cancelled`, so
   # everything but `success` is red.
   report:
-    needs: [fuzz-long, mutants-full, mutation-python, web-mutants-full, miri, proptest-deep, advisories, beta]
+    needs: [fuzz-long, mutants-full, mutation-python, web-mutants-full, miri, proptest-deep, advisories, beta, times]
     if: ${{ always() && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -372,6 +417,7 @@ jobs:
           set -euo pipefail
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           red="$(jq -r 'to_entries[] | select(.value.result != "success") | "- `\(.key)`: \(.value.result)"' <<< "$RESULTS")"
+          near="$(jq -r '.times.outputs.near // ""' <<< "$RESULTS")"
           # Only an issue that this job opened: anybody can open one with the same title.
           found="$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" --paginate \
             -f state=open -f creator='github-actions[bot]' -f per_page=100 \
@@ -386,6 +432,9 @@ jobs:
             exit 0
           fi
           body="$(printf 'Jobs of the last nightly run that did not pass:\n\n%s\n\nRun: %s\n\nTreat it like a red pull request (CONTRIBUTING.md, "CI"). "cancelled" is also a job at its time limit. Every red night updates this text, the next green night closes the issue.' "$red" "$run_url")"
+          if [ -n "$near" ]; then
+            body="$(printf '%s\n\nMore than 80 %% of the time limit:\n\n%s' "$body" "$near")"
+          fi
           if [ -n "$issue" ]; then
             gh api --silent --method PATCH "repos/$GITHUB_REPOSITORY/issues/$issue" -f body="$body"
           else

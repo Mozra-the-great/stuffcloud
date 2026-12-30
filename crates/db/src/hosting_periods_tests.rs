@@ -72,8 +72,7 @@ struct Scene {
 impl Scene {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("hosting.sqlite3")).unwrap();
-        let _ = db.migrate().unwrap();
+        let db = crate::tests::migrated(&dir.path().join("hosting.sqlite3"));
         let user = |name| {
             db.create_user(name, UserKind::Person, Role::User, None, 1)
                 .unwrap()
@@ -901,8 +900,7 @@ fn a_pass_without_work_writes_nothing() {
 fn a_period_that_ended_while_nothing_ran_is_over_at_the_next_look() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("restart.sqlite3");
-    let db = Database::open(&path).unwrap();
-    let _ = db.migrate().unwrap();
+    let db = crate::tests::migrated(&path);
     let scene = Scene {
         alice: db
             .create_user("alice", UserKind::Person, Role::User, None, 1)

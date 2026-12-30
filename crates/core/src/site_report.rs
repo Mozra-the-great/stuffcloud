@@ -453,9 +453,9 @@ mod tests {
             format!("{name}.JSON"),
             format!("{name}.json.json"),
             format!("{}.json", name.to_uppercase()),
-            format!("{}.json", &name[1..]),
+            format!("{}.json", name.trim_start_matches('0')),
             format!("0{name}.json"),
-            format!("+{}.json", &name[1..]),
+            format!("+0{}.json", name.trim_start_matches('0')),
             format!("../{name}.json"),
             "g.json".to_owned(),
         ] {

@@ -17627,6 +17627,7 @@
           "removed",
           "ended_sessions",
           "waiting_tokens",
+          "continuing_tokens",
           "second_factor_left_to_provider",
           "resource"
         ],
@@ -17637,6 +17638,12 @@
               "$ref": "#/components/schemas/TokenDocument"
             },
             "description": "The live API tokens that were revoked (or would be), with what they made: only when the restriction is lifted while they waited,\nso that none works again that nobody logged in for. Never a secret. Absent when there are none."
+          },
+          "continuing_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many live API tokens of the account go on after the restriction is lifted, because they did not wait (or would): from then on\nthey work until their own end, or without one, whether the person logs in through the provider or not. 0 for every other write.",
+            "minimum": 0
           },
           "diff": {
             "type": "array",

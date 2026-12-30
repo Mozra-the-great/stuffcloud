@@ -381,7 +381,7 @@ Authentication
   codes and the reset link for good and ends all sessions; the dry run names them. The database refuses to store any of them again and a session that did not begin
   at the provider (`409 provider-only`). Such an account can be used for `access_days` (settings group `provider-only`, 1 to 90, 7 by default) after its last login,
   confirmation or link there, decided at each request: then its sessions are over and its API tokens wait (`403 provider-login-required`) for the next login. Lifting it gives nothing back and
-  revokes tokens that waited. An account without a link to the provider of the settings cannot be restricted (`409 no-linked-provider`), nor the last admin with a password
+  revokes tokens that waited; the others go on without that limit. An account without a link to the provider of the settings cannot be restricted (`409 no-linked-provider`), nor the last admin with a password
   (`409 last-admin`), nor the own account. Whether a second factor is asked for is the provider's business then. `new_accounts` of the group, off by default, restricts accounts that a first login makes.
 - **Passkeys** (A-04, ADR 0031; API, host CLI and web pages): user verification is always
   required, so a passkey is two factors in one. It **logs in alone**, without a login name and without a

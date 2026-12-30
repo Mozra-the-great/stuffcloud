@@ -34,11 +34,18 @@ proptest! {
         prop_assert!(over(days) || !over(days.saturating_add(1)));
     }
 
-    /// Once the time is over it stays over as long as the clock goes forward.
+    /// Once the time is over it stays over as long as the clock goes forward, also for a login from the future: whoever sees one
+    /// forgets it. There is an end to show exactly when it is no such login.
     #[test]
     fn it_does_not_begin_again(login in time(), now in time(), step in 0..i64::MAX) {
-        let access = ProviderAccess { since: 0, vouched_at: Some(login), lasts: DAY_MS };
-        if now >= login && access.is_over(now) {
+        let mut access = ProviderAccess { since: 0, vouched_at: Some(login), lasts: DAY_MS };
+        prop_assert_eq!(access.until(now).is_none(), access.is_ahead(now));
+        let over = access.is_over(now);
+        if access.is_ahead(now) {
+            prop_assert!(over);
+            access.vouched_at = None;
+        }
+        if over {
             prop_assert!(access.is_over(now.saturating_add(step)));
         }
     }

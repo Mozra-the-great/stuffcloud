@@ -22,7 +22,7 @@
    - **Invitations stay.** They belong to whoever is invited and open no account that exists.
    - **Links with the provider stay**, also those with an earlier issuer. They are what the account is for, and [the list](../OIDC.md#accounts) shows them.
 3. **Lifting it gives nothing back.** The person goes on logging in through the provider, and can set up other ways again; without the provider an admin gives a reset link (for admins and former admins the host does, ADR 0037). All sessions end. **API tokens that waited at that moment (decision 5) are revoked**, with the tokens they made, and the answer names them:
-   otherwise lifting would wake tokens that nobody has logged in for, perhaps of somebody who left. Tokens that did not wait go on.
+   otherwise lifting would wake tokens that nobody has logged in for, perhaps of somebody who left. Tokens that did not wait go on, and nothing ends them any more but their own end: the answer and the dry run say how many (`continuing_tokens`), and the page asks to revoke them when the person has left.
 4. **One rule in the database, not a check in each way in.** Triggers refuse to store a password, an app, a passkey or a reset link for a restricted account, and a session that did not begin at the provider. So it holds in the transaction of whoever writes, whatever was checked before, and for ways in that do not exist yet. The API answers `409 provider-only`.
    - A test takes every way in and every way to set one up, lets it check everything it checks, restricts the account in that moment, and lets it write.
    - The confirmation before something important (step-up) goes through the provider, which exists since ADR 0043. By password and by passkey it is refused.
@@ -30,6 +30,8 @@
 5. **For how long the account can be used after its last login at the provider**: `access_days` in the settings group `provider-only`, 1 to 90, **7 by default**. After that its sessions are over (`401`, as when they time out), and its API tokens wait: `403 provider-login-required`, on every route that is not public. The next login through the provider wakes the tokens. Nothing is revoked, so automation survives a holiday.
    - **It is decided at each request from what is stored**, and once more inside each write. No job has to run for it.
    - As "last login" counts what the provider vouched for with a login by the person: a login, a confirmation, a link. The use of a session or a token does not count.
+   - **The app cannot see whether the person did anything for a login.** While a session at the provider is open, a login can pass there without a question, and it extends the time here like any other. So the days count from the moment when the provider lets the person in no more, and for that it has to end its own sessions too when it locks somebody.
+     Asking for a fresh proof at every login (`prompt=login`) would make everybody pay for it, and would not help against a provider that goes on vouching for somebody.
    - **A login after the end ends the older sessions first.** Otherwise a session that somebody else holds, and that was over, would work again with it.
    - 7 days are the longest life of a session, so nobody notices the limit who works in the browser. Whoever has tokens logs in once a week. The price is that somebody who left can go on for up to 7 days: whoever must be out at once is disabled (as before). A shorter time is one number away.
    - **A provider that is down for a while** therefore disturbs nobody who logged in lately. Whoever has to log in on that day waits, or an admin lifts the restriction.
@@ -38,10 +40,13 @@
    - **Hosted sites and edit links are not concerned**: they are no login to the account (ADR 0077, decision 10). Disabling the account takes them offline.
 6. **The time is that of the wall clock**, not the running clock of [ADR 0080](0080-a-deadline-for-the-second-factor.md). There, an error locks everybody out and time must not pass while nobody could act. Here, time must pass while the app is off: whoever was locked at the provider a month ago is not to get in because the server was switched off meanwhile. And an error costs one login at the provider, which puts it right.
    - A clock that is ahead ends access too early; the next login repairs it. A clock that was ahead during a login leaves a time in the future: that counts as no login (with a minute of tolerance), so it opens nothing for years.
+   - **Such a login is forgotten for good**, not only passed over while it lies in the future: when its time comes it would count after all, for `access_days`, for somebody who is perhaps locked at the provider since. The first request with a session or a token of a restricted account forgets it, and for all accounts, the restricted ones or not, the start of the app and the cleaning every ten minutes.
+     That includes times that the migration took over. Only an app that does not run from the correction of the clock until that time comes cannot tell such a login from a real one.
+   - The price: a clock that is behind for a moment, by more than the minute, makes real logins look as if they lay in the future, and they are forgotten too. That costs each restricted account one login at the provider.
    - A clock that is behind by days gives those days, as it does to every session. A restored backup brings back the last login it knows.
    - An account whose last login is not known (it was linked before this version and never came back) has no access until it logs in. The migration takes over the time of the last login that the links have.
 7. **A second factor** is the business of the provider for a restricted account, because it has no password (ADR 0077, decision 8). So the restriction is a way out of the demand. It is not an unnoticed one: only an admin takes it, never for the own account; the answer and the dry run say it (`second_factor_left_to_provider`), the page asks before, and the settings of the demand count these accounts (`without_password`).
-   Restricting an account that is locked for lack of a factor (ADR 0080) ends the lock for the same reason. When the restriction is lifted and the account gets a password, it is asked again, and its count goes on where it was.
+   Restricting an account that is locked for lack of a factor (ADR 0080) ends the lock for the same reason. When the restriction is lifted and the account gets a password, it is asked again, and its count goes on with what was left. Only when nothing was asked of it for as long as the whole time it gets that anew, like every account (ADR 0080, decision 5).
    - The alternative, a factor here after the login at the provider, would make the person confirm twice and would need ways in that this restriction removes.
 8. **An admin with a password always stays.** Restricting an admin is refused (`last-admin`) while no other person is an active admin with a password. The question and the write are in one immediate transaction, so of two admins who are restricted at the same moment one stays. That also holds for an admin who has no password already.
    A restricted admin does not count as usable in any other rule either, because it has none: roles from the provider can take and give theirs freely, and never the one of the last admin with a password. The way on the host is `user sign-in <login> any`, then `reset-link <login>`; both need no login.
@@ -52,7 +57,7 @@
 
 ## Consequences
 
-- Somebody who is locked at the provider is out here after `access_days` without anybody doing something here. Disabling the account remains the way for today.
+- Somebody who is locked at the provider, and whose sessions there have ended, is out here after `access_days` without anybody doing something here. What they made for others goes on until its own end: invitations, and reset links for others. Disabling the account remains the way for today.
 - Whoever has a restricted account and tokens has to log in regularly. A token that is used by a machine alone belongs to a service account.
 - When the provider is lost for good, each restricted account needs an admin. The dry run of the settings says how many there are.
 - Each request of a session or a token reads one more row by its key, and the settings group only for a restricted account.

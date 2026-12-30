@@ -2034,6 +2034,12 @@ export interface components {
              *     so that none works again that nobody logged in for. Never a secret. Absent when there are none.
              */
             readonly affected_tokens?: readonly components["schemas"]["TokenDocument"][];
+            /**
+             * Format: int64
+             * @description How many live API tokens of the account go on after the restriction is lifted, because they did not wait (or would): from then on
+             *     they work until their own end, or without one, whether the person logs in through the provider or not. 0 for every other write.
+             */
+            readonly continuing_tokens: number;
             /** @description Every field that changed (or would change). */
             readonly diff: readonly components["schemas"]["FieldChange"][];
             /** @description Whether this was a dry run (then nothing was changed). */

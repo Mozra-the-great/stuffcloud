@@ -181,7 +181,7 @@ use crate::edge_file::{lacks_edge, lends_own_group, others_may_write};
 use crate::hosting::Hosting;
 use crate::invitations::{Issued, issue_reset_link};
 use crate::mail::{Delivery, Mailer, QUEUE_CAPACITY};
-use crate::maintenance::{PURGE_INTERVAL, spawn_purger};
+use crate::maintenance::{PURGE_INTERVAL, forget_future_logins, spawn_purger};
 use crate::password::{Blocklist, Passwords};
 use crate::problem::Problem;
 use crate::secrets::{KEY_FILE_VARIABLE, Stored, Vault, log_problems, protect_totp};
@@ -1287,6 +1287,19 @@ async fn answer_requests(listener: TcpListener, state: AppState) {
     connections::serve(listener, server::router(state), connections, stop).await;
 }
 
+/// What the app writes down once it listens and before its first answer.
+async fn note_start(state: &AppState) -> Result<(), String> {
+    let app_host = state.auth().app_origin.host().to_owned();
+    let now = state.now_millis();
+    state
+        .db(move |db| db.hold_app_address(&app_host, now))
+        .await
+        .map_err(|_logged| "cannot note the address of the app".to_owned())?;
+    // A login from a clock that was ahead must not count because its time came.
+    forget_future_logins(state).await;
+    Ok(())
+}
+
 /// Opens and migrates the database, runs the bootstrap, then serves until SIGTERM or
 /// Ctrl+C.
 ///
@@ -1379,12 +1392,7 @@ pub fn start(config: &Config) -> Result<(), String> {
             })
             .map_err(|error| format!("cannot listen on {listen}: {error}"))?;
         // Only now: a start that fails, for example with a mistyped address, must not hold that address (#477).
-        let app_host = state.auth().app_origin.host().to_owned();
-        let now = state.now_millis();
-        state
-            .db(move |db| db.hold_app_address(&app_host, now))
-            .await
-            .map_err(|_logged| "cannot note the address of the app".to_owned())?;
+        note_start(&state).await?;
         tracing::info!(target: "stuffcloud::server", listen = %address, "listening");
         // One of them opens the storage of the sites, which can take long; only what needs it waits for that.
         let _keepers = spawn_keepers(&state);

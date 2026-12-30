@@ -729,6 +729,7 @@ fn the_restriction_removes_every_other_way_in_and_says_which() {
         ended_sessions,
         revoked,
         waiting_tokens,
+        continuing_tokens,
         factor_left_to_provider,
     } = done
     else {
@@ -754,7 +755,10 @@ fn the_restriction_removes_every_other_way_in_and_says_which() {
             reset_link: true
         }
     );
-    assert_eq!((ended_sessions, waiting_tokens), (2, 0));
+    assert_eq!(
+        (ended_sessions, waiting_tokens, continuing_tokens),
+        (2, 0, 0)
+    );
     assert_eq!(revoked, []);
     assert!(!factor_left_to_provider, "nobody asked for one");
     // Nothing of alice is left but her link and her token; bob has everything.
@@ -915,6 +919,9 @@ fn nothing_outlasts_the_last_login_through_the_provider() {
         assert_eq!(token_works(&db, 5, now), works, "{now}");
         assert!(token_works(&db, 6, now));
     }
+    // The look-up of the token while the clock was behind took the login for one from the future.
+    assert_eq!(seen(&db, alice), None);
+    set_seen(&db, alice, Some(NOW));
     assert!(session_lives(&db, 1, end - 1));
     let kind = |credential| match db.acting_as(credential, end).check_caller() {
         Err(DbError::CredentialEnded(kind)) => kind,
@@ -987,15 +994,7 @@ fn a_session_that_is_over_is_refused_while_the_database_is_locked() {
 fn what_the_provider_vouches_for() {
     let (_dir, db) = db();
     let alice = local(&db, "alice", Role::User);
-    let seen = || {
-        let conn = db.lock().unwrap();
-        conn.query_row(
-            "SELECT provider_seen_at FROM users WHERE id = ?1",
-            [alice],
-            |row| row.get::<_, Option<i64>>(0),
-        )
-        .unwrap()
-    };
+    let seen = || seen(&db, alice);
     let own = db.create_session(&new_session(alice, 1), &T, NOW).unwrap();
     assert_eq!(seen(), None);
     let linked = db.link_identity(alice, &person("alice"), own.id, &rotation(1), NOW + 1);
@@ -1049,6 +1048,117 @@ fn a_clock_that_was_ahead_costs_a_login_and_no_more() {
     assert!(!token_works(&db, 5, NOW + 2 + WEEK));
 }
 
+/// When the provider last vouched for an account, as it is stored.
+fn seen(db: &Database, id: i64) -> Option<i64> {
+    let conn = db.lock().unwrap();
+    conn.query_row(
+        "SELECT provider_seen_at FROM users WHERE id = ?1",
+        [id],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+/// Who sees a login that lies in the future.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sees {
+    Cleaning,
+    Token,
+    Session,
+}
+
+/// The clock is 30 days ahead for a login and put right; the person is locked at the provider. When the time of that login comes, it does
+/// not count after all: whoever saw it in between has forgotten it for good.
+#[test]
+fn a_login_from_the_future_does_not_count_when_its_time_comes() {
+    let ahead = NOW + 30 * DAY_MS;
+    for sees in [Sees::Cleaning, Sees::Token, Sees::Session] {
+        let (_dir, db) = db();
+        let alice = linked(&db, "alice", Role::User);
+        let _done = restrict(&db, "alice");
+        let _token = add_token(&db, alice, 5);
+        let _own = entered(enter(&db, "alice", 1, ahead));
+        assert_eq!(seen(&db, alice), Some(ahead));
+        match sees {
+            Sees::Cleaning => assert_eq!(db.forget_future_logins(NOW + 1).unwrap(), 1),
+            Sees::Token => assert!(!token_works(&db, 5, NOW + 1)),
+            Sees::Session => assert!(!session_lives(&db, 1, NOW + 1)),
+        }
+        assert_eq!(seen(&db, alice), None, "{sees:?}");
+        for now in [ahead - 60_000, ahead, ahead + 1, ahead + WEEK] {
+            assert!(!token_works(&db, 5, now), "{sees:?} {now}");
+            assert!(!session_lives(&db, 1, now), "{sees:?} {now}");
+        }
+        let _own = entered(enter(&db, "alice", 2, ahead + WEEK));
+        assert!(token_works(&db, 5, ahead + WEEK));
+    }
+}
+
+/// The cleaning reaches every account, whether it is restricted now or later, and takes no login that a small correction of the clock put
+/// a minute ahead. The look-ups have the same boundary, and forget the login of their own account only.
+#[test]
+fn only_logins_that_lie_in_the_future_are_forgotten() {
+    let (_dir, db) = db();
+    let alice = linked(&db, "alice", Role::User);
+    let bob = linked(&db, "bob", Role::User);
+    let carol = linked(&db, "carol", Role::User);
+    let _done = restrict(&db, "alice");
+    let _token = add_token(&db, alice, 5);
+    let ids = [alice, bob, carol];
+    let stored = |db: &Database| ids.map(|id| seen(db, id));
+    let set = |times: [Option<i64>; 3]| {
+        for (id, at) in ids.into_iter().zip(times) {
+            set_seen(&db, id, at);
+        }
+    };
+    let (kept, future) = (Some(NOW + 60_000), Some(NOW + 60_001));
+
+    set([kept, future, None]);
+    assert_eq!(db.forget_future_logins(NOW).unwrap(), 1);
+    assert_eq!(stored(&db), [kept, None, None]);
+    assert_eq!(db.forget_future_logins(NOW).unwrap(), 0);
+    set([future, future, Some(NOW)]);
+    assert_eq!(db.forget_future_logins(NOW).unwrap(), 2);
+    assert_eq!(stored(&db), [None, None, Some(NOW)]);
+
+    set([kept, future, future]);
+    assert!(token_works(&db, 5, NOW));
+    assert_eq!(stored(&db), [kept, future, future]);
+    set([future, future, future]);
+    assert!(!token_works(&db, 5, NOW));
+    assert_eq!(stored(&db), [None, future, future]);
+
+    let _own = entered(enter(&db, "alice", 1, NOW));
+    set([kept, future, future]);
+    assert!(session_lives(&db, 1, NOW));
+    assert_eq!(stored(&db), [kept, future, future]);
+    set([future, future, future]);
+    assert!(!session_lives(&db, 1, NOW));
+    assert_eq!(stored(&db), [None, future, future]);
+
+    // A login that is only too old stays: a longer time in the settings can make it count.
+    set([Some(NOW - WEEK), None, None]);
+    assert!(!token_works(&db, 5, NOW));
+    assert_eq!(seen(&db, alice), Some(NOW - WEEK));
+}
+
+/// While another program holds the database, a token waits all the same, and the next look-up forgets the login.
+#[test]
+fn a_token_waits_while_the_login_from_the_future_cannot_be_forgotten() {
+    let (dir, db) = db();
+    let alice = linked(&db, "alice", Role::User);
+    let _done = restrict(&db, "alice");
+    let _token = add_token(&db, alice, 5);
+    set_seen(&db, alice, Some(NOW + DAY_MS));
+    let other = Connection::open(dir.path().join("provider-only.sqlite3")).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(!token_works(&db, 5, NOW));
+    assert_eq!(seen(&db, alice), Some(NOW + DAY_MS));
+    other.execute_batch("ROLLBACK").unwrap();
+    assert!(!token_works(&db, 5, NOW));
+    assert_eq!(seen(&db, alice), None);
+}
+
 /// The days are those of the settings, at once and for everybody; a group that nobody can read says what the defaults say.
 #[test]
 fn the_days_come_from_the_settings() {
@@ -1060,7 +1170,7 @@ fn the_days_come_from_the_settings() {
         assert!(token_works(&db, 5, NOW + days * DAY_MS - 1), "{days}");
         assert!(!token_works(&db, 5, NOW + days * DAY_MS), "{days}");
         let access = db.provider_access(alice).unwrap().unwrap();
-        assert_eq!(access.until(), Some(NOW + days * DAY_MS));
+        assert_eq!(access.until(NOW), Some(NOW + days * DAY_MS));
     };
     lasts(7);
     for set in [1, 90, 30] {
@@ -1134,6 +1244,7 @@ fn lifting_gives_nothing_back_and_wakes_nothing_that_waited() {
         let _done = restrict(&db, "alice");
         let _own = entered(enter(&db, "alice", 1, NOW));
         let _token = add_token(&db, alice, 5);
+        let _token = add_token(&db, alice, 6);
         let now = NOW + later;
         let done = lift(&db, "alice", now);
         let SignInWrite::Written {
@@ -1141,6 +1252,7 @@ fn lifting_gives_nothing_back_and_wakes_nothing_that_waited() {
             ended_sessions,
             revoked,
             waiting_tokens,
+            continuing_tokens,
             factor_left_to_provider,
             current,
             ..
@@ -1149,8 +1261,9 @@ fn lifting_gives_nothing_back_and_wakes_nothing_that_waited() {
             panic!("it was not written");
         };
         assert_eq!(removed, RemovedWays::default());
+        assert_eq!(continuing_tokens, if waited { 0 } else { 2 }, "{later}");
         assert_eq!((ended_sessions, waiting_tokens), (1, 0));
-        assert_eq!(revoked.len(), usize::from(waited), "{later}");
+        assert_eq!(revoked.len(), if waited { 2 } else { 0 }, "{later}");
         assert!(!factor_left_to_provider);
         assert_eq!(current.provider_access, None);
         assert!(!current.has_password);
@@ -1178,6 +1291,7 @@ fn lifting_gives_nothing_back_and_wakes_nothing_that_waited() {
             SignInWrite::Written {
                 change: Change::Unchanged,
                 waiting_tokens: 0,
+                continuing_tokens: 0,
                 ..
             }
         ));
@@ -1541,6 +1655,7 @@ enum Step {
     SetPassword(usize),
     Link(usize),
     AddApp(usize),
+    Clean,
     Clock(i64),
 }
 
@@ -1556,6 +1671,7 @@ fn step() -> impl Strategy<Value = Step> {
         2 => (0..3_usize).prop_map(Step::SetPassword),
         2 => (0..3_usize).prop_map(Step::Link),
         1 => (0..3_usize).prop_map(Step::AddApp),
+        1 => Just(Step::Clean),
         3 => prop_oneof![0..9 * DAY_MS, -9 * DAY_MS..0].prop_map(Step::Clock),
     ]
 }
@@ -1564,7 +1680,8 @@ crate::tests::database_proptest! {
     #![cases(48)]
 
     /// Whatever is tried in whatever order, with a clock that jumps: a restricted account has no other way in, an admin with a password
-    /// stays, and a session or a token of it works only within the days after a login through the provider.
+    /// stays, and a session or a token of it works only within the days after a login through the provider. A login that was seen while it
+    /// lay in the future never counts again.
     #[test]
     fn the_rules_hold_in_every_order(steps in proptest::collection::vec(step(), 1..24)) {
         let (_dir, db) = db();
@@ -1575,7 +1692,7 @@ crate::tests::database_proptest! {
             linked(&db, "bob", Role::User),
         ];
         let mut now = NOW;
-        let mut vouched = [NOW; 3];
+        let mut vouched = [Some(NOW); 3];
         for (index, id) in ids.iter().enumerate() {
             let _token = add_token(&db, *id, token_of(index));
         }
@@ -1587,7 +1704,7 @@ crate::tests::database_proptest! {
                 }
                 Step::Enter(who) => {
                     let _own = entered(enter(&db, names[who], byte, now));
-                    vouched[who] = now;
+                    vouched[who] = Some(now);
                     prop_assert!(session_lives(&db, byte, now));
                 }
                 Step::SetPassword(who) => {
@@ -1599,6 +1716,12 @@ crate::tests::database_proptest! {
                 }
                 Step::AddApp(who) => {
                     let _outcome = db.begin_totp(ids[who], &Secret::from_bytes(SECRET), None, now);
+                }
+                Step::Clean => {
+                    let ahead = vouched.map(|at| at.filter(|at| *at > now.saturating_add(60_000)));
+                    let forgotten = db.forget_future_logins(now).unwrap();
+                    prop_assert_eq!(forgotten, ahead.iter().flatten().count());
+                    vouched = std::array::from_fn(|who| vouched[who].filter(|_at| ahead[who].is_none()));
                 }
                 Step::Clock(by) => now = now.saturating_add(by),
             }
@@ -1617,12 +1740,19 @@ crate::tests::database_proptest! {
             );
             prop_assert!(admins >= 1);
             for who in 0..3 {
-                let restricted = db.provider_access(ids[who]).unwrap().is_some();
-                let age = now.saturating_sub(vouched[who]);
-                let within = (-60_000..WEEK).contains(&age);
+                let access = db.provider_access(ids[who]).unwrap();
+                let restricted = access.is_some();
+                if let Some(access) = access {
+                    prop_assert_eq!(access.vouched_at, vouched[who]);
+                }
+                let within = vouched[who]
+                    .is_some_and(|at| (-60_000..WEEK).contains(&now.saturating_sub(at)));
                 match db.find_token(&hash(token_of(who)), now).unwrap() {
                     TokenLookup::Active(_) => prop_assert!(!restricted || within),
-                    TokenLookup::Waiting(_) => prop_assert!(restricted && !within),
+                    TokenLookup::Waiting(_) => {
+                        prop_assert!(restricted && !within);
+                        vouched[who] = vouched[who].filter(|at| *at <= now.saturating_add(60_000));
+                    }
                     // Revoked by lifting the restriction while it waited.
                     TokenLookup::Unknown => {}
                     TokenLookup::Expired => prop_assert!(false, "it has no end"),

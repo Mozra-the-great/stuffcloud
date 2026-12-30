@@ -629,7 +629,7 @@ const UNCHECKED_WRITES: [(&str, &str); 3] = [
     ),
     (
         "tokens.rs find_token_noting",
-        "the last use of a token, noted while it is authenticated",
+        "the last use of a token, noted while it is authenticated, or a login from the future that is forgotten",
     ),
 ];
 

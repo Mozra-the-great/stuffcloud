@@ -35,7 +35,7 @@ use stuffcloud_core::token::Token;
 
 use crate::admin_accounts::{is_disabled, revoke_own_invitations};
 use crate::hosting_periods::{HostingMoves, follow_role};
-use crate::provider_only::{access_is_over, access_of};
+use crate::provider_only::{FORGET_FUTURE_LOGIN, access_is_over, access_of};
 use crate::required_factors::{hold_column, hold_from, hold_of};
 use crate::second_factor::forget_challenges;
 use crate::site_life::restart_grace_of_account;
@@ -503,7 +503,8 @@ fn unsettled(
 /// again (it may have ended since the read) and deletes it when it has expired or records its
 /// use when that is due. A login or step-up that lies in the future was made while the clock ran
 /// ahead; it would make the session fresh once more when the time comes, so it is replaced by
-/// [`NO_PROOF`] for good (#331): the person steps up again.
+/// [`NO_PROOF`] for good (#331): the person steps up again. A login through the provider that lies in the
+/// future is forgotten for the same reason (ADR 0081).
 fn settle_session(
     conn: &mut Connection,
     hash: &TokenHash,
@@ -516,6 +517,7 @@ fn settle_session(
     };
     let (id, _csrf, created_at, last_seen_at, user_id, ..) = &row;
     let (id, created_at, last_seen_at) = (*id, *created_at, *last_seen_at);
+    let _forgotten = tx.execute(FORGET_FUTURE_LOGIN, [*user_id, latest_start(now)])?;
     let over = access_is_over(&tx, *user_id, now)?;
     let age = age_of(timeouts, (created_at, last_seen_at), over, now);
     if !age.is_active() {

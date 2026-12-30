@@ -6,8 +6,9 @@
 //! sessions and API tokens both, whatever their own ends are.
 //!
 //! It is counted by the time of day, not by the time the app runs (unlike [`crate::factor_deadline`]): somebody who left has to be out
-//! after the days that were promised, also when the server was off in between. A wrong clock can only cost a login: nothing is
-//! deleted for it, except a session, and the next login through the provider sets everything right.
+//! after the days that were promised, also when the server was off in between. A wrong clock can only cost a login. A login that lies in
+//! the future ([`ProviderAccess::is_ahead`]) counts as none, and whoever sees one forgets it for good: it would count after all when its
+//! time comes. The next login through the provider sets everything right.
 
 use serde::{Deserialize, Serialize};
 
@@ -106,19 +107,25 @@ pub struct ProviderAccess {
 }
 
 impl ProviderAccess {
-    /// Until when the account can be used without another login through the provider (Unix milliseconds); `None`: it has to log in
-    /// there first.
+    /// Whether the login lies in the future at `now` ([`starts_ahead`]): the clock was wrong then, or it is now.
     #[must_use]
-    pub fn until(&self) -> Option<i64> {
-        self.vouched_at.map(|at| at.saturating_add(self.lasts))
+    pub fn is_ahead(&self, now: i64) -> bool {
+        self.vouched_at.is_some_and(|at| starts_ahead(at, now))
     }
 
-    /// Whether its sessions are over and its API tokens wait at `now`. A login in the future ([`starts_ahead`]) comes from a clock that
-    /// was wrong, and counts as none: it would last longer by the whole error.
+    /// Until when the account can be used without another login through the provider (Unix milliseconds); `None`: it has to log in
+    /// there first. A login in the future counts as none: it would last longer by the whole error.
+    #[must_use]
+    pub fn until(&self, now: i64) -> Option<i64> {
+        self.vouched_at
+            .filter(|at| !starts_ahead(*at, now))
+            .map(|at| at.saturating_add(self.lasts))
+    }
+
+    /// Whether its sessions are over and its API tokens wait at `now`.
     #[must_use]
     pub fn is_over(&self, now: i64) -> bool {
-        self.vouched_at.is_none_or(|at| starts_ahead(at, now))
-            || self.until().is_none_or(|until| now >= until)
+        self.until(now).is_none_or(|until| now >= until)
     }
 }
 
@@ -210,7 +217,10 @@ mod tests {
     #[test]
     fn it_lasts_from_the_login_to_the_millisecond_of_its_end() {
         let access = access(Some(LOGIN));
-        assert_eq!(access.until(), Some(LOGIN + DAY_MS));
+        for now in [LOGIN - 60_000, LOGIN, LOGIN + DAY_MS, i64::MAX] {
+            assert_eq!(access.until(now), Some(LOGIN + DAY_MS), "{now}");
+            assert!(!access.is_ahead(now), "{now}");
+        }
         assert!(!access.is_over(LOGIN));
         assert!(!access.is_over(LOGIN + DAY_MS - 1));
         assert!(access.is_over(LOGIN + DAY_MS));
@@ -222,16 +232,18 @@ mod tests {
         let access = access(Some(LOGIN));
         // The clock may differ by a minute, as everywhere.
         assert!(!access.is_over(LOGIN - 60_000));
-        assert!(access.is_over(LOGIN - 60_001));
-        assert!(access.is_over(i64::MIN));
+        for now in [LOGIN - 60_001, i64::MIN] {
+            assert!(access.is_over(now) && access.is_ahead(now), "{now}");
+            assert_eq!(access.until(now), None, "{now}");
+        }
     }
 
     #[test]
     fn without_a_login_there_is_nothing_to_last() {
         let access = access(None);
-        assert_eq!(access.until(), None);
         for now in [i64::MIN, 0, LOGIN, i64::MAX] {
-            assert!(access.is_over(now), "{now}");
+            assert_eq!(access.until(now), None, "{now}");
+            assert!(access.is_over(now) && !access.is_ahead(now), "{now}");
         }
     }
 }

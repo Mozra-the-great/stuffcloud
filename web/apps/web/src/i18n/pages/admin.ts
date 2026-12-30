@@ -612,6 +612,11 @@ export const en = {
     one: '{count} API token waits until the person signs in at the provider.',
     other: '{count} API tokens wait until the person signs in at the provider.',
   },
+  'admin.people.continuing': {
+    one: '{count} API token goes on, and no longer needs a new sign-in at the provider. Revoke it if this person has left.',
+    other:
+      '{count} API tokens go on, and no longer need a new sign-in at the provider. Revoke them if this person has left.',
+  },
   'admin.people.factorToProvider':
     'This server no longer asks a second factor of this account. Ask for it at the provider.',
   'admin.people.liftLink':
@@ -1391,6 +1396,11 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.people.waiting': {
     one: '{count} API-Token wartet, bis sich die Person beim Anbieter anmeldet.',
     other: '{count} API-Tokens warten, bis sich die Person beim Anbieter anmeldet.',
+  },
+  'admin.people.continuing': {
+    one: '{count} API-Token funktioniert weiter und braucht keine neue Anmeldung beim Anbieter mehr. Widerrufe es, wenn die Person nicht mehr dabei ist.',
+    other:
+      '{count} API-Tokens funktionieren weiter und brauchen keine neue Anmeldung beim Anbieter mehr. Widerrufe sie, wenn die Person nicht mehr dabei ist.',
   },
   'admin.people.factorToProvider':
     'Dieser Server verlangt von diesem Konto keinen zweiten Faktor mehr. Verlange ihn beim Anbieter.',

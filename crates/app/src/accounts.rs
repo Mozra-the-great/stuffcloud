@@ -852,7 +852,7 @@ async fn profile_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         created_at: rfc3339(profile.user.created_at)?,
         has_password: profile.has_password,
         provider_only: profile.provider_access.is_some(),
-        provider_access_until: access_until(profile.provider_access)?,
+        provider_access_until: access_until(profile.provider_access, state.now_millis())?,
     })
     .into_response())
 }

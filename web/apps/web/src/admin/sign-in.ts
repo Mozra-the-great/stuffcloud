@@ -43,6 +43,8 @@ export interface SignInOutcome {
   readonly sessions: number;
   /** How many API tokens wait until the person signs in at the provider. */
   readonly waiting: number;
+  /** How many API tokens go on after the restriction ended, from then on without a sign-in at the provider. */
+  readonly continuing: number;
   /** The API tokens that go, because they waited when the restriction ended. */
   readonly tokens: readonly ApiToken[];
   /** This server asked a second factor of the account, and does so no longer. */
@@ -73,20 +75,22 @@ function removedOf(value: unknown): Removed | undefined {
 
 function outcomeOf(reply: Reply | undefined): SignInOutcome | undefined {
   const data = isRecord(reply?.data) ? reply.data : {};
-  const { ended_sessions: sessions, waiting_tokens: waiting } = data;
+  const { ended_sessions: sessions, waiting_tokens: waiting, continuing_tokens: continuing } = data;
   const removed = removedOf(data['removed']);
   // Missing when there are none.
   const tokens = every(data['affected_tokens'] ?? [], tokenOf);
   return removed === undefined ||
     tokens === undefined ||
     typeof sessions !== 'number' ||
-    typeof waiting !== 'number'
+    typeof waiting !== 'number' ||
+    typeof continuing !== 'number'
     ? undefined
     : {
         kind: 'done',
         removed,
         sessions,
         waiting,
+        continuing,
         tokens,
         leftToProvider: data['second_factor_left_to_provider'] === true,
       };
@@ -156,7 +160,7 @@ export interface Subject {
 export function signInWarnings(
   { login, role, formerAdmin }: Subject,
   providerOnly: boolean,
-  { removed, sessions, waiting, tokens, leftToProvider }: SignInOutcome,
+  { removed, sessions, waiting, continuing, tokens, leftToProvider }: SignInOutcome,
 ): readonly string[] {
   const what = removedText(removed);
   const ended =
@@ -169,6 +173,7 @@ export function signInWarnings(
         login,
       }),
       ...ended,
+      ...(continuing === 0 ? [] : [t('admin.people.continuing', { count: continuing })]),
       ...(tokens.length === 0 ? [] : [t('admin.people.liftTokens')]),
     ];
   }

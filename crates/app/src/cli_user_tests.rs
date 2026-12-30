@@ -212,6 +212,7 @@ fn the_operator_restricts_an_account_and_lifts_it() {
     let lifted = ok(&["user", "sign-in", "alice", "any"], &env);
     assert_eq!(lifted["result"], "updated");
     assert_eq!(lifted["resource"]["provider_only"], false);
+    assert_eq!(lifted["continuing_tokens"], 0);
     assert_eq!(
         ok(&["user", "sign-in", "alice", "any"], &env)["result"],
         "unchanged"

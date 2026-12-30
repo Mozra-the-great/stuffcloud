@@ -8,6 +8,8 @@
 //! - **How long it lasts is asked with every request**, of what is stored (`access_is_over`): where a session and a token are looked up, and
 //!   again inside each write ([`crate::caller`]). Nothing runs for it. A session that is over is deleted like one that timed out; a token
 //!   waits for the next login.
+//! - **A login that lies in the future is forgotten for good**, by the look-up that sees it and for every account by the cleaning
+//!   ([`Database::forget_future_logins`]). It counts as none while it lies there, and would count after all when its time comes.
 //! - **An admin with a password stays.** A restricted admin has none and is no usable admin, so [`Database::put_account_sign_in`] refuses to
 //!   restrict one while there is no other. It asks and writes in one immediate transaction: of two admins at the same moment one stays.
 
@@ -40,6 +42,11 @@ pub const SESSIONS_ENDED_BY_PROVIDER_ONLY: &str = "session.ended_by_provider_onl
 
 /// What the triggers of migration 0038 say.
 pub(crate) const REFUSAL: &str = "provider-only";
+
+/// Forgets when the provider last vouched for the account `?1` if that is later than `?2`, the [`latest_start`] of now: the clock ran
+/// ahead then. The look-up of a session and that of a token do it when they see it, so it does not wait for the cleaning.
+pub(crate) const FORGET_FUTURE_LOGIN: &str =
+    "UPDATE users SET provider_seen_at = NULL WHERE id = ?1 AND provider_seen_at > ?2";
 
 /// The ways to log in that the restriction removes, for good.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -75,6 +82,8 @@ pub enum SignInWrite {
         revoked: Vec<ApiToken>,
         /// How many of its live API tokens wait now for a login through the provider.
         waiting_tokens: usize,
+        /// How many of its live API tokens did not wait when the restriction was lifted: they go on, and no longer depend on a login.
+        continuing_tokens: usize,
         /// Whether the settings asked a second factor of it, which is the provider's business from now on.
         factor_left_to_provider: bool,
     },
@@ -153,6 +162,15 @@ pub(crate) fn session_access_is_over(
         )
         .optional()?;
     user_id.map_or(Ok(false), |user_id| access_is_over(conn, user_id, now))
+}
+
+/// How many live API tokens of the account wait for a login through the provider.
+fn waiting_tokens(conn: &Connection, user_id: i64, now: i64) -> Result<usize, DbError> {
+    if access_is_over(conn, user_id, now)? {
+        Ok(live_tokens_of(conn, user_id, now)?.len())
+    } else {
+        Ok(0)
+    }
 }
 
 /// Writes down that the provider has just said who the person is.
@@ -236,6 +254,24 @@ impl Database {
         access_of(&*self.lock()?, user_id)
     }
 
+    /// Forgets every login through the provider that lies in the future at `now`, of restricted accounts and of all others, and returns
+    /// of how many accounts. It was made while the clock ran ahead, or the clock is behind now; either way the person logs in
+    /// once more. Left there it would count when its time comes, for somebody who is perhaps locked at the provider by then.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn forget_future_logins(&self, now: i64) -> Result<usize, DbError> {
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let forgotten = tx.execute(
+            "UPDATE users SET provider_seen_at = NULL WHERE provider_seen_at > ?1",
+            [latest_start(now)],
+        )?;
+        tx.commit()?;
+        Ok(forgotten)
+    }
+
     /// Restricts the account of a person to the login through the provider, or lifts that. `own_id` is the account that asks: it may not
     /// change itself (`None` for the operator's command line).
     ///
@@ -270,9 +306,7 @@ impl Database {
             return Ok(SignInWrite::PreconditionFailed);
         }
         let now = ctx.now;
-        let was_over = access_is_over(&tx, user_id, now)?;
         if previous.provider_access.is_some() == spec.provider_only {
-            let tokens = live_tokens_of(&tx, user_id, now)?.len();
             return Ok(SignInWrite::Written {
                 change: Change::Unchanged,
                 current: previous.clone(),
@@ -280,7 +314,8 @@ impl Database {
                 removed: RemovedWays::default(),
                 ended_sessions: 0,
                 revoked: Vec::new(),
-                waiting_tokens: if was_over { tokens } else { 0 },
+                waiting_tokens: waiting_tokens(&tx, user_id, now)?,
+                continuing_tokens: 0,
                 factor_left_to_provider: false,
             });
         }
@@ -298,6 +333,7 @@ impl Database {
             return Ok(SignInWrite::NotLinked);
         }
         let actor = ctx.actor.as_deref();
+        let was_over = access_is_over(&tx, user_id, now)?;
         let factor_left_to_provider = spec.provider_only && needs_factor(&tx, user_id)?;
         let removed = if spec.provider_only {
             remove_ways(&tx, user_id, now)?
@@ -311,10 +347,12 @@ impl Database {
         } else {
             Vec::new()
         };
-        let waiting_tokens = if access_is_over(&tx, user_id, now)? {
-            live_tokens_of(&tx, user_id, now)?.len()
-        } else {
+        let waiting_tokens = waiting_tokens(&tx, user_id, now)?;
+        // Those that waited are gone.
+        let continuing_tokens = if spec.provider_only {
             0
+        } else {
+            live_tokens_of(&tx, user_id, now)?.len()
         };
         let news = if spec.provider_only {
             SignInChange::ProviderOnlyOn
@@ -332,6 +370,7 @@ impl Database {
             ended_sessions,
             revoked,
             waiting_tokens,
+            continuing_tokens,
             factor_left_to_provider,
         })
     }

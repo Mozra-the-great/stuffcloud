@@ -1365,6 +1365,7 @@ export class AccountApi {
         },
         ended_sessions: stored.sessions,
         waiting_tokens: 0,
+        continuing_tokens: 0,
         second_factor_left_to_provider: restrict,
         ...revoked,
         resource: document(written, written.version),

@@ -66,6 +66,7 @@ const outcome = (more: Partial<SignInOutcome> = {}): SignInOutcome => ({
   removed: NONE,
   sessions: 0,
   waiting: 0,
+  continuing: 0,
   tokens: [],
   leftToProvider: false,
   ...more,
@@ -78,6 +79,7 @@ const answer = (more: Readonly<Record<string, unknown>> = {}): Response =>
     removed: NONE,
     ended_sessions: 0,
     waiting_tokens: 0,
+    continuing_tokens: 0,
     second_factor_left_to_provider: false,
     ...more,
   });
@@ -151,6 +153,7 @@ describe('the words before a change', () => {
           removed: { ...NONE, password: true },
           sessions: 2,
           waiting: 1,
+          continuing: 1,
           leftToProvider: true,
         }),
       ),
@@ -160,6 +163,20 @@ describe('the words before a change', () => {
       '1 API token waits until the person signs in at the provider.',
       'This server no longer asks a second factor of this account. Ask for it at the provider.',
     ]);
+  });
+
+  it('before its end say how many tokens go on', () => {
+    const last = (continuing: number): string | undefined =>
+      signInWarnings(bob, false, outcome({ continuing })).at(1);
+    expect(last(0)).toBeUndefined();
+    expect(last(1)).toBe(
+      '1 API token goes on, and no longer needs a new sign-in at the provider. Revoke it if this person has left.',
+    );
+    expect(last(2)).toBe(
+      '2 API tokens go on, and no longer need a new sign-in at the provider. Revoke them if this person has left.',
+    );
+    i18n.setLocale('de');
+    expect(last(2)).toMatch(/^2 API-Tokens funktionieren weiter und brauchen keine neue Anmeldung/);
   });
 
   it('before its end say who can help and which tokens go', () => {
@@ -222,6 +239,7 @@ describe('the requests', () => {
           removed: ALL,
           ended_sessions: 3,
           waiting_tokens: 4,
+          continuing_tokens: 5,
           second_factor_left_to_provider: true,
           affected_tokens: [TOKEN],
         }),
@@ -233,6 +251,7 @@ describe('the requests', () => {
       removed: ALL,
       sessions: 3,
       waiting: 4,
+      continuing: 5,
       leftToProvider: true,
       tokens: [{ owner: 'bob', name: 'backup' }],
     });
@@ -254,6 +273,7 @@ describe('the requests', () => {
     ['no reset link', answer({ removed: { ...NONE, reset_link: 0 } }), 'unreachable'],
     ['no sessions', answer({ ended_sessions: '1' }), 'unreachable'],
     ['no waiting tokens', answer({ waiting_tokens: null }), 'unreachable'],
+    ['no continuing tokens', answer({ continuing_tokens: undefined }), 'unreachable'],
     // Half a list would hide what is revoked.
     ['half a list of tokens', answer({ affected_tokens: [TOKEN, {}] }), 'unreachable'],
   ])('tell %s from the rest', async (_name, step, kind) => {

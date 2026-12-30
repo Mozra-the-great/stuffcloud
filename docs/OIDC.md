@@ -119,7 +119,8 @@ stuffcloud-app user sign-in alice any                       # lifts it
   the last one cannot be restricted. Nobody restricts the own account.
 - The demand for a second factor (`/admin/second-factor`) does not reach restricted accounts: they have no password. Demand it at the provider.
 - **Lifting it gives nothing back.** The person logs in through the provider and sets up what they want, or gets a password with a reset link. API tokens
-  that waited at that moment are revoked.
+  that waited at that moment are revoked. **Those that did not wait go on, and from then on without the limit of `access_days`**: until their own end, or
+  without one. The dry run, the answer (`continuing_tokens`) and the question on the page say how many. If the person has left, disable the account instead.
 - **When you change or remove the provider**, restricted accounts stay restricted, and nobody can log in to them. The dry run counts them
   (`lost_logins.without_other_login`). With the same issuer again they work as before; for another one lift the restriction and give a reset link:
   `stuffcloud-app user sign-in <login> any`, then `stuffcloud-app reset-link <login>`. Both work on the host without any login.
@@ -152,9 +153,15 @@ only the login through the provider ends. The rest goes on, with the role the ac
 | Passkeys, and the password if there is one | without limit | it has none |
 | API tokens | until their own end, or without limit | until `access_days` after the last login at the provider; then they wait |
 | Links to another provider login | they count again when that issuer is configured again | the same |
+| Invitations that an admin made | until their own end, 720 hours at most; whoever has one can still make an account with it | the same |
+| Reset links that an admin made for others | 60 minutes | the same |
 | Edit links of texts, hosted sites | until their own end | the same |
 
-So a restricted account closes by itself, some days later. Do the following when it must not wait, for every other account, and for what nobody
+**End the sessions at the provider too when you lock somebody there.** As long as one is open, a login here can pass without a question, and each one extends
+the `access_days`. Many providers end them when the account is locked, not all do.
+
+So nobody can log in to a restricted account or use it some days later, without anybody doing something here. Its invitations, reset links for others, edit
+links and sites are not part of that. Do the following when it must not wait, for every other account, and for what nobody
 can close by itself (points 2 and 4).
 
 What to do, in this order:

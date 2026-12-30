@@ -83,7 +83,8 @@ S spoofing, T tampering, R repudiation, I information disclosure, D denial of se
 
 **The clock** is part of every lifetime. What was made while it ran ahead is over once it is right again, with a tolerance of 60 seconds
 (`core/src/session.rs`, `starts_ahead`): sessions, invitations, reset links, sign-in challenges, open set-ups of an authenticator app. API
-tokens end at the time somebody chose, so they are not affected. A login at the provider from the future counts as none (ADR 0081). Keep the host in sync.
+tokens end at the time somebody chose, so they are not affected. A login at the provider from the future counts as none
+and is forgotten for good (`db/src/provider_only.rs`, `forget_future_logins`), so it does not count when its time comes either (ADR 0081). Keep the host in sync.
 
 ## 4. Open
 

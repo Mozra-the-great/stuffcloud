@@ -245,6 +245,71 @@ async fn whoever_is_locked_at_the_provider_is_out_after_the_days() {
     assert_eq!(read(app, &token, ACCOUNT).await.status, 200);
 }
 
+/// The clock was 30 days ahead when she logged in, and she is locked at the provider since. Nothing works, also when that day comes: the
+/// next request with her token forgets the login, or else the cleaning.
+#[tokio::test]
+async fn a_login_from_the_future_does_not_count_when_its_day_comes() {
+    for cleaned in [false, true] {
+        let sso = Sso::new().await;
+        let app = &sso.app;
+        let (id, _browser) = sso.linked("alice", Role::User, "alice").await;
+        let secret = app.token_for(id, "backup", &["account:read"], None);
+        let _done = restrict(&sso, "alice").await;
+        let database = rusqlite::Connection::open(app.dir.path().join("test.sqlite3")).unwrap();
+        let ahead = database
+            .execute(
+                "UPDATE users SET provider_seen_at = provider_seen_at + ?1 WHERE id = ?2",
+                (30 * DAY_MS, id),
+            )
+            .unwrap();
+        assert_eq!(ahead, 1);
+        // It is no time until which she had access.
+        let root = admin(&sso).read_headers();
+        let state = read(app, &root, &sign_in_of("alice")).await.json();
+        assert!(state["meta"]["since"].is_string(), "{state}");
+        assert!(state["meta"].get("access_until").is_none(), "{state}");
+        let person = read(app, &root, "/api/v1/admin/users/alice").await.json();
+        let until = person["meta"].get("provider_access_until");
+        assert!(until.is_none(), "{person}");
+
+        let token = [bearer(&secret)];
+        if cleaned {
+            let _purged = stuffcloud_app::maintenance::purge_once(&app.state).await;
+        } else {
+            let _waits = read(app, &token, ACCOUNT).await.problem(403, WAITS);
+        }
+        app.clock.advance(30 * DAY_MS);
+        let _waits = read(app, &token, ACCOUNT).await.problem(403, WAITS);
+        let _alice = sso.enters(&json!({"sub": "alice"})).await;
+        assert_eq!(read(app, &token, ACCOUNT).await.status, 200);
+    }
+}
+
+/// Lifted while the token did not wait: it goes on without an end, and the dry run and the answer say so.
+#[tokio::test]
+async fn lifting_counts_the_tokens_that_go_on() {
+    let sso = Sso::new().await;
+    let app = &sso.app;
+    let (id, _browser) = sso.linked("alice", Role::User, "alice").await;
+    let secret = app.token_for(id, "backup", &["account:read"], None);
+    let done = restrict(&sso, "alice").await;
+    assert_eq!(done["continuing_tokens"], 0);
+    let headers = admin(&sso).write_headers();
+    let dry = format!("{}?dry_run=true", sign_in_of("alice"));
+    for (path, dry_run) in [(dry, true), (sign_in_of("alice"), false)] {
+        let lifted = put(app, &headers, &path, false).await;
+        assert_eq!(lifted.status, 200, "{}", lifted.text());
+        let answer = lifted.json();
+        assert_eq!(answer["dry_run"], dry_run);
+        assert_eq!(answer["continuing_tokens"], 1);
+        assert_eq!(answer["waiting_tokens"], 0);
+        assert!(answer.get("affected_tokens").is_none(), "{answer}");
+    }
+    app.clock.advance(400 * DAY_MS);
+    let reply = read(app, &[bearer(&secret)], ACCOUNT).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+}
+
 /// Lifted while the token waited: nobody logged in for it, so it does not work again.
 #[tokio::test]
 async fn lifting_names_the_tokens_it_revokes_and_leads_to_a_password() {
@@ -262,6 +327,7 @@ async fn lifting_names_the_tokens_it_revokes_and_leads_to_a_password() {
     assert_eq!(lifted.status, 200, "{}", lifted.text());
     let answer = lifted.json();
     assert_eq!(answer["affected_tokens"][0]["meta"]["name"], "backup");
+    assert_eq!(answer["continuing_tokens"], 0);
     assert_eq!(answer["resource"]["provider_only"], false);
     assert!(answer["resource"]["meta"].get("since").is_none());
     assert!(!lifted.text().contains(secret.expose().as_str()));

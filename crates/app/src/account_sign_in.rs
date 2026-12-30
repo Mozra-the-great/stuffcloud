@@ -101,6 +101,9 @@ pub struct AccountSignInWritten {
     pub ended_sessions: u64,
     /// How many live API tokens of the account wait after the write until the person logs in through the provider. They are not revoked.
     pub waiting_tokens: u64,
+    /// How many live API tokens of the account go on after the restriction is lifted, because they did not wait (or would): from then on
+    /// they work until their own end, or without one, whether the person logs in through the provider or not. 0 for every other write.
+    pub continuing_tokens: u64,
     /// The live API tokens that were revoked (or would be), with what they made: only when the restriction is lifted while they waited,
     /// so that none works again that nobody logged in for. Never a secret. Absent when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -116,14 +119,17 @@ fn count(number: usize) -> u64 {
     u64::try_from(number).unwrap_or(u64::MAX)
 }
 
-/// Until when an account can be used, as the documents say it.
+/// Until when an account can be used, as the documents say it at `now`.
 ///
 /// # Errors
 ///
 /// An internal problem for a corrupt timestamp.
-pub(crate) fn access_until(access: Option<ProviderAccess>) -> Result<Option<String>, Problem> {
+pub(crate) fn access_until(
+    access: Option<ProviderAccess>,
+    now: i64,
+) -> Result<Option<String>, Problem> {
     access
-        .and_then(|access| access.until())
+        .and_then(|access| access.until(now))
         .map(rfc3339)
         .transpose()
 }
@@ -134,7 +140,7 @@ fn spec(account: &AccountDetails) -> AccountSignIn {
     }
 }
 
-fn document(account: &AccountDetails) -> Result<AccountSignInDocument, Problem> {
+fn document(account: &AccountDetails, now: i64) -> Result<AccountSignInDocument, Problem> {
     Ok(AccountSignInDocument {
         body: spec(account),
         meta: AccountSignInMeta {
@@ -144,7 +150,7 @@ fn document(account: &AccountDetails) -> Result<AccountSignInDocument, Problem> 
                 .provider_access
                 .map(|access| rfc3339(access.since))
                 .transpose()?,
-            access_until: access_until(account.provider_access)?,
+            access_until: access_until(account.provider_access, now)?,
         },
     })
 }
@@ -156,18 +162,18 @@ fn not_found(login: &str) -> Problem {
     )
 }
 
-/// How a person logs in.
+/// How a person logs in, at `now`.
 ///
 /// # Errors
 ///
 /// 404 (also for a service account), 500.
-pub(crate) fn read(db: &Database, login: &str) -> Result<AccountSignInDocument, Problem> {
+pub(crate) fn read(db: &Database, login: &str, now: i64) -> Result<AccountSignInDocument, Problem> {
     let parsed = Login::parse(login).map_err(|_not_a_login| not_found(login))?;
     let account = db
         .person(&parsed)
         .map_err(|error| Problem::database(&error))?
         .ok_or_else(|| not_found(login))?;
-    document(&account)
+    document(&account, now)
 }
 
 /// Restricts a person to the login through the provider, or lifts that. `own_id` is the account that asks (`None` for the operator's
@@ -198,6 +204,7 @@ pub(crate) fn put(
             ended_sessions,
             revoked,
             waiting_tokens,
+            continuing_tokens,
             factor_left_to_provider,
         } => {
             let value = |account| serde_json::to_value(spec(account)).unwrap_or(Value::Null);
@@ -212,9 +219,10 @@ pub(crate) fn put(
                 removed: removed.into(),
                 ended_sessions: count(ended_sessions),
                 waiting_tokens: count(waiting_tokens),
+                continuing_tokens: count(continuing_tokens),
                 affected_tokens: cascaded(&revoked)?,
                 second_factor_left_to_provider: factor_left_to_provider,
-                resource: document(&current)?,
+                resource: document(&current, ctx.now)?,
             })
         }
         SignInWrite::NotFound => Err(not_found(login)),
@@ -263,7 +271,8 @@ pub async fn get_user_sign_in(
     State(state): State<AppState>,
     Path(login): Path<String>,
 ) -> Response {
-    match run(&state, move |db| read(db, &login)).await {
+    let now = state.now_millis();
+    match run(&state, move |db| read(db, &login, now)).await {
         Ok(document) => {
             let etag = document.meta.etag.clone();
             with_etag(StatusCode::OK, document, &etag)

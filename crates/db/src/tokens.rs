@@ -67,7 +67,7 @@ use stuffcloud_core::api_token::within_issuer;
 use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::policy::{Account, Subject, effective};
 use stuffcloud_core::scope::Scopes;
-use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_core::session::{Role, UserKind, latest_start};
 use stuffcloud_core::sign_in_change::SignInChange;
 
 use crate::accounts::{INVITATION_KIND, read_record};
@@ -76,7 +76,7 @@ use crate::auth::{
     USER_KIND, User, audit, audit_role, read_user, token_actor, touch_due, user_from,
 };
 use crate::hosting_periods::{HostingMoves, follow_role};
-use crate::provider_only::access_is_over;
+use crate::provider_only::{FORGET_FUTURE_LOGIN, access_of};
 use crate::required_factors::{lacks_factor, lacks_factor_column};
 use crate::routes::{answers_for_routes, owns_sites, served_sites};
 use crate::sessions::sign_out_in;
@@ -1418,7 +1418,8 @@ impl Database {
 
     /// Looks a token up by the hash of its secret at `now`. A valid token's use is recorded at
     /// most every [`crate::TOUCH_INTERVAL_MS`]; an unknown or expired one writes nothing, so a client
-    /// that sends random or old tokens cannot make the server write.
+    /// that sends random or old tokens cannot make the server write. One that waits because the last login of its
+    /// owner through the provider lies in the future writes once: that login is forgotten (ADR 0081).
     ///
     /// Recording the use is best effort (#306): when that write fails, the token is valid all the
     /// same, its `last_used_at` stays as it was and the next lookup tries again. While another
@@ -1456,7 +1457,14 @@ impl Database {
         if token.is_expired(now) {
             return Ok(TokenLookup::Expired);
         }
-        if access_is_over(&conn, token.owner.id, now)? {
+        if let Some(access) = access_of(&conn, token.owner.id)?.filter(|access| access.is_over(now))
+        {
+            if access.is_ahead(now) {
+                // When it fails the token waits all the same, and the next look-up or the cleaning does it.
+                let _tried = without_waiting(&mut conn, |conn| {
+                    Ok(conn.execute(FORGET_FUTURE_LOGIN, [token.owner.id, latest_start(now)])?)
+                })?;
+            }
             return Ok(TokenLookup::Waiting(token));
         }
         if !use_due(token.last_used_at, now) {

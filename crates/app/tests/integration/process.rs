@@ -568,6 +568,36 @@ Connection: close
         }
     }
 
+    /// ADR 0081: a login from a clock that was ahead is forgotten before the first answer, not only with the first cleaning.
+    #[test]
+    fn a_start_forgets_logins_from_the_future() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let bootstrap = dir.path().join("bootstrap.json");
+        std::fs::write(&bootstrap, r#"{"version":1}"#).unwrap();
+        assert_eq!(stop(start(&data, &bootstrap, &[])).0, Some(0));
+        let path = data.join("stuffcloud.sqlite3");
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO users (login, kind, role, created_at, updated_at, provider_seen_at)
+                 VALUES ('alice', 'person', 'user', 1, 1, 5), ('bob', 'person', 'user', 1, 1, 9000000000000000);",
+            )
+            .unwrap();
+        let (code, lines) = stop(start(&data, &bootstrap, &[]));
+        assert_eq!(code, Some(0));
+        let said =
+            |line: &&String| line.starts_with("logins through the sign-in provider that lie");
+        assert_eq!(messages(&lines).iter().filter(said).count(), 1);
+        let database = rusqlite::Connection::open(&path).unwrap();
+        let seen = |login: &str| -> Option<i64> {
+            let sql = "SELECT provider_seen_at FROM users WHERE login = ?1";
+            database.query_row(sql, [login], |row| row.get(0)).unwrap()
+        };
+        assert_eq!((seen("alice"), seen("bob")), (Some(5), None));
+    }
+
     /// #477: a start that fails holds no address. Nobody was there, and the address may be a mistyped one.
     #[test]
     fn a_start_that_fails_holds_no_address() {

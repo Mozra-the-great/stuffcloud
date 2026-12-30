@@ -223,7 +223,7 @@ fn document(account: &AccountDetails, now: i64) -> Result<AdminAccountDocument, 
                 .provider_access
                 .map(|access| rfc3339(access.since))
                 .transpose()?,
-            provider_access_until: access_until(account.provider_access)?,
+            provider_access_until: access_until(account.provider_access, now)?,
         },
     })
 }

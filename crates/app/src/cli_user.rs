@@ -114,7 +114,8 @@ pub(crate) fn work(open: &Opener<'_>, args: &[String]) -> Result<String, Command
             .map_err(failed)?,
         ),
         (["sign-in", login], [], false) => {
-            json(&account_sign_in::read(&(open.read)()?, login).map_err(failed)?)
+            let now = operator_context(false).now;
+            json(&account_sign_in::read(&(open.read)()?, login, now).map_err(failed)?)
         }
         (["sign-in", login, way], [], dry_run) => {
             let provider_only = match *way {

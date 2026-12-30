@@ -10,7 +10,7 @@ LAN API (axum) and command line, the binary `stuffcloud-app`.
 - `config.rs`: config (env + _FILE)
 - `connections.rs`: the HTTP server: how many connections, how long it waits for a head, an answer and a stop; ADR 0070
 - `health.rs`: liveness and readiness
-- `maintenance.rs`: periodic purge
+- `maintenance.rs`: periodic purge, and logins through the provider that lie in the future (ADR 0081)
 - `metrics.rs`: Prometheus metrics
 - `middleware.rs`: middleware of every route, the access log line
 - `open_table.rs`: the bounded in-memory table behind `ceremonies.rs` and `single_sign_on.rs`

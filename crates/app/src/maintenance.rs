@@ -42,8 +42,25 @@ const fn worth_logging(purged: usize) -> bool {
     purged > 0
 }
 
+/// Forgets the logins through the sign-in provider that lie in the future, because the clock ran ahead (ADR 0081): at the start and with each
+/// purge. A failure is logged and the next run tries again.
+pub async fn forget_future_logins(state: &AppState) {
+    let now = state.now_millis();
+    let forgotten = state
+        .db(move |db| db.forget_future_logins(now))
+        .await
+        .unwrap_or(0);
+    if worth_logging(forgotten) {
+        tracing::warn!(
+            target: "stuffcloud::maintenance",
+            accounts = forgotten,
+            "logins through the sign-in provider that lie in the future were forgotten: the clock was wrong; who logs in through the provider only has to do so again"
+        );
+    }
+}
+
 /// One purge: expired sessions (one audit row each), expired tokens and ended holds of names, and the throttles'
-/// forgotten keys. Returns how many rows went; a failure is logged and the next run tries
+/// forgotten keys, and logins that lie in the future ([`forget_future_logins`]). Returns how many rows went; a failure is logged and the next run tries
 /// again.
 pub async fn purge_once(state: &AppState) -> usize {
     purge_with(state, async || tokio::time::sleep(BATCH_PAUSE).await).await
@@ -57,6 +74,7 @@ async fn purge_with<F: AsyncFn()>(state: &AppState, between: F) -> usize {
     let _idle = state.token_paces().sweep(now);
     let _unfinished = state.passkeys().ceremonies().sweep(now);
     let _unfinished = state.single_sign_on().flows().sweep(now);
+    forget_future_logins(state).await;
     let app_host = state.auth().app_origin.host().to_owned();
     let mut purged = state
         .db(move |db| {

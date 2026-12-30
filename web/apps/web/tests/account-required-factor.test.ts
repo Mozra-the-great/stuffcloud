@@ -122,7 +122,9 @@ describe('an account that is out of time (ADR 0080)', () => {
     await user.type(screen.getByRole('textbox', { name: 'Login name or e-mail address' }), 'alice');
     await user.type(screen.getByLabelText('Password'), `${PASSWORD}{Enter}`);
     await waitFor(() => {
-      expect(alertText()).toMatch(/^The password is right, but .* until an admin .* releases it\.$/);
+      expect(alertText()).toMatch(
+        /^The password is right, but .* until an admin .* releases it\.$/,
+      );
     });
     expect(navigations).toEqual([]);
   });
@@ -441,7 +443,9 @@ describe('the page of the admin area', () => {
         server.on('GET /account', profile({ role: 'admin' }));
         server.on(
           `GET ${PATH}`,
-          whom === undefined ? problem(404, 'not-found') : group({ required_for: whom, deadline_days: 30 }),
+          whom === undefined
+            ? problem(404, 'not-found')
+            : group({ required_for: whom, deadline_days: 30 }),
         );
         prepare(server);
       },

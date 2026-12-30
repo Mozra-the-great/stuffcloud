@@ -565,7 +565,7 @@ export const en = {
   'admin.people.factorOver': 'Missing, its time is over',
   'admin.people.factorLocked': 'Missing, account locked',
   'admin.people.release': 'Give more time',
-  'admin.people.releaseOne': 'Give {login} more time for the second factor',
+  'admin.people.releaseOne': 'Give more time to {login} for the second factor',
   'admin.people.askRelease': 'Give {login} the whole time again?',
   'admin.people.releaseWhat':
     'The account can then set up a second factor again, and is no longer locked for it. Until it has done that, the password alone is enough to set one up: if somebody else may know it, make a link for a new password first.',
@@ -1283,11 +1283,12 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.people.factorOver': 'Fehlt, die Zeit ist abgelaufen',
   'admin.people.factorLocked': 'Fehlt, Konto gesperrt',
   'admin.people.release': 'Mehr Zeit geben',
-  'admin.people.releaseOne': '{login} mehr Zeit für den zweiten Faktor geben',
+  'admin.people.releaseOne': 'Mehr Zeit geben für den zweiten Faktor von {login}',
   'admin.people.askRelease': '{login} noch einmal die ganze Zeit geben?',
   'admin.people.releaseWhat':
     'Dann kann das Konto wieder einen zweiten Faktor einrichten und ist nicht mehr deswegen gesperrt. Bis das geschehen ist, reicht dafür das Passwort allein: Wenn es jemand anders kennen könnte, erstelle zuerst einen Link für ein neues Passwort.',
-  'admin.people.releaseDone': '{login} hat wieder die ganze Zeit, um einen zweiten Faktor einzurichten.',
+  'admin.people.releaseDone':
+    '{login} hat wieder die ganze Zeit, um einen zweiten Faktor einzurichten.',
   'admin.people.releaseLost':
     'Der Server hat nicht geantwortet, es ist also nicht sicher, ob {login} mehr Zeit hat. Mach es zur Sicherheit noch einmal: Es schadet nicht.',
   'admin.people.active': 'Aktiv',

@@ -253,7 +253,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'audit.action.identityStepUp': 'Bestätigung über den Anbieter',
   'audit.action.identityUnlinked': 'Verknüpfung mit dem Anmeldeanbieter entfernt',
   'audit.action.loginFactorFailed': 'Anmeldung fehlgeschlagen: richtiges Passwort, falscher Code',
-  'audit.action.loginFactorOverdue': 'Richtiges Passwort, aber die Zeit für einen zweiten Faktor ist abgelaufen',
+  'audit.action.loginFactorOverdue':
+    'Richtiges Passwort, aber die Zeit für einen zweiten Faktor ist abgelaufen',
   'audit.action.loginSecondStep': 'Richtiges Passwort, zweiter Schritt steht aus',
   'audit.action.loginPasskeyFailed':
     'Anmeldung fehlgeschlagen: richtiges Passwort, falscher Passkey',
@@ -336,7 +337,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'audit.action.userExported': 'Kopie der Kontodaten erstellt',
   'audit.action.userResetAllowed': 'Reset-Links wieder erlaubt',
   'audit.action.userRole': 'Rolle geändert',
-  'audit.action.userFactorOverdue': 'Konto gesperrt: Die Zeit für einen zweiten Faktor ist abgelaufen',
+  'audit.action.userFactorOverdue':
+    'Konto gesperrt: Die Zeit für einen zweiten Faktor ist abgelaufen',
   'audit.action.userFactorReleased': 'Mehr Zeit für einen zweiten Faktor gegeben',
   'audit.action.userSiteFilesLimit': 'Grenze des Kontos für Dateien je Seite geändert',
   'audit.action.userSiteFoldersLimit': 'Grenze des Kontos für Ordner je Seite geändert',

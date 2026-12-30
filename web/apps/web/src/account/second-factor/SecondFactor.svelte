@@ -8,7 +8,6 @@
   import type { RouteProps } from '../../app/router/router.svelte.ts';
   import { i18n } from '../../i18n/index.ts';
   import { t, type FactorKey } from '../../i18n/pages/factor-page.ts';
-  import { t as neededText } from '../../i18n/pages/factor-needed.ts';
   import Locked from '../factor-needed/Locked.svelte';
   import Needed from '../factor-needed/Needed.svelte';
   import OtherWays from '../factor-needed/OtherWays.svelte';
@@ -394,8 +393,7 @@
     <Mascot name="stuffy" src={MASCOT_URLS.stuffy} scale={8} compactScale={6} />
     <h1 class="page-title">{t('factor.title')}</h1>
     {#if locked}
-      <h2 tabindex="-1" bind:this={heading}>{neededText('factor.lockedTitle')}</h2>
-      <Locked />
+      <Locked bind:heading />
       {@render signOutButton()}
     {:else if phase.kind === 'step-up'}
       {@const { action } = phase}

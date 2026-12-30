@@ -5,7 +5,11 @@ import { outcomeOf, type SignedOut, type WrongFields } from '../outcomes.ts';
 import {
   failureOf,
   isOverdue,
-  tokenParams, type Failure, type Reply, type SessionStore } from '../session.ts';
+  tokenParams,
+  type Failure,
+  type Reply,
+  type SessionStore,
+} from '../session.ts';
 
 /** Signing in, linking and confirming a session through the provider of single sign-on (#36, ADR 0043). A code or a ticket passes through and is not kept. */
 

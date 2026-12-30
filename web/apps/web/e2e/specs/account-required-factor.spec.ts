@@ -118,8 +118,10 @@ test('an account that is out of time is told so, and signs out', async ({
   await expect(step(page, 'This account is locked')).toBeVisible();
   await a11y.check(page, 'account locked');
   await attachScreenshot(page, testInfo, 'factor-locked');
-  await expectKeyboardOnly(page, 'account locked');
+  // Loaded at its own address, where the walk begins at the top.
   await page.goto('/account/second-factor');
+  await expect(step(page, 'This account is locked')).toBeVisible();
+  await expectKeyboardOnly(page, 'account locked');
   await hit(page, 'Sign out');
   await expect(title(page, 'Sign in')).toBeFocused();
   expect(api.signedIn).toBe(false);
@@ -188,7 +190,10 @@ test('an admin asks for it, with the keyboard alone', async ({ page, api, a11y }
   await attachScreenshot(page, testInfo, 'admin-factor-question');
   await hit(page, 'Save');
   await expect(status(page)).toContainText(`Saved. ${told}`);
-  expect(api.setting('second-factor')).toEqual({ required_for: 'administrators', deadline_days: 30 });
+  expect(api.setting('second-factor')).toEqual({
+    required_for: 'administrators',
+    deadline_days: 30,
+  });
   await a11y.check(page, 'who needs a second factor, saved');
   expect(api.unknown).toEqual([]);
 });

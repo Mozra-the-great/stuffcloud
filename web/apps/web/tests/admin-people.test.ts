@@ -1142,7 +1142,7 @@ describe('more time for a second factor (#566, ADR 0080)', () => {
       fake.on(RELEASE, released());
     });
     expect(screen.getAllByRole('button', { name: /more time/ })).toHaveLength(1);
-    await press(user, 'Give bob more time for the second factor');
+    await press(user, 'Give more time to bob for the second factor');
     expect(document.activeElement).toBe(await heading('Give bob the whole time again?'));
     expect(screen.getByText(/make a link for a new password first\.$/)).toBeTruthy();
     expect(server.operations()).not.toContain(RELEASE);
@@ -1159,7 +1159,7 @@ describe('more time for a second factor (#566, ADR 0080)', () => {
       fake.on(RELEASE, STEP_UP, released());
       fake.on('POST /auth/step-up', json({ csrf_token: TOKENS.third, expires_at: CREATED }));
     });
-    await press(user, 'Give bob more time for the second factor');
+    await press(user, 'Give more time to bob for the second factor');
     await heading('Give bob the whole time again?');
     await press(user, 'Give more time');
     await user.type(await screen.findByLabelText('Current password'), `${PASSWORD}{Enter}`);
@@ -1176,7 +1176,7 @@ describe('more time for a second factor (#566, ADR 0080)', () => {
     const { user } = await page((fake) => {
       fake.on(RELEASE, answer);
     });
-    await press(user, 'Give bob more time for the second factor');
+    await press(user, 'Give more time to bob for the second factor');
     await heading('Give bob the whole time again?');
     await press(user, 'Give more time');
     await waitFor(() => {
@@ -1186,7 +1186,7 @@ describe('more time for a second factor (#566, ADR 0080)', () => {
 
   it('can be left', async () => {
     const { user, server } = await page(() => undefined);
-    await press(user, 'Give bob more time for the second factor');
+    await press(user, 'Give more time to bob for the second factor');
     await heading('Give bob the whole time again?');
     await press(user, 'Cancel');
     await heading('Accounts');

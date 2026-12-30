@@ -348,7 +348,7 @@ test('more time for a second factor, with the keyboard alone', async ({ page, ap
   await expect(row(page, 'bob')).toContainText('Missing, account locked');
   await expect(row(page, 'carol')).toContainText('Missing, time until');
   await a11y.check(page, 'people, locked for a second factor');
-  await hit(page, 'Give bob more time for the second factor');
+  await hit(page, 'Give more time to bob for the second factor');
   await expect(step(page, 'Give bob the whole time again?')).toBeFocused();
   await a11y.check(page, 'people, question of more time');
   await hit(page, 'Give more time');

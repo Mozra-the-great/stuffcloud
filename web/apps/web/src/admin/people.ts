@@ -169,7 +169,10 @@ export async function isThere(
 }
 
 /** What the list says about the second factor of an account at `now`. */
-export function factorText({ secondFactor, factorUntil, factorOverdue }: Person, now: Date): string {
+export function factorText(
+  { secondFactor, factorUntil, factorOverdue }: Person,
+  now: Date,
+): string {
   if (factorUntil === undefined) {
     return t(secondFactor ? 'admin.people.yes' : 'admin.people.no');
   }

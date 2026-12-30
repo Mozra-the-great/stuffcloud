@@ -16906,7 +16906,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A page of the names of deleted sites that are held for their last owner (those that were published at least 24 hours before), and of former addresses of this app, by name",
+            "description": "A page of the names of deleted sites that are held for their last owner (those that were published at least 24 hours before) or for nobody (those that were blocked or reported), and of former addresses of this app, by name",
             "content": {
               "application/json": {
                 "schema": {

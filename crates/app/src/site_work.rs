@@ -114,16 +114,16 @@ async fn settle_factors(state: &AppState, now: i64) -> Result<FactorPass, Proble
 /// Says how many accounts have to set up a second factor since this pass, and how many are out of time: numbers only. Returns whether
 /// there was something to say.
 pub(crate) fn report_factors(pass: FactorPass) -> bool {
-    let nothing = pass == FactorPass::default();
-    if !nothing {
-        tracing::info!(
-            target: "stuffcloud::security",
-            begun = pass.begun,
-            over = pass.over,
-            "accounts that have to set up a second factor in time, or did not"
-        );
+    if pass == FactorPass::default() {
+        return false;
     }
-    !nothing
+    tracing::info!(
+        target: "stuffcloud::security",
+        begun = pass.begun,
+        over = pass.over,
+        "accounts that have to set up a second factor in time, or did not"
+    );
+    true
 }
 
 /// Says what became of the sites whose owners may not host them (ADR 0078): numbers only. Returns whether there was something to say.

@@ -178,6 +178,7 @@ fn the_time_is_over_exactly_at_its_end() {
     app.asks(RequiredFor::Everybody, 1);
     assert_eq!(app.left(alice), Some(DAY), "before the first pass");
     assert_eq!(app.pass(), FactorPass { begun: 1, over: 0 });
+    assert_eq!(app.pass(), FactorPass::default(), "it begins once");
     let bob = app.person("bob", Role::User);
     assert_eq!(app.run(HOUR_MS), FactorPass { begun: 1, over: 0 });
     assert_eq!(app.left(alice), Some(DAY - HOUR_MS));
@@ -768,9 +769,20 @@ fn the_date_that_is_shown() {
     // It does not move between two passes.
     assert_eq!(until(&app), Some(NOW + DAY));
     assert_eq!(details(&app).unwrap().until(app.now), NOW + DAY);
+    // For somebody no pass has seen yet the time counts from now, not from the last pass.
+    let bob = app.person("bob", Role::User);
+    let shown = app.db.second_factor_status(bob, app.now).unwrap();
+    assert_eq!(shown.set_up_until, Some(app.now + DAY));
     app.add_app(alice);
     assert_eq!(details(&app), None, "it lacks nothing");
-    assert!(until(&app).is_some(), "what it would have without it");
+    let _pass = app.pass();
+    let left = app.left(alice).unwrap();
+    app.now += 30_000;
+    assert_eq!(
+        until(&app),
+        Some(app.now + left),
+        "what it would have from now on without it"
+    );
     app.drop_app(alice);
     let _pass = app.run(DAY);
     let deadline = details(&app).unwrap();

@@ -159,7 +159,8 @@ One test binary, `tests/integration/`:
 - `easy_passwords.rs`: passwords that are easy to guess, on every way to set one; ADR 0076
 - `edit_links.rs`: the edit link of a text: what it opens, what it cannot do, and every attack through one; ADR 0069
 - `ended.rs`: requests whose session or token ends while they run, #327
-- `factor_deadline.rs`: accounts whose time for a second factor is over: login, sessions, tokens, release, the last admin;
+- `factor_deadline.rs`: accounts whose time for a second factor is over: login, sessions, tokens, release,
+  the last admin;
   ADR 0080
 - `fake_provider.rs`: a provider that can misbehave, for `oidc.rs`
 - `hosted.rs`: the scene of `sites.rs`, `site_store.rs`, `site_archive.rs`, `account_archive.rs` and

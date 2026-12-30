@@ -48,6 +48,7 @@ fn a_count_that_is_stopped_stands_still() {
 
 #[test]
 fn the_reminder_comes_a_week_before_or_at_half_of_a_short_time() {
+    assert_eq!(REMINDER_MS, 604_800_000);
     let at = |left: i64| running(0, 0).reminds(LENGTH - left);
     assert!(!at(REMINDER_MS + 1));
     assert!(at(REMINDER_MS));

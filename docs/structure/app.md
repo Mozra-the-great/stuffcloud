@@ -176,6 +176,7 @@ One test binary, `tests/integration/`:
 - `operations.rs`: probes, metrics, router errors, security headers, limits
 - `passkeys.rs`: passkeys end to end
 - `process.rs`: the binary as a process
+- `reports.rs`: reports about sites, from the file of `edge` to the block and its end; ADR 0082
 - `required_factor.rs`: accounts without the second factor the instance asks for, with real logins; ADR 0077
 - `second_factor.rs`: the second factor end to end
 - `secrets.rs`: canary, rotation, missing key, races

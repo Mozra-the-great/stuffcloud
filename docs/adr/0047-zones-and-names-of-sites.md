@@ -105,3 +105,9 @@ Known and accepted: a dry run of a zone write names up to 100 sites that are in 
 without another permission. So does `admin:settings:write`, through a dry run on the settings group `reserved-names`. The list of held names
 shows the login names of their last owners to `admin:zones:read`. The host commands `zone put` and `zone delete` send no `If-Match`: they replace what is there, also what an
 admin wrote a moment ago.
+
+## Addendum 2026-12-30: names of blocked and reported sites (#55)
+
+[ADR 0082](0082-reports-about-sites.md) adds an exception to decision 9 and to decision 3 of the addendum about held names. When a site is blocked, or
+reports about it wait, its name is held for 90 days after the deletion, also a drawn one, and also when the site was never published. It is held for
+nobody, so its last owner cannot take it either, and it does not count for the limit of the account. An admin can release it like every held name.

@@ -122,6 +122,7 @@ Property tests (proptest), one file per topic, and the attack corpus:
 - `second_factor_properties.rs`
 - `secret_properties.rs`
 - `site_password_properties.rs`
+- `site_report_properties.rs`
 - `site_state_properties.rs`
 - `unzip/`: strict reader of what `zip.rs` writes, shared with the tests of `app`
 - `zip_properties.rs`

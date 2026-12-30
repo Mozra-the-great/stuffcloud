@@ -106,6 +106,8 @@ Property tests (proptest), one file per topic, and the attack corpus:
   target
 - `easy_password_properties.rs`
 - `hidden_char_properties.rs`
+- `hosting_period_properties.rs`: the days that a site stays online without the right to host, with clocks that are wrong;
+  ADR 0078
 - `mail_properties.rs`
 - `oidc_properties.rs`
 - `passkey_properties.rs`

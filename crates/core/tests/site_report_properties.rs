@@ -1,10 +1,5 @@
 //! Properties of a report about a site (H-11, #55, ADR 0082).
 
-#![expect(
-    clippy::unwrap_used,
-    reason = "clippy.toml allows this inside #[test] functions; proptest runs the bodies in closures"
-)]
-
 use proptest::prelude::*;
 use stuffcloud_core::hidden_char::is_hidden_char;
 use stuffcloud_core::site_report::{

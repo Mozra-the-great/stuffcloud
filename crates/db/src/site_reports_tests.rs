@@ -2,7 +2,7 @@
 
 use proptest::prelude::*;
 use stuffcloud_core::Subdomain;
-use stuffcloud_core::etag::IfMatch;
+use stuffcloud_core::etag::Condition;
 use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_core::site_state::SiteState;
@@ -429,7 +429,7 @@ fn a_dry_run_and_a_failed_precondition_change_nothing() {
     assert_eq!(scene.log(), []);
 
     let tag = |case: &ReportCase| Preconditions {
-        if_match: Some(IfMatch::parse(&format!("\"{}\"", case.etag())).unwrap()),
+        if_match: Some(Condition::parse(&format!("\"{}\"", case.etag())).unwrap()),
         if_none_match: None,
     };
     let seen = scene.cases().remove(0);

@@ -73,6 +73,7 @@ pub mod sessions;
 pub mod sign_in_changes;
 pub mod site_conversions;
 pub mod site_files;
+pub mod site_keys;
 pub mod site_life;
 pub mod site_passwords;
 pub mod site_reads;
@@ -159,6 +160,9 @@ pub use site_files::{
     EmptySites, ExpectedFiles, HostingOptions, HostingZone, SitePage, UploadRequest, UploadRoom,
     UsageChange, WaitingRemovals,
 };
+pub use site_keys::{
+    ANONYMOUS_ACTOR, ActingKey, AnonymousOptions, NewAnonymousSite, site_key_actor,
+};
 pub use site_life::{HostingUsage, Settled, SiteBatch, SiteRemoval, SiteStep, moves_on};
 pub use site_passwords::{
     EDGE_MARK_BYTES, EdgeMarks, GuardedSite, GuardedText, PASS_KEYS_KIND, PASS_KEYS_REPLACED,
@@ -176,8 +180,8 @@ pub use site_reports::{
 pub use site_texts::{NewText, TextStart};
 pub use sites::{
     AffectedSite, HeldName, ListedSite, MAX_LISTED_SITES, NewSite, SITE_KIND, Site, SiteCreation,
-    SiteHost, SiteName, SiteOwner, SiteTarget, SiteUsage, SiteVersion, StrandedSites, Stranding,
-    Whose,
+    SiteHolder, SiteHost, SiteName, SiteOwner, SiteTarget, SiteUsage, SiteVersion, StrandedSites,
+    Stranding, Whose,
 };
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Document, Preconditions, PutOutcome,
@@ -664,14 +668,14 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 39
+                expected: 40
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40
             ]
         );
         db.check_schema().unwrap();

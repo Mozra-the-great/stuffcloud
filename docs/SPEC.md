@@ -187,6 +187,9 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   sites enabled (default off, so a signed-in user chooses `internal` or `public` per site only
   where the zone allows public sites). **Anonymous sites are always internal**, in every zone
   (section 6; owner answer SF10, ADR 0009 addendum "visibility").
+- **Sites without an account** (#54, [ADR 0083](adr/0083-sites-without-an-account.md)): where the zone allows them, `POST /api/v1/anonymous-sites` with a zone makes one and shows its key once.
+  Whoever sends the key (`Authorization: SiteKey <key>`) fills, publishes, takes down and deletes the site at `/api/v1/anonymous-site`, and nothing else: the name is drawn, and there is no way to a public
+  address, a text, an archive, a password, an edit link or an account. Both work from the local network only. A lost key is lost. When the zone closes, its sites are offline at once.
 - Subdomain: randomly generated (10 symbols from a 32-symbol lowercase alphabet
   without `l`, `o`, `0`, `1`: 50 bits of entropy, above the 40-bit minimum) or, for
   accounts, a chosen name subject to the reserved names. Rules, implemented in
@@ -256,7 +259,7 @@ The threat model, the check against OWASP ASVS level 2 and the accepted risks ar
 
 Roles
 - **Anonymous**: all tools; **internal sites only**, on zones that allow anonymous
-  hosting; temporary only; smallest quota; no JavaScript in hosted content.
+  hosting; from the local network only; temporary only; smallest quota; no JavaScript in hosted content.
 - **User**: everything anonymous can, plus public sites (where the zone allows them and
   its "who may host" setting includes the account), permanent hosting, JavaScript in
   sites, site management, builder projects, API tokens.
@@ -632,7 +635,7 @@ Rules
    allow less, or more up to 200 files and 10 MB (settings group `texts`: `max_files`, `file_kilobytes`, `text_kilobytes`, `pictures`). A picture in Markdown is a link, unless the admin allows pictures (on at first) and the
    owner wants them for this text (off at first): it is loaded from its own server, which learns the network address of every reader ([ADR 0068](adr/0068-pictures-in-texts.md)).
    A text is a site with one request for its whole version, `GET`/`PUT .../{name}/text`, and an update of the renderer writes its page again
-   ([ADR 0067](adr/0067-texts-as-sites.md)). Until #54 only an account can send one. Only its owner changes it, and whoever has the edit link that the owner made.
+   ([ADR 0067](adr/0067-texts-as-sites.md)). Only an account can send one. Only its owner changes it, and whoever has the edit link that the owner made.
    A text can become a site with files (`POST .../{name}/text/to-files`: its raw files are the files then) and a site with files a text (`PUT .../{name}/text?replace_files=true`). Name, visibility, password and end stay, the old content is
    served until the new one is published, and the edit link ends with the text. A file that is more than plain text afterwards needs a yes to that very text ([ADR 0071](adr/0071-converting-texts-and-files.md)).
 2. **Code upload**: individual files or folders by drag and drop or a dialog (the browser
@@ -687,24 +690,25 @@ Rules
 ### 8.4 Quotas (admin-adjustable defaults)
 | | Anonymous | Account |
 |---|---|---|
-| Size per site | 10 MB | 200 MB (`site_megabytes`) |
-| Files per site | 100 | 5 000 (`site_files`) |
-| Directories per site | | 5 000 (`site_folders`) |
-| Total storage | n/a (temporary only) | 5 GB (`storage_megabytes`) |
-| Number of sites, with the names held after a deletion | rate-limited | 100 (`sites_per_account`) |
+| Size per site | 10 MB (group `anonymous-sites`: `site_megabytes`) | 200 MB (`site_megabytes`) |
+| Files per site | 100 (`site_files`) | 5 000 (`site_files`) |
+| Directories per site | 100 (`site_folders`) | 5 000 (`site_folders`) |
+| Total storage | 1 GB for all of them together (`storage_megabytes`) | 5 GB (`storage_megabytes`) |
+| Number of sites, with the names held after a deletion | 100 for all of them together (`sites`) | 100 (`sites_per_account`) |
 | JavaScript in site | no | yes |
-| Lifetime | temporary only | up to permanent |
+| Lifetime | 30 days from the first publish at most (`max_days`) | up to permanent |
 
 The limits of accounts are the settings group `quotas`; 1 MB is 1 000 000 bytes. An admin can give one account more or less of each
 (`/admin/users/{login}/limits`, ADR 0053 and 0061). A change holds at once and deletes nothing: an account above a limit keeps what it has and adds nothing. New versions count until they are published or dropped. In the total
 storage every file and every directory counts 4 096 bytes on top of its content, so empty files are not free. The
-numbers for anonymous users come with anonymous hosting (#54); until then every write needs an account.
+limits of sites without an account are the settings group `anonymous-sites`, and those of accounts do not count for them. One that is never published is deleted after a day, and one that is over a day after its end ([ADR 0083](adr/0083-sites-without-an-account.md)).
 
 Rate limits per IP (in memory, not persisted) and per account. An account makes 20 sites at once, then one a minute. Its other changes
 of sites have a pace too (300 at once, then 2 a minute), and so have its files and directories (90 000 at once, then 10 a second). An archive begins when one file could be sent and is not stopped
 by this pace; what it takes beyond it has to be made up for before the next file or archive (ADR 0057). What comes through the edit links of its texts does not count for it. Taking a site offline, deleting it and dropping a version never wait. 32 uploads run at once, 4 for
 one account; one that sends nothing for 30 seconds, less than 8 KiB a second after the first minute, or for longer than an hour ends. 16 other requests that use the store (list files, remove one, start or publish a version)
-run at once, 4 for one account; lists of files come in pages (ADR 0057).
+run at once, 4 for one account; lists of files come in pages (ADR 0057). Without an account a line (IPv4 address, /56 of IPv6) makes 5 sites and then one in ten minutes, 60 changes and then 2 a minute, and sends 1 000 files and then one a second; a network has 30, 300 and
+10 000. All of these clients together have 8 of the places for uploads and 4 of the others (ADR 0083).
 
 ### 8.5 Sandbox and isolation (static-only)
 - No server-side execution of user content. Files are served as static by Caddy.
@@ -746,7 +750,7 @@ run at once, 4 for one account; lists of files come in pages (ADR 0057).
 `api_tokens` (owner, name, scopes, expiry), `sites` (id, owner?, zone, name, kind, state, expires_at, visibility,
 password_hash?, usage), `site_drafts` (the version on its way in), `site_removals` (files that have to go),
 `site_name_holds` (chosen names of deleted sites), `site_files`, `site_texts` (what is a text, whether it can be read once and when it was), `site_edit_links`
-(hash of the secret of an edit link), `builder_projects`, `report_cases` (what was reported about one site until somebody dealt with it), `site_reports`, `site_blocks` (sites that a moderator took down), `blocklist`, `zones` (domain,
+(hash of the secret of an edit link), `site_keys` (hash of the key of a site without an account), `builder_projects`, `report_cases` (what was reported about one site until somebody dealt with it), `site_reports`, `site_blocks` (sites that a moderator took down), `blocklist`, `zones` (domain,
 sub-level?, enabled, hosting roles, anonymous allowed, public allowed, interstitial,
 DNS provider reference), `zone_reserved_names`, `zone_hosters` (allow-list of accounts),
 `settings`, `secrets` (write-only secret values, AEAD ciphertext only; section 10.2),
@@ -785,7 +789,7 @@ configuration can be managed as code.
 - Every configurable object is a resource with a stable natural key: zone by domain, site by
   zone and name, user by login name, passkey by account and id, role by name (the four roles are read-only),
   token by owner and name, blocklist entry by hash or pattern, settings
-  groups by name (`signup`, `second-factor`, `oidc`, `provider-only`, `smtp`, `quotas`, `lifetimes`, `texts`, `archives`, `tools`, `reserved-names`, `legal`,
+  groups by name (`signup`, `second-factor`, `oidc`, `provider-only`, `smtp`, `quotas`, `lifetimes`, `texts`, `archives`, `anonymous-sites`, `tools`, `reserved-names`, `legal`,
   `appearance`).
   Keys are immutable (a rename is an explicit action); internal IDs are returned but never
   needed.

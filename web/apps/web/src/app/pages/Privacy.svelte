@@ -136,6 +136,7 @@
         'privacy.sites.limit',
         ['privacy.sites.reports', { time: text(days(facts.reportDays)) }],
         ['privacy.sites.blocked', { hold: held.time }],
+        'privacy.sites.nobody',
       ],
     ],
     ['privacy.audit.title', [['privacy.audit.text', { time: text(days(periods.audit_log_days)) }]]],

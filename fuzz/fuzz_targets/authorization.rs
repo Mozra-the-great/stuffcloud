@@ -3,8 +3,8 @@
 //! a rule: only exactly one field, with the scheme `Bearer` in any case, one space and a
 //! well-formed credential is a bearer token (the one case that skips the CSRF checks); several
 //! fields are always malformed; a field with another scheme is `Other`, never a bearer; a
-//! `Bearer` field with a bad credential is malformed, never ignored. The scheme `EditLink` is a verdict of its own, with
-//! everything after its space.
+//! `Bearer` field with a bad credential is malformed, never ignored. The schemes `EditLink` and `SiteKey` are verdicts
+//! of their own, with everything after their space.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -36,10 +36,15 @@ fuzz_target!(|data: &[u8]| {
             assert!(credential.is_ascii());
             assert!(!credential.contains(&b' '));
         }
-        Authorization::EditLink(secret) => {
+        verdict @ (Authorization::EditLink(secret) | Authorization::SiteKey(secret)) => {
             assert_eq!(values.len(), 1);
-            let (scheme, rest) = values[0].split_at("EditLink".len());
-            assert!(scheme.eq_ignore_ascii_case(b"EditLink"));
+            let name = if matches!(verdict, Authorization::SiteKey(_)) {
+                "SiteKey"
+            } else {
+                "EditLink"
+            };
+            let (scheme, rest) = values[0].split_at(name.len());
+            assert!(scheme.eq_ignore_ascii_case(name.as_bytes()));
             assert_eq!(rest.strip_prefix(b" ").unwrap_or_default(), secret);
             assert_eq!(rest.is_empty(), !rest.starts_with(b" "));
         }

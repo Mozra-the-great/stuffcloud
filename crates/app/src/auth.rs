@@ -21,7 +21,8 @@
 //!    prove nothing about who started the request (#134). A malformed `Bearer` header or
 //!    several `Authorization` headers are refused with 401, never read as anonymous. The scheme
 //!    `EditLink` carries the edit link of a text (ADR 0069): it passes step 2 like a browser, is looked up by the hash
-//!    of its secret, and the cookies count for nothing. One that opens no text is refused with 401.
+//!    of its secret, and the cookies count for nothing. One that opens no text is refused with 401. The scheme `SiteKey` carries the key of a
+//!    site that was made without an account (ADR 0083) and is treated the same way; it works from the local network only (403).
 //! 2. Otherwise a state-changing request (any method other than `GET`, `HEAD`, `OPTIONS`) must
 //!    pass [`stuffcloud_core::csrf::check`]: `Origin` equal to the app origin, `Sec-Fetch-Site`
 //!    `same-origin` when present, and the `X-CSRF-Token` header equal to the CSRF cookie. This
@@ -72,13 +73,15 @@ use stuffcloud_core::session::Timeouts;
 use stuffcloud_core::token::{TOKEN_BYTES, Token, constant_time_eq};
 use stuffcloud_db::auth::{LOGIN_REFUSED, USER_KIND, actor, session_actor, token_actor};
 use stuffcloud_db::{
-    ActingLink, ActingSession, ActingToken, Credential, DbError, NewSession, PresentedSession,
-    Rotation, Session, SessionLookup, TokenHash, TokenLookup, User, edit_link_actor, token_hash,
+    ActingKey, ActingLink, ActingSession, ActingToken, Credential, DbError, NewSession,
+    PresentedSession, Rotation, Session, SessionLookup, TokenHash, TokenLookup, User,
+    edit_link_actor, site_key_actor, token_hash,
 };
 
 use crate::accounts::client_of;
 use crate::problem::{Problem, ProblemKind};
 use crate::state::AppState;
+use crate::strangers::{Stranger, admit_stranger};
 
 /// The session cookie. `SameSite=Lax` keeps the login on links into the app; it is not
 /// counted as a CSRF defence (SPEC 5.5).
@@ -109,6 +112,9 @@ pub const TOKEN_GUESSES: &str = "token_guesses";
 
 /// The metric label of a request whose edit link opens no text.
 pub const INVALID_EDIT_LINK: &str = "invalid_edit_link";
+
+/// The metric label of a request whose site key opens no site.
+pub const INVALID_SITE_KEY: &str = "invalid_site_key";
 
 /// The metric label of a login refused for a service account.
 pub const SERVICE_LOGIN: &str = "service_login";
@@ -161,6 +167,17 @@ pub struct EditCaller {
     pub token_hash: TokenHash,
 }
 
+/// The key of a site that was made without an account (ADR 0083). Never its secret, and nobody knows who has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyCaller {
+    /// The site: the only one that the key is for.
+    pub site: i64,
+    /// The hash of the secret, which every write looks up again.
+    pub token_hash: TokenHash,
+    /// Whose paces and places the request takes.
+    pub client: Stranger,
+}
+
 /// Who sent a request. Every request that passed [`authenticate`] carries one as an
 /// extension; a handler reads it with [`Authentication::of`], and the access policy turns it
 /// into a [`Subject`] ([`Authentication::subject`]).
@@ -175,6 +192,8 @@ pub enum Authentication {
     Token(ApiCaller),
     /// The edit link of a text. A session that came along counts for nothing.
     EditLink(EditCaller),
+    /// The key of a site without an account. A session that came along counts for nothing.
+    SiteKey(KeyCaller),
 }
 
 /// The account as the policy sees it.
@@ -198,7 +217,7 @@ impl Authentication {
     #[must_use]
     pub const fn session(&self) -> Option<&Session> {
         match self {
-            Self::Anonymous | Self::Token(_) | Self::EditLink(_) => None,
+            Self::Anonymous | Self::Token(_) | Self::EditLink(_) | Self::SiteKey(_) => None,
             Self::Session(session) => Some(session),
         }
     }
@@ -207,7 +226,7 @@ impl Authentication {
     #[must_use]
     pub const fn user(&self) -> Option<&User> {
         match self {
-            Self::Anonymous | Self::EditLink(_) => None,
+            Self::Anonymous | Self::EditLink(_) | Self::SiteKey(_) => None,
             Self::Session(session) => Some(&session.user),
             Self::Token(caller) => Some(&caller.owner),
         }
@@ -216,7 +235,8 @@ impl Authentication {
     /// The audit actor of a write by this request: the account and the credential it used,
     /// `user:<id>/session` for a browser session and `user:<id>/token:<token id>` for an API
     /// token (internal ids only), so a write of a leaked token can be told from the person's
-    /// own and traced to the token to revoke (#299), and `site:<id>/edit-link` for the edit link of a text. `None` for an anonymous request.
+    /// own and traced to the token to revoke (#299), `site:<id>/edit-link` for the edit link of a text
+    /// and `site:<id>/key` for the key of a site without an account. `None` for an anonymous request.
     #[must_use]
     pub fn actor(&self) -> Option<String> {
         match self {
@@ -224,6 +244,7 @@ impl Authentication {
             Self::Session(session) => Some(session_actor(session.user.id)),
             Self::Token(caller) => Some(token_actor(caller.owner.id, caller.token_id)),
             Self::EditLink(caller) => Some(edit_link_actor(caller.site)),
+            Self::SiteKey(caller) => Some(site_key_actor(caller.site)),
         }
     }
 
@@ -236,6 +257,10 @@ impl Authentication {
         match self {
             Self::Anonymous => None,
             Self::EditLink(caller) => Some(Credential::EditLink(ActingLink {
+                site: caller.site,
+                token_hash: caller.token_hash,
+            })),
+            Self::SiteKey(caller) => Some(Credential::SiteKey(ActingKey {
                 site: caller.site,
                 token_hash: caller.token_hash,
             })),
@@ -260,7 +285,7 @@ impl Authentication {
     }
 
     /// What is left to the account behind the request for lack of a second factor or of a login through the provider, as stored now
-    /// (ADR 0077, ADR 0080, ADR 0081). An edit link says nothing about who has it, so it lacks none. A token does nothing in either
+    /// (ADR 0077, ADR 0080, ADR 0081). An edit link or the key of a site says nothing about who has it, so it lacks none. A token does nothing in either
     /// case, so nobody asks which of the two it is.
     #[must_use]
     pub const fn hold(&self) -> Hold {
@@ -268,7 +293,7 @@ impl Authentication {
             Self::Session(session) => session.hold,
             Self::Token(caller) if caller.awaits_provider => Hold::AwaitsProvider,
             Self::Token(caller) if caller.owner_lacks_factor => Hold::SettingUp,
-            Self::Anonymous | Self::EditLink(_) | Self::Token(_) => Hold::None,
+            Self::Anonymous | Self::EditLink(_) | Self::SiteKey(_) | Self::Token(_) => Hold::None,
         }
     }
 
@@ -280,6 +305,7 @@ impl Authentication {
         match self {
             Self::Anonymous => Subject::Anonymous,
             Self::EditLink(_) => Subject::EditLink,
+            Self::SiteKey(_) => Subject::SiteKey,
             Self::Session(session) => {
                 let account = account_of(&session.user);
                 if fresh_until(session.created_at, session.stepped_up_at, now).is_some() {
@@ -386,6 +412,8 @@ enum Presented {
     Token(Option<ApiSecret>),
     /// The secret of an edit link. `None` when it has not the form of one (refused like an unknown one).
     EditLink(Option<Token>),
+    /// The key of a site. `None` as for an edit link.
+    SiteKey(Option<Token>),
     /// A broken bearer header or several headers: refused.
     Invalid,
 }
@@ -395,6 +423,7 @@ fn presented(headers: &HeaderMap) -> Presented {
     match classify(&values(headers, &AUTHORIZATION)) {
         Authorization::Bearer(credential) => Presented::Token(ApiSecret::parse(credential).ok()),
         Authorization::EditLink(secret) => Presented::EditLink(Token::parse(secret).ok()),
+        Authorization::SiteKey(secret) => Presented::SiteKey(Token::parse(secret).ok()),
         Authorization::Malformed => Presented::Invalid,
         // Absent, another scheme, or a verdict added later: the cookie and CSRF rules apply.
         _ => Presented::Nothing,
@@ -512,6 +541,31 @@ async fn resolve_edit_link(
             token_hash: hash,
         })
     }))
+}
+
+/// The caller with this site key, or the answer that refuses it. The network is looked at first, so nobody from elsewhere learns whether a key is
+/// one. There is no throttle for the reason that [`resolve_edit_link`] gives.
+async fn resolve_site_key(
+    state: &AppState,
+    parts: &Parts,
+    secret: Option<&Token>,
+) -> Result<KeyCaller, Problem> {
+    let client = admit_stranger(state, parts)?;
+    let caller = match secret.map(token_hash) {
+        None => None,
+        Some(hash) => state
+            .db(move |db| db.find_site_key(&hash))
+            .await?
+            .map(|site| KeyCaller {
+                site,
+                token_hash: hash,
+                client,
+            }),
+    };
+    caller.ok_or_else(|| {
+        note_rejection(state, INVALID_SITE_KEY, parts.method.as_str());
+        site_key_refused()
+    })
 }
 
 /// What the lookup of a bearer token found.
@@ -714,6 +768,18 @@ pub async fn authenticate(State(state): State<AppState>, request: Request, next:
             let _previous = parts.extensions.insert(Authentication::EditLink(caller));
             return next.run(Request::from_parts(parts, body)).await;
         }
+        Presented::SiteKey(secret) => {
+            // As for an edit link: whoever can send the key from a browser has to come from a page of the app.
+            if let Err(refusal) = csrf_verdict(&parts, &state.auth().app_origin) {
+                return refuse(&state, refusal, parts.method.as_str());
+            }
+            let caller = match resolve_site_key(&state, &parts, secret.as_ref()).await {
+                Ok(caller) => caller,
+                Err(problem) => return problem.into_response(),
+            };
+            let _previous = parts.extensions.insert(Authentication::SiteKey(caller));
+            return next.run(Request::from_parts(parts, body)).await;
+        }
         Presented::Invalid => return refuse_authorization(&state, parts.method.as_str()),
         Presented::Nothing => {}
     }
@@ -872,6 +938,14 @@ pub(crate) fn edit_link_refused() -> Problem {
     Problem::with_detail(
         ProblemKind::Unauthenticated,
         "this edit link opens no text: it is incomplete, was withdrawn or replaced, or its text is not online",
+    )
+}
+
+/// The answer to a key that opens no site, before the request or while it ran. One for all of them, so it says nothing about which sites there are.
+pub(crate) fn site_key_refused() -> Problem {
+    Problem::with_detail(
+        ProblemKind::Unauthenticated,
+        "this key opens no site: it is incomplete, or its site was deleted, by its key, by an admin or because its time was over",
     )
 }
 

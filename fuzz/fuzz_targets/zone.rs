@@ -10,8 +10,8 @@ use stuffcloud_core::held_name::{HeldNameQuery, MAX_AFTER_LEN};
 use stuffcloud_core::list_query::MAX_PAGE;
 use stuffcloud_core::path::MAX_PATH_BYTES;
 use stuffcloud_core::site_request::{
-    FileQuery, LifetimeRequest, MIN_SITE_PASSWORD_CHARS, NewSiteRequest, PublishRequest,
-    SitePasswordRequest, SiteQuery, TextQuery,
+    FileQuery, LifetimeRequest, MIN_SITE_PASSWORD_CHARS, NewAnonymousSiteRequest, NewSiteRequest,
+    PublishRequest, SitePasswordRequest, SiteQuery, TextQuery,
 };
 use stuffcloud_core::zone::{
     Domain, MAX_DOMAIN_LEN, MAX_SITE_BASE_LEN, Zone, derived_names, label_towards, site_address,
@@ -75,6 +75,9 @@ fuzz_target!(|data: &[u8]| {
         }
     }
     if let Ok(new) = parse_action::<NewSiteRequest>(data) {
+        check_domain(&Domain::parse(&new.zone).unwrap());
+    }
+    if let Ok(new) = parse_action::<NewAnonymousSiteRequest>(data) {
         check_domain(&Domain::parse(&new.zone).unwrap());
     }
     if let Ok(request) = parse_action::<LifetimeRequest>(data) {

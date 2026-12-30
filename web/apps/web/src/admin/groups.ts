@@ -53,6 +53,7 @@ type Quotas = components['schemas']['Quotas'];
 type Lifetimes = components['schemas']['Lifetimes'];
 type TextSettings = components['schemas']['TextSettings'];
 type ArchiveSettings = components['schemas']['ArchiveSettings'];
+type AnonymousSites = components['schemas']['AnonymousSites'];
 type Appearance = components['schemas']['Appearance'];
 
 export const SIGNUP_MODES = [
@@ -598,6 +599,113 @@ export const archives: SettingsGroup<ArchiveSettings, Record<ArchiveNumber, stri
           },
         ],
   invalid: archivesInvalid,
+};
+
+type AnonymousLimit = keyof AnonymousSites;
+
+/** One limit of the sites without an account: 1 at least, `max` at most, `start` when nobody set one (ADR 0083). */
+export interface AnonymousField {
+  readonly name: AnonymousLimit;
+  readonly start: number;
+  readonly max: number;
+  readonly label: AdminKey;
+  readonly hint: AdminKey;
+  readonly text: AdminKey;
+}
+
+export const ANONYMOUS_LIMITS: readonly AnonymousField[] = [
+  {
+    name: 'max_days',
+    start: 30,
+    max: 365,
+    label: 'admin.anonymous.days',
+    hint: 'admin.anonymous.daysHint',
+    text: 'admin.lifetimes.days',
+  },
+  {
+    name: 'site_megabytes',
+    start: 10,
+    max: 1000,
+    label: 'admin.quotas.siteSize',
+    hint: 'admin.quotas.siteSizeHint',
+    text: 'admin.quotas.megabytes',
+  },
+  {
+    name: 'site_files',
+    start: 100,
+    max: 10_000,
+    label: 'admin.quotas.files',
+    hint: 'admin.quotas.filesHint',
+    text: 'admin.quotas.filesText',
+  },
+  {
+    name: 'site_folders',
+    start: 100,
+    max: 10_000,
+    label: 'admin.quotas.folders',
+    hint: 'admin.quotas.foldersHint',
+    text: 'admin.quotas.foldersText',
+  },
+  {
+    name: 'sites',
+    start: 100,
+    max: 10_000,
+    label: 'admin.anonymous.sites',
+    hint: 'admin.anonymous.sitesHint',
+    text: 'admin.quotas.sitesText',
+  },
+  {
+    name: 'storage_megabytes',
+    start: 1000,
+    max: 1_000_000,
+    label: 'admin.anonymous.storage',
+    hint: 'admin.anonymous.storageHint',
+    text: 'admin.quotas.megabytes',
+  },
+];
+
+/** What `of` gives for each limit. */
+function eachAnonymous<Value>(of: (field: AnonymousField) => Value): Record<AnonymousLimit, Value> {
+  return Object.fromEntries(ANONYMOUS_LIMITS.map((field) => [field.name, of(field)])) as Record<
+    AnonymousLimit,
+    Value
+  >;
+}
+
+const anonymousInvalid = eachAnonymous(
+  ({ max }) =>
+    () =>
+      t('admin.quotas.invalid', { max }),
+);
+
+export const anonymousSites: SettingsGroup<AnonymousSites, Record<AnonymousLimit, string>> = {
+  api: {
+    get: (client) => client.GET('/api/v1/settings/anonymous-sites'),
+    put: (client, body, params) => client.PUT('/api/v1/settings/anonymous-sites', { body, params }),
+    remove: (client, params) => client.DELETE('/api/v1/settings/anonymous-sites', { params }),
+    parse: (document) =>
+      ANONYMOUS_LIMITS.every(({ name }) => typeof document[name] === 'number')
+        ? eachAnonymous(({ name }) => document[name] as number)
+        : undefined,
+  },
+  defaults: eachAnonymous(({ start }) => start),
+  toDraft: (value) => eachAnonymous(({ name, start }) => String(value?.[name] ?? start)),
+  check: (draft) =>
+    Object.fromEntries(
+      ANONYMOUS_LIMITS.filter(({ name, max }) => {
+        const number = wholeNumber(draft[name]);
+        return !(number >= 1 && number <= max);
+      }).map(({ name }) => [name, anonymousInvalid[name]]),
+    ),
+  toValue: (draft) => eachAnonymous(({ name }) => wholeNumber(draft[name])),
+  describe: (value) =>
+    value === undefined
+      ? []
+      : ANONYMOUS_LIMITS.map(({ name, label, text }) => ({
+          label,
+          text: t(text, { count: value[name] }),
+        })),
+  invalid: anonymousInvalid,
 };
 
 /** A number typed into a field; `NaN` for anything but digits. */

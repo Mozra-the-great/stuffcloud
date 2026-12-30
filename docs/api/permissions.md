@@ -44,7 +44,8 @@ passes (A-05, ADR 0020). `with step-up for a session` (creating, changing and ro
 API tokens, and the role of a service account, which wakes its tokens) asks the same of a
 browser session, while an API token passes with the permission; the tokens it makes hold
 only what it has itself (A-08, ADR 0023, ADR 0046). `edit link` is the edit link of a text: only whoever has it
-passes, for that text, and no account does, whatever its role (ADR 0069).
+passes, for that text, and no account does, whatever its role (ADR 0069). `site key`
+is the key of a site without an account: only whoever has it passes, for that site and from the local network (ADR 0083).
 
 `Body` is the largest JSON document that a route takes; a larger one is 413 `payload-too-large`.
 `STUFFCLOUD_MAX_BODY_BYTES` can only lower it. `its own`: files, archives and texts of sites, which have
@@ -126,6 +127,19 @@ tokens pass public routes only: every other one answers 403 `provider-login-requ
 | GET | `/api/v1/admin/users/{login}/tokens/{name}` | `admin:tokens:read` | none | no |
 | PUT | `/api/v1/admin/users/{login}/tokens/{name}` | `admin:tokens:write`, with step-up for a session | 16 KiB | no |
 | POST | `/api/v1/admin/users/{login}/tokens/{name}/rotate` | `admin:tokens:write`, with step-up for a session | none | no |
+| GET | `/api/v1/anonymous-hosting` | `sites:write` | none | no |
+| DELETE | `/api/v1/anonymous-site` | site key | none | no |
+| GET | `/api/v1/anonymous-site` | site key | none | no |
+| PUT | `/api/v1/anonymous-site/lifetime` | site key | 16 KiB | no |
+| POST | `/api/v1/anonymous-site/put-up` | site key | none | no |
+| POST | `/api/v1/anonymous-site/take-down` | site key | none | no |
+| POST | `/api/v1/anonymous-site/versions` | site key | none | no |
+| DELETE | `/api/v1/anonymous-site/versions/{version}` | site key | none | no |
+| GET | `/api/v1/anonymous-site/versions/{version}/files` | site key | none | no |
+| DELETE | `/api/v1/anonymous-site/versions/{version}/files/{path}` | site key | none | no |
+| PUT | `/api/v1/anonymous-site/versions/{version}/files/{path}` | site key | its own | no |
+| POST | `/api/v1/anonymous-site/versions/{version}/publish` | site key | 16 KiB | no |
+| POST | `/api/v1/anonymous-sites` | `sites:write` | 16 KiB | no |
 | POST | `/api/v1/auth/login` | public | 16 KiB | yes |
 | POST | `/api/v1/auth/login/second-factor` | public | 16 KiB | yes |
 | POST | `/api/v1/auth/oidc` | public | 32 KiB | yes |
@@ -149,6 +163,9 @@ tokens pass public routes only: every other one answers 403 `provider-login-requ
 | GET | `/api/v1/features` | public | none | yes |
 | GET | `/api/v1/hosting` | `sites:read` | none | no |
 | GET | `/api/v1/openapi.json` | public | none | yes |
+| DELETE | `/api/v1/settings/anonymous-sites` | `admin:settings:write` | none | no |
+| GET | `/api/v1/settings/anonymous-sites` | `admin:settings:read` | none | no |
+| PUT | `/api/v1/settings/anonymous-sites` | `admin:settings:write` | 16 KiB | no |
 | DELETE | `/api/v1/settings/appearance` | `admin:settings:write` | none | no |
 | GET | `/api/v1/settings/appearance` | public | none | yes |
 | PUT | `/api/v1/settings/appearance` | `admin:settings:write` | 16 KiB | no |

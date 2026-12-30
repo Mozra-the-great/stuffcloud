@@ -93,7 +93,7 @@ impl Database {
         if text.record.etag != new.etag || !new.preconditions.allow(tag.as_ref()) {
             return stopped(SiteStep::PreconditionFailed);
         }
-        if let Err(denial) = grant(&tx, &site, owner)? {
+        if let Err(denial) = grant(&tx, &site, &owner.into())? {
             return stopped(SiteStep::Denied(denial));
         }
         let at = Moment {
@@ -107,7 +107,7 @@ impl Database {
             return stopped(SiteStep::Refused(refusal));
         }
         let most = quotas_of(&tx, user_id)?.storage_bytes();
-        let used = hosting_usage(&tx, user_id)?.usage.storage();
+        let used = hosting_usage(&tx, Some(user_id))?.usage.storage();
         if used.saturating_add(new.usage.storage()) > most {
             return Ok(TextStart::StorageFull { most, used });
         }
@@ -147,7 +147,7 @@ impl Database {
         let Some(site) = site else {
             return Ok(SiteStep::NotFound);
         };
-        if let Err(denial) = grant(&tx, &site, owner)? {
+        if let Err(denial) = grant(&tx, &site, &owner.into())? {
             return Ok(SiteStep::Denied(denial));
         }
         let has_draft = |site: &Site| {

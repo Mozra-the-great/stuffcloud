@@ -41,7 +41,7 @@ fn hash(byte: u8) -> TokenHash {
 
 /// The hashes that [`fill`] stores for an account, from `first` on.
 pub(crate) fn hashes(first: u8) -> Vec<Vec<u8>> {
-    (0..11)
+    (0..12)
         .map(|offset| hash(first.wrapping_add(offset))[..].to_vec())
         .collect()
 }
@@ -232,6 +232,11 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
         "INSERT INTO site_edit_links (site_id, token_hash, created_at)
          SELECT id, ?2, ?3 FROM sites WHERE owner_id = ?1",
         &[&id, &hash(10), &(NOW + 38)],
+    );
+    // Nothing in the program writes one for the site of an account.
+    run(
+        "INSERT INTO site_keys (site_id, token_hash, created_at) SELECT id, ?2, 4726 FROM sites WHERE owner_id = ?1",
+        &[&id, &hash(11)],
     );
     run(
         "INSERT INTO hosting_periods (site_id, cause, used_ms, lost_at, lost_from)

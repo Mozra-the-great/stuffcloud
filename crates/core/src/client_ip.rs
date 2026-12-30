@@ -280,6 +280,27 @@ pub fn unlisted_proxy(
     hops.beyond || trusted.contains(hops.client)
 }
 
+/// Whether a request surely comes from a local network, without a proxy in between that the operator did not name. The arguments are
+/// those of [`unlisted_proxy`].
+///
+/// It is for what is open to everybody in the local network and to nobody else (ADR 0083), so every doubt means no: a client with an
+/// address of the internet, a proxy that is not on the list, a header that names further hops, and no list although something was
+/// forwarded. A peer in the local network that forwards nothing is a client there, also without a list.
+#[must_use]
+pub fn on_local_network(
+    peer: IpAddr,
+    forwarded_for: &[&[u8]],
+    trusted: &ProxyList,
+    forwarding: bool,
+) -> bool {
+    let doubtful = if trusted.is_empty() {
+        forwarding
+    } else {
+        unlisted_proxy(peer, forwarded_for, trusted, forwarding)
+    };
+    !doubtful && is_internal(client_address(peer, forwarded_for, trusted))
+}
+
 /// The throttle key of a client address: IPv4 as it is, IPv6 by its /64.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Bucket {
@@ -319,6 +340,48 @@ mod tests {
 
     fn list(text: &str) -> ProxyList {
         ProxyList::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_local_client_is_one_without_a_doubt() {
+        let nobody = ProxyList::default();
+        let local = |peer: &str, fields: &[&[u8]], trusted: &ProxyList, forwarding| {
+            on_local_network(ip(peer), fields, trusted, forwarding)
+        };
+        for peer in [
+            "192.168.1.9",
+            "10.0.0.1",
+            "127.0.0.1",
+            "::1",
+            "fd00::9",
+            "fe80::1",
+        ] {
+            assert!(local(peer, &[], &nobody, false), "{peer}");
+            // Something forwarded, and nobody said who may.
+            assert!(!local(peer, &[b"192.168.1.9"], &nobody, true), "{peer}");
+            assert!(!local(peer, &[], &nobody, true), "{peer}");
+        }
+        for peer in ["203.0.113.5", "2001:db8::1", "0.0.0.0", "::"] {
+            assert!(!local(peer, &[], &nobody, false), "{peer}");
+        }
+
+        let listed = list("172.18.0.2");
+        let through = |fields: &[&[u8]]| local("172.18.0.2", fields, &listed, true);
+        assert!(through(&[b"192.168.1.9"]));
+        assert!(through(&[b"fd00::9"]));
+        assert!(!through(&[b"203.0.113.5"]));
+        assert!(!through(&[b"2001:db8::1"]));
+        // The proxy names nobody, garbage, itself, or somebody who forwarded too.
+        assert!(!through(&[]));
+        assert!(!through(&[b"unknown"]));
+        assert!(!through(&[b"172.18.0.2"]));
+        assert!(!through(&[b"203.0.113.5, 192.168.1.9"]));
+        assert!(!through(&[b"192.168.1.8", b"192.168.1.9"]));
+        // Past the proxy: only without a header.
+        assert!(local("192.168.1.9", &[], &listed, false));
+        assert!(!local("192.168.1.9", &[b"192.168.1.9"], &listed, true));
+        assert!(!local("203.0.113.5", &[b"192.168.1.9"], &listed, true));
+        assert!(!local("203.0.113.5", &[], &listed, false));
     }
 
     #[test]

@@ -88,9 +88,10 @@ pub async fn keep_time(state: &AppState) -> Result<(), Problem> {
         .await?;
     note_unreadable("dropping unused versions", &unreadable);
     let free_names = free_names(state, now).await?;
-    if dropped_versions > 0 || free_names > 0 {
+    let drafts = drop_anonymous_drafts(state, now).await?;
+    if dropped_versions > 0 || free_names > 0 || drafts > 0 {
         state.hosting().wake();
-        tracing::info!(target: "stuffcloud::hosting", versions = dropped_versions, names = free_names, "unused versions dropped and unused names freed");
+        tracing::info!(target: "stuffcloud::hosting", versions = dropped_versions, names = free_names, anonymous = drafts, "unused versions dropped, unused names freed, and sites deleted that were made without an account and never published");
     }
     let _said = report_hosting(&hosting?);
     let _said = report_factors(factors?);
@@ -156,6 +157,22 @@ async fn free_names(state: &AppState, now: i64) -> Result<usize, Problem> {
         after = last;
         note_unreadable("deleting unused names", &empty.unreadable);
         freed = freed.saturating_add(empty.deleted);
+    }
+}
+
+/// Deletes the sites without an account that were not published in time (ADR 0083), with what was uploaded for them. Returns how many.
+async fn drop_anonymous_drafts(state: &AppState, now: i64) -> Result<usize, Problem> {
+    let (mut after, mut dropped) = (0, 0_usize);
+    loop {
+        let pass = state
+            .db(move |db| db.delete_anonymous_drafts(after, BATCH, now))
+            .await?;
+        let Some(last) = pass.last.filter(|last| moves_on(after, *last)) else {
+            return Ok(dropped);
+        };
+        after = last;
+        note_unreadable("deleting unpublished sites", &pass.unreadable);
+        dropped = dropped.saturating_add(pass.deleted);
     }
 }
 

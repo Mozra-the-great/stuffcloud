@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SessionStore } from '../src/account/session.ts';
 import {
   appearance,
+  anonymousSites,
   archives,
   lifetimes,
   quotas,
@@ -257,6 +258,18 @@ describe('the requests of the groups', () => {
       },
     ],
     ['lifetimes', lifetimes, { default_lifetime: '7d', max_days: 40, grace_days: 2 }],
+    [
+      'anonymous-sites',
+      anonymousSites,
+      {
+        max_days: 1,
+        site_megabytes: 2,
+        site_files: 3,
+        site_folders: 4,
+        sites: 5,
+        storage_megabytes: 6,
+      },
+    ],
     ['archives', archives, { ratio: 50, at_once: 4, at_once_per_account: 2 }],
     ['texts', texts, { max_files: 5, file_kilobytes: 6, text_kilobytes: 7, pictures: false }],
     ['appearance', appearance, { season: 'winter' }],

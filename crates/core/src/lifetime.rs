@@ -123,6 +123,8 @@ pub enum LifetimeError {
     Passed,
     /// The end is later than the admin allows.
     TooLate(u32),
+    /// The end is later than a site without an account may last, in days from when it was first published.
+    TooLateWithoutAccount(u32),
 }
 
 impl fmt::Display for LifetimeError {
@@ -131,6 +133,10 @@ impl fmt::Display for LifetimeError {
             Self::NeedsAccount => f.write_str("only the site of an account can be permanent"),
             Self::Passed => f.write_str("the end has to be in the future"),
             Self::TooLate(days) => write!(f, "the end can be at most {days} days from now"),
+            Self::TooLateWithoutAccount(days) => write!(
+                f,
+                "a site without an account ends at most {days} days after it was first published"
+            ),
         }
     }
 }
@@ -335,6 +341,10 @@ mod tests {
             (
                 LifetimeError::TooLate(40),
                 "the end can be at most 40 days from now",
+            ),
+            (
+                LifetimeError::TooLateWithoutAccount(7),
+                "a site without an account ends at most 7 days after it was first published",
             ),
         ] {
             assert_eq!(error.to_string(), text);

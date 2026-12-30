@@ -11,13 +11,16 @@
 //! - refusals are counted, audited without personal data and rate limited; a role change ends
 //!   the sessions of the account.
 
+use std::net::Ipv4Addr;
+
 use axum::Router;
 use axum::extract::Request;
 use axum::http::{Method, Request as HttpRequest};
 use axum::middleware::{Next, from_fn};
 use serde_json::json;
 use stuffcloud_app::access::{Declared, operations, verify};
-use stuffcloud_app::auth::{ApiCaller, Authentication, EditCaller, start_session};
+use stuffcloud_app::auth::{ApiCaller, Authentication, EditCaller, KeyCaller, start_session};
+use stuffcloud_app::hosting::Hosting;
 use stuffcloud_app::request_body::Takes;
 use stuffcloud_app::server::{declared_routes, endpoints};
 use stuffcloud_app::state::Clock;
@@ -26,10 +29,18 @@ use stuffcloud_core::account::Login;
 use stuffcloud_core::policy::{Hold, Requirement};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::{Role, UserKind};
-use stuffcloud_db::{NewAccount, Registration, Session, TokenLookup, User, WriteContext};
+use stuffcloud_core::subdomain::RANDOM_LEN;
+use stuffcloud_core::token::Token;
+use stuffcloud_core::zone::Domain;
+use stuffcloud_db::{
+    NewAccount, NewAnonymousSite, Registration, Session, SiteCreation, TokenLookup, User,
+    WriteContext, token_hash,
+};
 use tower::ServiceExt;
 
+use crate::anonymous_sites::zone_for_all;
 use crate::common::{EPOCH, Policy, TestApp, bearer, csrf_headers};
+use crate::hosted::put_zone;
 
 const SETTINGS: &str = "/api/v1/settings/reserved-names";
 const SIGNUP: &str = "/api/v1/settings/signup";
@@ -77,6 +88,8 @@ enum Caller {
     },
     /// Whoever has the edit link of a text.
     EditLink,
+    /// Whoever has the key of a site without an account.
+    SiteKey,
 }
 
 /// What the matrix says should happen.
@@ -118,6 +131,8 @@ enum Fresh {
     Issue,
     /// The edit link of a text, whoever has it; never an account.
     EditLink,
+    /// The key of a site, in the same way.
+    SiteKey,
 }
 
 /// The requirement of a route in the words of the hand-written matrix.
@@ -135,6 +150,7 @@ fn need(requirement: Requirement) -> Option<(bool, Option<String>, Fresh)> {
         }
         Requirement::Issue(permission) => Some((false, Some(permission.to_string()), Fresh::Issue)),
         Requirement::EditLink => Some((false, None, Fresh::EditLink)),
+        Requirement::SiteKey => Some((false, None, Fresh::SiteKey)),
     }
 }
 
@@ -142,18 +158,21 @@ fn expected(caller: &Caller, requirement: Requirement) -> Expected {
     let Some((session_route, permission, fresh_needed)) = need(requirement) else {
         return Expected::Allowed;
     };
-    // A link opens the routes for links and nothing else, and nobody else opens them.
-    let with_link = matches!(caller, Caller::EditLink);
-    if with_link || fresh_needed == Fresh::EditLink {
-        return if with_link && fresh_needed == Fresh::EditLink {
-            Expected::Allowed
-        } else {
-            Expected::Status(401)
-        };
+    // A link opens the routes for links and nothing else, and nobody else opens them. So it is with a key.
+    for (has_it, own) in [
+        (matches!(caller, Caller::EditLink), Fresh::EditLink),
+        (matches!(caller, Caller::SiteKey), Fresh::SiteKey),
+    ] {
+        if has_it != (fresh_needed == own) {
+            return Expected::Status(401);
+        }
+        if has_it {
+            return Expected::Allowed;
+        }
     }
     if session_route {
         return match caller {
-            Caller::Anonymous | Caller::EditLink => Expected::Status(401),
+            Caller::Anonymous | Caller::EditLink | Caller::SiteKey => Expected::Status(401),
             Caller::Token { .. }
             | Caller::Session {
                 kind: UserKind::Service,
@@ -170,7 +189,7 @@ fn expected(caller: &Caller, requirement: Requirement) -> Expected {
     let (anonymous, lowest) = lowest_role(&permission);
     match caller {
         Caller::Anonymous if anonymous && fresh_needed != Fresh::Account => Expected::Allowed,
-        Caller::Anonymous | Caller::EditLink => Expected::Status(401),
+        Caller::Anonymous | Caller::EditLink | Caller::SiteKey => Expected::Status(401),
         Caller::Session {
             kind: UserKind::Service,
             ..
@@ -221,6 +240,7 @@ fn callers() -> Vec<(String, Caller)> {
     let mut all = vec![
         ("anonymous".to_owned(), Caller::Anonymous),
         ("edit link".to_owned(), Caller::EditLink),
+        ("site key".to_owned(), Caller::SiteKey),
     ];
     for kind in UserKind::ALL {
         for role in Role::ALL {
@@ -284,6 +304,11 @@ fn authentication(caller: &Caller, id: i64, now: i64) -> Authentication {
             owner_id: id,
             token_hash: [0; 32].into(),
         }),
+        Caller::SiteKey => Authentication::SiteKey(KeyCaller {
+            site: 1,
+            token_hash: [0; 32].into(),
+            client: Hosting::default().stranger(Ipv4Addr::LOCALHOST.into()),
+        }),
     }
 }
 
@@ -318,6 +343,35 @@ fn real_authentication(app: &TestApp, caller: &Caller, user: &User) -> Authentic
                 token_hash: hash,
                 owner_lacks_factor: token.owner_lacks_factor,
                 awaits_provider: false,
+            })
+        }
+        Caller::SiteKey => {
+            let hash = token_hash(&Token::from_bytes([9; 32]));
+            let site = app.db.find_site_key(&hash).unwrap().unwrap_or_else(|| {
+                put_zone(app, "example.org", &zone_for_all());
+                let mut draw = [0; RANDOM_LEN];
+                getrandom::fill(&mut draw).unwrap();
+                let new = NewAnonymousSite {
+                    zone: &Domain::parse("example.org").unwrap(),
+                    draws: &[draw],
+                    app_host: "app.example.com",
+                    token_hash: &hash,
+                };
+                let ctx = WriteContext {
+                    now: EPOCH,
+                    actor: None,
+                    dry_run: false,
+                };
+                let made = app.db.create_anonymous_site(&new, &ctx).unwrap();
+                let SiteCreation::Created { site, .. } = made else {
+                    panic!("{made:?}");
+                };
+                site.id
+            });
+            Authentication::SiteKey(KeyCaller {
+                site,
+                token_hash: hash,
+                client: app.state.hosting().stranger(Ipv4Addr::LOCALHOST.into()),
             })
         }
         other => authentication(other, user.id, EPOCH),
@@ -371,7 +425,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 168] = [
+const REQUIREMENTS: [(&str, &str, &str); 184] = [
     ("/api/v1/hosting", "GET", "sites:read"),
     ("/api/v1/sites", "GET", "sites:read"),
     // The matrix gives `sites:write` to everyone for the sites of #54; these belong to an account.
@@ -406,6 +460,55 @@ const REQUIREMENTS: [(&str, &str, &str); 168] = [
     ),
     ("/api/v1/edit-link/text", "GET", "edit link"),
     ("/api/v1/edit-link/text", "PUT", "edit link"),
+    // Whatever is possible with the key of a site without an account (ADR 0083).
+    ("/api/v1/anonymous-site", "DELETE", "site key"),
+    ("/api/v1/anonymous-site", "GET", "site key"),
+    ("/api/v1/anonymous-site/lifetime", "PUT", "site key"),
+    ("/api/v1/anonymous-site/put-up", "POST", "site key"),
+    ("/api/v1/anonymous-site/take-down", "POST", "site key"),
+    ("/api/v1/anonymous-site/versions", "POST", "site key"),
+    (
+        "/api/v1/anonymous-site/versions/{version}",
+        "DELETE",
+        "site key",
+    ),
+    (
+        "/api/v1/anonymous-site/versions/{version}/files",
+        "GET",
+        "site key",
+    ),
+    (
+        "/api/v1/anonymous-site/versions/{version}/files/{path}",
+        "DELETE",
+        "site key",
+    ),
+    (
+        "/api/v1/anonymous-site/versions/{version}/files/{path}",
+        "PUT",
+        "site key",
+    ),
+    (
+        "/api/v1/anonymous-site/versions/{version}/publish",
+        "POST",
+        "site key",
+    ),
+    ("/api/v1/anonymous-hosting", "GET", "sites:write"),
+    ("/api/v1/anonymous-sites", "POST", "sites:write"),
+    (
+        "/api/v1/settings/anonymous-sites",
+        "DELETE",
+        "admin:settings:write",
+    ),
+    (
+        "/api/v1/settings/anonymous-sites",
+        "GET",
+        "admin:settings:read",
+    ),
+    (
+        "/api/v1/settings/anonymous-sites",
+        "PUT",
+        "admin:settings:write",
+    ),
     (
         "/api/v1/sites/{domain}/{name}/text",
         "PUT",
@@ -875,7 +978,9 @@ async fn the_matrix_every_caller_against_every_route() {
     let mut refused = 0;
     for (index, (name, caller)) in callers().into_iter().enumerate() {
         let (role, kind) = match &caller {
-            Caller::Anonymous | Caller::EditLink => (Role::User, UserKind::Person),
+            Caller::Anonymous | Caller::EditLink | Caller::SiteKey => {
+                (Role::User, UserKind::Person)
+            }
             Caller::Session { role, kind, .. } | Caller::Token { role, kind, .. } => (*role, *kind),
         };
         let create = |suffix: &str| {
@@ -947,7 +1052,7 @@ async fn the_matrix_every_caller_against_every_route() {
         }
     }
     assert_eq!(checked, callers().len() * declared.len());
-    assert_eq!(callers().len(), 50);
+    assert_eq!(callers().len(), 51);
     assert!(refused > 100, "only {refused} refusals");
 }
 

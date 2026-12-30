@@ -419,6 +419,16 @@ pub const TABLES: &[StoredTable] = &[
         ],
         rows: Some("site_id IN (SELECT id FROM sites WHERE owner_id = ?1)"),
     },
+    // Only sites without an account have one, so no account has a row here (ADR 0083). It is looked for all the same.
+    StoredTable {
+        name: "site_keys",
+        columns: &[
+            ("site_id", Internal),
+            ("token_hash", Secret),
+            ("created_at", Internal),
+        ],
+        rows: Some("site_id IN (SELECT id FROM sites WHERE owner_id = ?1)"),
+    },
     // The rows of an account go; the name stays held for a while, for nobody (ADR 0047).
     StoredTable {
         name: "site_name_holds",

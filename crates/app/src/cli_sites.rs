@@ -56,7 +56,7 @@ pub(crate) fn work(
         (["check-archive", file], true, false) => {
             let db = (open.read)()?;
             let unread = |error: DbError| failed(Problem::database(&error));
-            let limits = site_limits(&db.quotas_for(None).map_err(unread)?);
+            let limits = site_limits(&db.quotas().map_err(unread)?);
             let settings = db.archive_settings().map_err(unread)?;
             let mut archive = File::open(file)
                 .map_err(|error| CommandError::Failed(format!("{file}: {error}")))?;

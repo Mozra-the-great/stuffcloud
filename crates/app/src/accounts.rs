@@ -100,6 +100,9 @@ pub const REASON_THROTTLED: &str = "throttled";
 /// Metric label of a registration the sign-up mode refuses.
 pub const REASON_SIGNUP_CLOSED: &str = "signup_closed";
 
+/// Metric label of a request to host without an account that does not surely come from the local network.
+pub const REASON_NOT_LOCAL: &str = "not_local";
+
 /// The detail of every failed login, whatever the reason.
 pub const INVALID_CREDENTIALS: &str = "the login name, e-mail address or password is wrong";
 
@@ -116,7 +119,7 @@ pub const PROXY_WARNING_INTERVAL: Duration = Duration::from_hours(1);
 pub struct Accounts {
     passwords: Passwords,
     throttles: Throttles,
-    trusted_proxies: ProxyList,
+    pub(crate) trusted_proxies: ProxyList,
     login_audit: KeyedLimiter<i64>,
     proxy_warning: LogSampler,
 }
@@ -208,6 +211,35 @@ pub struct Client {
     pub exemptions: bool,
 }
 
+/// How a request came here, as far as it says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Route<'a> {
+    /// The TCP peer; `None` without connection information.
+    pub(crate) peer: Option<IpAddr>,
+    /// The values of `X-Forwarded-For`.
+    pub(crate) forwarded: Vec<&'a [u8]>,
+    /// Whether a header says that the request was forwarded.
+    pub(crate) forwarding: bool,
+}
+
+/// See [`Route`].
+pub(crate) fn route_of(parts: &Parts) -> Route<'_> {
+    let forwarded: Vec<&[u8]> = parts
+        .headers
+        .get_all(FORWARDED_FOR)
+        .iter()
+        .map(axum::http::HeaderValue::as_bytes)
+        .collect();
+    Route {
+        peer: parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|info| info.0.ip()),
+        forwarding: !forwarded.is_empty() || parts.headers.contains_key(FORWARDED),
+        forwarded,
+    }
+}
+
 /// The client of a request. Without connection information (a request handed to the router
 /// directly) the unspecified address stands in. A request that came through a proxy missing from
 /// `STUFFCLOUD_TRUSTED_PROXIES`, or through a listed one that names no client ([`unlisted_proxy`],
@@ -216,18 +248,13 @@ pub struct Client {
 /// person on the same machine.
 #[must_use]
 pub fn client_of(state: &AppState, parts: &Parts) -> Client {
-    let peer = parts
-        .extensions
-        .get::<ConnectInfo<SocketAddr>>()
-        .map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |info| info.0.ip());
-    let forwarded: Vec<&[u8]> = parts
-        .headers
-        .get_all(FORWARDED_FOR)
-        .iter()
-        .map(axum::http::HeaderValue::as_bytes)
-        .collect();
+    let Route {
+        peer,
+        forwarded,
+        forwarding,
+    } = route_of(parts);
+    let peer = peer.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     let accounts = state.accounts();
-    let forwarding = !forwarded.is_empty() || parts.headers.contains_key(FORWARDED);
     let unlisted = unlisted_proxy(peer, &forwarded, &accounts.trusted_proxies, forwarding);
     if unlisted
         && (forwarding || !accounts.trusted_proxies.is_empty())

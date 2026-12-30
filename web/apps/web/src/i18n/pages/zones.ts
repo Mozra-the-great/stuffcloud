@@ -57,7 +57,7 @@ export const en = {
   'zones.nobody': 'Nobody',
   'zones.anonymous': 'Hosting without an account',
   'zones.anonymousHint':
-    'Whoever can open this server may put a site here without signing in. Such a site is temporary and never public.',
+    'Whoever is in the local network may put a site here without signing in. Such a site is temporary, runs no scripts and is never public. When you switch this off, these sites are offline at once.',
   'zones.public': 'Public sites',
   'zones.publicHint':
     'Off: every site here can be opened only from your own network. On: the owner of a site can choose to make it public. Then anybody on the internet can open that site without signing in. This server itself, its sign-in and the internal sites do not become public.',
@@ -225,7 +225,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'zones.nobody': 'Niemand',
   'zones.anonymous': 'Veröffentlichen ohne Konto',
   'zones.anonymousHint':
-    'Wer diesen Server öffnen kann, darf hier ohne Anmeldung eine Seite ablegen. So eine Seite ist befristet und nie öffentlich.',
+    'Wer im lokalen Netz ist, darf hier ohne Anmeldung eine Seite ablegen. So eine Seite ist befristet, führt keine Skripte aus und ist nie öffentlich. Schaltest du das aus, sind diese Seiten sofort offline.',
   'zones.public': 'Öffentliche Seiten',
   'zones.publicHint':
     'Aus: Jede Seite hier lässt sich nur aus deinem eigenen Netz öffnen. Ein: Wem eine Seite gehört, der kann sie öffentlich machen. Dann kann jeder im Internet diese Seite ohne Anmeldung öffnen. Dieser Server selbst, seine Anmeldung und die internen Seiten werden nicht öffentlich.',

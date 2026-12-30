@@ -6119,6 +6119,1718 @@
         }
       }
     },
+    "/api/v1/anonymous-hosting": {
+      "get": {
+        "tags": [
+          "anonymous sites"
+        ],
+        "summary": "`GET /api/v1/anonymous-hosting`.",
+        "operationId": "getAnonymousHosting",
+        "responses": {
+          "200": {
+            "description": "Whether and where somebody can host without an account, and what such a site can be",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnonymousHostingDocument"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The API token lacks the permission sites:write",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/anonymous-site": {
+      "get": {
+        "tags": [
+          "anonymous sites"
+        ],
+        "summary": "`GET /api/v1/anonymous-site`.",
+        "operationId": "getAnonymousSite",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "`SiteKey`, a space, and the key of the site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The site of the key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteDocument"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key opens no site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request does not come from the local network",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "anonymous sites"
+        ],
+        "summary": "`DELETE /api/v1/anonymous-site`.",
+        "operationId": "deleteAnonymousSite",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "`SiteKey`, a space, and the key of the site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Check only, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Write only if the current ETag does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The site, its files and its key are gone (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key opens no site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request does not come from the local network, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/anonymous-site/lifetime": {
+      "put": {
+        "tags": [
+          "anonymous sites"
+        ],
+        "summary": "`PUT /api/v1/anonymous-site/lifetime`.",
+        "operationId": "setAnonymousSiteLifetime",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "`SiteKey`, a space, and the key of the site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Report the new end, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Write only if the current ETag does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The new end, counted from now: earlier or later than the old one, and never later than `max_days` after the site was first published",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LifetimeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The site ends then (or a dry run). One that was over is online again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key opens no site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The zone takes no sites without an account any more, the request does not come from the local network, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The site was never published, or a moderator took it down (conflict)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No such lifetime, or one that a site without an account cannot have",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many changes from this line or network in a short time; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/anonymous-site/put-up": {
+      "post": {
+        "tags": [
+          "anonymous sites"
+        ],
+        "summary": "`POST /api/v1/anonymous-site/put-up`.",
+        "operationId": "putAnonymousSiteUp",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "`SiteKey`, a space, and the key of the site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Check only, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Write only if the current ETag does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Online again until its end (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key opens no site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The zone takes no sites without an account any more, the request does not come from the local network, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The site was never published, its time is over, or a moderator took it down (conflict)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many changes from this line or network in a short time; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/anonymous-site/take-down": {
+      "post": {
+        "tags": [
+          "anonymous sites"
+        ],
+        "summary": "`POST /api/v1/anonymous-site/take-down`.",
+        "operationId": "takeAnonymousSiteDown",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "`SiteKey`, a space, and the key of the site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Check only, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Write only if the current ETag does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Offline, with its files (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key opens no site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request does not come from the local network, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The site was never published (conflict)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/anonymous-site/versions": {
+      "post": {
+        "tags": [
+          "anonymous sites"
+        ],
+        "summary": "`POST /api/v1/anonymous-site/versions`.",
+        "operationId": "startAnonymousSiteVersion",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "`SiteKey`, a space, and the key of the site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Check only, change nothing. The id of the version in the answer is an example",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Write only if the current ETag does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A dry run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteWritten"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The site has a new, empty version: `meta.version.id`. What is published stays as it is until the version is",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key opens no site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The zone takes no sites without an account any more, the request does not come from the local network, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The site has a new version already or a moderator took it down (conflict), or this instance hosts no sites (hosting-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests for files at once, or too many changes from this line or network in a short time; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The storage of the sites cannot be used, or has no room to spare",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/anonymous-site/versions/{version}": {
+      "delete": {
+        "tags": [
+          "anonymous sites"
+        ],
+        "summary": "`DELETE /api/v1/anonymous-site/versions/{version}`.",
+        "operationId": "dropAnonymousSiteVersion",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "description": "The id of the version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "`SiteKey`, a space, and the key of the site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Check only, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Write only if the current ETag does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The version and its files are gone (or a dry run). What is published stays",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key opens no site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request does not come from the local network, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The site has no such version",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The version is being published (conflict)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/anonymous-site/versions/{version}/files": {
+      "get": {
+        "tags": [
+          "anonymous sites"
+        ],
+        "summary": "`GET /api/v1/anonymous-site/versions/{version}/files`.",
+        "operationId": "listAnonymousVersionFiles",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "description": "The id of the version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "`SiteKey`, a space, and the key of the site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Continue after the file with this path (`next` of the page before)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Files per page, 1 to 200; default 50",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the files of the version, by path",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key opens no site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request does not come from the local network",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The site has no such version",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The version is gone from the storage, as while it is being published (conflict), or this instance hosts no sites (hosting-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests for files at once; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The storage of the sites cannot be used",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/anonymous-site/versions/{version}/files/{path}": {
+      "put": {
+        "tags": [
+          "anonymous sites"
+        ],
+        "summary": "`PUT /api/v1/anonymous-site/versions/{version}/files/{path}`.",
+        "operationId": "putAnonymousSiteFile",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "description": "The id of the version.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "9f86d081884c7d659a2feaa0c55ad015"
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "description": "Where the file is in the site: directories and name, separated by `/`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "img/logo.svg"
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "`SiteKey`, a space, and the key of the site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Content-Length",
+            "in": "header",
+            "description": "The size of the file; nothing is taken without it",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The file as it is. Its type follows from its name, whatever Content-Type says",
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The file replaced one of the same name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileWritten"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The file is new",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No file can have this name or this type, or the file did not arrive as announced; also for dry_run=true, If-Match and If-None-Match, which files do not have",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key opens no site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The zone takes no sites without an account any more, the request does not come from the local network, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The site has no such version",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The site, or all sites without an account together, would have too much (limit-reached; a file that is replaced counts until the new one is there), the name collides with one that is there or the version is being published (conflict), or this instance hosts no sites (hosting-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "411": {
+            "description": "No Content-Length",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many uploads at once, or too many files from this line or network in a short time, where directories count too; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The storage of the sites cannot be used or has no room to spare (storage-unavailable), or the file came too slowly (timeout)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "anonymous sites"
+        ],
+        "summary": "`DELETE /api/v1/anonymous-site/versions/{version}/files/{path}`.",
+        "operationId": "deleteAnonymousSiteFile",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "description": "The id of the version.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "9f86d081884c7d659a2feaa0c55ad015"
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "description": "Where the file is in the site: directories and name, separated by `/`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "img/logo.svg"
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "`SiteKey`, a space, and the key of the site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No file can have this name; also for dry_run=true, If-Match and If-None-Match, which files do not have",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key opens no site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request does not come from the local network, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The site has no such version, or that has no such file",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The version is being published (conflict), or this instance hosts no sites (hosting-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests for files at once, or too many files from this line or network in a short time; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The storage of the sites cannot be used",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/anonymous-site/versions/{version}/publish": {
+      "post": {
+        "tags": [
+          "anonymous sites"
+        ],
+        "summary": "`POST /api/v1/anonymous-site/versions/{version}/publish`.",
+        "operationId": "publishAnonymousSiteVersion",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "description": "The id of the version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "description": "`SiteKey`, a space, and the key of the site",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Check only, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Write only if the current ETag does not match",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The lifetime, or `{}`",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Online in the local network, in one step instead of what was there (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SiteWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key opens no site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The zone takes no sites without an account any more, the request does not come from the local network, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The site has no such version",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The version has no files or is being published, or a moderator took the site down (conflict), it has more than a site can have now (limit-reached), or this instance hosts no sites (hosting-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No such lifetime, or one that a site without an account cannot have",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests for files at once, or too many changes from this line or network in a short time; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The storage of the sites failed. When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/anonymous-sites": {
+      "post": {
+        "tags": [
+          "anonymous sites"
+        ],
+        "summary": "`POST /api/v1/anonymous-sites`.",
+        "operationId": "createAnonymousSite",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Check only, change nothing. The name in the answer is an example, and there is no key",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required without an API token)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The zone. The server draws the name, and the site is internal",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAnonymousSiteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A dry run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnonymousSiteWritten"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "There is a site without content, and `key` is the only way to it. It is deleted after a day when it was not published",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnonymousSiteWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The zone takes no sites without an account or does not exist, the request does not come from the local network, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "There are as many sites without an account as there may be (limit-reached), or this instance hosts no sites (hosting-not-configured)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No zone can have this domain",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many sites were made without an account from this line or network in a short time; see Retry-After",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The storage of the sites cannot be used",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "tags": [
@@ -8369,6 +10081,311 @@
               "application/json": {
                 "schema": {
                   "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/anonymous-sites": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`GET /api/v1/settings/anonymous-sites`.",
+        "operationId": "getAnonymousSiteSettings",
+        "responses": {
+          "200": {
+            "description": "What sites without an account may have",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag, for If-Match"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_AnonymousSites"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:settings:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Never written; the defaults apply (10 MB, 100 files and 30 days for a site, 100 sites and 1000 MB in all)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`PUT /api/v1/settings/anonymous-sites`.",
+        "operationId": "putAnonymousSiteSettings",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Validate and report the diff, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "managed",
+            "in": "query",
+            "description": "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "`*`: create only",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The full writable shape; a `meta` member is ignored",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnonymousSites"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated or unchanged (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_AnonymousSites"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_AnonymousSites"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields, all of them listed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`DELETE /api/v1/settings/anonymous-sites` (reset to the defaults).",
+        "operationId": "deleteAnonymousSiteSettings",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Report what would be deleted, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Delete only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_AnonymousSites"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Never written",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -18599,6 +20616,155 @@
           }
         }
       },
+      "AnonymousHostingDocument": {
+        "type": "object",
+        "description": "`GET /api/v1/anonymous-hosting`: what somebody can do here without an account.",
+        "required": [
+          "available",
+          "zones",
+          "default_lifetime",
+          "max_days",
+          "site_limits",
+          "entry_bytes"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "Whether the caller can make a site without an account. `false`: this instance hosts nothing, no zone allows it, or the request does not\ncome from the local network of the server."
+          },
+          "default_lifetime": {
+            "$ref": "#/components/schemas/Preset",
+            "description": "The lifetime of a site for which none is chosen. It is cut where it is longer than `max_days`."
+          },
+          "entry_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What a file or a directory counts on top of its content, also an empty one, for the limit of all these sites together.",
+            "minimum": 0
+          },
+          "max_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many days after it was first published a site ends at the latest.",
+            "minimum": 0
+          },
+          "site_limits": {
+            "$ref": "#/components/schemas/UsageDocument",
+            "description": "What one version of a site can have at most."
+          },
+          "zones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnonymousZoneDocument"
+            },
+            "description": "The zones in which it is possible; none when it is not available."
+          }
+        }
+      },
+      "AnonymousSiteWritten": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SiteWritten",
+            "description": "The site."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The key, for the header `Authorization: SiteKey <key>`. Whoever has it can fill, publish, take down and delete this site. It is not shown\nagain, and there is no other way to the site. Absent in a dry run."
+              }
+            }
+          }
+        ],
+        "description": "The answer that makes a site without an account: the only one with its key."
+      },
+      "AnonymousSites": {
+        "type": "object",
+        "description": "Settings group `anonymous-sites`: the limits of the sites that somebody makes without an account (SPEC 5.3 and 6). A group that was\nnever written means the defaults.\n\nA lower number takes no site away. It counts for the next site, the next upload and the next end that is chosen.",
+        "required": [
+          "site_megabytes",
+          "site_files",
+          "site_folders",
+          "max_days",
+          "sites",
+          "storage_megabytes"
+        ],
+        "properties": {
+          "max_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many days after it was first published such a site ends at the latest (1 to 365, default 30). A new end or a new version does\nnot start the time again. It is never later than `max_days` of the group `lifetimes` allows.",
+            "example": 30,
+            "maximum": 365,
+            "minimum": 1
+          },
+          "site_files": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The most files of one version of such a site (1 to 10000, default 100).",
+            "example": 100,
+            "maximum": 10000,
+            "minimum": 1
+          },
+          "site_folders": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The most directories of one version of such a site (1 to 10000, default 100).",
+            "example": 100,
+            "maximum": 10000,
+            "minimum": 1
+          },
+          "site_megabytes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The most megabytes (a million bytes each) of one version of such a site (1 to 1000, default 10).",
+            "example": 10,
+            "maximum": 1000,
+            "minimum": 1
+          },
+          "sites": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many such sites there may be on the whole server (1 to 10000, default 100), with those that are not published yet and those\nthat are over and not deleted yet.",
+            "example": 100,
+            "maximum": 10000,
+            "minimum": 1
+          },
+          "storage_megabytes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The most megabytes of all such sites together, with the versions that are being uploaded (1 to 1000000, default 1000). Each file\nand each directory counts 4096 bytes on top of its content.",
+            "example": 1000,
+            "maximum": 1000000,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "AnonymousZoneDocument": {
+        "type": "object",
+        "description": "A zone in which sites without an account can be made. They are always internal.",
+        "required": [
+          "domain",
+          "site_base"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "The domain of the zone.",
+            "example": "example.org"
+          },
+          "site_base": {
+            "type": "string",
+            "description": "What the names of its sites are directly below.",
+            "example": "example.org"
+          }
+        }
+      },
       "Appearance": {
         "type": "object",
         "description": "Settings group `appearance`: how the web UI looks for every visitor. A group that was never\nwritten means the defaults (`season`: `auto`). Its `GET` is public: the web UI reads it before\nanyone logs in, and it holds nothing private.",
@@ -19229,6 +21395,86 @@
             "minimum": 0
           }
         }
+      },
+      "Envelope_AnonymousSites": {
+        "allOf": [
+          {
+            "type": "object",
+            "description": "Settings group `anonymous-sites`: the limits of the sites that somebody makes without an account (SPEC 5.3 and 6). A group that was\nnever written means the defaults.\n\nA lower number takes no site away. It counts for the next site, the next upload and the next end that is chosen.",
+            "required": [
+              "site_megabytes",
+              "site_files",
+              "site_folders",
+              "max_days",
+              "sites",
+              "storage_megabytes"
+            ],
+            "properties": {
+              "max_days": {
+                "type": "integer",
+                "format": "int32",
+                "description": "How many days after it was first published such a site ends at the latest (1 to 365, default 30). A new end or a new version does\nnot start the time again. It is never later than `max_days` of the group `lifetimes` allows.",
+                "example": 30,
+                "maximum": 365,
+                "minimum": 1
+              },
+              "site_files": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The most files of one version of such a site (1 to 10000, default 100).",
+                "example": 100,
+                "maximum": 10000,
+                "minimum": 1
+              },
+              "site_folders": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The most directories of one version of such a site (1 to 10000, default 100).",
+                "example": 100,
+                "maximum": 10000,
+                "minimum": 1
+              },
+              "site_megabytes": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The most megabytes (a million bytes each) of one version of such a site (1 to 1000, default 10).",
+                "example": 10,
+                "maximum": 1000,
+                "minimum": 1
+              },
+              "sites": {
+                "type": "integer",
+                "format": "int32",
+                "description": "How many such sites there may be on the whole server (1 to 10000, default 100), with those that are not published yet and those\nthat are over and not deleted yet.",
+                "example": 100,
+                "maximum": 10000,
+                "minimum": 1
+              },
+              "storage_megabytes": {
+                "type": "integer",
+                "format": "int32",
+                "description": "The most megabytes of all such sites together, with the versions that are being uploaded (1 to 1000000, default 1000). Each file\nand each directory counts 4096 bytes on top of its content.",
+                "example": 1000,
+                "maximum": 1000000,
+                "minimum": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "meta"
+            ],
+            "properties": {
+              "meta": {
+                "$ref": "#/components/schemas/ResourceMeta",
+                "description": "Read-only facts; ignored when the document is sent back with `PUT`."
+              }
+            }
+          }
+        ],
+        "description": "A resource as `GET` returns it: the writable shape plus `meta`."
       },
       "Envelope_Appearance": {
         "allOf": [
@@ -21757,6 +24003,21 @@
             "example": "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
           }
         }
+      },
+      "NewAnonymousSiteRequest": {
+        "type": "object",
+        "description": "`POST /api/v1/anonymous-sites`: a site without an account (ADR 0083). It has no `visibility`: such a site is internal, and there is\nnothing to choose.",
+        "required": [
+          "zone"
+        ],
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "The domain of the zone. It has to allow sites without an account.",
+            "example": "example.org"
+          }
+        },
+        "additionalProperties": false
       },
       "NewCredential": {
         "type": "object",
@@ -25397,6 +27658,72 @@
           "deleted"
         ]
       },
+      "WriteResult_AnonymousSites": {
+        "type": "object",
+        "description": "The answer to a write.",
+        "required": [
+          "result",
+          "dry_run",
+          "diff"
+        ],
+        "properties": {
+          "diff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            },
+            "description": "Every field that changed (or would change). When the stored document was changed outside the app, also what\nis lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.\nA value that may be a secret shows as `[redacted]`."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "factor_demand": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FactorDemandDocument",
+                "description": "How many accounts have to set up a second factor after the write. Only for the settings group\n`second-factor`, and absent when it is deleted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lost_logins": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LostLoginsDocument",
+                "description": "The accounts that can no longer log in through the sign-in provider after the write. Only for the\nsettings group `oidc`, when its issuer changes or the group is deleted; absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resource": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Envelope_AnonymousSites",
+                "description": "The resource after the write; absent after a delete."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "$ref": "#/components/schemas/WriteChange",
+            "description": "What happened."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretFieldChange"
+            },
+            "description": "What happened (or would happen) to each stored secret; absent when none was touched. A new\nvalue is always `set` or `replaced`, never compared with the stored one."
+          }
+        }
+      },
       "WriteResult_Appearance": {
         "type": "object",
         "description": "The answer to a write.",
@@ -26573,6 +28900,10 @@
     {
       "name": "sites",
       "description": "Hosted sites: create, send files, publish, extend, take offline and delete; and everybody's sites for admins (SPEC 8 and 9, ADR 0057)"
+    },
+    {
+      "name": "anonymous sites",
+      "description": "Sites without an account, for clients in the local network: make one, and with its key fill, publish, take down and delete it (SPEC 5.3 and 6, ADR 0083)"
     },
     {
       "name": "moderation",

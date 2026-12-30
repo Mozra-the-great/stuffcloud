@@ -15,6 +15,7 @@ use stuffcloud_core::settings::Quotas;
 
 use crate::accounts::read_record;
 use crate::auth::{USER_KIND, audit_change};
+use crate::site_keys::anonymous_quotas;
 use crate::site_life::hosting_usage;
 use crate::sites::{SiteUsage, names_of, quotas};
 use crate::store::{Change, Preconditions, WriteContext, etag_for, finish};
@@ -169,7 +170,7 @@ pub(crate) fn limits_of(
         own,
         updated_at,
         sites_used: names_of(conn, user_id, None, now)?,
-        usage: hosting_usage(conn, user_id)?.usage,
+        usage: hosting_usage(conn, Some(user_id))?.usage,
     })
 }
 
@@ -180,14 +181,26 @@ fn find(conn: &Connection, login: &Login, now: i64) -> Result<Option<LimitsOfAcc
 }
 
 impl Database {
-    /// What applies to the owner of a site now; to one of nobody what the settings group `quotas` says.
+    /// What applies to the owner of a site now; to one of nobody what the settings group `anonymous-sites` says.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] when the group cannot be read, or [`DbError::Poisoned`].
     pub fn quotas_for(&self, owner: Option<i64>) -> Result<Quotas, DbError> {
         let conn = self.lock()?;
-        owner.map_or_else(|| quotas(&conn), |user_id| quotas_of(&conn, user_id))
+        owner.map_or_else(
+            || anonymous_quotas(&conn),
+            |user_id| quotas_of(&conn, user_id),
+        )
+    }
+
+    /// What applies to an account without limits of its own: the settings group `quotas`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Database::quotas_for`].
+    pub fn quotas(&self) -> Result<Quotas, DbError> {
+        quotas(&*self.lock()?)
     }
 
     /// The limits of a person or a service account at `now`; `None` when no account has the login name.

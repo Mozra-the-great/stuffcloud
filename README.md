@@ -246,6 +246,12 @@ that "STUFFCLOUD_TRUSTED_PROXIES does not list" every proxy (once an hour; witho
 for requests with forwarding headers). The smoke test proves that a client inside the Caddy
 container is still checked while the host is throttled.
 
+**Sites without an account.** A zone can allow them (`anonymous_hosting`, off by default; [ADR 0083](docs/adr/0083-sites-without-an-account.md)),
+and then only for clients with an address of the local network. Behind a proxy that needs `STUFFCLOUD_TRUSTED_PROXIES`: without it, or
+with a proxy that is missing from it, nobody hosts without an account. Never lead a tunnel to the address of the app: the app
+recognises Cloudflare's by its header, but any other proxy in the local network that does not say whom it speaks for looks like a
+client there.
+
 **The first admin.** `STUFFCLOUD_BOOTSTRAP_ADMIN_LOGIN` and `STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD_FILE`
 (a file, for example a Docker secret, rather than `_PASSWORD` in the environment) create it on the
 first start; remove both from the deployment afterwards (later starts ignore them and say so). A password that is

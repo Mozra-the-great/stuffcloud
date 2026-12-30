@@ -195,8 +195,17 @@ fn fill_moderation(app: &TestApp, name: &str, id: &str, (blocked, reported): (i6
     ));
 }
 
-/// What an admin set for the account, and the time it had for a second factor.
+/// A key of its site. No site of an account has one, and if it had, nothing of it would be shown.
+fn fill_site_key(app: &TestApp, id: &str) {
+    app.sql(&format!(
+        "INSERT INTO site_keys (site_id, token_hash, created_at)
+         SELECT id, randomblob(32), {EPOCH} FROM sites WHERE owner_id = {id};"
+    ));
+}
+
+/// What an admin set for the account, and the time it had for a second factor; and the key of its site.
 fn fill_admin_side(app: &TestApp, id: &str, limits_at: i64, over_at: i64) {
+    fill_site_key(app, id);
     app.sql(&format!(
         "INSERT INTO account_limits (user_id, sites, storage_megabytes, site_megabytes, site_files, site_folders, updated_at)
          VALUES ({id}, 4711, 4718, 4719, 4720, 4721, {limits_at});

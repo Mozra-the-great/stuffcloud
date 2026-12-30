@@ -17,6 +17,10 @@ pub(crate) enum Holder {
     Account(i64),
     /// The edit links of the texts of this account.
     Links(i64),
+    /// Somebody without an account, by the network line ([`crate::strangers`]).
+    Stranger(i64),
+    /// All of them together.
+    Strangers,
 }
 
 impl From<i64> for Holder {
@@ -31,6 +35,8 @@ impl fmt::Display for Holder {
         f.write_str(match self {
             Self::Account(_) => "this account",
             Self::Links(_) => "the edit links of the same owner",
+            Self::Stranger(_) => "your network connection",
+            Self::Strangers => "clients without an account",
         })
     }
 }

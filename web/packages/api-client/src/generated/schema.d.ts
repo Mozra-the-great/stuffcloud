@@ -833,6 +833,195 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/anonymous-hosting": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/anonymous-hosting`. */
+        readonly get: operations["getAnonymousHosting"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/anonymous-site": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/anonymous-site`. */
+        readonly get: operations["getAnonymousSite"];
+        readonly put?: never;
+        readonly post?: never;
+        /** `DELETE /api/v1/anonymous-site`. */
+        readonly delete: operations["deleteAnonymousSite"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/anonymous-site/lifetime": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /** `PUT /api/v1/anonymous-site/lifetime`. */
+        readonly put: operations["setAnonymousSiteLifetime"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/anonymous-site/put-up": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/anonymous-site/put-up`. */
+        readonly post: operations["putAnonymousSiteUp"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/anonymous-site/take-down": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/anonymous-site/take-down`. */
+        readonly post: operations["takeAnonymousSiteDown"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/anonymous-site/versions": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/anonymous-site/versions`. */
+        readonly post: operations["startAnonymousSiteVersion"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/anonymous-site/versions/{version}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post?: never;
+        /** `DELETE /api/v1/anonymous-site/versions/{version}`. */
+        readonly delete: operations["dropAnonymousSiteVersion"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/anonymous-site/versions/{version}/files": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/anonymous-site/versions/{version}/files`. */
+        readonly get: operations["listAnonymousVersionFiles"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/anonymous-site/versions/{version}/files/{path}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /** `PUT /api/v1/anonymous-site/versions/{version}/files/{path}`. */
+        readonly put: operations["putAnonymousSiteFile"];
+        readonly post?: never;
+        /** `DELETE /api/v1/anonymous-site/versions/{version}/files/{path}`. */
+        readonly delete: operations["deleteAnonymousSiteFile"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/anonymous-site/versions/{version}/publish": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/anonymous-site/versions/{version}/publish`. */
+        readonly post: operations["publishAnonymousSiteVersion"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/anonymous-sites": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /** `POST /api/v1/anonymous-sites`. */
+        readonly post: operations["createAnonymousSite"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/auth/login": {
         readonly parameters: {
             readonly query?: never;
@@ -1187,6 +1376,25 @@ export interface paths {
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/settings/anonymous-sites": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/settings/anonymous-sites`. */
+        readonly get: operations["getAnonymousSiteSettings"];
+        /** `PUT /api/v1/settings/anonymous-sites`. */
+        readonly put: operations["putAnonymousSiteSettings"];
+        readonly post?: never;
+        /** `DELETE /api/v1/settings/anonymous-sites` (reset to the defaults). */
+        readonly delete: operations["deleteAnonymousSiteSettings"];
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -2331,6 +2539,98 @@ export interface components {
             /** @description How many there are. A site counts once for each reason. */
             readonly total: number;
         };
+        /** @description `GET /api/v1/anonymous-hosting`: what somebody can do here without an account. */
+        readonly AnonymousHostingDocument: {
+            /**
+             * @description Whether the caller can make a site without an account. `false`: this instance hosts nothing, no zone allows it, or the request does not
+             *     come from the local network of the server.
+             */
+            readonly available: boolean;
+            /** @description The lifetime of a site for which none is chosen. It is cut where it is longer than `max_days`. */
+            readonly default_lifetime: components["schemas"]["Preset"];
+            /**
+             * Format: int64
+             * @description What a file or a directory counts on top of its content, also an empty one, for the limit of all these sites together.
+             */
+            readonly entry_bytes: number;
+            /**
+             * Format: int32
+             * @description How many days after it was first published a site ends at the latest.
+             */
+            readonly max_days: number;
+            /** @description What one version of a site can have at most. */
+            readonly site_limits: components["schemas"]["UsageDocument"];
+            /** @description The zones in which it is possible; none when it is not available. */
+            readonly zones: readonly components["schemas"]["AnonymousZoneDocument"][];
+        };
+        /**
+         * @description Settings group `anonymous-sites`: the limits of the sites that somebody makes without an account (SPEC 5.3 and 6). A group that was
+         *     never written means the defaults.
+         *
+         *     A lower number takes no site away. It counts for the next site, the next upload and the next end that is chosen.
+         */
+        readonly AnonymousSites: {
+            /**
+             * Format: int32
+             * @description How many days after it was first published such a site ends at the latest (1 to 365, default 30). A new end or a new version does
+             *     not start the time again. It is never later than `max_days` of the group `lifetimes` allows.
+             * @example 30
+             */
+            readonly max_days: number;
+            /**
+             * Format: int32
+             * @description The most files of one version of such a site (1 to 10000, default 100).
+             * @example 100
+             */
+            readonly site_files: number;
+            /**
+             * Format: int32
+             * @description The most directories of one version of such a site (1 to 10000, default 100).
+             * @example 100
+             */
+            readonly site_folders: number;
+            /**
+             * Format: int32
+             * @description The most megabytes (a million bytes each) of one version of such a site (1 to 1000, default 10).
+             * @example 10
+             */
+            readonly site_megabytes: number;
+            /**
+             * Format: int32
+             * @description How many such sites there may be on the whole server (1 to 10000, default 100), with those that are not published yet and those
+             *     that are over and not deleted yet.
+             * @example 100
+             */
+            readonly sites: number;
+            /**
+             * Format: int32
+             * @description The most megabytes of all such sites together, with the versions that are being uploaded (1 to 1000000, default 1000). Each file
+             *     and each directory counts 4096 bytes on top of its content.
+             * @example 1000
+             */
+            readonly storage_megabytes: number;
+        };
+        /** @description The answer that makes a site without an account: the only one with its key. */
+        readonly AnonymousSiteWritten: components["schemas"]["SiteWritten"] & {
+            /**
+             * @description The key, for the header `Authorization: SiteKey <key>`. Whoever has it can fill, publish, take down and delete this site. It is not shown
+             *     again, and there is no other way to the site. Absent in a dry run.
+             */
+            readonly key?: string | null;
+        };
+        /** @description A zone in which sites without an account can be made. They are always internal. */
+        readonly AnonymousZoneDocument: {
+            /**
+             * @description The domain of the zone.
+             * @example example.org
+             */
+            readonly domain: string;
+            /**
+             * @description What the names of its sites are directly below.
+             * @example example.org
+             */
+            readonly site_base: string;
+        };
         /**
          * @description Settings group `appearance`: how the web UI looks for every visitor. A group that was never
          *     written means the defaults (`season`: `auto`). Its `GET` is public: the web UI reads it before
@@ -2678,6 +2978,51 @@ export interface components {
              *     otherwise 0: the tokens stay).
              */
             readonly revoked_tokens: number;
+        };
+        /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
+        readonly Envelope_AnonymousSites: {
+            /**
+             * Format: int32
+             * @description How many days after it was first published such a site ends at the latest (1 to 365, default 30). A new end or a new version does
+             *     not start the time again. It is never later than `max_days` of the group `lifetimes` allows.
+             * @example 30
+             */
+            readonly max_days: number;
+            /**
+             * Format: int32
+             * @description The most files of one version of such a site (1 to 10000, default 100).
+             * @example 100
+             */
+            readonly site_files: number;
+            /**
+             * Format: int32
+             * @description The most directories of one version of such a site (1 to 10000, default 100).
+             * @example 100
+             */
+            readonly site_folders: number;
+            /**
+             * Format: int32
+             * @description The most megabytes (a million bytes each) of one version of such a site (1 to 1000, default 10).
+             * @example 10
+             */
+            readonly site_megabytes: number;
+            /**
+             * Format: int32
+             * @description How many such sites there may be on the whole server (1 to 10000, default 100), with those that are not published yet and those
+             *     that are over and not deleted yet.
+             * @example 100
+             */
+            readonly sites: number;
+            /**
+             * Format: int32
+             * @description The most megabytes of all such sites together, with the versions that are being uploaded (1 to 1000000, default 1000). Each file
+             *     and each directory counts 4096 bytes on top of its content.
+             * @example 1000
+             */
+            readonly storage_megabytes: number;
+        } & {
+            /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
+            readonly meta: components["schemas"]["ResourceMeta"];
         };
         /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
         readonly Envelope_Appearance: {
@@ -3885,6 +4230,17 @@ export interface components {
              * @example 0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0
              */
             readonly ticket: string;
+        };
+        /**
+         * @description `POST /api/v1/anonymous-sites`: a site without an account (ADR 0083). It has no `visibility`: such a site is internal, and there is
+         *     nothing to choose.
+         */
+        readonly NewAnonymousSiteRequest: {
+            /**
+             * @description The domain of the zone. It has to allow sites without an account.
+             * @example example.org
+             */
+            readonly zone: string;
         };
         /** @description A new passkey as `PublicKeyCredential.toJSON()` returns it; other members are ignored. */
         readonly NewCredential: {
@@ -5681,6 +6037,27 @@ export interface components {
          * @enum {string}
          */
         readonly WriteChange: "created" | "updated" | "unchanged" | "deleted";
+        /** @description The answer to a write. */
+        readonly WriteResult_AnonymousSites: {
+            /**
+             * @description Every field that changed (or would change). When the stored document was changed outside the app, also what
+             *     is lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.
+             *     A value that may be a secret shows as `[redacted]`.
+             */
+            readonly diff: readonly components["schemas"]["FieldChange"][];
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            readonly factor_demand?: components["schemas"]["FactorDemandDocument"] | null;
+            readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
+            readonly resource?: components["schemas"]["Envelope_AnonymousSites"] | null;
+            /** @description What happened. */
+            readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description What happened (or would happen) to each stored secret; absent when none was touched. A new
+             *     value is always `set` or `replaced`, never compared with the stored one.
+             */
+            readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
+        };
         /** @description The answer to a write. */
         readonly WriteResult_Appearance: {
             /**
@@ -10492,6 +10869,1186 @@ export interface operations {
             };
         };
     };
+    readonly getAnonymousHosting: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Whether and where somebody can host without an account, and what such a site can be */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AnonymousHostingDocument"];
+                };
+            };
+            /** @description The API token lacks the permission sites:write */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getAnonymousSite: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description `SiteKey`, a space, and the key of the site */
+                readonly Authorization: string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The site of the key */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteDocument"];
+                };
+            };
+            /** @description The key opens no site */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request does not come from the local network */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly deleteAnonymousSite: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Check only, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header: {
+                /** @description `SiteKey`, a space, and the key of the site */
+                readonly Authorization: string;
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description Write only if the current ETag does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The site, its files and its key are gone (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteWritten"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key opens no site */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request does not come from the local network, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly setAnonymousSiteLifetime: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report the new end, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header: {
+                /** @description `SiteKey`, a space, and the key of the site */
+                readonly Authorization: string;
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description Write only if the current ETag does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The new end, counted from now: earlier or later than the old one, and never later than `max_days` after the site was first published */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["LifetimeRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description The site ends then (or a dry run). One that was over is online again */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteWritten"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key opens no site */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The zone takes no sites without an account any more, the request does not come from the local network, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The site was never published, or a moderator took it down (conflict) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such lifetime, or one that a site without an account cannot have */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many changes from this line or network in a short time; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putAnonymousSiteUp: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Check only, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header: {
+                /** @description `SiteKey`, a space, and the key of the site */
+                readonly Authorization: string;
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description Write only if the current ETag does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Online again until its end (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteWritten"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key opens no site */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The zone takes no sites without an account any more, the request does not come from the local network, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The site was never published, its time is over, or a moderator took it down (conflict) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many changes from this line or network in a short time; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly takeAnonymousSiteDown: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Check only, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header: {
+                /** @description `SiteKey`, a space, and the key of the site */
+                readonly Authorization: string;
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description Write only if the current ETag does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Offline, with its files (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteWritten"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key opens no site */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request does not come from the local network, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The site was never published (conflict) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly startAnonymousSiteVersion: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Check only, change nothing. The id of the version in the answer is an example */
+                readonly dry_run?: boolean;
+            };
+            readonly header: {
+                /** @description `SiteKey`, a space, and the key of the site */
+                readonly Authorization: string;
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description Write only if the current ETag does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description A dry run */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteWritten"];
+                };
+            };
+            /** @description The site has a new, empty version: `meta.version.id`. What is published stays as it is until the version is */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteWritten"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key opens no site */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The zone takes no sites without an account any more, the request does not come from the local network, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The site has a new version already or a moderator took it down (conflict), or this instance hosts no sites (hosting-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests for files at once, or too many changes from this line or network in a short time; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The storage of the sites cannot be used, or has no room to spare */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly dropAnonymousSiteVersion: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Check only, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header: {
+                /** @description `SiteKey`, a space, and the key of the site */
+                readonly Authorization: string;
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description Write only if the current ETag does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path: {
+                /** @description The id of the version */
+                readonly version: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The version and its files are gone (or a dry run). What is published stays */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteWritten"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key opens no site */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request does not come from the local network, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The site has no such version */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The version is being published (conflict) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly listAnonymousVersionFiles: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Continue after the file with this path (`next` of the page before) */
+                readonly after?: string;
+                /** @description Files per page, 1 to 200; default 50 */
+                readonly limit?: number;
+            };
+            readonly header: {
+                /** @description `SiteKey`, a space, and the key of the site */
+                readonly Authorization: string;
+            };
+            readonly path: {
+                /** @description The id of the version */
+                readonly version: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description A page of the files of the version, by path */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["FileList"];
+                };
+            };
+            /** @description Malformed query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key opens no site */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request does not come from the local network */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The site has no such version */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The version is gone from the storage, as while it is being published (conflict), or this instance hosts no sites (hosting-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests for files at once; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The storage of the sites cannot be used */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putAnonymousSiteFile: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description `SiteKey`, a space, and the key of the site */
+                readonly Authorization: string;
+                /** @description The size of the file; nothing is taken without it */
+                readonly "Content-Length": number;
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path: {
+                /**
+                 * @description Where the file is in the site: directories and name, separated by `/`.
+                 * @example img/logo.svg
+                 */
+                readonly path: string;
+                /**
+                 * @description The id of the version.
+                 * @example 9f86d081884c7d659a2feaa0c55ad015
+                 */
+                readonly version: string;
+            };
+            readonly cookie?: never;
+        };
+        /** @description The file as it is. Its type follows from its name, whatever Content-Type says */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/octet-stream": readonly number[];
+            };
+        };
+        readonly responses: {
+            /** @description The file replaced one of the same name */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["FileWritten"];
+                };
+            };
+            /** @description The file is new */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["FileWritten"];
+                };
+            };
+            /** @description No file can have this name or this type, or the file did not arrive as announced; also for dry_run=true, If-Match and If-None-Match, which files do not have */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key opens no site */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The zone takes no sites without an account any more, the request does not come from the local network, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The site has no such version */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The site, or all sites without an account together, would have too much (limit-reached; a file that is replaced counts until the new one is there), the name collides with one that is there or the version is being published (conflict), or this instance hosts no sites (hosting-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No Content-Length */
+            readonly 411: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many uploads at once, or too many files from this line or network in a short time, where directories count too; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The storage of the sites cannot be used or has no room to spare (storage-unavailable), or the file came too slowly (timeout) */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly deleteAnonymousSiteFile: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description `SiteKey`, a space, and the key of the site */
+                readonly Authorization: string;
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path: {
+                /**
+                 * @description Where the file is in the site: directories and name, separated by `/`.
+                 * @example img/logo.svg
+                 */
+                readonly path: string;
+                /**
+                 * @description The id of the version.
+                 * @example 9f86d081884c7d659a2feaa0c55ad015
+                 */
+                readonly version: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Removed */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["FileWritten"];
+                };
+            };
+            /** @description No file can have this name; also for dry_run=true, If-Match and If-None-Match, which files do not have */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key opens no site */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request does not come from the local network, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The site has no such version, or that has no such file */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The version is being published (conflict), or this instance hosts no sites (hosting-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests for files at once, or too many files from this line or network in a short time; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The storage of the sites cannot be used */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly publishAnonymousSiteVersion: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Check only, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header: {
+                /** @description `SiteKey`, a space, and the key of the site */
+                readonly Authorization: string;
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description Write only if the current ETag does not match */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path: {
+                /** @description The id of the version */
+                readonly version: string;
+            };
+            readonly cookie?: never;
+        };
+        /** @description The lifetime, or `{}` */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PublishRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description Online in the local network, in one step instead of what was there (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteWritten"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key opens no site */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The zone takes no sites without an account any more, the request does not come from the local network, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The site has no such version */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The version has no files or is being published, or a moderator took the site down (conflict), it has more than a site can have now (limit-reached), or this instance hosts no sites (hosting-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such lifetime, or one that a site without an account cannot have */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many requests for files at once, or too many changes from this line or network in a short time; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The storage of the sites failed. When `meta.version.state` of the site is `publishing`, the server repeats the publish until it is done */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly createAnonymousSite: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Check only, change nothing. The name in the answer is an example, and there is no key */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description The CSRF token from GET /api/v1/auth/session (required without an API token) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The zone. The server draws the name, and the site is internal */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["NewAnonymousSiteRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description A dry run */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AnonymousSiteWritten"];
+                };
+            };
+            /** @description There is a site without content, and `key` is the only way to it. It is deleted after a day when it was not published */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AnonymousSiteWritten"];
+                };
+            };
+            /** @description Malformed body or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The zone takes no sites without an account or does not exist, the request does not come from the local network, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description There are as many sites without an account as there may be (limit-reached), or this instance hosts no sites (hosting-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No zone can have this domain */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many sites were made without an account from this line or network in a short time; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The storage of the sites cannot be used */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly login: {
         readonly parameters: {
             readonly query?: never;
@@ -12238,6 +13795,233 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": Record<string, never>;
+                };
+            };
+        };
+    };
+    readonly getAnonymousSiteSettings: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description What sites without an account may have */
+            readonly 200: {
+                headers: {
+                    /** @description Strong entity tag, for If-Match */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["Envelope_AnonymousSites"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:settings:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written; the defaults apply (10 MB, 100 files and 30 days for a site, 100 sites and 1000 MB in all) */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putAnonymousSiteSettings: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report the diff, change nothing */
+                readonly dry_run?: boolean;
+                /** @description Set (true) or clear (false) the mark "managed as code" (meta.managed); without it the mark stays as it is */
+                readonly managed?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description `*`: create only */
+                readonly "If-None-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The full writable shape; a `meta` member is ignored */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AnonymousSites"];
+            };
+        };
+        readonly responses: {
+            /** @description Updated or unchanged (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_AnonymousSites"];
+                };
+            };
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_AnonymousSites"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields, all of them listed */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly deleteAnonymousSiteSettings: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would be deleted, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Delete only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Deleted (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_AnonymousSites"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

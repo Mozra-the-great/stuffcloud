@@ -86,6 +86,7 @@ Operator guide: `docs/OIDC.md`.
 
 ## Hosting (`src/`)
 
+- `anonymous_sites.rs`: sites without an account: making one, and what its key can do; ADR 0083
 - `archive_trial.rs`: what is in an archive for a site, and whether a site can have it; ADR 0065
 - `edge_file.rs`: the file that tells `edge` which sites have a password, which texts can be read once, and its keys;
   ADR 0063, ADR 0074
@@ -94,6 +95,7 @@ Operator guide: `docs/OIDC.md`.
 - `hosting.rs`: the open store, places for uploads and for other calls, paces, free room, what a store error means; ADR 0057
 - `hosting_loss.rs`: what the API says about sites whose owners lost the right to host; ADR 0078
 - `incoming.rs`: the body of an upload: exactly as long as announced, never endless or crawling
+- `publisher.rs`: who puts files into a site, an account or whoever has its key, and whose limits count; ADR 0083
 - `report_files.rs`: takes the reports about sites over that `edge` left, and trusts nothing in that directory; ADR 0082
 - `reports.rs`: what moderators see and do about reported sites, the blocked sites; shared with `cli_reports.rs`; ADR 0082
 - `site_archive.rs`: a new version from one archive; ADR 0065
@@ -106,6 +108,7 @@ Operator guide: `docs/OIDC.md`.
   the store
 - `sites.rs`: the routes of sites for owners and admins, shared with `cli_sites.rs`; ADR 0057
 - `stranded.rs`: the answer that lists sites in the way, the check of the app address at the start
+- `strangers.rs`: clients that host without an account: only from the local network, their paces and places; ADR 0083
 - `text_reads.rs`: what `edge` has noted: which texts were read that could be read once, and when nobody can know; ADR
   0074
 - `zones.rs`: the zones, shared by the routes and `cli_zones.rs`; ADR 0047
@@ -154,6 +157,7 @@ One test binary, `tests/integration/`:
 - `account_data.rs`: export and deletion of an account
 - `account_files.rs`: what becomes of the files of the sites when an account is deleted
 - `accounts.rs`: enumeration, sign-up modes, throttles, reset
+- `anonymous_sites.rs`: sites without an account: what a key opens and what not, from where, how much and for how long; ADR 0083
 - `appearance.rs`: the settings group `appearance`
 - `audit.rs`: the audit log
 - `auth.rs`: cookies/CSRF of every route

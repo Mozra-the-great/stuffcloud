@@ -15,11 +15,13 @@
 //! - An account has at most [`Quotas::sites_per_account`] names, or what its own limit says ([`crate::account_limits`]): its
 //!   sites and what is held for it below the site base of a zone.
 //!   Without the second half, making and deleting sites in turn would block names without an end.
+//! - The sites without an account have a limit of their own, all together ([`crate::site_keys`]), so they take no name of an account.
 //! - A stored settings group that cannot be read stops new sites with an error and never counts as
 //!   the defaults, which would free every name it reserves.
 //! - A write elsewhere that would strand sites is refused with the list of them ([`StrandedSites`]).
 
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params};
+use stuffcloud_core::anonymous_sites::AnonymousSites;
 use stuffcloud_core::archive_settings::ArchiveSettings;
 use stuffcloud_core::body::{Writable, canonical, parse_stored, parse_writable};
 use stuffcloud_core::etag::EntityTag;
@@ -45,7 +47,7 @@ use crate::app_addresses::former_hosts;
 use crate::auth::read_user;
 use crate::hosting_periods::{HostingLoss, loss_of};
 use crate::routes::answers_for_routes;
-use crate::site_life::SiteStep;
+use crate::site_life::{SiteStep, hosting_usage};
 use crate::site_reports::has_open_case;
 use crate::site_texts::pictures_allowed;
 use crate::store::{self, Change, Preconditions, WriteContext, audit, etag_for, finish};
@@ -354,8 +356,8 @@ impl SiteHost<'_> {
     }
 }
 
-/// An account that changes a site of its own. An anonymous caller is none: nobody can prove yet that an anonymous
-/// site is theirs (#54), so nobody changes one this way.
+/// An account that changes a site of its own. Whoever has the key of a site without an account is none ([`SiteHolder`]): texts, archives,
+/// passwords and the visibility take this type, so no key can come to them (ADR 0083).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SiteOwner<'a> {
     /// The browser session of an account.
@@ -391,12 +393,57 @@ impl<'a> From<SiteOwner<'a>> for SiteHost<'a> {
     }
 }
 
+/// Whoever changes a site that is theirs: an account, or somebody with the key of a site that has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SiteHolder<'a> {
+    /// An account.
+    Account(SiteOwner<'a>),
+    /// The key of this site (ADR 0083).
+    Key(i64),
+}
+
+impl<'a> From<&SiteOwner<'a>> for SiteHolder<'a> {
+    fn from(owner: &SiteOwner<'a>) -> Self {
+        Self::Account(*owner)
+    }
+}
+
+impl<'a> SiteHolder<'a> {
+    /// The account, if it is one.
+    #[must_use]
+    pub const fn user_id(&self) -> Option<i64> {
+        match self {
+            Self::Account(owner) => Some(owner.user_id()),
+            Self::Key(_) => None,
+        }
+    }
+
+    /// The sites that are theirs.
+    #[must_use]
+    pub const fn whose(&self) -> Whose {
+        match self {
+            Self::Account(owner) => Whose::Account(owner.user_id()),
+            Self::Key(site) => Whose::Keyed(*site),
+        }
+    }
+
+    /// Whose rights to host count.
+    pub(crate) fn host(&self) -> SiteHost<'a> {
+        match self {
+            Self::Account(owner) => (*owner).into(),
+            Self::Key(_) => SiteHost::Anonymous,
+        }
+    }
+}
+
 /// Whose sites a call may touch. It is looked at in the transaction of the write: a site of somebody else is answered
 /// like one that does not exist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Whose {
     /// Those of this account.
     Account(i64),
+    /// This one, as long as it has no account: whoever says this has seen its key ([`crate::site_keys`]).
+    Keyed(i64),
     /// Everybody's, also those of nobody. Whoever says this has checked that the caller may: an admin, the operator on
     /// the host, or the app itself.
     Everybody,
@@ -408,6 +455,7 @@ impl Whose {
     pub fn has(self, site: &Site) -> bool {
         match self {
             Self::Account(user_id) => site.owner_id == Some(user_id),
+            Self::Keyed(id) => site.owner_id.is_none() && site.id == id,
             Self::Everybody => true,
         }
     }
@@ -485,6 +533,8 @@ pub enum SiteCreation {
     NameTaken,
     /// The account may have this many names and has them already.
     TooManySites(u32),
+    /// There are as many sites without an account as the settings group `anonymous-sites` allows.
+    TooManyAnonymous(u32),
     /// None of the draws was free.
     NoFreeDraw,
 }
@@ -855,6 +905,15 @@ pub(crate) fn text_settings(conn: &Connection) -> Result<TextSettings, DbError> 
     )
 }
 
+/// What sites without an account may have.
+pub(crate) fn anonymous_sites(conn: &Connection) -> Result<AnonymousSites, DbError> {
+    group(
+        conn,
+        AnonymousSites::GROUP,
+        "the settings group anonymous-sites cannot be read",
+    )
+}
+
 /// What archives may take.
 pub(crate) fn archive_settings(conn: &Connection) -> Result<ArchiveSettings, DbError> {
     group(
@@ -973,6 +1032,109 @@ fn obstacle(
         |row| row.get(0),
     )?;
     Ok(held.then_some(SiteCreation::NameTaken))
+}
+
+/// Creates a site in a transaction that the caller ends.
+pub(crate) fn create_in(
+    tx: &Transaction<'_>,
+    new: &NewSite<'_>,
+    host: &SiteHost<'_>,
+    ctx: &WriteContext,
+) -> Result<SiteCreation, DbError> {
+    let Some(zone) = read_zone(tx, new.zone)? else {
+        return Ok(SiteCreation::UnknownZone);
+    };
+    let grant = match decide(tx, &zone, host, new.visibility)? {
+        Ok(grant) => grant,
+        Err(denial) => return Ok(SiteCreation::Refused(denial)),
+    };
+    let user_id = host.user_id();
+    let instance = instance_names(tx)?;
+    let bases = site_bases(tx)?;
+    let former = former_hosts(tx, new.app_host, ctx.now)?;
+    let derived = derived_names(
+        &zone.site_base(),
+        new.app_host,
+        former.iter().map(String::as_str),
+        bases.iter().map(String::as_str),
+    );
+    let layers = (&instance, derived.as_slice());
+    let (name, chosen) = match new.name {
+        SiteName::Chosen(_) if user_id.is_none() => {
+            return Ok(SiteCreation::ChoiceNeedsAccount);
+        }
+        SiteName::Chosen(name) => {
+            if let Some(refusal) = obstacle(tx, &zone, name, layers, user_id, ctx.now)? {
+                return Ok(refusal);
+            }
+            (name.clone(), true)
+        }
+        SiteName::Random(draws) => {
+            let mut free = None;
+            for name in draws
+                .iter()
+                .filter_map(|bytes| Subdomain::from_random_bytes(bytes).ok())
+            {
+                if obstacle(tx, &zone, &name, layers, user_id, ctx.now)?.is_none() {
+                    free = Some(name);
+                    break;
+                }
+            }
+            let Some(name) = free else {
+                return Ok(SiteCreation::NoFreeDraw);
+            };
+            (name, false)
+        }
+    };
+    let base = zone.site_base();
+    if let Some(user_id) = user_id {
+        let most = quotas_of(tx, user_id)?.sites_per_account;
+        if names_of(tx, user_id, Some((&base, name.as_str())), ctx.now)? >= most {
+            return Ok(SiteCreation::TooManySites(most));
+        }
+    } else {
+        let most = anonymous_sites(tx)?.sites;
+        if hosting_usage(tx, None)?.sites >= u64::from(most) {
+            return Ok(SiteCreation::TooManyAnonymous(most));
+        }
+    }
+    // The site takes the hold over. One that is over is of no use to it, whoever had it.
+    let name_held_until: Option<i64> = tx
+        .query_row(
+            "DELETE FROM site_name_holds WHERE site_base = ?1 AND name = ?2 RETURNING held_until",
+            params![base, name.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .filter(|until| *until > ctx.now);
+    let _rows = tx.execute(
+        "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at,
+                            name_held_until)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
+        params![
+            zone.stored.id,
+            name.as_str(),
+            chosen,
+            user_id,
+            new.visibility.as_str(),
+            ctx.now,
+            name_held_until
+        ],
+    )?;
+    let site = select(tx, "WHERE s.id = ?1", [tx.last_insert_rowid()])?
+        .pop()
+        .ok_or(DbError::Corrupt("a site is gone after its creation"))?;
+    audit(
+        tx,
+        ctx,
+        Change::Created.as_str(),
+        SITE_KIND,
+        &site.id.to_string(),
+    )?;
+    Ok(SiteCreation::Created {
+        site: Box::new(site),
+        grant,
+    })
 }
 
 /// Until when a name is held, and for whom, when its site is deleted at `now`.
@@ -1204,96 +1366,11 @@ impl Database {
     ) -> Result<SiteCreation, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let Some(zone) = read_zone(&tx, new.zone)? else {
-            return Ok(SiteCreation::UnknownZone);
-        };
-        let grant = match decide(&tx, &zone, host, new.visibility)? {
-            Ok(grant) => grant,
-            Err(denial) => return Ok(SiteCreation::Refused(denial)),
-        };
-        let user_id = host.user_id();
-        let instance = instance_names(&tx)?;
-        let bases = site_bases(&tx)?;
-        let former = former_hosts(&tx, new.app_host, ctx.now)?;
-        let derived = derived_names(
-            &zone.site_base(),
-            new.app_host,
-            former.iter().map(String::as_str),
-            bases.iter().map(String::as_str),
-        );
-        let layers = (&instance, derived.as_slice());
-        let (name, chosen) = match new.name {
-            SiteName::Chosen(_) if user_id.is_none() => {
-                return Ok(SiteCreation::ChoiceNeedsAccount);
-            }
-            SiteName::Chosen(name) => {
-                if let Some(refusal) = obstacle(&tx, &zone, name, layers, user_id, ctx.now)? {
-                    return Ok(refusal);
-                }
-                (name.clone(), true)
-            }
-            SiteName::Random(draws) => {
-                let mut free = None;
-                for name in draws
-                    .iter()
-                    .filter_map(|bytes| Subdomain::from_random_bytes(bytes).ok())
-                {
-                    if obstacle(&tx, &zone, &name, layers, user_id, ctx.now)?.is_none() {
-                        free = Some(name);
-                        break;
-                    }
-                }
-                let Some(name) = free else {
-                    return Ok(SiteCreation::NoFreeDraw);
-                };
-                (name, false)
-            }
-        };
-        let base = zone.site_base();
-        if let Some(user_id) = user_id {
-            let most = quotas_of(&tx, user_id)?.sites_per_account;
-            if names_of(&tx, user_id, Some((&base, name.as_str())), ctx.now)? >= most {
-                return Ok(SiteCreation::TooManySites(most));
-            }
+        let creation = create_in(&tx, new, host, ctx)?;
+        if matches!(creation, SiteCreation::Created { .. }) {
+            finish(tx, ctx.dry_run)?;
         }
-        // The site takes the hold over. One that is over is of no use to it, whoever had it.
-        let name_held_until: Option<i64> = tx
-            .query_row(
-                "DELETE FROM site_name_holds WHERE site_base = ?1 AND name = ?2 RETURNING held_until",
-                params![base, name.as_str()],
-                |row| row.get(0),
-            )
-            .optional()?
-            .filter(|until| *until > ctx.now);
-        let _rows = tx.execute(
-            "INSERT INTO sites (zone_id, name, chosen, owner_id, visibility, created_at, updated_at,
-                                name_held_until)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
-            params![
-                zone.stored.id,
-                name.as_str(),
-                chosen,
-                user_id,
-                new.visibility.as_str(),
-                ctx.now,
-                name_held_until
-            ],
-        )?;
-        let site = select(&tx, "WHERE s.id = ?1", [tx.last_insert_rowid()])?
-            .pop()
-            .ok_or(DbError::Corrupt("a site is gone after its creation"))?;
-        audit(
-            &tx,
-            ctx,
-            Change::Created.as_str(),
-            SITE_KIND,
-            &site.id.to_string(),
-        )?;
-        finish(tx, ctx.dry_run)?;
-        Ok(SiteCreation::Created {
-            site: Box::new(site),
-            grant,
-        })
+        Ok(creation)
     }
 
     /// Changes who may see a site of `owner`. To make it public, the caller must be allowed to have a
@@ -1438,7 +1515,8 @@ impl Database {
 
     /// What is wrong with the settings that decide about sites, a sentence for each group that cannot be read. While
     /// there is one, no site is created, with `lifetimes` none gets an end or is deleted after it, with `texts` no text is
-    /// stored and none shows pictures, or with `archives` no archive is taken, until an admin replaces it, which works all the same.
+    /// stored and none shows pictures, with `archives` no archive is taken, or with
+    /// `anonymous-sites` none is made or filled without an account, until an admin replaces it, which works all the same.
     ///
     /// # Errors
     ///
@@ -1451,6 +1529,7 @@ impl Database {
             lifetimes(&conn).map(|_lifetimes| ()),
             text_settings(&conn).map(|_settings| ()),
             archive_settings(&conn).map(|_settings| ()),
+            anonymous_sites(&conn).map(|_settings| ()),
         ];
         let mut broken = Vec::new();
         for group in groups {

@@ -82,6 +82,7 @@ site any more: until then the log says so, step 3 does not end, and the account 
 | `resources` | nothing; the settings of the instance | | |
 | `schema_migrations` | nothing | | |
 | `secrets` | nothing; secrets of the settings, encrypted | | |
+| `site_keys` | nothing; for a site that somebody made without an account the hash of its key, and when it was made ([ADR 0083](adr/0083-sites-without-an-account.md)) | | |
 | `zone_reserved_names` | nothing | | |
 | `zones` | nothing; the settings of the zones | | |
 

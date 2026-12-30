@@ -1307,6 +1307,10 @@ fn settings_that_cannot_be_read_stop_new_sites() {
     let message = "the settings group archives cannot be read";
     assert_eq!(wrong(), [message]);
     assert!(matches!(db.archive_settings(), Err(DbError::Corrupt(text)) if text == message));
+    store_raw(&db, "archives", other);
+    store_raw(&db, "anonymous-sites", r#"{"sites":5}"#);
+    let message = "the settings group anonymous-sites cannot be read";
+    assert_eq!(wrong(), [message]);
     let conn = db.lock().unwrap();
     conn.execute_batch("ALTER TABLE resources RENAME TO elsewhere")
         .unwrap();

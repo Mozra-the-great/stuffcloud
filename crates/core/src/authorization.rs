@@ -8,12 +8,13 @@
 //! login. Such a header says nothing about who started the request, so it must not switch the
 //! checks off.
 //!
-//! [`classify`] therefore sorts the header into five cases:
+//! [`classify`] therefore sorts the header into six cases:
 //!
 //! - [`Authorization::Absent`]: no header;
 //! - [`Authorization::EditLink`]: exactly one header with the scheme `EditLink`, the secret of the edit link of a text (ADR 0069).
 //!   No browser adds it on its own either, but it **keeps the CSRF checks**: only `Bearer` is free of them. The cookies of the
 //!   request count for nothing;
+//! - [`Authorization::SiteKey`]: the same with the scheme `SiteKey`, the key of a site without an account (ADR 0083);
 //! - [`Authorization::Other`]: any other scheme. The app does not use it, ignores
 //!   it and treats the request as if it had no `Authorization` header: cookies work and every
 //!   state-changing request needs the `Origin` and CSRF checks;
@@ -41,6 +42,9 @@ pub const BEARER_SCHEME: &str = "Bearer";
 /// takes a text; this one, because proxies leave it out of their logs.
 pub const EDIT_LINK_SCHEME: &str = "EditLink";
 
+/// The scheme that carries the key of a site without an account, for the same reasons as [`EDIT_LINK_SCHEME`].
+pub const SITE_KEY_SCHEME: &str = "SiteKey";
+
 /// What the `Authorization` header fields of a request amount to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -55,6 +59,8 @@ pub enum Authorization<'a> {
     /// One header with the scheme `EditLink`, and what follows it. Whether that has the form of a secret, and is one, is looked at in the
     /// app: a wrong one is refused like an unknown one.
     EditLink(&'a [u8]),
+    /// One header with the scheme `SiteKey`, and what follows it, which is looked at like that of [`Authorization::EditLink`].
+    SiteKey(&'a [u8]),
     /// More than one header, or a `Bearer` header without a well-formed credential.
     Malformed,
 }
@@ -105,6 +111,9 @@ fn classify_one(value: &[u8]) -> Authorization<'_> {
     };
     if scheme.eq_ignore_ascii_case(EDIT_LINK_SCHEME.as_bytes()) {
         return Authorization::EditLink(rest.unwrap_or_default());
+    }
+    if scheme.eq_ignore_ascii_case(SITE_KEY_SCHEME.as_bytes()) {
+        return Authorization::SiteKey(rest.unwrap_or_default());
     }
     if !scheme.eq_ignore_ascii_case(BEARER_SCHEME.as_bytes()) {
         return Authorization::Other;
@@ -246,6 +255,32 @@ mod tests {
         }
         assert_eq!(
             classify(&[b"EditLink a", b"EditLink a"]),
+            Authorization::Malformed
+        );
+    }
+
+    #[test]
+    fn a_site_key_is_one_whatever_follows() {
+        for (value, secret) in [
+            (&b"SiteKey 0f3a"[..], &b"0f3a"[..]),
+            (b"sitekey 0f3a", b"0f3a"),
+            (b"SITEKEY \xff b", b"\xff b"),
+            (b"SiteKey  a", b" a"),
+            (b"SiteKey ", b""),
+            (b"SiteKey", b""),
+        ] {
+            assert_eq!(classify(&[value]), Authorization::SiteKey(secret));
+        }
+        for other in [
+            &b"SiteKeys a"[..],
+            b"Site-Key a",
+            b" SiteKey a",
+            b"SiteKey\ta",
+        ] {
+            assert_eq!(classify(&[other]), Authorization::Other, "{}", text(other));
+        }
+        assert_eq!(
+            classify(&[b"SiteKey a", b"EditLink a"]),
             Authorization::Malformed
         );
     }

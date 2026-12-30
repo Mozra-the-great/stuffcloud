@@ -15,7 +15,7 @@ use stuffcloud_db::{CredentialKind, DbError};
 use utoipa::ToSchema;
 
 use crate::accounts::INVALID_CREDENTIALS;
-use crate::auth::{edit_link_refused, session_ended, token_ended, token_reduced};
+use crate::auth::{edit_link_refused, session_ended, site_key_refused, token_ended, token_reduced};
 use crate::held_time::Holder;
 use crate::stranded::AffectedSites;
 
@@ -592,6 +592,33 @@ impl Problem {
         )
     }
 
+    /// Too many sites were made without an account from one line or network in a short time (#54): the same 429.
+    #[must_use]
+    pub(crate) fn stranger_site_rate(wait_ms: i64) -> Self {
+        Self::retry_later(
+            wait_ms,
+            "too many sites were made without an account from your network in a short time",
+        )
+    }
+
+    /// The same for changes of such sites.
+    #[must_use]
+    pub(crate) fn stranger_write_rate(wait_ms: i64) -> Self {
+        Self::retry_later(
+            wait_ms,
+            "too many changes to sites without an account came from your network in a short time. Taking such a site offline, deleting it and dropping a version always work",
+        )
+    }
+
+    /// The same for their files.
+    #[must_use]
+    pub(crate) fn stranger_file_rate(wait_ms: i64) -> Self {
+        Self::retry_later(
+            wait_ms,
+            "too many files for sites without an account were sent or removed from your network in a short time. Every directory counts too. Dropping a version always works",
+        )
+    }
+
     /// No upload and no request for files can begin before another one ends (H-05): the same 429, and a guess at when.
     #[must_use]
     pub fn places(reason: &str) -> Self {
@@ -698,6 +725,7 @@ impl Problem {
             DbError::CredentialEnded(CredentialKind::Session) => session_ended(),
             DbError::CredentialEnded(CredentialKind::Token) => token_ended(),
             DbError::CredentialEnded(CredentialKind::EditLink) => edit_link_refused(),
+            DbError::CredentialEnded(CredentialKind::SiteKey) => site_key_refused(),
             DbError::PermissionsReduced => token_reduced(),
             DbError::SecondFactorMissing(kind) => {
                 Self::factor_missing(*kind == CredentialKind::Token)

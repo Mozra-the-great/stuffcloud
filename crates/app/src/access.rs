@@ -115,8 +115,10 @@ const fn who(authentication: &Authentication) -> Who {
     let (user_id, credential) = match authentication {
         Authentication::Session(session) => (session.user.id, Credential::Session(session.id)),
         Authentication::Token(caller) => (caller.owner.id, Credential::Token(caller.token_id)),
-        // Whoever has the edit link of a text has no account (ADR 0069).
-        Authentication::Anonymous | Authentication::EditLink(_) => return Who::Stranger,
+        // Whoever has the edit link of a text or the key of a site has no account (ADR 0069, ADR 0083).
+        Authentication::Anonymous | Authentication::EditLink(_) | Authentication::SiteKey(_) => {
+            return Who::Stranger;
+        }
     };
     Who::Account(Sender {
         user_id,
@@ -334,7 +336,8 @@ impl Refused {
             Authentication::Token(caller) => token_actor(user_id, caller.token_id),
             Authentication::Session(_)
             | Authentication::Anonymous
-            | Authentication::EditLink(_) => actor(user_id),
+            | Authentication::EditLink(_)
+            | Authentication::SiteKey(_) => actor(user_id),
         };
         let by_token = matches!(authentication, Authentication::Token(_));
         Some(Self {
@@ -371,6 +374,7 @@ pub fn audit_subject(requirement: Requirement) -> (&'static str, &'static str) {
         | Requirement::Issue(permission) => (permission.area.as_str(), permission.level.as_str()),
         Requirement::Session => ("session", "use"),
         Requirement::EditLink => ("edit-link", "use"),
+        Requirement::SiteKey => ("site-key", "use"),
         Requirement::Public => ("public", "use"),
     }
 }
@@ -388,7 +392,10 @@ async fn audit_denial(
         | Requirement::Account(permission)
         | Requirement::StepUp(permission)
         | Requirement::Issue(permission) => Some(permission),
-        Requirement::Session | Requirement::EditLink | Requirement::Public => None,
+        Requirement::Session
+        | Requirement::EditLink
+        | Requirement::SiteKey
+        | Requirement::Public => None,
     };
     let key = (refused.user_id, permission, denial.code(), None);
     if !admit_denial(state, key) {
@@ -650,6 +657,10 @@ pub fn problem_for(denial: Denial, requirement: Requirement, by_token: bool) -> 
             ProblemKind::Unauthenticated,
             "this needs the edit link of a text: its secret goes into the header Authorization, after the word EditLink",
         ),
+        Denial::Unauthenticated if requirement == Requirement::SiteKey => Problem::with_detail(
+            ProblemKind::Unauthenticated,
+            "this needs the key of a site that was made without an account: it goes into the header Authorization, after the word SiteKey",
+        ),
         Denial::Unauthenticated => Problem::with_detail(
             ProblemKind::Unauthenticated,
             format!("this needs a login or an API token ({needed})"),
@@ -798,7 +809,8 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
          API tokens, and the role of a service account, which wakes its tokens) asks the same of a\n\
          browser session, while an API token passes with the permission; the tokens it makes hold\n\
          only what it has itself (A-08, ADR 0023, ADR 0046). `edit link` is the edit link of a text: only whoever has it\n\
-         passes, for that text, and no account does, whatever its role (ADR 0069).\n\
+         passes, for that text, and no account does, whatever its role (ADR 0069). `site key`\n\
+         is the key of a site without an account: only whoever has it passes, for that site and from the local network (ADR 0083).\n\
          \n\
          `Body` is the largest JSON document that a route takes; a larger one is 413 `payload-too-large`.\n\
          `STUFFCLOUD_MAX_BODY_BYTES` can only lower it. `its own`: files, archives and texts of sites, which have\n\

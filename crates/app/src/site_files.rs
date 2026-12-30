@@ -23,10 +23,9 @@ use axum::http::{Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use stuffcloud_core::content_type::{ContentRule, Delivery};
-use stuffcloud_core::hosting::SiteClass;
 use stuffcloud_core::lifetime::Lifetime;
 use stuffcloud_core::path::SafeRelPath;
-use stuffcloud_core::settings::BYTES_PER_ENTRY;
+use stuffcloud_core::settings::{BYTES_PER_ENTRY, Quotas};
 use stuffcloud_core::site_request::{FileQuery, PublishRequest};
 use stuffcloud_core::site_state::{Refusal, Version};
 use stuffcloud_db::{
@@ -39,13 +38,14 @@ use utoipa::ToSchema;
 use crate::account_archive::is_published;
 use crate::accounts::parse_body;
 use crate::auth::Authentication;
-use crate::hosting::{Place, UploadLimits, difference, noted, site_limits, storage_problem};
+use crate::hosting::{UploadLimits, difference, noted, site_limits, storage_problem};
 use crate::incoming::{Broken, Incoming};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
+use crate::publisher::{Held, Publisher, SiteRef};
 use crate::resource::{WriteChange, preconditions};
 use crate::site_work::carry_out;
 use crate::sites::{
-    Host, SiteKeyPath, SiteWritten, UsageDocument, View, failed, find, response, stepped, written,
+    SiteKeyPath, SiteWritten, UsageDocument, View, denied, failed, response, stepped, written,
 };
 use crate::state::AppState;
 use crate::token_api::{run, write, write_context};
@@ -97,35 +97,52 @@ pub struct FileKey {
 }
 
 impl VersionKey {
-    fn split(self) -> (SiteKeyPath, String) {
+    fn split(self) -> (SiteRef, String) {
         let Self {
             domain,
             name,
             version,
         } = self;
-        (SiteKeyPath { domain, name }, version)
+        (SiteRef::Named(SiteKeyPath { domain, name }), version)
     }
 }
 
 impl FileKey {
+    fn split(self) -> (SiteRef, VersionFile) {
+        let site = SiteRef::Named(SiteKeyPath {
+            domain: self.domain,
+            name: self.name,
+        });
+        let file = VersionFile {
+            version: self.version,
+            path: self.path,
+        };
+        (site, file)
+    }
+}
+
+/// A file of a version of a site, as the path of a request names it.
+#[derive(Debug, Clone)]
+pub(crate) struct VersionFile {
+    pub(crate) version: String,
+    pub(crate) path: String,
+}
+
+impl VersionFile {
     /// The version, and the path when a site can have such a file.
-    fn split(self) -> Result<(SiteKeyPath, String, SafeRelPath), Problem> {
+    fn checked(self) -> Result<(String, SafeRelPath), Problem> {
         let path = SafeRelPath::parse(&self.path).map_err(|error| {
             Problem::with_detail(
                 ProblemKind::BadRequest,
                 format!("no file can have this name: {error}"),
             )
         })?;
-        let key = SiteKeyPath {
-            domain: self.domain,
-            name: self.name,
-        };
-        Ok((key, self.version, path))
+        Ok((self.version, path))
     }
 }
 
 /// A path that is not text at all.
-fn no_text() -> Problem {
+pub(crate) fn no_text() -> Problem {
     Problem::with_detail(
         ProblemKind::BadRequest,
         "no file can have this name: it is not valid UTF-8",
@@ -194,13 +211,8 @@ fn no_version() -> Problem {
 }
 
 /// The site with this version, if it is the caller's.
-fn find_version(
-    db: &Database,
-    key: &SiteKeyPath,
-    version: &str,
-    host: &Host,
-) -> Result<Site, Problem> {
-    let site = find(db, key, host.whose())?;
+fn find_version(db: &Database, publisher: &Publisher, version: &str) -> Result<Site, Problem> {
+    let site = publisher.find(db)?;
     if site
         .version
         .as_ref()
@@ -273,7 +285,7 @@ pub(crate) fn announced(parts: &Parts) -> Result<u64, Problem> {
 /// A file that somebody sends.
 struct Upload {
     caller: Authentication,
-    host: Host,
+    publisher: Publisher,
     site: i64,
     version: String,
     draft: DraftId,
@@ -281,7 +293,7 @@ struct Upload {
     length: u64,
     body: Body,
     /// Given back when the task is over, not when the request is.
-    _place: Place,
+    _place: Held,
 }
 
 /// The answer to an upload whose body did not arrive.
@@ -323,13 +335,35 @@ async fn settle(
         .await
 }
 
+/// The limits that come with the room for a file, or why there is none.
+fn reserved(room: UploadRoom, needs: SiteUsage, publisher: &Publisher) -> Result<Quotas, Problem> {
+    match room {
+        UploadRoom::Reserved(quotas) => Ok(quotas),
+        UploadRoom::NotFound | UploadRoom::Refused(Refusal::NoVersion) => Err(no_version()),
+        UploadRoom::Denied(denial) => Err(denied(denial)),
+        UploadRoom::Refused(refusal) => Err(Problem::with_detail(
+            ProblemKind::Conflict,
+            refusal.to_string(),
+        )),
+        UploadRoom::StorageFull { most, used } => {
+            let (needed, all) = (needs.storage(), publisher.all_sites());
+            let how = publisher.how_to_make_room();
+            Err(Problem::with_detail(
+                ProblemKind::LimitReached,
+                format!(
+                    "{all} can take {most} bytes together, with the versions that are not published yet. They take {used}, and this file can take up to {needed} more: each file and each directory counts {BYTES_PER_ENTRY} bytes on top of its content. The version that is online counts until the new one replaces it, also when the new one is smaller. {how}"
+                ),
+            ))
+        }
+    }
+}
+
 /// Reserves room, stores the file, and replaces the reservation by what the store counted.
 async fn store(state: AppState, upload: Upload) -> Result<FileWritten, Problem> {
     let hosting = Arc::clone(state.hosting());
     let files = hosting.files()?;
     let (site, length, now) = (upload.site, upload.length, state.now_millis());
-    let (host, version) = (upload.host, upload.version.clone());
-    let user_id = host.user_id();
+    let (publisher, version) = (upload.publisher.clone(), upload.version.clone());
     let needs = needs(&upload.path, length);
     let room = state
         .db_as(&upload.caller, move |db| {
@@ -340,28 +374,10 @@ async fn store(state: AppState, upload: Upload) -> Result<FileWritten, Problem> 
                 needs,
                 now,
             };
-            db.reserve_upload(&request, &host.owner())
+            db.reserve_upload(&request, publisher.holder())
         })
         .await?;
-    let quotas = match room {
-        UploadRoom::Reserved(quotas) => quotas,
-        UploadRoom::NotFound | UploadRoom::Refused(Refusal::NoVersion) => return Err(no_version()),
-        UploadRoom::Refused(refusal) => {
-            return Err(Problem::with_detail(
-                ProblemKind::Conflict,
-                refusal.to_string(),
-            ));
-        }
-        UploadRoom::StorageFull { most, used } => {
-            let needed = needs.storage();
-            return Err(Problem::with_detail(
-                ProblemKind::LimitReached,
-                format!(
-                    "all sites of this account can take {most} bytes together, with the versions that are not published yet. They take {used}, and this file can take up to {needed} more: each file and each directory counts {BYTES_PER_ENTRY} bytes on top of its content. The version that is online counts until the new one replaces it, also when the new one is smaller. To make room, drop a version that is not published, or delete a site"
-                ),
-            ));
-        }
-    };
+    let quotas = reserved(room, needs, &upload.publisher)?;
     let limits = site_limits(&quotas);
     // A file that fits into no site must not take the room of others while it arrives.
     if length > limits.bytes {
@@ -398,7 +414,7 @@ async fn store(state: AppState, upload: Upload) -> Result<FileWritten, Problem> 
         Err(StorageError::Io { .. } | StorageError::Full) => needs.folders,
         Err(_nothing_changed) => 0,
     };
-    hosting.count_entries(user_id, state.steady_millis(), folders);
+    upload.publisher.count_entries(&state, folders);
     if let Some(change) = change {
         settle(&state, &upload.version, needs, change).await?;
     }
@@ -426,19 +442,17 @@ async fn store(state: AppState, upload: Upload) -> Result<FileWritten, Problem> 
     })
 }
 
-async fn put_file_inner(
+pub(crate) async fn put_file(
     state: &AppState,
-    key: FileKey,
+    (site, file): (SiteRef, VersionFile),
     request: Request<Body>,
 ) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
-    let host = Host::of(&parts)?;
-    state
-        .hosting()
-        .admit_file(host.user_id(), state.steady_millis())?;
+    let publisher = site.publisher(&parts)?;
+    publisher.admit_file(state)?;
     plain(&parts)?;
-    let (site, version, path) = key.split()?;
-    if ContentRule::of(&path).delivery(SiteClass::Account) == Delivery::Refuse {
+    let (version, path) = file.checked()?;
+    if ContentRule::of(&path).delivery(publisher.class()) == Delivery::Refuse {
         return Err(Problem::with_detail(
             ProblemKind::BadRequest,
             "no site can have a file of this type (docs/security/hosting.md, section 7)",
@@ -447,12 +461,12 @@ async fn put_file_inner(
     let length = announced(&parts)?;
     let _files = state.hosting().files()?;
     let draft = draft_id(&version)?;
-    let (reader, wanted) = (host.clone(), version.clone());
-    let site = run(state, move |db| find_version(db, &site, &wanted, &reader)).await?;
+    let (reader, wanted) = (publisher.clone(), version.clone());
+    let site = run(state, move |db| find_version(db, &reader, &wanted)).await?;
     let upload = Upload {
-        _place: state.hosting().begin_upload(host.user_id())?,
+        _place: publisher.begin_upload(state.hosting())?,
         caller: Authentication::of(&parts),
-        host,
+        publisher,
         site: site.id,
         version,
         draft,
@@ -500,36 +514,33 @@ pub async fn put_site_file(
     request: Request<Body>,
 ) -> Response {
     let written = match key {
-        Ok(Path(key)) => put_file_inner(&state, key, request).await,
+        Ok(Path(key)) => put_file(&state, key.split(), request).await,
         Err(_rejected) => Err(no_text()),
     };
     written.unwrap_or_else(IntoResponse::into_response)
 }
 
-async fn delete_file_inner(
+pub(crate) async fn delete_file(
     state: &AppState,
-    key: FileKey,
+    (site, file): (SiteRef, VersionFile),
     request: Request<Body>,
 ) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
-    let host = Host::of(&parts)?;
-    state
-        .hosting()
-        .admit_file(host.user_id(), state.steady_millis())?;
+    let publisher = site.publisher(&parts)?;
+    publisher.admit_file(state)?;
     plain(&parts)?;
-    let (site, version, path) = key.split()?;
+    let (version, path) = file.checked()?;
     let _files = state.hosting().files()?;
     let draft = draft_id(&version)?;
-    let wanted = version.clone();
-    let user_id = host.user_id();
-    // As a write: the session or token has to be there still.
+    let (reader, wanted) = (publisher.clone(), version.clone());
+    // As a write: the session, token or key has to be there still.
     let site = write(state, &parts, move |db| {
         db.check_caller().map_err(failed)?;
-        find_version(db, &site, &wanted, &host)
+        find_version(db, &reader, &wanted)
     })
     .await?;
     free_to_change(&site)?;
-    let place = state.hosting().begin_call(user_id)?;
+    let place = publisher.begin_call(state.hosting())?;
     let state = state.clone();
     let written = to_the_end(async move {
         let _place = place;
@@ -590,7 +601,7 @@ pub async fn delete_site_file(
     request: Request<Body>,
 ) -> Response {
     let written = match key {
-        Ok(Path(key)) => delete_file_inner(&state, key, request).await,
+        Ok(Path(key)) => delete_file(&state, key.split(), request).await,
         Err(_rejected) => Err(no_text()),
     };
     written.unwrap_or_else(IntoResponse::into_response)
@@ -604,12 +615,11 @@ fn file_query(parts: &Parts) -> Result<FileQuery, Problem> {
 
 async fn list_tree(
     state: &AppState,
-    user_id: i64,
+    place: Held,
     tree: Tree,
     query: FileQuery,
 ) -> Result<Response, Problem> {
     let hosting = Arc::clone(state.hosting());
-    let place = hosting.begin_call(user_id)?;
     let page = to_the_end(async move {
         let _place = place;
         let limit = NonZeroUsize::new(query.limit.into()).unwrap_or(NonZeroUsize::MIN);
@@ -631,17 +641,18 @@ async fn list_tree(
     Ok(axum::Json(page).into_response())
 }
 
-async fn version_files(
+pub(crate) async fn version_files(
     state: &AppState,
-    key: VersionKey,
+    (site, version): (SiteRef, String),
     parts: &Parts,
 ) -> Result<Response, Problem> {
-    let host = Host::of(parts)?;
-    let (site, version) = key.split();
+    let publisher = site.publisher(parts)?;
     let draft = draft_id(&version)?;
-    let (query, user_id) = (file_query(parts)?, host.user_id());
-    let _site = run(state, move |db| find_version(db, &site, &version, &host)).await?;
-    list_tree(state, user_id, Tree::Draft(draft), query).await
+    let query = file_query(parts)?;
+    let reader = publisher.clone();
+    let _site = run(state, move |db| find_version(db, &reader, &version)).await?;
+    let place = publisher.begin_call(state.hosting())?;
+    list_tree(state, place, Tree::Draft(draft), query).await
 }
 
 /// `GET /api/v1/sites/{domain}/{name}/versions/{version}/files`.
@@ -672,19 +683,20 @@ pub async fn list_version_files(
     request: Request<Body>,
 ) -> Response {
     let (parts, _body) = request.into_parts();
-    version_files(&state, key, &parts)
+    version_files(&state, key.split(), &parts)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }
 
-async fn site_files(
+pub(crate) async fn site_files(
     state: &AppState,
-    key: SiteKeyPath,
+    site: SiteRef,
     parts: &Parts,
 ) -> Result<Response, Problem> {
-    let host = Host::of(parts)?;
-    let (query, user_id) = (file_query(parts)?, host.user_id());
-    let site = run(state, move |db| find(db, &key, host.whose())).await?;
+    let publisher = site.publisher(parts)?;
+    let query = file_query(parts)?;
+    let reader = publisher.clone();
+    let site = run(state, move |db| reader.find(db)).await?;
     let _files = state.hosting().files()?;
     // What the store has under the name of a site that was never published is not of this site: maybe an older copy of the
     // database was brought back, and somebody else has the name now.
@@ -692,9 +704,10 @@ async fn site_files(
     if !is_published(&site) {
         return Ok(axum::Json(FileList::NONE).into_response());
     }
-    let place =
+    let stored =
         SiteKey::new(site.site_base(), &site.name).map_err(|error| Problem::internal(&error))?;
-    list_tree(state, user_id, Tree::Site(place), query).await
+    let place = publisher.begin_call(state.hosting())?;
+    list_tree(state, place, Tree::Site(stored), query).await
 }
 
 /// `GET /api/v1/sites/{domain}/{name}/files`.
@@ -725,7 +738,7 @@ pub async fn list_site_files(
     request: Request<Body>,
 ) -> Response {
     let (parts, _body) = request.into_parts();
-    site_files(&state, key, &parts)
+    site_files(&state, SiteRef::Named(key), &parts)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }
@@ -763,23 +776,21 @@ async fn make_draft(state: &AppState, site: i64, draft: &DraftId) -> Result<(), 
     Err(no_version())
 }
 
-async fn start_inner(
+pub(crate) async fn start(
     state: &AppState,
-    key: SiteKeyPath,
+    site: SiteRef,
     request: Request<Body>,
 ) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
-    let host = Host::of(&parts)?;
-    state
-        .hosting()
-        .admit_write(host.user_id(), state.now_millis())?;
+    let publisher = site.publisher(&parts)?;
+    publisher.admit_write(state)?;
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     let _files = state.hosting().files()?;
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|error| Problem::internal(&error))?;
     let draft = DraftId::from_bytes(bytes);
-    let place = state.hosting().begin_call(host.user_id())?;
+    let place = publisher.begin_call(state.hosting())?;
     let state = state.clone();
     let started = to_the_end(async move {
         let _place = place;
@@ -791,15 +802,15 @@ async fn start_inner(
         let _room = state.hosting().begin_room(folder).await?;
         let version = draft.as_str().to_owned();
         let (site, started) = write(&state, &parts, move |db| {
-            let before = find(db, &key, host.whose())?;
+            let before = publisher.find(db)?;
             let target = SiteTarget {
                 id: before.id,
                 preconditions: Some(&preconditions),
             };
             let step = db
-                .start_version(target, &version, &host.owner(), &ctx)
+                .start_version(target, &version, publisher.holder(), &ctx)
                 .map_err(failed)?;
-            let (change, site) = stepped(step, || key.unknown())?;
+            let (change, site) = stepped(step, || publisher.unknown())?;
             let answer = written(change.into(), Some(&before), Some(&site), View::Own, &ctx)?;
             Ok((site.id, answer))
         })
@@ -851,31 +862,30 @@ pub async fn start_site_version(
     Path(key): Path<SiteKeyPath>,
     request: Request<Body>,
 ) -> Response {
-    start_inner(&state, key, request)
+    start(&state, SiteRef::Named(key), request)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }
 
-async fn drop_inner(
+pub(crate) async fn drop_version(
     state: &AppState,
-    key: VersionKey,
+    (site, version): (SiteRef, String),
     request: Request<Body>,
 ) -> Result<Response, Problem> {
     let (parts, _body) = request.into_parts();
-    let host = Host::of(&parts)?;
+    let publisher = site.publisher(&parts)?;
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
-    let (key, version) = key.split();
     let answer = write(state, &parts, move |db| {
-        let before = find_version(db, &key, &version, &host)?;
+        let before = find_version(db, &publisher, &version)?;
         let target = SiteTarget {
             id: before.id,
             preconditions: Some(&preconditions),
         };
         let step = db
-            .drop_version(target, &version, host.whose(), &ctx)
+            .drop_version(target, &version, publisher.whose(), &ctx)
             .map_err(failed)?;
-        let (change, site) = stepped(step, || key.unknown())?;
+        let (change, site) = stepped(step, || publisher.unknown())?;
         written(change.into(), Some(&before), Some(&site), View::Own, &ctx)
     })
     .await?;
@@ -913,7 +923,7 @@ pub async fn drop_site_version(
     Path(key): Path<VersionKey>,
     request: Request<Body>,
 ) -> Response {
-    drop_inner(&state, key, request)
+    drop_version(&state, key.split(), request)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }
@@ -921,8 +931,7 @@ pub async fn drop_site_version(
 /// A publish that somebody asks for.
 struct Publish {
     parts: Parts,
-    host: Host,
-    key: SiteKeyPath,
+    publisher: Publisher,
     version: String,
     draft: DraftId,
     preconditions: Preconditions,
@@ -932,14 +941,14 @@ struct Publish {
 
 /// Begins the publish in the database. Without a chosen lifetime a site that needs an end gets the default one.
 fn begin(db: &Database, wanted: &Publish) -> Result<(Site, Change, Site), Problem> {
-    let before = find_version(db, &wanted.key, &wanted.version, &wanted.host)?;
+    let before = find_version(db, &wanted.publisher, &wanted.version)?;
     let target = SiteTarget {
         id: before.id,
         preconditions: Some(&wanted.preconditions),
     };
-    let (owner, ctx) = (wanted.host.owner(), &wanted.ctx);
+    let (holder, ctx) = (wanted.publisher.holder(), &wanted.ctx);
     let begin = |lifetime| {
-        db.begin_publish(target, &wanted.version, lifetime, &owner, ctx)
+        db.begin_publish(target, &wanted.version, lifetime, holder, ctx)
             .map_err(failed)
     };
     let mut step = begin(wanted.lifetime)?;
@@ -947,7 +956,7 @@ fn begin(db: &Database, wanted: &Publish) -> Result<(Site, Change, Site), Proble
         let default = db.lifetimes().map_err(failed)?.default_lifetime;
         step = begin(Some(Lifetime::Preset(default)))?;
     }
-    let (change, site) = stepped(step, || wanted.key.unknown())?;
+    let (change, site) = stepped(step, || wanted.publisher.unknown())?;
     Ok((before, change, site))
 }
 
@@ -955,12 +964,8 @@ fn begin(db: &Database, wanted: &Publish) -> Result<(Site, Change, Site), Proble
 async fn publish(state: AppState, wanted: Publish) -> Result<SiteWritten, Problem> {
     let hosting = Arc::clone(state.hosting());
     let files = hosting.files()?;
-    let (key, version, host) = (
-        wanted.key.clone(),
-        wanted.version.clone(),
-        wanted.host.clone(),
-    );
-    let site = run(&state, move |db| find_version(db, &key, &version, &host)).await?;
+    let (reader, version) = (wanted.publisher.clone(), wanted.version.clone());
+    let site = run(&state, move |db| find_version(db, &reader, &version)).await?;
     if site
         .version
         .as_ref()
@@ -988,10 +993,10 @@ async fn publish(state: AppState, wanted: Publish) -> Result<SiteWritten, Proble
             "the version has no files",
         ));
     }
-    let (ctx, version, unknown) = (
+    let (ctx, version, publisher) = (
         wanted.ctx.clone(),
         wanted.version.clone(),
-        wanted.key.clone(),
+        wanted.publisher.clone(),
     );
     let parts = wanted.parts.clone();
     let (before, change, begun) = write(&state, &parts, move |db| begin(db, &wanted)).await?;
@@ -999,41 +1004,37 @@ async fn publish(state: AppState, wanted: Publish) -> Result<SiteWritten, Proble
         return written(change.into(), Some(&before), Some(&begun), View::Own, &ctx);
     }
     let step = carry_out(&state, files, &begun, &version).await?;
-    let (change, site) = stepped(step, || unknown.unknown())?;
+    let (change, site) = stepped(step, || publisher.unknown())?;
     written(change.into(), Some(&before), Some(&site), View::Own, &ctx)
 }
 
-async fn publish_inner(
+pub(crate) async fn publish_version(
     state: &AppState,
-    key: VersionKey,
+    (site, version): (SiteRef, String),
     request: Request<Body>,
 ) -> Result<Response, Problem> {
     let (parts, body) = request.into_parts();
-    let host = Host::of(&parts)?;
-    state
-        .hosting()
-        .admit_write(host.user_id(), state.now_millis())?;
+    let publisher = site.publisher(&parts)?;
+    publisher.admit_write(state)?;
     let ctx = write_context(state, &parts)?;
     let preconditions = preconditions(&parts.headers)?;
     let request: PublishRequest = parse_body(&parts, body).await?;
-    let (key, version) = key.split();
     let wanted = Publish {
         draft: draft_id(&version)?,
         lifetime: request.chosen(),
         parts,
-        host,
-        key,
+        publisher,
         version,
         preconditions,
         ctx,
     };
-    let place = state.hosting().begin_call(wanted.host.user_id())?;
+    let place = wanted.publisher.begin_call(state.hosting())?;
     let state = state.clone();
-    let published = to_the_end(async move {
+    let online = to_the_end(async move {
         let _place = place;
         publish(state, wanted).await
     });
-    Ok(response(published.await?))
+    Ok(response(online.await?))
 }
 
 /// `POST /api/v1/sites/{domain}/{name}/versions/{version}/publish`.
@@ -1070,7 +1071,7 @@ pub async fn publish_site_version(
     Path(key): Path<VersionKey>,
     request: Request<Body>,
 ) -> Response {
-    publish_inner(&state, key, request)
+    publish_version(&state, key.split(), request)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }

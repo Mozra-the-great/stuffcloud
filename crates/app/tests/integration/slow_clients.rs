@@ -401,8 +401,10 @@ async fn only_what_ends_something_and_the_ways_in_have_a_place_beyond_those_of_t
         .into_parts()
         .1
     {
-        // The health check has places of its own, and whoever has an edit link has no account: a session is nothing there.
-        if !declared.path.starts_with("/api/") || declared.path == "/api/v1/edit-link/text" {
+        // The health check has places of its own, and whoever has an edit link or the key of a site has no account: a session is nothing there.
+        let of_nobody = declared.path == "/api/v1/edit-link/text"
+            || declared.requirement == stuffcloud_core::policy::Requirement::SiteKey;
+        if !declared.path.starts_with("/api/") || of_nobody {
             continue;
         }
         let path = declared

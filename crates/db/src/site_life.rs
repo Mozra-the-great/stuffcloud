@@ -7,28 +7,29 @@
 //!   publishes it, and what has to be deleted before the store deletes it. So after a crash
 //!   [`Database::publishes_to_finish`] and [`Database::site_removals`] say what to repeat, and repeating is safe.
 //! - **A site is addressed by its id** ([`SiteTarget`]), which is never used again: whoever looked at a site cannot hit the
-//!   next one of that name. Whose it is, is checked in the transaction of the write: a call takes the [`SiteOwner`], or
+//!   next one of that name. Whose it is, is checked in the transaction of the write: a call takes the [`SiteHolder`], or
 //!   says with [`Whose`] that everybody's sites are meant.
 //! - **Time deletes nothing for good on one reading of the clock.** Sites end by the clock of now; how long they are kept
 //!   after that is counted by [`GraceClock`] (`instance_state`). A site whose owner could not extend it is not deleted:
 //!   the account is disabled, the zone switched off, or the account may not host there any more. The time starts anew when
-//!   that is over.
+//!   that is over. A site without an account has an end that nobody can move for long, so none of this keeps it (ADR 0083).
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use stuffcloud_core::anonymous_sites::AnonymousSites;
 use stuffcloud_core::hosting::HostingDenial;
 use stuffcloud_core::lifetime::{End, Lifetime, LifetimeError};
 use stuffcloud_core::scope::{Area, Level, Permission, Scopes};
-use stuffcloud_core::site_state::{Event, GraceClock, Life, Moment, Refusal, Version};
+use stuffcloud_core::site_state::{Event, GraceClock, Life, Moment, Refusal, SiteState, Version};
 
 use crate::account_deletion::count_traces;
 use crate::site_conversions::replace_content;
 use crate::sites::{
-    SITE_KIND, Site, SiteHost, SiteOwner, SiteTarget, SiteUsage, SiteVersion, Whose,
-    answers_unless_refused, audit_site, decide, delete_in, find, lifetimes, mark_filling,
-    remove_files, select, select_readable, unmark_filling, zone_of,
+    SITE_KIND, Site, SiteHolder, SiteOwner, SiteTarget, SiteUsage, SiteVersion, Whose,
+    anonymous_sites, answers_unless_refused, audit_site, decide, delete_in, find, lifetimes,
+    mark_filling, remove_files, select, select_readable, unmark_filling, zone_of,
 };
 use crate::store::{Change, WriteContext, audit, finish};
 use crate::{Database, DbError};
@@ -196,10 +197,27 @@ pub(crate) fn site_of(conn: &Connection, id: i64) -> Result<Option<Site>, DbErro
 pub(crate) fn grant(
     conn: &Connection,
     site: &Site,
-    owner: &SiteOwner<'_>,
+    owner: &SiteHolder<'_>,
 ) -> Result<Result<bool, HostingDenial>, DbError> {
-    let host = SiteHost::from(*owner);
-    Ok(decide(conn, &zone_of(conn, site)?, &host, site.visibility)?.map(|grant| grant.permanent))
+    let zone = zone_of(conn, site)?;
+    Ok(decide(conn, &zone, &owner.host(), site.visibility)?.map(|grant| grant.permanent))
+}
+
+/// The end that somebody with the key of a site gives it at `now` (ADR 0083). Without a `lifetime` it is the default of the server, cut to
+/// what is left of the time of the site.
+///
+/// The time counts from when the site was first online. One that was taken offline before that has only the time since it was made, so
+/// that it is not kept for good either.
+fn keyed_end(
+    conn: &Connection,
+    site: &Site,
+    lifetime: Option<Lifetime>,
+    now: i64,
+) -> Result<Result<End, LifetimeError>, DbError> {
+    let since = site
+        .first_published_at
+        .or_else(|| (site.state != SiteState::Draft).then_some(site.created_at));
+    Ok(anonymous_sites(conn)?.end(&lifetimes(conn)?, lifetime, since, now))
 }
 
 /// The audit action of a transition; `None` for a start or an attempt, which only the version on its way in takes part in. An
@@ -381,10 +399,11 @@ fn batch(
 }
 
 /// Deletes the sites whose grace began at `kept_since` or before, `limit` at most, except those whose owner could not extend
-/// them now.
+/// them now. For the sites without an account the second time counts, and whether their zone is switched on does not: they end whatever happens
+/// (ADR 0083).
 fn delete_over(
     tx: &Transaction<'_>,
-    kept_since: i64,
+    (kept_since, nobodys): (i64, i64),
     limit: NonZeroU32,
     settled: &mut Settled,
     ctx: &WriteContext,
@@ -396,12 +415,15 @@ fn delete_over(
     let scopes = Scopes::of([Permission::new(Area::Sites, Level::Write)]);
     let mut after = 0;
     while settled.deleted < full {
-        let over = batch(
+        let (sites, unreadable) = select_readable(
             tx,
-            "s.grace_from <= ?3 AND z.enabled = 1
-             AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = s.owner_id AND u.disabled_at IS NOT NULL)",
-            (after, limit, kept_since),
+            "WHERE s.id > ?1 AND CASE WHEN s.owner_id IS NULL THEN s.grace_from <= ?4
+                   ELSE s.grace_from <= ?3 AND z.enabled = 1
+                        AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = s.owner_id AND u.disabled_at IS NOT NULL)
+                   END ORDER BY s.id LIMIT ?2",
+            params![after, limit.get(), kept_since, nobodys],
         )?;
+        let over = SiteBatch { sites, unreadable };
         let Some(last) = over.last().filter(|last| moves_on(after, *last)) else {
             break;
         };
@@ -420,7 +442,7 @@ fn delete_over(
                         user_id,
                         scopes: &scopes,
                     };
-                    let allowed = match grant(tx, &site, &owner) {
+                    let allowed = match grant(tx, &site, &SiteHolder::Account(owner)) {
                         Ok(decision) => Some(decision.is_ok()),
                         // Nobody knows who may host there. The sites of other zones are settled all the same.
                         Err(DbError::Corrupt(_what)) => None,
@@ -461,14 +483,20 @@ impl Database {
     /// # Errors
     ///
     /// As [`Database::may_host`]. Every refusal is an outcome.
-    pub fn start_version<'t>(
+    pub fn start_version<'t, 'o>(
         &self,
         target: impl Into<SiteTarget<'t>>,
         draft: &str,
-        owner: &SiteOwner<'_>,
+        owner: impl Into<SiteHolder<'o>>,
         ctx: &WriteContext,
     ) -> Result<SiteStep, DbError> {
-        self.start(&target.into(), draft, Event::StartVersion, owner, ctx)
+        self.start(
+            &target.into(),
+            draft,
+            Event::StartVersion,
+            &owner.into(),
+            ctx,
+        )
     }
 
     /// As [`Database::start_version`], for an archive that is unpacked into the version ([`Version::Filling`]): nobody else changes or
@@ -484,7 +512,13 @@ impl Database {
         owner: &SiteOwner<'_>,
         ctx: &WriteContext,
     ) -> Result<SiteStep, DbError> {
-        self.start(&target.into(), draft, Event::StartFilling, owner, ctx)
+        self.start(
+            &target.into(),
+            draft,
+            Event::StartFilling,
+            &owner.into(),
+            ctx,
+        )
     }
 
     fn start(
@@ -492,13 +526,13 @@ impl Database {
         target: &SiteTarget<'_>,
         draft: &str,
         event: Event,
-        owner: &SiteOwner<'_>,
+        owner: &SiteHolder<'_>,
         ctx: &WriteContext,
     ) -> Result<SiteStep, DbError> {
         let id = target.id;
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let site = match find(&tx, target, Whose::Account(owner.user_id()))? {
+        let site = match find(&tx, target, owner.whose())? {
             Ok(site) => site,
             Err(refused) => return Ok(refused),
         };
@@ -693,28 +727,30 @@ impl Database {
     ///
     /// `lifetime` gives the site a new end, counted from now; `None` keeps the one it has, which is refused for a site
     /// that was never published or is over. The site gets the new end with the version: a publish that fails leaves it
-    /// the old one. Whoever sets another end meanwhile ([`Database::set_lifetime`]) is heard.
+    /// the old one. Whoever sets another end meanwhile ([`Database::set_lifetime`]) is heard. With the key of a site without an account `None`
+    /// is never refused for the end: such a site gets the default one, within what the settings group `anonymous-sites` allows.
     ///
     /// # Errors
     ///
     /// As [`Database::may_host`], and [`DbError::Corrupt`] when the settings group `lifetimes` cannot be read. Every
     /// refusal is an outcome.
-    pub fn begin_publish<'t>(
+    pub fn begin_publish<'t, 'o>(
         &self,
         target: impl Into<SiteTarget<'t>>,
         draft: &str,
         lifetime: Option<Lifetime>,
-        owner: &SiteOwner<'_>,
+        owner: impl Into<SiteHolder<'o>>,
         ctx: &WriteContext,
     ) -> Result<SiteStep, DbError> {
+        let owner = owner.into();
         let target = target.into();
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let site = match find(&tx, &target, Whose::Account(owner.user_id()))? {
+        let site = match find(&tx, &target, owner.whose())? {
             Ok(site) => site,
             Err(refused) => return Ok(refused),
         };
-        let permanent = match grant(&tx, &site, owner)? {
+        let permanent = match grant(&tx, &site, &owner)? {
             Ok(permanent) => permanent,
             Err(denial) => return Ok(SiteStep::Denied(denial)),
         };
@@ -724,12 +760,24 @@ impl Database {
         if site.has_whole_version() {
             return Ok(SiteStep::Refused(Refusal::Text));
         }
-        let end = match lifetime {
-            None => None,
-            Some(chosen) => match lifetimes(&tx)?.end(chosen, permanent, ctx.now) {
-                Ok(end) => Some(end),
-                Err(error) => return Ok(SiteStep::Lifetime(error)),
-            },
+        let at = Moment {
+            now: ctx.now,
+            grace: 0,
+        };
+        let needs_end =
+            || site.life().after(Event::BeginPublish { end: None }, at) == Err(Refusal::NeedsEnd);
+        let end = match (owner, lifetime) {
+            (SiteHolder::Key(_), chosen) if chosen.is_some() || needs_end() => {
+                Some(keyed_end(&tx, &site, chosen, ctx.now)?)
+            }
+            (SiteHolder::Account(_), Some(chosen)) => {
+                Some(lifetimes(&tx)?.end(chosen, permanent, ctx.now))
+            }
+            (_owner, _none) => None,
+        };
+        let end = match end.transpose() {
+            Ok(end) => end,
+            Err(error) => return Ok(SiteStep::Lifetime(error)),
         };
         let step = step(&tx, site, Event::BeginPublish { end }, ctx)?;
         close(tx, step, ctx)
@@ -835,20 +883,21 @@ impl Database {
     /// # Errors
     ///
     /// As [`Database::may_host`]. Every refusal is an outcome.
-    pub fn put_site_up<'t>(
+    pub fn put_site_up<'t, 'o>(
         &self,
         target: impl Into<SiteTarget<'t>>,
-        owner: &SiteOwner<'_>,
+        owner: impl Into<SiteHolder<'o>>,
         ctx: &WriteContext,
     ) -> Result<SiteStep, DbError> {
+        let owner = owner.into();
         let target = target.into();
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let site = match find(&tx, &target, Whose::Account(owner.user_id()))? {
+        let site = match find(&tx, &target, owner.whose())? {
             Ok(site) => site,
             Err(refused) => return close_served(tx, refused, ctx),
         };
-        if let Err(denial) = grant(&tx, &site, owner)? {
+        if let Err(denial) = grant(&tx, &site, &owner)? {
             return Ok(SiteStep::Denied(denial));
         }
         let step = step(&tx, site, Event::PutUp, ctx)?;
@@ -861,25 +910,30 @@ impl Database {
     /// # Errors
     ///
     /// As [`Database::begin_publish`]. Every refusal is an outcome.
-    pub fn set_lifetime<'t>(
+    pub fn set_lifetime<'t, 'o>(
         &self,
         target: impl Into<SiteTarget<'t>>,
         lifetime: Lifetime,
-        owner: &SiteOwner<'_>,
+        owner: impl Into<SiteHolder<'o>>,
         ctx: &WriteContext,
     ) -> Result<SiteStep, DbError> {
+        let owner = owner.into();
         let target = target.into();
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let site = match find(&tx, &target, Whose::Account(owner.user_id()))? {
+        let site = match find(&tx, &target, owner.whose())? {
             Ok(site) => site,
             Err(refused) => return close_served(tx, refused, ctx),
         };
-        let permanent = match grant(&tx, &site, owner)? {
+        let permanent = match grant(&tx, &site, &owner)? {
             Ok(permanent) => permanent,
             Err(denial) => return Ok(SiteStep::Denied(denial)),
         };
-        let end = match lifetimes(&tx)?.end(lifetime, permanent, ctx.now) {
+        let end = match owner {
+            SiteHolder::Key(_) => keyed_end(&tx, &site, Some(lifetime), ctx.now)?,
+            SiteHolder::Account(_) => lifetimes(&tx)?.end(lifetime, permanent, ctx.now),
+        };
+        let end = match end {
             Ok(end) => end,
             Err(error) => return Ok(SiteStep::Lifetime(error)),
         };
@@ -946,7 +1000,10 @@ impl Database {
         match lifetimes(&tx) {
             Ok(lifetimes) => {
                 let kept_since = clock.shows.saturating_sub(lifetimes.grace_ms());
-                delete_over(&tx, kept_since, limit, &mut settled, &ctx)?;
+                let nobodys = clock
+                    .shows
+                    .saturating_sub(AnonymousSites::grace_ms(&lifetimes));
+                delete_over(&tx, (kept_since, nobodys), limit, &mut settled, &ctx)?;
             }
             Err(DbError::Corrupt(_what)) => settled.settings_broken = true,
             Err(error) => return Err(error),
@@ -1067,18 +1124,21 @@ impl Database {
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn hosting_usage(&self, user_id: i64) -> Result<HostingUsage, DbError> {
-        hosting_usage(&*self.lock()?, user_id)
+        hosting_usage(&*self.lock()?, Some(user_id))
     }
 }
 
-/// See [`Database::hosting_usage`].
-pub(crate) fn hosting_usage(conn: &Connection, user_id: i64) -> Result<HostingUsage, DbError> {
+/// See [`Database::hosting_usage`]. `None`: all sites without an account.
+pub(crate) fn hosting_usage(
+    conn: &Connection,
+    user_id: Option<i64>,
+) -> Result<HostingUsage, DbError> {
     // `total` instead of `sum` would never fail, but counts in floating point.
     let numbers: [i64; 5] = conn.query_row(
         "SELECT count(*), count(d.site_id), coalesce(sum(s.bytes + coalesce(d.bytes, 0)), 0),
                 coalesce(sum(s.files + coalesce(d.files, 0)), 0),
                 coalesce(sum(s.folders + coalesce(d.folders, 0)), 0)
-         FROM sites s LEFT JOIN site_drafts d ON d.site_id = s.id WHERE s.owner_id = ?1",
+         FROM sites s LEFT JOIN site_drafts d ON d.site_id = s.id WHERE s.owner_id IS ?1",
         [user_id],
         |row| {
             Ok([

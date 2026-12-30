@@ -649,16 +649,16 @@ fn a_reminder_before_the_end() {
     let _pass = app.pass();
     let _pass = app.run(DAY / 2 - 1);
     let due = |app: &App, round| app.db.due_factor_reminders(round, 10, app.now).unwrap();
-    assert!(due(&app, Round::First).is_empty());
+    assert_eq!(due(&app, Round::First), Vec::<i64>::new());
     assert_eq!(app.db.begin_factor_reminder(alice, app.now).unwrap(), None);
     let _pass = app.run(1);
     assert_eq!(due(&app, Round::First), [alice]);
-    assert!(due(&app, Round::Again).is_empty());
-    assert!(
+    assert_eq!(due(&app, Round::Again), Vec::<i64>::new());
+    assert_eq!(
         app.db
             .due_factor_reminders(Round::First, 0, app.now)
-            .unwrap()
-            .is_empty()
+            .unwrap(),
+        Vec::<i64>::new()
     );
     let first = app
         .db
@@ -668,7 +668,7 @@ fn a_reminder_before_the_end() {
     assert_eq!((first.user_id, first.failures), (alice, 0));
     assert_eq!(first.until, app.now + DAY / 2);
     // Nobody else makes the same attempt.
-    assert!(due(&app, Round::First).is_empty());
+    assert_eq!(due(&app, Round::First), Vec::<i64>::new());
     assert_eq!(app.db.begin_factor_reminder(alice, app.now).unwrap(), None);
     let retry_at = app.now + 1;
     app.db
@@ -676,7 +676,7 @@ fn a_reminder_before_the_end() {
         .unwrap();
     assert!(due(&app, Round::Again).is_empty(), "not yet");
     app.now = retry_at;
-    assert!(due(&app, Round::First).is_empty());
+    assert_eq!(due(&app, Round::First), Vec::<i64>::new());
     assert_eq!(due(&app, Round::Again), [alice]);
     let second = app
         .db

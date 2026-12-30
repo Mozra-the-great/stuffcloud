@@ -521,6 +521,21 @@ fn no_end_is_later_than_the_time_of_the_site() {
     assert_eq!(scene.begin(id, 4, None, most), late);
 }
 
+/// A new version of a site that is online leaves its end alone, unless it brings one of its own.
+#[test]
+fn a_new_version_keeps_the_end_of_a_site_that_is_online() {
+    let scene = Scene::new();
+    let id = scene.site(1, NOW);
+    let chosen = NOW + 2 * DAY;
+    let first = scene.publish(id, 1, Some(Lifetime::Until(chosen)), NOW);
+    assert_eq!(first.expires_at, Some(chosen));
+    let second = scene.publish(id, 2, None, NOW + HOUR);
+    assert_eq!(second.expires_at, Some(chosen));
+    let other = Some(Lifetime::Until(chosen + DAY));
+    let third = scene.publish(id, 3, other, NOW + 2 * HOUR);
+    assert_eq!(third.expires_at, Some(chosen + DAY));
+}
+
 /// One that was taken offline while it was published for the first time was never online, and still has no time without an end.
 #[test]
 fn a_site_that_was_never_online_has_its_time_too() {

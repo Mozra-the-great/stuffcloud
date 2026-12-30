@@ -267,7 +267,7 @@ async fn a_site_without_an_account_from_its_start_to_its_end() {
 
     let down = holder.act(app, "take-down").await;
     assert_eq!(down.json()["resource"]["meta"]["state"], "unpublished");
-    assert!(hosted.routes().is_empty());
+    assert_eq!(hosted.routes(), Vec::<String>::new());
     let up = holder.act(app, "put-up").await;
     assert_eq!(up.json()["resource"]["meta"]["state"], "published");
     assert_eq!(hosted.routes().len(), 1);
@@ -279,7 +279,7 @@ async fn a_site_without_an_account_from_its_start_to_its_end() {
     let gone = holder.ask(app, Method::DELETE, SITE, None).await;
     assert_eq!(gone.json()["result"], "deleted");
     assert!(gone.json().get("resource").is_none());
-    assert!(hosted.routes().is_empty());
+    assert_eq!(hosted.routes(), Vec::<String>::new());
     let after = holder.ask(app, Method::GET, SITE, None).await;
     let _problem = after.problem(401, "unauthenticated");
     hosted.keep_store().await;
@@ -555,7 +555,7 @@ async fn no_such_site_stays() {
     // Over: offline, and gone with its key a day later.
     app.clock.advance(20 * DAY);
     keep_time(&app.state).await.unwrap();
-    assert!(hosted.routes().is_empty());
+    assert_eq!(hosted.routes(), Vec::<String>::new());
     assert_eq!(holder.meta(app).await["state"], "expired");
     let _problem = holder
         .lifetime(app, "1d")
@@ -700,7 +700,7 @@ async fn the_sites_go_offline_with_the_switch_of_the_zone() {
         let (holder, version) = with_two_versions(app, &visitor).await;
         assert_eq!(hosted.routes().len(), 1);
         switch(&hosted, &closed).await;
-        assert!(hosted.routes().is_empty());
+        assert_eq!(hosted.routes(), Vec::<String>::new());
         let upload = holder.upload(app, &version, "a.txt", b"a".to_vec()).await;
         let publish = holder.publish_version(app, &version, json!({})).await;
         let longer = holder.lifetime(app, "7d").await;

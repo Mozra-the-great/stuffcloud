@@ -22,15 +22,15 @@ use crate::passkeys;
 use crate::provider::{Key, b64, signed};
 use crate::second_factor::{PASSWORD, post, rotated};
 
-const SETTINGS: &str = "/api/v1/settings/oidc";
+pub(crate) const SETTINGS: &str = "/api/v1/settings/oidc";
 const OPTIONS: &str = "/api/v1/auth/oidc/options";
 const LOGIN: &str = "/api/v1/auth/oidc";
 const ACCOUNT: &str = "/api/v1/auth/oidc/account";
-const STEP_UP_OPTIONS: &str = "/api/v1/auth/step-up/oidc/options";
-const STEP_UP: &str = "/api/v1/auth/step-up/oidc";
-const IDENTITIES: &str = "/api/v1/account/identities";
+pub(crate) const STEP_UP_OPTIONS: &str = "/api/v1/auth/step-up/oidc/options";
+pub(crate) const STEP_UP: &str = "/api/v1/auth/step-up/oidc";
+pub(crate) const IDENTITIES: &str = "/api/v1/account/identities";
 const LINK_OPTIONS: &str = "/api/v1/account/identities/options";
-const PASSPHRASE: &str = "an old passphrase";
+pub(crate) const PASSPHRASE: &str = "an old passphrase";
 
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<Vec<u8>>>);
@@ -55,17 +55,17 @@ impl<'w> MakeWriter<'w> for Log {
 }
 
 /// An app with single sign-on through a provider of its own.
-struct Sso {
-    app: TestApp,
-    provider: FakeProvider,
-    admin: Browser,
+pub(crate) struct Sso {
+    pub(crate) app: TestApp,
+    pub(crate) provider: FakeProvider,
+    pub(crate) admin: Browser,
     log: Log,
     /// Every test here listens on its thread, so none hides the call sites from the others (#262).
     _listening: tracing::subscriber::DefaultGuard,
 }
 
 /// A browser that began a login: its cookie and the address it was sent to.
-struct Begun {
+pub(crate) struct Begun {
     headers: Vec<(String, String)>,
     address: String,
 }
@@ -141,12 +141,12 @@ impl Sso {
         sso
     }
 
-    async fn new() -> Self {
+    pub(crate) async fn new() -> Self {
         Self::with(Duration::from_secs(5), |_settings| {}).await
     }
 
     /// Groups give roles.
-    async fn with_roles() -> Self {
+    pub(crate) async fn with_roles() -> Self {
         Self::with(Duration::from_secs(5), |settings| {
             settings["groups_claim"] = json!("groups");
             settings["roles"] = json!([
@@ -157,7 +157,7 @@ impl Sso {
         .await
     }
 
-    fn settings(&self) -> Value {
+    pub(crate) fn settings(&self) -> Value {
         json!({
             "name": "Login of the example",
             "issuer": self.provider.issuer,
@@ -170,7 +170,7 @@ impl Sso {
         })
     }
 
-    async fn configure(&self, settings: &Value) -> Reply {
+    pub(crate) async fn configure(&self, settings: &Value) -> Reply {
         let id = self.admin.session.user.id;
         let headers = self.app.session_for(id).write_headers();
         self.app
@@ -194,7 +194,7 @@ impl Sso {
     }
 
     /// A whole login of a person whose token says `claims`.
-    async fn log_in(&self, claims: &Value) -> (Begun, Reply) {
+    pub(crate) async fn log_in(&self, claims: &Value) -> (Begun, Reply) {
         let begun = self.begin().await;
         let answer = self.provider.log_in(&begun.address, claims);
         let reply = post(&self.app, LOGIN, &begun.headers, Some(&answer)).await;
@@ -202,7 +202,7 @@ impl Sso {
     }
 
     /// The account of a login that worked.
-    async fn enters(&self, claims: &Value) -> Browser {
+    pub(crate) async fn enters(&self, claims: &Value) -> Browser {
         let (_begun, reply) = self.log_in(claims).await;
         assert_eq!(reply.status, 200, "{}", reply.text());
         browser_of(&self.app, &reply).await
@@ -214,7 +214,7 @@ impl Sso {
     }
 
     /// Begins with a session and logs in to the provider.
-    async fn answer_for(&self, path: &str, browser: &Browser, claims: &Value) -> Value {
+    pub(crate) async fn answer_for(&self, path: &str, browser: &Browser, claims: &Value) -> Value {
         let reply = post(&self.app, path, &browser.write_headers(), None).await;
         assert_eq!(reply.status, 200, "{}", reply.text());
         assert_eq!(reply.set_cookies(), [""; 0]);
@@ -226,7 +226,7 @@ impl Sso {
     }
 
     /// Links after a new login at the provider, when `claims` do not say otherwise.
-    async fn link(&self, browser: &Browser, claims: &Value) -> Reply {
+    pub(crate) async fn link(&self, browser: &Browser, claims: &Value) -> Reply {
         let mut now = json!({"auth_time": self.provider.now()});
         for (name, value) in claims.as_object().unwrap() {
             now[name] = value.clone();
@@ -246,7 +246,7 @@ impl Sso {
     }
 
     /// Links an account made here, and gives the browser its new tokens.
-    async fn linked(&self, name: &str, role: Role, subject: &str) -> (i64, Browser) {
+    pub(crate) async fn linked(&self, name: &str, role: Role, subject: &str) -> (i64, Browser) {
         let user = account(&self.app, name, None, role).await;
         let browser = self.app.session_for(user.id);
         let reply = self.link(&browser, &json!({"sub": subject})).await;
@@ -259,7 +259,7 @@ impl Sso {
     }
 
     /// The audit rows with this action: actor, kind and key.
-    fn rows(&self, action: &str) -> Vec<(Option<String>, String, String)> {
+    pub(crate) fn rows(&self, action: &str) -> Vec<(Option<String>, String, String)> {
         let log = self.app.db.audit_log().unwrap().into_iter();
         log.filter(|row| row.action == action)
             .map(|row| (row.actor, row.kind, row.key))
@@ -278,7 +278,7 @@ impl Sso {
 }
 
 /// The browser that has the cookies of an answer.
-async fn browser_of(app: &TestApp, reply: &Reply) -> Browser {
+pub(crate) async fn browser_of(app: &TestApp, reply: &Reply) -> Browser {
     let value = |name: &str| {
         let set = reply
             .set_cookies()

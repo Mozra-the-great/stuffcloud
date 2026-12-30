@@ -54,6 +54,12 @@ export const ADMIN_PAGES: readonly AdminPage[] = [
     load: () => import('./pages/SingleSignOn.svelte'),
   },
   {
+    id: 'provider-only',
+    title: 'admin.provider.title',
+    about: 'admin.provider.about',
+    load: () => import('./pages/ProviderOnly.svelte'),
+  },
+  {
     id: 'invitations',
     title: 'admin.invite.title',
     about: 'admin.invite.about',

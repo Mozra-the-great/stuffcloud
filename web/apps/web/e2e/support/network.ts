@@ -145,6 +145,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/admin/sign-up',
   '/admin/second-factor',
   '/admin/single-sign-on',
+  '/admin/provider-only',
   '/admin/invitations',
   '/admin/reset-link',
   '/admin/mail',
@@ -195,6 +196,8 @@ const WITH_FILES = '?files=true';
 const PEOPLE = `${API_PREFIX}admin/users`;
 const PERSON = /^\/api\/v1\/admin\/users\/[a-z0-9._-]+$/;
 const PEOPLE_PAGE = '/admin/users';
+/** How one of them can sign in (ADR 0081). */
+const PERSON_SIGN_IN = /^\/api\/v1\/admin\/users\/[a-z0-9._-]+\/sign-in$/;
 /** The sessions of one of them, and what may end with them (#512). */
 const PERSON_SESSIONS = /^\/api\/v1\/admin\/users\/[a-z0-9._-]+\/sessions$/;
 const SIGN_OUT_ALONG: ReadonlySet<string> = new Set([
@@ -265,6 +268,7 @@ function isDryRun(request: RecordedRequest, { pathname, search }: URL, page: URL
     ? pathname.startsWith(SETTINGS_PREFIX) ||
         pathname === REWRAP ||
         PERSON.test(pathname) ||
+        PERSON_SIGN_IN.test(pathname) ||
         SERVICE_ACCOUNT.test(pathname) ||
         ZONE.test(pathname) ||
         TOKENS_CALL.test(pathname) ||

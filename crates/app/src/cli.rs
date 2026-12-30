@@ -132,6 +132,10 @@
 //! stuffcloud-app user release <login> [--dry-run]
 //!                            the whole time to set up a second factor again, for an account that is locked because that time
 //!                            is over (#566, ADR 0080); its sessions from before end
+//! stuffcloud-app user sign-in <login> [any|provider-only [--dry-run]]
+//!                            how the person logs in (#526, ADR 0081): provider-only removes the password, the passkeys, the
+//!                            authenticator app and the reset link for good and leaves the sign-in provider; any lifts that, and
+//!                            reset-link then gives the account a password: the way back when the provider is gone
 //! stuffcloud-app invitation list
 //! stuffcloud-app invitation create [--email <address>] [--hours <n>]
 //! stuffcloud-app invitation revoke <id>
@@ -184,7 +188,7 @@ use crate::edge_file::{lacks_edge, lends_own_group, others_may_write};
 use crate::hosting::Hosting;
 use crate::invitations::{Issued, issue_reset_link};
 use crate::mail::{Delivery, Mailer, QUEUE_CAPACITY};
-use crate::maintenance::{PURGE_INTERVAL, spawn_purger};
+use crate::maintenance::{PURGE_INTERVAL, forget_future_logins, spawn_purger};
 use crate::password::{Blocklist, Passwords};
 use crate::problem::Problem;
 use crate::report_files::{ReportFiles, TAKE_EVERY, spawn_report_keeper};
@@ -213,7 +217,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | caddyfile | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | session list <login> | session end <login> <id> | session end-all <login> [--revoke-tokens] [--end-edit-links] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | user release <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | limits get <login> | limits put <login> [--dry-run] < <document> | usage list [--after <next>] [--limit <n>] | usage disk | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | zone held-names <domain> [--after <name>] [--limit <n>] | zone release-name <domain> <name> [--former-app] [--dry-run] | site list [--after <id>] [--limit <n>] [--hosting allowed|lost] | site get <id> | site take-down <id> [--dry-run] | site delete <id> [--dry-run] | site set-password <id> [--dry-run] < <document> | site remove-password <id> [--dry-run] | site set-edit-link <id> [--dry-run] | site remove-edit-link <id> [--dry-run] | site replace-keys [--dry-run] | site settle-texts read [--dry-run] | site settle-texts unread [--dry-run] | site check-archive <file> | report list [--state open|handled] [--after <id>] [--limit <n>] | report get <id> | report handle <id> [--dry-run] < <document> | site-block list [--after <id>] [--limit <n>] | site-block remove <id> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]\n\nsettings put texts: texts above 2000 text_kilobytes need more memory of the server, up to 40 MB for each 1000 more";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | caddyfile | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | session list <login> | session end <login> <id> | session end-all <login> [--revoke-tokens] [--end-edit-links] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | user release <login> [--dry-run] | user sign-in <login> [any|provider-only [--dry-run]] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | limits get <login> | limits put <login> [--dry-run] < <document> | usage list [--after <next>] [--limit <n>] | usage disk | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | zone held-names <domain> [--after <name>] [--limit <n>] | zone release-name <domain> <name> [--former-app] [--dry-run] | site list [--after <id>] [--limit <n>] [--hosting allowed|lost] | site get <id> | site take-down <id> [--dry-run] | site delete <id> [--dry-run] | site set-password <id> [--dry-run] < <document> | site remove-password <id> [--dry-run] | site set-edit-link <id> [--dry-run] | site remove-edit-link <id> [--dry-run] | site replace-keys [--dry-run] | site settle-texts read [--dry-run] | site settle-texts unread [--dry-run] | site check-archive <file> | report list [--state open|handled] [--after <id>] [--limit <n>] | report get <id> | report handle <id> [--dry-run] < <document> | site-block list [--after <id>] [--limit <n>] | site-block remove <id> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]\n\nsettings put texts: texts above 2000 text_kilobytes need more memory of the server, up to 40 MB for each 1000 more";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -1323,6 +1327,19 @@ async fn answer_requests(listener: TcpListener, state: AppState) {
     connections::serve(listener, server::router(state), connections, stop).await;
 }
 
+/// What the app writes down once it listens and before its first answer.
+async fn note_start(state: &AppState) -> Result<(), String> {
+    let app_host = state.auth().app_origin.host().to_owned();
+    let now = state.now_millis();
+    state
+        .db(move |db| db.hold_app_address(&app_host, now))
+        .await
+        .map_err(|_logged| "cannot note the address of the app".to_owned())?;
+    // A login from a clock that was ahead must not count because its time came.
+    forget_future_logins(state).await;
+    Ok(())
+}
+
 /// Opens and migrates the database, runs the bootstrap, then serves until SIGTERM or
 /// Ctrl+C.
 ///
@@ -1414,12 +1431,7 @@ pub fn start(config: &Config) -> Result<(), String> {
             })
             .map_err(|error| format!("cannot listen on {listen}: {error}"))?;
         // Only now: a start that fails, for example with a mistyped address, must not hold that address (#477).
-        let app_host = state.auth().app_origin.host().to_owned();
-        let now = state.now_millis();
-        state
-            .db(move |db| db.hold_app_address(&app_host, now))
-            .await
-            .map_err(|_logged| "cannot note the address of the app".to_owned())?;
+        note_start(&state).await?;
         tracing::info!(target: "stuffcloud::server", listen = %address, "listening");
         // One of them opens the storage of the sites, which can take long; only what needs it waits for that.
         let _keepers = spawn_keepers(&state);

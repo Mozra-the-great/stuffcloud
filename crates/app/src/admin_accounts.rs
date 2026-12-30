@@ -28,6 +28,7 @@ use stuffcloud_db::{
 use utoipa::ToSchema;
 
 use crate::access::{LAST_ADMIN, OWN_ACCOUNT};
+use crate::account_sign_in::access_until;
 use crate::hosting_loss::{SitesLosingDocument, SitesReturningDocument};
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::resource::{
@@ -80,6 +81,14 @@ pub struct AdminAccountMeta {
     /// Whether the account is locked because that time is over, until somebody releases it
     /// (`POST .../second-factor/release`). An admin whose time is over is not while no other admin could release them.
     pub second_factor_overdue: bool,
+    /// Since when the account logs in through the sign-in provider only (`PUT .../sign-in`, ADR 0081; RFC 3339, UTC). Absent when it does
+    /// not have to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_only_since: Option<String>,
+    /// Only then: until when its sessions and API tokens work without another login there (RFC 3339, UTC). A time that has passed:
+    /// they do not. Absent when it has not logged in there yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_access_until: Option<String>,
 }
 
 /// A person's account as `GET` returns it.
@@ -210,6 +219,11 @@ fn document(account: &AccountDetails, now: i64) -> Result<AdminAccountDocument, 
             second_factor_overdue: account
                 .factor_deadline
                 .is_some_and(|deadline| deadline.locked),
+            provider_only_since: account
+                .provider_access
+                .map(|access| rfc3339(access.since))
+                .transpose()?,
+            provider_access_until: access_until(account.provider_access, now)?,
         },
     })
 }

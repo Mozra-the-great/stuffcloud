@@ -55,6 +55,10 @@ has none (settings group `second-factor`, ADR 0077). Every other route answers 4
 then, and an API token of such an account passes public routes only. `until locked`: only as long as the account has
 time to set one up (`deadline_days`, ADR 0080); after that the answer is 403 `second-factor-overdue`.
 
+An account that logs in through the provider only (`PUT /api/v1/admin/users/{login}/sign-in`, ADR 0081) can be used for
+`access_days` after its last login there (settings group `provider-only`). Then its sessions are over, and its API
+tokens pass public routes only: every other one answers 403 `provider-login-required` until the next login.
+
 | Method | Path | Requirement | Body | Without the factor |
 |---|---|---|---|---|
 | DELETE | `/api/v1/account` | `account:write` with step-up | none | until locked |
@@ -114,6 +118,8 @@ time to set one up (`deadline_days`, ADR 0080); after that the answer is 403 `se
 | POST | `/api/v1/admin/users/{login}/password-reset` | `admin:users:write` with step-up | none | no |
 | POST | `/api/v1/admin/users/{login}/second-factor/release` | `admin:users:write` with step-up | none | no |
 | DELETE | `/api/v1/admin/users/{login}/sessions` | `admin:users:write` with step-up | none | no |
+| GET | `/api/v1/admin/users/{login}/sign-in` | `admin:users:read` | none | no |
+| PUT | `/api/v1/admin/users/{login}/sign-in` | `admin:users:write` with step-up | 16 KiB | no |
 | DELETE | `/api/v1/admin/users/{login}/tokens` | `admin:tokens:write` | none | no |
 | GET | `/api/v1/admin/users/{login}/tokens` | `admin:tokens:read` | none | no |
 | DELETE | `/api/v1/admin/users/{login}/tokens/{name}` | `admin:tokens:write` | none | no |
@@ -158,6 +164,9 @@ time to set one up (`deadline_days`, ADR 0080); after that the answer is 403 `se
 | DELETE | `/api/v1/settings/oidc` | `admin:settings:write` with step-up | none | no |
 | GET | `/api/v1/settings/oidc` | `admin:settings:read` | none | no |
 | PUT | `/api/v1/settings/oidc` | `admin:settings:write` with step-up | 256 KiB | no |
+| DELETE | `/api/v1/settings/provider-only` | `admin:settings:write` with step-up | none | no |
+| GET | `/api/v1/settings/provider-only` | `admin:settings:read` | none | no |
+| PUT | `/api/v1/settings/provider-only` | `admin:settings:write` with step-up | 16 KiB | no |
 | DELETE | `/api/v1/settings/quotas` | `admin:settings:write` | none | no |
 | GET | `/api/v1/settings/quotas` | `admin:settings:read` | none | no |
 | PUT | `/api/v1/settings/quotas` | `admin:settings:write` | 16 KiB | no |

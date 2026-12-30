@@ -368,4 +368,28 @@ test.describe('the account and the provider', () => {
     await page.getByRole('link', { name: 'Back', exact: true }).click();
     await expect(page.getByText('Your account is not linked.')).toBeVisible();
   });
+
+  test('an account that signs in through the provider only', async ({ page, api, a11y }) => {
+    api.provider = PROVIDER;
+    api.signedIn = true;
+    api.fresh = true;
+    api.linked = true;
+    api.hasPassword = false;
+    api.providerUntil = '2099-01-06T12:00:00Z';
+    await open(page, '/account', 'Account');
+    await expect(page.getByText('Through the sign-in provider only')).toBeVisible();
+    await expect(page.getByText(/your sessions end on Jan 6, 2099/)).toBeVisible();
+    for (const name of ['Change password', 'Manage passkeys', 'Manage the second factor']) {
+      await expect(page.getByRole('link', { name })).toHaveCount(0);
+    }
+    await a11y.check(page, 'account, provider only');
+    await expectKeyboardOnly(page, 'account, provider only');
+    await open(page, PATH, 'Sign-in provider');
+    await expect(page.getByText(/^An admin has restricted your account/)).toBeVisible();
+    await button(page, UNLINK).click();
+    await button(page, 'Unlink').click();
+    await expect(alert(page)).toContainText('so its last link was not removed');
+    await a11y.check(page, 'provider only, last link stays');
+    expect(api.unknown).toEqual([]);
+  });
 });

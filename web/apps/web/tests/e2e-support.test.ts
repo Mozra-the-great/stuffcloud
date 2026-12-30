@@ -735,6 +735,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/admin/sign-up',
       '/admin/second-factor',
       '/admin/single-sign-on',
+      '/admin/provider-only',
       '/admin/invitations',
       '/admin/reset-link',
       '/admin/mail',
@@ -817,7 +818,11 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       expect(check(call({ page: tokens, url: dry, method }))).toEqual([]);
       expect(check(call({ page: `${ORIGIN}/account`, url: dry, method }))).toEqual(strict);
     }
-    for (const path of ['admin/users/backup-bot/tokens', 'admin/service-accounts/backup-bot']) {
+    for (const path of [
+      'admin/users/backup-bot/tokens',
+      'admin/users/bob.b-1/sign-in',
+      'admin/service-accounts/backup-bot',
+    ]) {
       const dry = `${ORIGIN}/api/v1/${path}?dry_run=true`;
       expect(check(call({ page: tokens, url: dry, method: 'DELETE' })), path).toEqual([]);
       expect(check(call({ page: tokens, url: `${dry}&x=1`, method: 'DELETE' }))).toEqual(strict);

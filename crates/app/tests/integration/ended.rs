@@ -124,6 +124,10 @@ fn provider_request(path: &str, method: &str) -> (Option<&'static str>, Option<V
         ("/api/v1/account/identities" | "/api/v1/auth/step-up/oidc", "POST") => {
             (None, Some(json!({"state": "0".repeat(64), "code": "code"})))
         }
+        ("/api/v1/admin/users/{login}/sign-in", "PUT") => (
+            Some("/api/v1/admin/users/bob/sign-in"),
+            Some(json!({"provider_only": true})),
+        ),
         ("/api/v1/account/identities/{id}", "DELETE") => {
             (Some("/api/v1/account/identities/1"), None)
         }
@@ -326,6 +330,7 @@ fn settings_document(path: &str) -> Value {
         "/api/v1/settings/tools" => json!({"disabled": ["jwt"]}),
         "/api/v1/settings/reserved-names" => json!({"names": ["intranet"]}),
         "/api/v1/settings/second-factor" => json!({"required_for": "nobody", "deadline_days": 30}),
+        "/api/v1/settings/provider-only" => json!({"access_days": 7, "new_accounts": false}),
         "/api/v1/settings/signup" => json!({"mode": "open"}),
         "/api/v1/settings/smtp" => json!({
             "host": "smtp.example.com",
@@ -391,7 +396,9 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         {
             provider_request(path, route.method.as_str())
         }
-        ("/api/v1/settings/oidc", "PUT") => provider_request("/api/v1/settings/oidc", "PUT"),
+        (path @ ("/api/v1/settings/oidc" | "/api/v1/admin/users/{login}/sign-in"), "PUT") => {
+            provider_request(path, "PUT")
+        }
         ("/api/v1/admin/invitations", "POST") => (None, Some(json!({}))),
         ("/api/v1/admin/invitations/{id}", "DELETE") => (Some("/api/v1/admin/invitations/1"), None),
         (path, method) if of_bob(path, method).is_some() => (of_bob(path, method), None),
@@ -487,6 +494,8 @@ async fn scene() -> Scene {
          FROM users WHERE login = 'alice';
          INSERT INTO oidc_identities (user_id, issuer, subject, created_at)
          SELECT id, 'http://localhost:1/', 'alice', 0 FROM users WHERE login = 'alice';
+         INSERT INTO oidc_identities (user_id, issuer, subject, created_at)
+         SELECT id, 'http://localhost:1/', 'bob', 0 FROM users WHERE login = 'bob';
          INSERT INTO passkeys (user_id, public_id, credential_id, public_key, user_handle, rp_id,
              name, sign_count, backup_eligible, backed_up, transports, created_at, updated_at)
          SELECT id, '0000000000000000000000000000000a', x'01', x'02', zeroblob(64),
@@ -562,6 +571,7 @@ fn acting_token(scene: &Scene, scopes: &[&str], expires_at: Option<i64>) -> Auth
         expires_at: token.expires_at,
         token_hash: hash,
         owner_lacks_factor: token.owner_lacks_factor,
+        awaits_provider: false,
     })
 }
 
@@ -633,6 +643,7 @@ fn has_dry_run(route: &Declared) -> bool {
     route.path.starts_with("/api/v1/settings/")
         || route.path == "/api/v1/admin/users/{login}"
         || route.path == "/api/v1/admin/users/{login}/limits"
+        || route.path == "/api/v1/admin/users/{login}/sign-in"
         || route.path.ends_with("/second-factor/release")
         || route.path.contains("/service-accounts/")
         || route.path.contains("/tokens")

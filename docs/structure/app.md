@@ -10,7 +10,7 @@ LAN API (axum) and command line, the binary `stuffcloud-app`.
 - `config.rs`: config (env + _FILE)
 - `connections.rs`: the HTTP server: how many connections, how long it waits for a head, an answer and a stop; ADR 0070
 - `health.rs`: liveness and readiness
-- `maintenance.rs`: periodic purge
+- `maintenance.rs`: periodic purge, and logins through the provider that lie in the future (ADR 0081)
 - `metrics.rs`: Prometheus metrics
 - `middleware.rs`: middleware of every route, the access log line
 - `open_table.rs`: the bounded in-memory table behind `ceremonies.rs` and `single_sign_on.rs`
@@ -33,6 +33,8 @@ LAN API (axum) and command line, the binary `stuffcloud-app`.
 - `account_data.rs`: the export, sent while it is read
 - `account_deletion.rs`: deleting an account; ADR 0045
 - `account_limits.rs`: the limits of one account, shared with `cli_limits.rs`
+- `account_sign_in.rs`: whether a person logs in through the provider only, shared by the routes and
+  `cli_user.rs`; ADR 0081
 - `account_usage.rs`: what all accounts use and the room on the disk, shared with `cli_usage.rs`; ADR 0062
 - `accounts.rs`: login, register, reset, password change, profile
 - `admin_accounts.rs`: the accounts of persons for an admin, shared by the routes and `cli_user.rs`
@@ -176,6 +178,8 @@ One test binary, `tests/integration/`:
 - `operations.rs`: probes, metrics, router errors, security headers, limits
 - `passkeys.rs`: passkeys end to end
 - `process.rs`: the binary as a process
+- `provider_only.rs`: accounts that log in through the provider only: every way in, the days after the last login,
+  who cannot be restricted; ADR 0081
 - `reports.rs`: reports about sites, from the file of `edge` to the block and its end; ADR 0082
 - `required_factor.rs`: accounts without the second factor the instance asks for, with real logins; ADR 0077
 - `second_factor.rs`: the second factor end to end

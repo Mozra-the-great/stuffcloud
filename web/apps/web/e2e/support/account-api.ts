@@ -127,6 +127,7 @@ export type Group =
   | 'second-factor'
   | 'smtp'
   | 'oidc'
+  | 'provider-only'
   | 'reserved-names'
   | 'tokens'
   | 'quotas'
@@ -141,9 +142,10 @@ const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>([
   'second-factor',
   'smtp',
   'oidc',
+  'provider-only',
 ]);
 const SETTINGS =
-  /^(GET|PUT|DELETE) \/settings\/(signup|second-factor|smtp|oidc|reserved-names|tokens|quotas|lifetimes|texts|archives|appearance|tools|legal)$/;
+  /^(GET|PUT|DELETE) \/settings\/(signup|second-factor|smtp|oidc|provider-only|reserved-names|tokens|quotas|lifetimes|texts|archives|appearance|tools|legal)$/;
 
 /** What works for an account that has to set up a second factor first (docs/api/permissions.md), and what is public. */
 const OPEN_WHILE_LOCKED =
@@ -219,6 +221,8 @@ export interface MockPerson {
   /** Until when it has time for the second factor it lacks, and whether it is locked since (ADR 0080). */
   readonly factorUntil?: string;
   readonly factorOverdue?: boolean;
+  /** Until when it has access without a new sign-in at the provider, when it can sign in only there (ADR 0081). */
+  readonly providerUntil?: string | undefined;
 }
 
 /** A session of the own account, as the list of its page shows it (#512). */
@@ -414,6 +418,8 @@ export class AccountApi {
   linked = false;
   /** Whether the account can sign in without its passkeys. */
   hasPassword = true;
+  /** Until when the own account has access, when an admin has restricted it to the provider (ADR 0081). */
+  providerUntil: string | undefined;
   /** The ceremonies that were started, with the challenge of those that are still open. */
   readonly #ceremonies = new Map<string, string | undefined>();
   /** Every call so far, in order. */
@@ -783,6 +789,9 @@ export class AccountApi {
     }
     if (area === 'users' && path.endsWith('/second-factor/release')) {
       return this.#release(first);
+    }
+    if (area === 'users' && path.endsWith('/sign-in')) {
+      return this.#signInOf(method, first, request);
     }
     if (area === 'users' && !path.includes('/tokens')) {
       return this.#person(method, first, request);
@@ -1311,6 +1320,70 @@ export class AccountApi {
     };
   }
 
+  /** Whether a person can sign in through the provider only (ADR 0081); `bob` is linked with it, nobody else. */
+  #signInOf(method: string, login: string, request: Request): Answer {
+    const stored = this.people.find((one) => one.login === login);
+    if (stored === undefined) {
+      return problem(404, 'not-found');
+    }
+    const document = (
+      { providerUntil }: MockPerson,
+      version: number,
+    ): Body<'AccountSignInDocument'> => ({
+      provider_only: providerUntil !== undefined,
+      meta: {
+        etag: `"v${String(version)}"`,
+        login,
+        ...(providerUntil === undefined ? {} : { access_until: providerUntil }),
+      },
+    });
+    if (method === 'GET') {
+      return { status: 200, body: document(stored, stored.version) };
+    }
+    if (!this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    if (!this.#basedOn(request, stored.version)) {
+      return problem(412, 'precondition-failed');
+    }
+    const { provider_only: restrict } = request.postDataJSON() as Body<'AccountSignIn'>;
+    if (restrict && login !== 'bob') {
+      return problem(409, 'no-linked-provider');
+    }
+    const dry = new URL(request.url()).searchParams.get('dry_run') === 'true';
+    const written: MockPerson = {
+      ...stored,
+      sessions: 0,
+      version: stored.version + 1,
+      providerUntil: restrict ? '2099-01-06T12:00:00Z' : undefined,
+    };
+    const revoked = restrict ? {} : this.#affected(login, dry);
+    if (!dry) {
+      this.people = this.people.map((one) => (one === stored ? written : one));
+    }
+    return {
+      status: 200,
+      body: {
+        result: 'updated',
+        dry_run: dry,
+        diff: [],
+        removed: {
+          password: restrict,
+          authenticator: false,
+          recovery_codes: 0,
+          passkeys: restrict ? 2 : 0,
+          reset_link: false,
+        },
+        ended_sessions: stored.sessions,
+        waiting_tokens: 0,
+        continuing_tokens: 0,
+        second_factor_left_to_provider: restrict,
+        ...revoked,
+        resource: document(written, written.version),
+      } satisfies Body<'AccountSignInWritten'>,
+    };
+  }
+
   /** The accounts of people (ADR 0033): pages of `peoplePerPage`, and the rules of a change. */
   #person(method: string, login: string, request: Request): Answer {
     const { searchParams: query } = new URL(request.url());
@@ -1410,6 +1483,7 @@ export class AccountApi {
     former,
     factorUntil,
     factorOverdue,
+    providerUntil,
   }: MockPerson): object {
     return {
       role,
@@ -1421,10 +1495,16 @@ export class AccountApi {
         ...(email === undefined ? {} : { email }),
         created_at: '2026-12-20T12:00:00Z',
         updated_at: '2026-12-20T12:00:00Z',
-        has_password: true,
+        has_password: providerUntil === undefined,
         second_factor: false,
         ...(factorUntil === undefined ? {} : { second_factor_until: factorUntil }),
         second_factor_overdue: factorOverdue === true,
+        ...(providerUntil === undefined
+          ? {}
+          : {
+              provider_only_since: '2026-12-21T12:00:00Z',
+              provider_access_until: providerUntil,
+            }),
         ...(former === true ? { admin_until: '2026-12-21T12:00:00Z' } : {}),
       },
     };
@@ -2001,6 +2081,8 @@ export class AccountApi {
         kind: 'person',
         created_at: '2026-01-05T12:00:00Z',
         has_password: this.hasPassword,
+        provider_only: this.providerUntil !== undefined,
+        ...(this.providerUntil === undefined ? {} : { provider_access_until: this.providerUntil }),
       } satisfies Body<'AccountProfile'>,
     };
   }

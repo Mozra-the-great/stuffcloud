@@ -40,6 +40,14 @@
     type Person,
     type State,
   } from '../people.ts';
+  import {
+    changeSignIn,
+    readSignIn,
+    signInText,
+    signInWarnings,
+    type SignInOutcome,
+    type SignInResult,
+  } from '../sign-in.ts';
   import { ROLE_TEXTS, ROLES, type Role } from '../resources.ts';
 
   /** The accounts of people: finding one, its role, and whether it can be used. */
@@ -54,6 +62,13 @@
     | { readonly kind: 'confirm'; readonly change: Change; readonly outcome: Outcome }
     | { readonly kind: 'sign-out'; readonly login: string }
     | { readonly kind: 'release'; readonly login: string }
+    | {
+        readonly kind: 'sign-in';
+        readonly person: Person;
+        /** The version the visitor was told about. */
+        readonly etag: string;
+        readonly outcome: SignInOutcome;
+      }
     | { readonly kind: 'delete'; readonly person: Person; readonly goes: Goes };
 
   const STATE_TEXTS: Readonly<Record<State, AdminKey>> = {
@@ -305,6 +320,88 @@
     await show('list');
   }
 
+  /** Asks the server what restricting the account, or ending that, takes away, and then the visitor whether to do it. */
+  async function reviewSignIn(person: Person): Promise<undefined> {
+    desk.clear();
+    const now = await readSignIn(session, person.login);
+    if (desk.closed()) {
+      return;
+    }
+    if (now.kind !== 'read') {
+      await refuseSignIn(person, now);
+      return;
+    }
+    if (now.providerOnly !== person.providerOnly) {
+      // Somebody else was faster: the button would do the opposite of what it says.
+      await refuseSignIn(person, { kind: 'changed' });
+      return;
+    }
+    const { etag } = now;
+    const answer = await changeSignIn(
+      session,
+      person.login,
+      { providerOnly: !person.providerOnly, etag },
+      true,
+    );
+    if (desk.closed()) {
+      return;
+    }
+    if (answer.kind === 'done') {
+      await show({ kind: 'sign-in', person, etag, outcome: answer });
+    } else {
+      await refuseSignIn(person, answer);
+    }
+  }
+
+  async function refuseSignIn(
+    person: Person,
+    answer: Exclude<SignInResult, { kind: 'done' }>,
+  ): Promise<void> {
+    const { login: name } = person;
+    if (answer.kind === 'step-up-needed') {
+      phase = { kind: 'step-up', again: () => reviewSignIn(person) };
+      return;
+    }
+    if (answer.kind === 'last-admin') {
+      desk.notice = () => t('admin.people.keepsAdmin');
+    } else if (answer.kind === 'own-account') {
+      desk.notice = () => t('admin.people.signInOwn');
+    } else if (answer.kind === 'no-linked-provider') {
+      desk.notice = () => t('admin.people.notLinked', { login: name });
+    } else {
+      await desk.stop(answer, {});
+    }
+    await show('list');
+  }
+
+  async function applySignIn(person: Person, etag: string): Promise<void> {
+    const { login: name } = person;
+    const wanted = !person.providerOnly;
+    const answer = await changeSignIn(session, name, { providerOnly: wanted, etag }, false);
+    if (desk.closed()) {
+      return;
+    }
+    if (answer.kind !== 'done' && answer.kind !== 'unreachable') {
+      await refuseSignIn(person, answer);
+      return;
+    }
+    // Without an answer the account itself says whether it was done.
+    const now = answer.kind === 'done' ? undefined : await readSignIn(session, name);
+    await desk.load();
+    if (desk.closed()) {
+      return;
+    }
+    if (now !== undefined && now.kind !== 'read') {
+      desk.notice = () => t('list.lost');
+    } else if (now !== undefined && now.providerOnly !== wanted) {
+      desk.notice = () => t('list.notDone');
+    } else {
+      desk.result = () =>
+        t(wanted ? 'admin.people.restrictDone' : 'admin.people.liftDone', { login: name });
+    }
+    await show('list');
+  }
+
   async function openLimits(login: string): Promise<void> {
     desk.clear();
     const answer = await readLimits(session, login);
@@ -418,6 +515,7 @@
             { key: 'role', label: t('admin.service.role') },
             { key: 'state', label: t('admin.people.state') },
             { key: 'factor', label: t('admin.people.factor') },
+            { key: 'signIn', label: t('admin.people.signIn') },
             { key: 'created', label: t('list.created') },
             { key: 'id', label: t('list.id') },
             { key: 'person', label: t('list.actions'), labelHidden: true },
@@ -430,6 +528,7 @@
               : t(ROLE_TEXTS[person.role]),
             state: t(STATE_TEXTS[person.state]),
             factor: factorText(person, new Date()),
+            signIn: signInText(person, new Date()),
             created: i18n.date(person.created, { dateStyle: 'medium' }),
             id: String(person.id),
             person,
@@ -497,6 +596,17 @@
                   onclick={() => void desk.run(() => reviewDeletion(person))}
                 >
                   {t('admin.people.delete')}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  aria-label={t(
+                    person.providerOnly ? 'admin.people.liftOne' : 'admin.people.restrictOne',
+                    { login: person.login },
+                  )}
+                  onclick={() => void desk.run(() => reviewSignIn(person))}
+                >
+                  {t(person.providerOnly ? 'admin.people.lift' : 'admin.people.restrict')}
                 </Button>
                 {#if person.factorUntil !== undefined}
                   <Button
@@ -630,6 +740,27 @@
         onconfirm={() => release(name)}
         oncancel={back}
       />
+    {:else if phase.kind === 'sign-in'}
+      {@const { person, etag, outcome } = phase}
+      {@const lift = person.providerOnly}
+      <Ask
+        {desk}
+        title={t(lift ? 'admin.people.askLift' : 'admin.people.askRestrict', {
+          login: person.login,
+        })}
+        what={t(lift ? 'admin.people.liftWhat' : 'admin.people.restrictWhat')}
+        action={t(lift ? 'admin.people.lift' : 'admin.people.restrict')}
+        danger={!lift || outcome.tokens.length > 0}
+        onconfirm={() => applySignIn(person, etag)}
+        oncancel={back}
+      >
+        {#each signInWarnings(person, !lift, outcome) as line (line)}
+          <p>{line}</p>
+        {/each}
+        {#if outcome.tokens.length > 0}
+          <TokenTable caption={t('admin.people.willGo')} tokens={outcome.tokens} />
+        {/if}
+      </Ask>
     {:else if phase.kind === 'delete'}
       {@const { person, goes } = phase}
       <Deletion

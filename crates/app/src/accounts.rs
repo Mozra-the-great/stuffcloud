@@ -58,6 +58,7 @@ use utoipa::ToSchema;
 use crate::access::{
     Attempt, SECOND_FACTOR_OVERDUE, admitted, audit_attempt, flush_audit_gap, note_audit_gap,
 };
+use crate::account_sign_in::access_until;
 use crate::auth::{
     Authentication, IssuedTokens, new_session, new_token, note_rejection, start_session,
 };
@@ -162,6 +163,12 @@ pub struct AccountProfile {
     pub created_at: String,
     /// Whether the account has a password (accounts of the identity provider may not).
     pub has_password: bool,
+    /// Whether an admin restricted the account to the login through the sign-in provider (ADR 0081): it has no other way in, and can set
+    /// up none.
+    pub provider_only: bool,
+    /// Only then: until when its sessions and API tokens work without another login through the provider (RFC 3339, UTC).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_access_until: Option<String>,
 }
 
 /// Reads and parses the JSON body of an action.
@@ -844,6 +851,8 @@ async fn profile_inner(state: &AppState, request: Request<Body>) -> Result<Respo
         kind: profile.user.kind,
         created_at: rfc3339(profile.user.created_at)?,
         has_password: profile.has_password,
+        provider_only: profile.provider_access.is_some(),
+        provider_access_until: access_until(profile.provider_access, state.now_millis())?,
     })
     .into_response())
 }

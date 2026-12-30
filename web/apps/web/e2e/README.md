@@ -121,7 +121,7 @@ searched for in the same places, while the page shows them and after it was left
 For the admin area the mock has a role (`api.role`), the settings groups (`api.setting(group)`; `api.write(group, value)` changes one
 as somebody else would, with a new version) and the keys for secrets (`api.keys`, `api.smtpKey`). A write must name the version
 it is based on, in exactly one way, or the mock throws; another version is answered with `412`, a dry run changes nothing, and
-`signup`, `second-factor` and `smtp` want a step-up (`api.fresh`). While `second-factor` asks one of an account without one
+`signup`, `second-factor`, `smtp`, `oidc` and `provider-only` want a step-up (`api.fresh`). `api.providerUntil` restricts the own account to the provider (ADR 0081), `providerUntil` one of `api.people`. While `second-factor` asks one of an account without one
 (`api.held`, ADR 0077), the mock answers everything but the set-up, signing out and the deletion with `403`. It also has pending invitations (`api.invitations`), service accounts
 (`api.services`) and API tokens (`api.tokens`; `madeBy` names the token that made one, which goes with it, `maker` the other account whose rights it needs; those of `ALICE` are also the own tokens of `/account/tokens`), and one other person, `bob`. What an account uses is
 `api.limitsUsed`, its limits `api.ownLimits`, the own sites are `api.ownSites`, the own texts with their edit links `api.texts` (`support/mock-texts.ts`), the reports about sites `api.reports` (`support/mock-reports.ts`) and the disk `api.disk`. The list of accounts is

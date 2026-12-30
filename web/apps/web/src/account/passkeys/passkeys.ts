@@ -174,10 +174,10 @@ export async function addPasskey(
   if (isProblem(reply?.error, 'passkeys-unavailable')) {
     return { kind: 'passkeys-off', orphan: true };
   }
-  if (reply?.response.status === 409) {
+  const refused = refusedOf(reply);
+  if (reply?.response.status === 409 && refused.kind !== 'provider-only') {
     return { kind: 'prompt', problem: 'exists', orphan: false };
   }
-  const refused = refusedOf(reply);
   if (refused.kind !== 'fields') {
     // Without an answer nobody knows: the list says it.
     return { ...refused, orphan: refused.kind !== 'unreachable' };

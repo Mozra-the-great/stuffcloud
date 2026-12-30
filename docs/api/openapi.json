@@ -798,7 +798,7 @@
             }
           },
           "409": {
-            "description": "The passkey is registered already, the account has the most it may (limit-reached), or the app address cannot have passkeys (passkeys-unavailable)",
+            "description": "The passkey is registered already, the account has the most it may (limit-reached), it logs in through the sign-in provider only (provider-only), or the app address cannot have passkeys (passkeys-unavailable)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -890,7 +890,7 @@
             }
           },
           "409": {
-            "description": "The account has the most passkeys it may (limit-reached), or the app address cannot have passkeys (passkeys-unavailable)",
+            "description": "The account has the most passkeys it may (limit-reached), it logs in through the sign-in provider only (provider-only), or the app address cannot have passkeys (passkeys-unavailable)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1684,7 +1684,7 @@
             }
           },
           "409": {
-            "description": "The account has an active authenticator; remove it first",
+            "description": "The account has an active authenticator; remove it first. Or it logs in through the sign-in provider only (provider-only)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2392,354 +2392,6 @@
         }
       }
     },
-    "/api/v1/admin/reports": {
-      "get": {
-        "tags": [
-          "moderation"
-        ],
-        "summary": "`GET /api/v1/admin/reports`.",
-        "operationId": "listReports",
-        "parameters": [
-          {
-            "name": "state",
-            "in": "query",
-            "description": "`open` (default): the reports that wait for a moderator, the oldest first. `handled`: the others, the newest first",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "Cases on the page, 1 to 200 (default 50)",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "after",
-            "in": "query",
-            "description": "Continue after this case (`next` of the page before)",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "A page of the reported sites",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReportList"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid query (an unknown or repeated parameter, a value that is not allowed)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The account or token lacks the permission moderation:read",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/reports/{id}": {
-      "get": {
-        "tags": [
-          "moderation"
-        ],
-        "summary": "`GET /api/v1/admin/reports/{id}`.",
-        "operationId": "getReport",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The id of the case",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The case with its reports",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "Entity tag of the case"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReportCaseDocument"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The account or token lacks the permission moderation:read",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such case",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/reports/{id}/handle": {
-      "post": {
-        "tags": [
-          "moderation"
-        ],
-        "summary": "`POST /api/v1/admin/reports/{id}/handle`.",
-        "operationId": "handleReport",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The id of the case",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "dry_run",
-            "in": "query",
-            "description": "Check only, change nothing",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "name": "If-Match",
-            "in": "header",
-            "description": "Write only if the current ETag matches: no report came in since the case was read. Leave it out to take a site down, or reports that keep coming hold that up",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          {
-            "name": "If-None-Match",
-            "in": "header",
-            "description": "Write only if the current ETag does not match",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/HandleReportRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The case is closed (or a dry run). With `take_down` its site is blocked: it is offline until a moderator ends that, whatever its owner does. A report after this opens a new case",
-            "headers": {
-              "ETag": {
-                "schema": {
-                  "type": "string"
-                },
-                "description": "Entity tag of the case"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReportHandled"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Malformed header, query or body",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The account or token lacks the permission moderation:write, or the Origin or CSRF check failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such case",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Somebody has dealt with it already, or the site to take down is deleted (conflict)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "412": {
-            "description": "If-Match / If-None-Match failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The body is too large",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "415": {
-            "description": "The body is no JSON",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Invalid fields",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "The case is closed and the site is blocked, but the web server may still serve it (still-served)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/admin/secrets": {
       "get": {
         "tags": [
@@ -3252,207 +2904,6 @@
           },
           "412": {
             "description": "If-Match failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/site-blocks": {
-      "get": {
-        "tags": [
-          "moderation"
-        ],
-        "summary": "`GET /api/v1/admin/site-blocks`.",
-        "operationId": "listSiteBlocks",
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "Sites on the page, 1 to 200 (default 50)",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int32",
-              "minimum": 0
-            }
-          },
-          {
-            "name": "after",
-            "in": "query",
-            "description": "Continue after this site (`next` of the page before)",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "format": "int64"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "A page of the sites that a moderator took down",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SiteBlockList"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Invalid query (an unknown or repeated parameter, a value that is not allowed)",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The account or token lacks the permission moderation:read",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/site-blocks/{site}": {
-      "delete": {
-        "tags": [
-          "moderation"
-        ],
-        "summary": "`DELETE /api/v1/admin/site-blocks/{site}`.",
-        "operationId": "endSiteBlock",
-        "parameters": [
-          {
-            "name": "site",
-            "in": "path",
-            "description": "The id of the site",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "dry_run",
-            "in": "query",
-            "description": "Check only, change nothing",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "name": "If-Match",
-            "in": "header",
-            "description": "Write only if the current ETag of the site matches",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          {
-            "name": "If-None-Match",
-            "in": "header",
-            "description": "Write only if the current ETag of the site does not match",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          {
-            "name": "X-CSRF-Token",
-            "in": "header",
-            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Not blocked any more (or a dry run). It is online again when its state is `published` and nothing else keeps it offline",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SiteBlockEnded"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Malformed header or query",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The account or token lacks the permission moderation:write, or the Origin or CSRF check failed",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such site, or it is not blocked",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "412": {
-            "description": "If-Match / If-None-Match failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4965,6 +4416,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "The account logs in through the sign-in provider only (provider-only)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -5173,6 +4634,240 @@
           },
           "409": {
             "description": "It is the caller's own account (own-account): DELETE /api/v1/auth/sessions signs that out everywhere",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{login}/sign-in": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "`GET /api/v1/admin/users/{login}/sign-in`.",
+        "operationId": "getUserSignIn",
+        "parameters": [
+          {
+            "name": "login",
+            "in": "path",
+            "description": "The person's login name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether the person logs in through the sign-in provider only",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag, for If-Match"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSignInDocument"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account or token lacks the permission admin:users:read",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No person has this login name",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "`PUT /api/v1/admin/users/{login}/sign-in`.",
+        "operationId": "putUserSignIn",
+        "parameters": [
+          {
+            "name": "login",
+            "in": "path",
+            "description": "The person's login name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Validate and report what would be removed and what would end, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The full writable shape; a `meta` member is ignored",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountSignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated or unchanged (or a dry run). provider_only: true removes the password, the passkeys, the authenticator app, the recovery codes and the reset link of the account for good, refuses to set any of them up again, and ends its sessions; its API tokens go on for as long after its last login through the provider as the settings group provider-only says. provider_only: false gives nothing back: the person logs in through the provider still, and a reset link gives the account a password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSignInWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account lacks the permission admin:users:write, the session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No person has this login name (nothing is created)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The account is an admin and no other active admin has a password (last-admin), it is the caller's own account (own-account), or it is not linked with the provider of the settings (no-linked-provider)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6892,7 +6587,7 @@
         },
         "responses": {
           "202": {
-            "description": "Accepted: if the account exists, has an e-mail address, is not an admin and was not one (unless the operator allowed links for it again) and was not sent a link in the last 5 minutes, a mail with a reset link is on its way (the answer is the same for every account)"
+            "description": "Accepted: if the account exists, has an e-mail address, does not log in through the sign-in provider only, is not an admin and was not one (unless the operator allowed links for it again) and was not sent a link in the last 5 minutes, a mail with a reset link is on its way (the answer is the same for every account)"
           },
           "400": {
             "description": "Malformed body",
@@ -9596,6 +9291,311 @@
           },
           "403": {
             "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Never written",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/provider-only": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`GET /api/v1/settings/provider-only`.",
+        "operationId": "getProviderOnly",
+        "responses": {
+          "200": {
+            "description": "For how long an account that logs in through the provider only can be used after a login there, and whether new accounts are such ones",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Strong entity tag, for If-Match"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_ProviderOnly"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account or token lacks the permission admin:settings:read (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Never written: the defaults apply (7 days, new accounts are not restricted)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`PUT /api/v1/settings/provider-only`.",
+        "operationId": "putProviderOnly",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Validate and report the diff, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "managed",
+            "in": "query",
+            "description": "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Write only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "`*`: create only",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The full writable shape; a `meta` member is ignored",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderOnly"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Updated or unchanged (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_ProviderOnly"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_ProviderOnly"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body, header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0081), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "If-Match / If-None-Match failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Body is not JSON",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields, all of them listed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "`DELETE /api/v1/settings/provider-only` (reset to the defaults).",
+        "operationId": "deleteProviderOnly",
+        "parameters": [
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Report what would be deleted, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Delete only if the current ETag matches",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Deleted (or a dry run)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult_ProviderOnly"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed header or query",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0081), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md)",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16906,7 +16906,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A page of the names of deleted sites that are held for their last owner (those that were published at least 24 hours before) or for nobody (those that were blocked or reported), and of former addresses of this app, by name",
+            "description": "A page of the names of deleted sites that are held for their last owner (those that were published at least 24 hours before), and of former addresses of this app, by name",
             "content": {
               "application/json": {
                 "schema": {
@@ -17506,7 +17506,8 @@
           "role",
           "kind",
           "created_at",
-          "has_password"
+          "has_password",
+          "provider_only"
         ],
         "properties": {
           "created_at": {
@@ -17532,9 +17533,156 @@
             "type": "string",
             "description": "Login name."
           },
+          "provider_access_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only then: until when its sessions and API tokens work without another login through the provider (RFC 3339, UTC)."
+          },
+          "provider_only": {
+            "type": "boolean",
+            "description": "Whether an admin restricted the account to the login through the sign-in provider (ADR 0081): it has no other way in, and can set\nup none."
+          },
           "role": {
             "$ref": "#/components/schemas/Role",
             "description": "Role."
+          }
+        }
+      },
+      "AccountSignIn": {
+        "type": "object",
+        "description": "How a person logs in (`PUT /api/v1/admin/users/{login}/sign-in`).",
+        "required": [
+          "provider_only"
+        ],
+        "properties": {
+          "provider_only": {
+            "type": "boolean",
+            "description": "Whether the account can log in through the sign-in provider only. `true` removes its password, passkeys, authenticator app,\nrecovery codes and reset link for good, and none of them can be set up while it holds. `false` gives nothing of it back."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AccountSignInDocument": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AccountSignIn",
+            "description": "The writable fields."
+          },
+          {
+            "type": "object",
+            "required": [
+              "meta"
+            ],
+            "properties": {
+              "meta": {
+                "$ref": "#/components/schemas/AccountSignInMeta",
+                "description": "Read-only facts; ignored when the document is sent back with `PUT`."
+              }
+            }
+          }
+        ],
+        "description": "How a person logs in."
+      },
+      "AccountSignInMeta": {
+        "type": "object",
+        "description": "The read-only part of how a person logs in.",
+        "required": [
+          "etag",
+          "login"
+        ],
+        "properties": {
+          "access_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Until when it can be used without another login through the provider (RFC 3339, UTC): its sessions end then and its API tokens\nwait. A time that has passed: they do. Absent when it does not have to log in there, or has not done so yet."
+          },
+          "etag": {
+            "type": "string",
+            "description": "The strong entity tag, exactly as in the `ETag` header (with quotes)."
+          },
+          "login": {
+            "type": "string",
+            "description": "The login name."
+          },
+          "since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Since when the account logs in through the provider only (RFC 3339, UTC); absent when it does not have to."
+          }
+        }
+      },
+      "AccountSignInWritten": {
+        "type": "object",
+        "description": "The answer to a write of how a person logs in.",
+        "required": [
+          "result",
+          "dry_run",
+          "diff",
+          "removed",
+          "ended_sessions",
+          "waiting_tokens",
+          "continuing_tokens",
+          "second_factor_left_to_provider",
+          "resource"
+        ],
+        "properties": {
+          "affected_tokens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TokenDocument"
+            },
+            "description": "The live API tokens that were revoked (or would be), with what they made: only when the restriction is lifted while they waited,\nso that none works again that nobody logged in for. Never a secret. Absent when there are none."
+          },
+          "continuing_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many live API tokens of the account go on after the restriction is lifted, because they did not wait (or would): from then on\nthey work until their own end, or without one, whether the person logs in through the provider or not. 0 for every other write.",
+            "minimum": 0
+          },
+          "diff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            },
+            "description": "Every field that changed (or would change)."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "ended_sessions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many browser sessions of the account ended (or would end).",
+            "minimum": 0
+          },
+          "removed": {
+            "$ref": "#/components/schemas/RemovedSignInWays",
+            "description": "What the restriction removed (or would remove)."
+          },
+          "resource": {
+            "$ref": "#/components/schemas/AccountSignInDocument",
+            "description": "How the person logs in after the write."
+          },
+          "result": {
+            "$ref": "#/components/schemas/WriteChange",
+            "description": "What happened: `updated` or `unchanged`."
+          },
+          "second_factor_left_to_provider": {
+            "type": "boolean",
+            "description": "Whether the settings group `second-factor` asked a second factor of the account, which it no longer does: whether the person needs\none is decided at the provider from now on (ADR 0077)."
+          },
+          "waiting_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many live API tokens of the account wait after the write until the person logs in through the provider. They are not revoked.",
+            "minimum": 0
           }
         }
       },
@@ -17705,6 +17853,20 @@
           "login": {
             "type": "string",
             "description": "The login name (the key of the resource)."
+          },
+          "provider_access_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only then: until when its sessions and API tokens work without another login there (RFC 3339, UTC). A time that has passed:\nthey do not. Absent when it has not logged in there yet."
+          },
+          "provider_only_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Since when the account logs in through the sign-in provider only (`PUT .../sign-in`, ADR 0081; RFC 3339, UTC). Absent when it does\nnot have to."
           },
           "second_factor": {
             "type": "boolean",
@@ -18318,7 +18480,7 @@
           "held_names": {
             "type": "integer",
             "format": "int64",
-            "description": "Names the account chose for sites that were published at least 24 hours before their deletion, also for those\nit deleted before, and the names of its sites that are blocked. They do not go: nobody can take them until 90 days after their site was deleted.",
+            "description": "Names the account chose for sites that were published at least 24 hours before their deletion, also for those\nit deleted before. They do not go: nobody can take them until 90 days after their site was deleted.",
             "minimum": 0
           },
           "identities": {
@@ -18775,6 +18937,46 @@
                   "profile",
                   "email"
                 ]
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "meta"
+            ],
+            "properties": {
+              "meta": {
+                "$ref": "#/components/schemas/ResourceMeta",
+                "description": "Read-only facts; ignored when the document is sent back with `PUT`."
+              }
+            }
+          }
+        ],
+        "description": "A resource as `GET` returns it: the writable shape plus `meta`."
+      },
+      "Envelope_ProviderOnly": {
+        "allOf": [
+          {
+            "type": "object",
+            "description": "Settings group `provider-only`: accounts that log in through the sign-in provider only. Which accounts those are is set for each\none (`PUT /api/v1/admin/users/{login}/sign-in`).",
+            "required": [
+              "access_days",
+              "new_accounts"
+            ],
+            "properties": {
+              "access_days": {
+                "type": "integer",
+                "format": "int32",
+                "description": "For how many days after its last login through the provider such an account can be used (1 to 90, default 7): its sessions end\nthen, and its API tokens wait for the next login. It counts at once for every such account.",
+                "example": 7,
+                "maximum": 90,
+                "minimum": 1
+              },
+              "new_accounts": {
+                "type": "boolean",
+                "description": "Whether an account that a first login through the provider makes can log in through the provider only from the start. It changes\nno account that is there."
               }
             },
             "additionalProperties": false
@@ -19522,6 +19724,20 @@
             ],
             "description": "When the password was set."
           },
+          "provider_only_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Since when it logs in through the sign-in provider only (ADR 0081)."
+          },
+          "provider_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the provider last said who the person is: a login, a confirmation or a link."
+          },
           "role": {
             "$ref": "#/components/schemas/Role",
             "description": "The role."
@@ -19587,13 +19803,6 @@
             "type": "string",
             "description": "Where it is.",
             "example": "garden.example.org"
-          },
-          "blocked_since": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Since when it is offline because a moderator took it down (RFC 3339, UTC); null: nobody did."
           },
           "chosen_name": {
             "type": "boolean",
@@ -20083,48 +20292,6 @@
         },
         "additionalProperties": false
       },
-      "HandleReportRequest": {
-        "type": "object",
-        "description": "`POST /api/v1/admin/reports/{id}/handle`: what came of the reports about a site.",
-        "required": [
-          "take_down"
-        ],
-        "properties": {
-          "note": {
-            "type": "string",
-            "description": "Why, for the other moderators. The owner of the site does not see it.",
-            "example": "It copies the login page of a bank."
-          },
-          "take_down": {
-            "type": "boolean",
-            "description": "`true`: the site is blocked. It goes offline, and nothing that its owner does brings it back until a moderator releases it.\n`false`: nothing happens to it."
-          }
-        },
-        "additionalProperties": false
-      },
-      "HandlingDocument": {
-        "type": "object",
-        "description": "What came of a case.",
-        "required": [
-          "handled_at",
-          "taken_down",
-          "note"
-        ],
-        "properties": {
-          "handled_at": {
-            "type": "string",
-            "description": "When (RFC 3339, UTC). Who it was says the audit log."
-          },
-          "note": {
-            "type": "string",
-            "description": "What the moderator noted."
-          },
-          "taken_down": {
-            "type": "boolean",
-            "description": "Whether the site was taken down."
-          }
-        }
-      },
       "HealthStatus": {
         "type": "object",
         "description": "Answer of the probes.",
@@ -20173,7 +20340,7 @@
               "string",
               "null"
             ],
-            "description": "The login name of the account that can take it; absent when that account is deleted, the site was blocked or reported, or there was\nno site: then nobody can.",
+            "description": "The login name of the account that can take it; absent when that account is deleted or there was no site, then\nnobody can.",
             "example": "alice"
           }
         }
@@ -20468,15 +20635,6 @@
             "description": "What happened (or would, in a dry run)."
           }
         }
-      },
-      "Intake": {
-        "type": "string",
-        "description": "Whether reports about sites arrive.",
-        "enum": [
-          "off",
-          "on",
-          "failing"
-        ]
       },
       "InvitationCreated": {
         "allOf": [
@@ -21615,6 +21773,29 @@
         },
         "additionalProperties": false
       },
+      "ProviderOnly": {
+        "type": "object",
+        "description": "Settings group `provider-only`: accounts that log in through the sign-in provider only. Which accounts those are is set for each\none (`PUT /api/v1/admin/users/{login}/sign-in`).",
+        "required": [
+          "access_days",
+          "new_accounts"
+        ],
+        "properties": {
+          "access_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "For how many days after its last login through the provider such an account can be used (1 to 90, default 7): its sessions end\nthen, and its API tokens wait for the next login. It counts at once for every such account.",
+            "example": 7,
+            "maximum": 90,
+            "minimum": 1
+          },
+          "new_accounts": {
+            "type": "boolean",
+            "description": "Whether an account that a first login through the provider makes can log in through the provider only from the start. It changes\nno account that is there."
+          }
+        },
+        "additionalProperties": false
+      },
       "ProviderRedirect": {
         "type": "object",
         "description": "Where the browser goes.",
@@ -21721,37 +21902,6 @@
           "unknown"
         ]
       },
-      "Reason": {
-        "type": "string",
-        "description": "What is wrong with the site. A visitor chooses one of them.",
-        "enum": [
-          "phishing",
-          "malware",
-          "illegal",
-          "rights",
-          "other"
-        ]
-      },
-      "ReasonCount": {
-        "type": "object",
-        "description": "How often a reason was given.",
-        "required": [
-          "reason",
-          "count"
-        ],
-        "properties": {
-          "count": {
-            "type": "integer",
-            "format": "int64",
-            "description": "How many reports had it, those included that were only counted.",
-            "minimum": 0
-          },
-          "reason": {
-            "$ref": "#/components/schemas/Reason",
-            "description": "The reason."
-          }
-        }
-      },
       "RecoveryCodes": {
         "type": "object",
         "description": "`POST /api/v1/account/recovery-codes`: the one time the codes are shown.",
@@ -21825,233 +21975,40 @@
           }
         }
       },
-      "ReportCaseDocument": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/ReportCaseSummary",
-            "description": "The case."
-          },
-          {
-            "type": "object",
-            "required": [
-              "reports",
-              "not_kept"
-            ],
-            "properties": {
-              "not_kept": {
-                "type": "integer",
-                "format": "int64",
-                "description": "How many others there were; only their number is kept.",
-                "minimum": 0
-              },
-              "reports": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/ReportDocument"
-                },
-                "description": "The first reports, and at least one of each reason; the oldest first."
-              }
-            }
-          }
-        ],
-        "description": "A case with its reports."
-      },
-      "ReportCaseSummary": {
+      "RemovedSignInWays": {
         "type": "object",
-        "description": "Everything that was reported about one site until a moderator dealt with it, without the reports themselves.",
+        "description": "The ways to log in that a restriction to the provider removes for good. Lifting it gives none of them back.",
         "required": [
-          "id",
-          "address",
-          "count",
-          "reasons",
-          "first_reported_at",
-          "last_reported_at",
-          "etag"
+          "password",
+          "authenticator",
+          "recovery_codes",
+          "passkeys",
+          "reset_link"
         ],
         "properties": {
-          "address": {
-            "type": "string",
-            "description": "The address of the site when it was reported first.",
-            "example": "garden.example.org"
+          "authenticator": {
+            "type": "boolean",
+            "description": "Whether it had an active authenticator app."
           },
-          "count": {
+          "passkeys": {
             "type": "integer",
             "format": "int64",
-            "description": "How many reports there were.",
+            "description": "How many passkeys it had.",
             "minimum": 0
           },
-          "etag": {
-            "type": "string",
-            "description": "The entity tag. It changes with every report that is kept."
+          "password": {
+            "type": "boolean",
+            "description": "Whether it had a password."
           },
-          "first_reported_at": {
-            "type": "string",
-            "description": "When the first one came (RFC 3339, UTC)."
-          },
-          "handling": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/HandlingDocument",
-                "description": "What came of it; absent: it waits for a moderator."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "id": {
+          "recovery_codes": {
             "type": "integer",
             "format": "int64",
-            "description": "Never used again.",
-            "example": 12
+            "description": "How many recovery codes were left.",
+            "minimum": 0
           },
-          "last_reported_at": {
-            "type": "string",
-            "description": "When the last one came."
-          },
-          "reasons": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReasonCount"
-            },
-            "description": "The reasons that were given, each once."
-          },
-          "site": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ReportedSite",
-                "description": "The site as it is now; absent: it is deleted, or its row cannot be read."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        }
-      },
-      "ReportDocument": {
-        "type": "object",
-        "description": "One report. It proves nothing about who sent it, and a script of the site itself can send some.",
-        "required": [
-          "reason",
-          "note",
-          "reported_at"
-        ],
-        "properties": {
-          "note": {
-            "type": "string",
-            "description": "What somebody wrote about it, or nothing. Plain text of a stranger: never markup, and links in it can lead anywhere."
-          },
-          "reason": {
-            "$ref": "#/components/schemas/Reason",
-            "description": "What is wrong, as somebody chose it."
-          },
-          "reported_at": {
-            "type": "string",
-            "description": "When (RFC 3339, UTC)."
-          }
-        }
-      },
-      "ReportHandled": {
-        "type": "object",
-        "description": "The answer to [`HandleReportRequest`].",
-        "required": [
-          "dry_run",
-          "case"
-        ],
-        "properties": {
-          "case": {
-            "$ref": "#/components/schemas/ReportCaseDocument",
-            "description": "The case as it is now (or would be)."
-          },
-          "dry_run": {
+          "reset_link": {
             "type": "boolean",
-            "description": "Whether this was a dry run (then nothing was changed)."
-          }
-        }
-      },
-      "ReportList": {
-        "type": "object",
-        "description": "`GET /api/v1/admin/reports`.",
-        "required": [
-          "intake",
-          "cases"
-        ],
-        "properties": {
-          "cases": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReportCaseSummary"
-            },
-            "description": "The cases: open ones, the oldest first, or handled ones, the newest first."
-          },
-          "intake": {
-            "$ref": "#/components/schemas/Intake",
-            "description": "Whether reports arrive at all."
-          },
-          "next": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "The `after` of the next page; absent on the last one."
-          }
-        }
-      },
-      "ReportedSite": {
-        "type": "object",
-        "description": "A site as a moderator sees it.",
-        "required": [
-          "id",
-          "address",
-          "visibility",
-          "has_password",
-          "state",
-          "etag"
-        ],
-        "properties": {
-          "address": {
-            "type": "string",
-            "description": "Where it is.",
-            "example": "garden.example.org"
-          },
-          "blocked_since": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Since when it is blocked (RFC 3339, UTC); absent: it is not."
-          },
-          "etag": {
-            "type": "string",
-            "description": "For `If-Match` when the block is ended."
-          },
-          "has_password": {
-            "type": "boolean",
-            "description": "Whether visitors have to give a password."
-          },
-          "id": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Its id.",
-            "example": 7
-          },
-          "owner": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The login name of the owner; absent for a site of nobody.",
-            "example": "alice"
-          },
-          "state": {
-            "$ref": "#/components/schemas/SiteState",
-            "description": "Its state without the block."
-          },
-          "visibility": {
-            "$ref": "#/components/schemas/Visibility",
-            "description": "Who gets it."
+            "description": "Whether a password reset link for it still worked."
           }
         }
       },
@@ -22980,7 +22937,9 @@
           "service_token_created",
           "service_token_changed",
           "provider_linked",
-          "provider_unlinked"
+          "provider_unlinked",
+          "provider_only_on",
+          "provider_only_off"
         ]
       },
       "SignInChangeEntry": {
@@ -23094,56 +23053,6 @@
         ],
         "description": "The answer to an archive."
       },
-      "SiteBlockEnded": {
-        "type": "object",
-        "description": "The answer to the end of a block.",
-        "required": [
-          "dry_run",
-          "site"
-        ],
-        "properties": {
-          "dry_run": {
-            "type": "boolean",
-            "description": "Whether this was a dry run (then it is still blocked)."
-          },
-          "site": {
-            "$ref": "#/components/schemas/ReportedSite",
-            "description": "The site as it is now (or would be). It is online when its `state` is `published` and nothing else keeps it offline."
-          }
-        }
-      },
-      "SiteBlockList": {
-        "type": "object",
-        "description": "`GET /api/v1/admin/site-blocks`.",
-        "required": [
-          "sites"
-        ],
-        "properties": {
-          "next": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int64",
-            "description": "The `after` of the next page; absent on the last one."
-          },
-          "sites": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReportedSite"
-            },
-            "description": "The blocked sites, by id."
-          },
-          "unreadable": {
-            "type": "array",
-            "items": {
-              "type": "integer",
-              "format": "int64"
-            },
-            "description": "The ids of blocked sites on this page that cannot be read."
-          }
-        }
-      },
       "SiteDocument": {
         "allOf": [
           {
@@ -23220,13 +23129,6 @@
                 "description": "Where it is.",
                 "example": "garden.example.org"
               },
-              "blocked_since": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "A moderator took the site down at this time (RFC 3339, UTC): it is offline, whatever its state is, until a moderator ends that. Absent: nobody did."
-              },
               "expires_at": {
                 "type": [
                   "string",
@@ -23268,7 +23170,7 @@
               },
               "state": {
                 "$ref": "#/components/schemas/SiteState",
-                "description": "`draft`: never published. `published`: online, unless its zone is switched off, its account disabled or\n`hosting_lost` over, or `blocked_since` is there. `expired`: its\nend has come; a new end brings it back until it is deleted. `unpublished`: somebody took it offline."
+                "description": "`draft`: never published. `published`: online, unless its zone is switched off, its account disabled or\n`hosting_lost` over. `expired`: its\nend has come; a new end brings it back until it is deleted. `unpublished`: somebody took it offline."
               },
               "text": {
                 "oneOf": [
@@ -23441,7 +23343,7 @@
               "string",
               "null"
             ],
-            "description": "After a deletion: until when only its owner can take the name again (RFC 3339, UTC), or nobody when the site was blocked. Absent\nwhen everybody can as soon as the files are gone. The name of a site that somebody reported can be held for nobody without a word of it here."
+            "description": "After a deletion: until when only its owner can take the name again (RFC 3339, UTC). Absent when everybody can as soon as\nthe files are gone."
           },
           "resource": {
             "oneOf": [
@@ -24900,6 +24802,72 @@
           }
         }
       },
+      "WriteResult_ProviderOnly": {
+        "type": "object",
+        "description": "The answer to a write.",
+        "required": [
+          "result",
+          "dry_run",
+          "diff"
+        ],
+        "properties": {
+          "diff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            },
+            "description": "Every field that changed (or would change). When the stored document was changed outside the app, also what\nis lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.\nA value that may be a secret shows as `[redacted]`."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "factor_demand": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FactorDemandDocument",
+                "description": "How many accounts have to set up a second factor after the write. Only for the settings group\n`second-factor`, and absent when it is deleted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lost_logins": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LostLoginsDocument",
+                "description": "The accounts that can no longer log in through the sign-in provider after the write. Only for the\nsettings group `oidc`, when its issuer changes or the group is deleted; absent when there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resource": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Envelope_ProviderOnly",
+                "description": "The resource after the write; absent after a delete."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "$ref": "#/components/schemas/WriteChange",
+            "description": "What happened."
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SecretFieldChange"
+            },
+            "description": "What happened (or would happen) to each stored secret; absent when none was touched. A new\nvalue is always `set` or `replaced`, never compared with the stored one."
+          }
+        }
+      },
       "WriteResult_Quotas": {
         "type": "object",
         "description": "The answer to a write.",
@@ -25680,10 +25648,6 @@
     {
       "name": "sites",
       "description": "Hosted sites: create, send files, publish, extend, take offline and delete; and everybody's sites for admins (SPEC 8 and 9, ADR 0057)"
-    },
-    {
-      "name": "moderation",
-      "description": "Reported sites and the block of a site, for moderators and admins (SPEC 8.6, ADR 0082)"
     },
     {
       "name": "edit-link",

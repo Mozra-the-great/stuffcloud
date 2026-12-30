@@ -13,6 +13,7 @@ use crate::account_deletion::{delete_account, delete_user};
 use crate::account_limits::{
     OWN_LIMITS_PATH, USER_LIMITS_PATH, get_own_limits, get_user_limits, put_user_limits,
 };
+use crate::account_sign_in::{USER_SIGN_IN_PATH, get_user_sign_in, put_user_sign_in};
 use crate::account_usage::{DISK_PATH, USAGE_PATH, get_disk_usage, list_account_usage};
 use crate::accounts::{
     ACCOUNT_PATH, LOGIN_PATH, PASSWORD_PATH, REGISTER_PATH, RESET_PATH, change_password,
@@ -65,16 +66,18 @@ use crate::session_list::{
 };
 use crate::sessions::{SESSION_PATH, SESSIONS_PATH, delete_session, delete_sessions, get_session};
 use crate::settings::{
-    APPEARANCE_PATH, ARCHIVES_PATH, LEGAL_PATH, LIFETIMES_PATH, OIDC_PATH, QUOTAS_PATH,
-    REQUIRED_FACTOR_PATH, RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH, TEXTS_PATH,
+    APPEARANCE_PATH, ARCHIVES_PATH, LEGAL_PATH, LIFETIMES_PATH, OIDC_PATH, PROVIDER_ONLY_PATH,
+    QUOTAS_PATH, REQUIRED_FACTOR_PATH, RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH, TEXTS_PATH,
     TOKENS_SETTINGS_PATH, TOOL_SWITCHES_PATH, delete_appearance, delete_archive_settings,
-    delete_legal, delete_lifetimes, delete_oidc, delete_quotas, delete_required_factor,
-    delete_reserved_names, delete_signup, delete_smtp, delete_text_settings, delete_token_settings,
-    delete_tool_switches, get_appearance, get_archive_settings, get_legal, get_lifetimes, get_oidc,
-    get_quotas, get_required_factor, get_reserved_names, get_signup, get_smtp, get_text_settings,
+    delete_legal, delete_lifetimes, delete_oidc, delete_provider_only, delete_quotas,
+    delete_required_factor, delete_reserved_names, delete_signup, delete_smtp,
+    delete_text_settings, delete_token_settings, delete_tool_switches, get_appearance,
+    get_archive_settings, get_legal, get_lifetimes, get_oidc, get_provider_only, get_quotas,
+    get_required_factor, get_reserved_names, get_signup, get_smtp, get_text_settings,
     get_token_settings, get_tool_switches, put_appearance, put_archive_settings, put_legal,
-    put_lifetimes, put_oidc, put_quotas, put_required_factor, put_reserved_names, put_signup,
-    put_smtp, put_text_settings, put_token_settings, put_tool_switches,
+    put_lifetimes, put_oidc, put_provider_only, put_quotas, put_required_factor,
+    put_reserved_names, put_signup, put_smtp, put_text_settings, put_token_settings,
+    put_tool_switches,
 };
 use crate::sign_in_changes::{SIGN_IN_CHANGES_PATH, list_sign_in_changes};
 use crate::site_archive::{ARCHIVE_PATH, start_site_version_from_archive};
@@ -159,7 +162,7 @@ fn v1(path: &str) -> String {
 /// `Requirement::StepUp(admin:settings:write)` (#320, ADR 0026), and so is one of `oidc` ([`oidc_table`]): the `smtp` group decides where
 /// the reset mail goes (a server of one's own receives every reset link), the `signup` group
 /// whether anyone may register a lasting account. Every write of `second-factor` needs the step-up too
-/// ([`factor_table`], ADR 0077): a token could otherwise take away the rule that it is subject to itself. The other
+/// ([`factor_table`], ADR 0077), and every one of `provider-only` (ADR 0081): a token could otherwise take away the rule that it is subject to itself. The other
 /// settings groups turn nobody into a session or an account and stay `admin:settings:write`.
 ///
 /// An account that needs a second factor and has none passes the public routes and those marked
@@ -342,6 +345,14 @@ fn users_table(endpoints: Endpoints) -> Endpoints {
             Takes::Nothing,
             release_user_factor,
         )
+        // Like the role and the state: lifting the restriction opens ways into the account again (ADR 0081).
+        .get(&v1(USER_SIGN_IN_PATH), read_users, get_user_sign_in)
+        .put(
+            &v1(USER_SIGN_IN_PATH),
+            step_up_users,
+            Takes::Json(SMALL),
+            put_user_sign_in,
+        )
 }
 
 /// The routes of the settings groups, but for those of [`oidc_table`] and [`bounds_table`], and of the stored secrets.
@@ -478,7 +489,7 @@ fn bounds_table(endpoints: Endpoints) -> Endpoints {
         .delete(&v1(QUOTAS_PATH), write_settings, delete_quotas)
 }
 
-/// The settings group that says who needs a second factor (ADR 0077). Every write needs a step-up like one of `signup`:
+/// The settings groups that say who needs a second factor (ADR 0077) and for how long a login through the provider counts. Every write needs a step-up like one of `signup`:
 /// a token could otherwise take the rule away that it is subject to itself.
 fn factor_table(endpoints: Endpoints) -> Endpoints {
     let read_settings = Requirement::Permit(Permission::new(Area::AdminSettings, Level::Read));
@@ -499,6 +510,19 @@ fn factor_table(endpoints: Endpoints) -> Endpoints {
             &v1(REQUIRED_FACTOR_PATH),
             step_up_settings,
             delete_required_factor,
+        )
+        // The same for the time after which an account of the provider alone has to log in there again (ADR 0081).
+        .get(&v1(PROVIDER_ONLY_PATH), read_settings, get_provider_only)
+        .put(
+            &v1(PROVIDER_ONLY_PATH),
+            step_up_settings,
+            Takes::Json(SMALL),
+            put_provider_only,
+        )
+        .delete(
+            &v1(PROVIDER_ONLY_PATH),
+            step_up_settings,
+            delete_provider_only,
         )
 }
 

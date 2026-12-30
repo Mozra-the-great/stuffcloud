@@ -515,6 +515,34 @@ describe('the account page', () => {
     expect(screen.queryByRole('link', { name: 'Change password' })).toBeNull();
   });
 
+  it('says that an account signs in through the provider only, until when, and offers nothing else', async () => {
+    const until = '2027-01-06T12:00:00Z';
+    await openAccount((server) => {
+      server.on(
+        'GET /account',
+        profile({ provider_only: true, provider_access_until: until, has_password: false }),
+      );
+    });
+    expect(await screen.findByText('Through the sign-in provider only')).toBeTruthy();
+    expect(screen.getByText(/^An admin has set this\./)).toBeTruthy();
+    const date = i18n.date(new Date(until), { dateStyle: 'medium', timeStyle: 'short' });
+    expect(
+      screen.getByText(new RegExp(`your sessions end on ${date.replace(/\s/g, '\\s')} and`)),
+    ).toBeTruthy();
+    for (const name of ['Change password', 'Manage passkeys', 'Manage the second factor']) {
+      expect(screen.queryByRole('link', { name })).toBeNull();
+    }
+  });
+
+  it('says nothing of it to anybody else, and no time that it does not know', async () => {
+    await openAccount((server) => {
+      server.on('GET /account', profile({ provider_only: false }));
+    });
+    await screen.findByText('alice@example.com');
+    expect(screen.queryByText(/An admin has set this/)).toBeNull();
+    expect(screen.getByRole('link', { name: 'Manage passkeys' })).toBeTruthy();
+  });
+
   it.each([
     ['off', factor('off'), 'Off'],
     ['pending', factor('pending'), 'Set-up not finished'],

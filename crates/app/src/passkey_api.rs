@@ -729,6 +729,14 @@ async fn registration_options_inner(
     state.still_admits(&Authentication::of(&parts)).await?;
     let site = state.passkeys().site()?;
     let user_id = user.id;
+    // The store would refuse the passkey; nobody has to make one first to learn that.
+    if state
+        .db(move |db| db.provider_access(user_id))
+        .await?
+        .is_some()
+    {
+        return Err(Problem::provider_only());
+    }
     let (stored, live) = passkeys_and_sessions(state, user_id).await?;
     if stored.len() >= MAX_PASSKEYS_PER_ACCOUNT {
         return Err(limit_reached());
@@ -774,7 +782,7 @@ async fn registration_options_inner(
         (status = 200, description = "The options for navigator.credentials.create(). Only this session can finish the ceremony, once, within five minutes", body = PasskeyRegistrationOptions),
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "A browser session is needed (not an API token), and it must have confirmed its password or a passkey recently (step-up-required), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The account has the most passkeys it may (limit-reached), or the app address cannot have passkeys (passkeys-unavailable)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The account has the most passkeys it may (limit-reached), it logs in through the sign-in provider only (provider-only), or the app address cannot have passkeys (passkeys-unavailable)", body = ProblemBody, content_type = "application/problem+json"),
     ),
 )]
 pub async fn begin_passkey_registration(
@@ -897,7 +905,7 @@ async fn register_inner(state: &AppState, request: Request<Body>) -> Result<Resp
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated, or the session ended while the request was handled (nothing was changed)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "A browser session is needed (not an API token), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The passkey is registered already, the account has the most it may (limit-reached), or the app address cannot have passkeys (passkeys-unavailable)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The passkey is registered already, the account has the most it may (limit-reached), it logs in through the sign-in provider only (provider-only), or the app address cannot have passkeys (passkeys-unavailable)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields: the name, the shape of the credential, or a passkey that was refused or a ceremony that is unknown, answered, expired or of another session (field `credential`)", body = ProblemBody, content_type = "application/problem+json"),

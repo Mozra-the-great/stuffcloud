@@ -124,7 +124,7 @@ proptest! {
     fn a_missing_second_factor_never_allows_more(
         owner_kind in kind(), owner_role in role(), scopes in scopes(), needed in permission(),
         sort in 0..5_usize, by_token in any::<bool>(), fresh in any::<bool>(),
-        open in 0..3_usize, held in 1..3_usize
+        open in 0..3_usize, held in 1..4_usize
     ) {
         let owner = Account { login: "owner", kind: owner_kind, role: owner_role };
         let subject = match (by_token, fresh) {

@@ -49,7 +49,7 @@ site any more: until then the log says so, step 3 does not end, and the account 
 
 | Table | What it has of an account | Until | After a deletion |
 |---|---|---|---|
-| `users` | login name, e-mail address, role, when it was made, changed, disabled | the account is deleted | gone |
+| `users` | login name, e-mail address, role, when it was made, changed, disabled; since when it logs in through the sign-in provider only, and when that provider last said who the person is ([ADR 0081](adr/0081-accounts-that-log-in-through-the-provider-only.md)) | the account is deleted | gone |
 | `credentials` | hash of the password; secret of the authenticator app; when each was set and last used; wrong codes in a row | replaced or removed; an authenticator app that was never confirmed: 15 minutes | gone |
 | `recovery_codes` | hashes of the recovery codes | the next set | gone |
 | `second_factor_failures` | the times of wrong codes | 24 hours | gone |

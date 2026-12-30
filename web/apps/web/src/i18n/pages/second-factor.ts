@@ -20,6 +20,8 @@ export const en = {
   'factor.downloadCodes': 'Download the recovery codes',
   'factor.fileTitle': 'Recovery codes of {login} at {host}, each works once',
   'factor.codesSaved': 'I have saved them',
+  'factor.providerOnly':
+    'Nothing was changed: an admin has restricted your account to the sign-in provider. It cannot have a passkey or an authenticator app of its own here.',
   'factor.lastFactor':
     'Nothing was changed: this is the last second factor that works at this address, and you have no recovery code left. Make new recovery codes first, or remove the passkey that does not work any more.',
   'factor.again':
@@ -51,6 +53,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'factor.downloadCodes': 'Wiederherstellungscodes herunterladen',
   'factor.fileTitle': 'Wiederherstellungscodes von {login} bei {host}, jeder gilt einmal',
   'factor.codesSaved': 'Ich habe sie gesichert',
+  'factor.providerOnly':
+    'Nichts wurde geändert: Ein Admin hat dein Konto auf den Anmeldeanbieter beschränkt. Einen eigenen Passkey oder eine Authenticator-App kann es hier nicht haben.',
   'factor.lastFactor':
     'Nichts wurde geändert: Das ist der letzte zweite Faktor, der unter dieser Adresse funktioniert, und du hast keinen Wiederherstellungscode mehr. Erstelle zuerst neue Wiederherstellungscodes, oder entferne den Passkey, der nicht mehr funktioniert.',
   'factor.again':

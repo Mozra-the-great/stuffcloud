@@ -268,8 +268,10 @@ async fn every_change_is_listed_and_mailed() {
             "password_changed",
         ]
     );
-    // Only an admin does something to a token of a service account: a test of its own, below.
+    // Only an admin does something to a token of a service account, or restricts an account to the provider: tests of their own, below.
     let elsewhere = [
+        SignInChange::ProviderOnlyOn,
+        SignInChange::ProviderOnlyOff,
         SignInChange::ServiceTokenCreated,
         SignInChange::ServiceTokenChanged,
     ];
@@ -289,6 +291,47 @@ async fn every_change_is_listed_and_mailed() {
     assert_nothing_acts(&app, id, &codes);
     // Nobody else was told, and nobody else sees it.
     assert_eq!(changes(&app, &admin).await, Vec::<Value>::new());
+}
+
+/// #526: whoever may log in through the provider only is told, and again when that is lifted.
+#[tokio::test]
+async fn a_restriction_to_the_provider_and_its_end_are_told() {
+    let app = TestApp::with_notices(Policy::Production);
+    let admin = admin(&app).await;
+    configure(&app, &admin).await;
+    let alice = account(&app, "alice", Some("alice@example.org"), Role::User).await;
+    app.sql(
+        "INSERT INTO oidc_identities (user_id, issuer, subject, created_at) SELECT id, 'https://id.example.com', 'alice', 1 FROM users WHERE login = 'alice';
+         INSERT INTO resources (kind, key, body, etag, created_at, updated_at)
+         VALUES ('settings', 'oidc', '{\"issuer\":\"https://id.example.com\"}', 'x', 0, 0)",
+    );
+    let path = "/api/v1/admin/users/alice/sign-in";
+    for (provider_only, count, said) in [
+        (
+            true,
+            1,
+            "you sign in through the sign-in provider only now / ",
+        ),
+        (
+            true,
+            1,
+            "you sign in through the sign-in provider only now / ",
+        ),
+        (false, 2, "no longer restricted to the sign-in provider / "),
+    ] {
+        let body = json!({"provider_only": provider_only});
+        let headers = admin.write_headers();
+        let plan = format!("{path}?dry_run=true");
+        for path in [&plan, path] {
+            let reply = app.call(Method::PUT, path, &headers, Some(&body)).await;
+            assert_eq!(reply.status, 200, "{}", reply.text());
+        }
+        assert!(subject(&app, count).await.contains(said), "{count}");
+        assert_eq!(app.mail.sent().len(), count);
+    }
+    assert_nothing_acts(&app, "no passkey", &[]);
+    let listed = kinds(&app, &app.session_for(alice.id)).await;
+    assert_eq!(listed, ["provider_only_off", "provider_only_on"]);
 }
 
 /// #430: the mail about a token of a service account called it one of the own account, and a higher role that

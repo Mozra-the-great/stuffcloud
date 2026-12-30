@@ -24,7 +24,7 @@
 //! - [`passkeys`] holds passkeys (A-04): what is kept of them, logins and step-ups with one, and
 //!   the rule that the last way to log in stays.
 //! - [`identities`] holds the accounts of a provider that log in here (A-06): the login, the role the
-//!   provider gives, linking and unlinking.
+//!   provider gives, linking and unlinking. [`provider_only`] restricts an account to that way in (#526, ADR 0081).
 //! - [`secrets`] holds the write-only secrets of resources (#152): ciphertexts only, written in
 //!   the transaction of their resource, and encrypted again in batches when the key changes.
 //! - [`totp_secrets`] encrypts the TOTP secrets of the second factor with the same keys (#350), the
@@ -64,6 +64,7 @@ pub mod hosting_periods;
 pub mod identities;
 pub mod migrate;
 pub mod passkeys;
+pub mod provider_only;
 pub mod required_factors;
 pub mod routes;
 pub mod second_factor;
@@ -135,6 +136,10 @@ pub use passkeys::{
     IsUsable, NewPasskey, PASSKEY_COUNTER_REGRESSED, PASSKEY_KIND, Passkey, PasskeyAddition,
     PasskeyRemoval, PasskeyRename, PasskeyUse, PasskeyUseOutcome,
 };
+pub use provider_only::{
+    PROVIDER_RESTRICTION_LIFTED, RESTRICTED_TO_PROVIDER, RemovedWays,
+    SESSIONS_ENDED_BY_PROVIDER_ONLY, SignInWrite, sign_in_etag,
+};
 pub use required_factors::FactorDemand;
 pub use routes::{Served, Serving, served};
 pub use second_factor::{
@@ -196,7 +201,7 @@ pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 pub enum DbError {
     /// An error reported by SQLite.
     #[error("sqlite: {0}")]
-    Sqlite(#[from] rusqlite::Error),
+    Sqlite(#[source] rusqlite::Error),
     /// The journal mode could not be switched to WAL (for example on a file system without
     /// shared memory support).
     #[error("the journal mode is {0:?}, expected \"wal\"")]
@@ -271,12 +276,31 @@ pub enum DbError {
     /// one that it has writes nothing. Only for somebody who has proved who they are.
     #[error("the time for setting up a second factor is over for the account")]
     SecondFactorOverdue,
+    /// The account logs in through the provider only ([`provider_only`], ADR 0081): it gets no password, no authenticator app, no passkey, no
+    /// reset link and no session that began another way. A trigger of the database says so; nothing was written.
+    #[error("the account logs in through the sign-in provider only")]
+    ProviderOnly,
     /// A secret could not be encrypted although there is a key; nothing was written.
     #[error("a secret could not be encrypted: {0}")]
     Cipher(String),
     /// A thread panicked while it held the connection.
     #[error("the database connection is unusable after a panic")]
     Poisoned,
+}
+
+impl From<rusqlite::Error> for DbError {
+    /// [`DbError::ProviderOnly`] for the refusal of a trigger that says so, [`DbError::Sqlite`] for everything else.
+    fn from(error: rusqlite::Error) -> Self {
+        match &error {
+            rusqlite::Error::SqliteFailure(failure, Some(message))
+                if failure.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER
+                    && message == provider_only::REFUSAL =>
+            {
+                Self::ProviderOnly
+            }
+            _ => Self::Sqlite(error),
+        }
+    }
 }
 
 /// Switches the connection to WAL and checks that SQLite really did.
@@ -640,14 +664,14 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 38
+                expected: 39
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39
             ]
         );
         db.check_schema().unwrap();
@@ -747,6 +771,10 @@ pub(crate) mod tests {
         assert_eq!(
             DbError::SecondFactorMissing(CredentialKind::Session).to_string(),
             "the account of the request has to set up a second factor first"
+        );
+        assert_eq!(
+            DbError::ProviderOnly.to_string(),
+            "the account logs in through the sign-in provider only"
         );
         assert_eq!(
             DbError::SecondFactorOverdue.to_string(),

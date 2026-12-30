@@ -35,6 +35,7 @@ use stuffcloud_core::token::Token;
 
 use crate::admin_accounts::{is_disabled, revoke_own_invitations};
 use crate::hosting_periods::{HostingMoves, follow_role};
+use crate::provider_only::{FORGET_FUTURE_LOGIN, access_is_over, access_of};
 use crate::required_factors::{hold_column, hold_from, hold_of};
 use crate::second_factor::forget_challenges;
 use crate::site_life::restart_grace_of_account;
@@ -463,17 +464,32 @@ fn session_from(row: SessionRow, hash: &TokenHash) -> Result<Session, DbError> {
     })
 }
 
+/// The state of a session that was made and last used at `times`. `over`: its account logs in through the provider only, and the last
+/// login there was too long ago ([`access_is_over`]); that ends a session like the absolute timeout.
+const fn age_of(timeouts: &Timeouts, times: (i64, i64), over: bool, now: i64) -> SessionAge {
+    if over {
+        SessionAge::AbsoluteExpired
+    } else {
+        timeouts.evaluate(times.0, times.1, now)
+    }
+}
+
 /// What a lookup answers when its write half failed: what the read alone says (#348). An expired
 /// session is refused although its row is still there; a login or step-up in the future is worth
 /// nothing although it could not be withdrawn; only the time of the last use is given up.
 fn unsettled(
-    row: SessionRow,
+    (row, over): (SessionRow, bool),
     hash: &TokenHash,
     timeouts: &Timeouts,
     now: i64,
 ) -> Result<SessionLookup, DbError> {
     let mut session = session_from(row, hash)?;
-    let age = timeouts.evaluate(session.created_at, session.last_seen_at, now);
+    let age = age_of(
+        timeouts,
+        (session.created_at, session.last_seen_at),
+        over,
+        now,
+    );
     if !age.is_active() {
         return Ok(SessionLookup::Expired(age));
     }
@@ -487,7 +503,8 @@ fn unsettled(
 /// again (it may have ended since the read) and deletes it when it has expired or records its
 /// use when that is due. A login or step-up that lies in the future was made while the clock ran
 /// ahead; it would make the session fresh once more when the time comes, so it is replaced by
-/// [`NO_PROOF`] for good (#331): the person steps up again.
+/// [`NO_PROOF`] for good (#331): the person steps up again. A login through the provider that lies in the
+/// future is forgotten for the same reason (ADR 0081).
 fn settle_session(
     conn: &mut Connection,
     hash: &TokenHash,
@@ -498,9 +515,11 @@ fn settle_session(
     let Some(row) = read_session_row(&tx, hash)? else {
         return Ok(SessionLookup::Unknown);
     };
-    let (id, _csrf, created_at, last_seen_at, ..) = &row;
+    let (id, _csrf, created_at, last_seen_at, user_id, ..) = &row;
     let (id, created_at, last_seen_at) = (*id, *created_at, *last_seen_at);
-    let age = timeouts.evaluate(created_at, last_seen_at, now);
+    let _forgotten = tx.execute(FORGET_FUTURE_LOGIN, [*user_id, latest_start(now)])?;
+    let over = access_is_over(&tx, *user_id, now)?;
+    let age = age_of(timeouts, (created_at, last_seen_at), over, now);
     if !age.is_active() {
         let _rows = tx.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
         audit(
@@ -654,6 +673,10 @@ pub(crate) fn insert_session(
     let hold = hold_of(tx, user.id)?;
     if hold == Hold::Locked {
         return Err(DbError::SecondFactorOverdue);
+    }
+    // The database refuses it too (migration 0038); this says so before anything else is done.
+    if way != SignedInWith::Provider && access_of(tx, user.id)?.is_some() {
+        return Err(DbError::ProviderOnly);
     }
     let actor = actor(user.id);
     let _purged = purge_expired(tx, timeouts, now, Some(user.id))?;
@@ -931,21 +954,27 @@ impl Database {
         let mut conn = self.lock()?;
         let peeked = {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let row = read_session_row(&tx, hash)?;
+            let row = match read_session_row(&tx, hash)? {
+                Some(row) => {
+                    let over = access_is_over(&tx, row.4, now)?;
+                    Some((row, over))
+                }
+                None => None,
+            };
             tx.commit()?;
             row
         };
-        let Some(row) = peeked else {
+        let Some((row, over)) = peeked else {
             return Ok(SessionLookup::Unknown);
         };
-        if !session_needs_write(&row, timeouts, now) {
+        if !over && !session_needs_write(&row, timeouts, now) {
             return Ok(SessionLookup::Active(session_from(row, hash)?));
         }
         match without_waiting(&mut conn, |conn| settle_session(conn, hash, timeouts, now))? {
             Ok(found) => Ok(found),
             Err(error) => {
                 failed(&error);
-                unsettled(row, hash, timeouts, now)
+                unsettled((row, over), hash, timeouts, now)
             }
         }
     }
@@ -975,9 +1004,8 @@ impl Database {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        Ok(times.is_some_and(|(created_at, last_seen_at)| {
-            timeouts.evaluate(created_at, last_seen_at, now).is_active()
-        }))
+        let over = access_is_over(&conn, session.user.id, now)?;
+        Ok(times.is_some_and(|times| age_of(timeouts, times, over, now).is_active()))
     }
 
     /// Gives a session a new token and a new CSRF token, keeping its account and its age

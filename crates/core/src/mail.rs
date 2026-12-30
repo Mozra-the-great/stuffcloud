@@ -341,6 +341,8 @@ impl ChangeMail<'_> {
                 "an account of the sign-in provider was unlinked",
                 "An account of the sign-in provider was unlinked.",
             ),
+            (_, SignInChange::ProviderOnlyOn) => Self::provider_only(language, true),
+            (_, SignInChange::ProviderOnlyOff) => Self::provider_only(language, false),
             (_, SignInChange::ServiceTokenCreated) => Self::service_token(language, true),
             (_, SignInChange::ServiceTokenChanged) => Self::service_token(language, false),
             (Language::De, SignInChange::PasskeyAdded) => (
@@ -389,6 +391,28 @@ impl ChangeMail<'_> {
             (Language::De, SignInChange::ProviderUnlinked) => (
                 "die Verkn\u{fc}pfung mit dem Anmeldeanbieter wurde entfernt",
                 "Die Verkn\u{fc}pfung mit einem Konto des Anmeldeanbieters wurde entfernt.",
+            ),
+        }
+    }
+
+    /// [`Self::words`] about the restriction of the account to the sign-in provider.
+    const fn provider_only(language: Language, on: bool) -> (&'static str, &'static str) {
+        match (language, on) {
+            (Language::En, true) => (
+                "you sign in through the sign-in provider only now",
+                "An admin restricted your account to the sign-in provider: you sign in through it only. Your password, passkeys, authenticator app and recovery codes were removed, and all sessions ended.",
+            ),
+            (Language::En, false) => (
+                "your account is no longer restricted to the sign-in provider",
+                "An admin lifted the restriction of your account to the sign-in provider, and all sessions ended. You still sign in through the provider, and you can set up other ways again.",
+            ),
+            (Language::De, true) => (
+                "die Anmeldung geht nur noch \u{fc}ber den Anmeldeanbieter",
+                "Ein Admin hat dein Konto auf den Anmeldeanbieter beschr\u{e4}nkt: Du meldest dich nur noch dort an. Passwort, Passkeys, Authenticator-App und Wiederherstellungscodes wurden entfernt und alle Sitzungen beendet.",
+            ),
+            (Language::De, false) => (
+                "dein Konto ist nicht mehr auf den Anmeldeanbieter beschr\u{e4}nkt",
+                "Ein Admin hat die Beschr\u{e4}nkung deines Kontos auf den Anmeldeanbieter aufgehoben und alle Sitzungen beendet. Du meldest dich weiter \u{fc}ber den Anbieter an und kannst andere Wege wieder einrichten.",
             ),
         }
     }

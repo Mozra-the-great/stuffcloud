@@ -17,13 +17,14 @@ import { i18n } from '../i18n/index.ts';
 import { t } from '../i18n/pages/admin.ts';
 import { hostingMovesOf, type HostingMoves } from './hosting-moves.ts';
 import { ROLES, type Role } from './resources.ts';
+import { restrictionOf, type Restriction } from './sign-in.ts';
 
 /** The accounts of people (#39, ADR 0033): the list, and changing the role or the state of one. */
 
 export type State = components['schemas']['AccountState'];
 export const STATES = ['active', 'disabled'] as const satisfies readonly State[];
 
-export interface Person {
+export interface Person extends Restriction {
   /** What the audit log names the account by. */
   readonly id: number;
   readonly login: string;
@@ -81,6 +82,7 @@ function personOf(entry: Readonly<Record<string, unknown>>): Person | undefined 
         factorUntil: timeOf(meta['second_factor_until']),
         factorOverdue: meta['second_factor_overdue'] === true,
         formerAdmin: typeof meta['admin_until'] === 'string',
+        ...restrictionOf(meta),
         etag,
         created,
       };

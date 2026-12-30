@@ -83,6 +83,10 @@ pub struct ExportedProfile {
     pub disabled_at: Option<String>,
     /// When it last stopped being an admin.
     pub admin_until: Option<String>,
+    /// Since when it logs in through the sign-in provider only (ADR 0081).
+    pub provider_only_since: Option<String>,
+    /// When the provider last said who the person is: a login, a confirmation or a link.
+    pub provider_seen_at: Option<String>,
     /// When the password was set.
     pub password_set_at: Option<String>,
     /// The last login with the password.
@@ -655,6 +659,8 @@ fn describe(data: AccountData, files: Files, now: i64) -> Result<AccountExport, 
             updated_at: rfc3339(data.account.updated_at)?,
             disabled_at: time(data.account.disabled_at)?,
             admin_until: time(data.account.admin_until)?,
+            provider_only_since: time(data.account.provider_access.map(|access| access.since))?,
+            provider_seen_at: time(data.provider_seen_at)?,
             password_set_at: time(data.password_set_at)?,
             password_last_used_at: time(data.password_last_used_at)?,
         },

@@ -73,6 +73,8 @@ export type Refused =
   | { readonly kind: 'changed' }
   /** Without it nothing could pass the second step, which a passkey that does not work here keeps on (ADR 0042). */
   | { readonly kind: 'last-factor' }
+  /** An admin has restricted the account to the sign-in provider: it can have no factor here (ADR 0081). */
+  | { readonly kind: 'provider-only' }
   | SignedOut
   | WrongFields
   | Failure;
@@ -84,6 +86,9 @@ export function refusedOf(reply: Reply | undefined): Refused {
   }
   if (isProblem(reply?.error, 'last-second-factor')) {
     return { kind: 'last-factor' };
+  }
+  if (isProblem(reply?.error, 'provider-only')) {
+    return { kind: 'provider-only' };
   }
   const status = reply?.response.status;
   if (status === 409 || status === 404) {

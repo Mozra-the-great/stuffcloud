@@ -91,6 +91,7 @@ describe('who gets into the admin area', () => {
       '/admin/sign-up',
       '/admin/second-factor',
       '/admin/single-sign-on',
+      '/admin/provider-only',
       '/admin/invitations',
       '/admin/reset-link',
       '/admin/mail',

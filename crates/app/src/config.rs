@@ -15,6 +15,7 @@
 //! | `STUFFCLOUD_SITES_DIR` | unset | directory of the files of hosted sites (must exist, writable for the app alone and readable for the web server, nothing else belongs there, neither the data directory nor that of the routes nor a directory inside or around one of them; [`crate::hosting`], ADR 0057). One app process at a time uses it. Unset, nobody can host; existing sites can still be taken offline and deleted, but no account that has files of sites (ADR 0045) |
 //! | `STUFFCLOUD_EDGE_DIR` | unset | directory of the file that tells `edge` which sites have a password (must exist, writable for the app and read-only for `edge`, nothing else belongs there, no directory inside or around one of the others; needs `STUFFCLOUD_ROUTES_DIR`; [`crate::edge_file`], ADR 0063). Unset, no site can get a password; a site that has one asks for it all the same, so nobody gets in |
 //! | `STUFFCLOUD_EDGE_MARKS_DIR` | unset | directory in which `edge` notes that a text was read that can be read once (must exist, writable for `edge` and the app, on a disk that outlasts a restart, no directory inside or around one of the others; needs `STUFFCLOUD_EDGE_DIR`; [`crate::text_reads`], ADR 0074). Unset, no text can be read once, and nobody can read one that is there |
+//! | `STUFFCLOUD_EDGE_REPORTS_DIR` | unset | directory in which `edge` leaves the reports about sites (must exist, writable for `edge` and the app, on a disk that outlasts a restart, nothing else belongs there, no directory inside or around one of the others; needs `STUFFCLOUD_ROUTES_DIR`; [`crate::report_files`], ADR 0082). Unset, nobody can report a site here |
 //! | `STUFFCLOUD_SITES_RESERVE_MB` | `1000` | megabytes (a million bytes each) that stay free on the disk of `STUFFCLOUD_SITES_DIR` (0 to 1000000): with less, uploads are answered with 503, while publishing and deleting go on. The database is often on the same disk and cannot write when it is full. `0`: nobody looks |
 //! | `STUFFCLOUD_LISTEN` | `127.0.0.1:8000` | address the API listens on; with port 0 the system chooses a free port, and the log line `listening` names it |
 //! | `STUFFCLOUD_LOG_LEVEL` | `info` | `error`, `warn`, `info`, `debug` or `trace` |
@@ -320,6 +321,8 @@ pub struct Config {
     pub edge_dir: Option<PathBuf>,
     /// Directory in which `edge` notes which texts were read; `None`: no text can be read once.
     pub edge_marks_dir: Option<PathBuf>,
+    /// Directory in which `edge` leaves the reports about sites; `None`: nobody can report one.
+    pub edge_reports_dir: Option<PathBuf>,
     /// Directory of the files of the sites; `None`: nobody hosts here.
     pub sites_dir: Option<PathBuf>,
     /// The free space on the disk of the sites that uploads leave alone, in bytes; 0: none.
@@ -839,6 +842,7 @@ struct SiteDirectories {
     routes: Option<PathBuf>,
     edge: Option<PathBuf>,
     marks: Option<PathBuf>,
+    reports: Option<PathBuf>,
     sites: Option<PathBuf>,
     reserve_bytes: u64,
 }
@@ -865,6 +869,34 @@ fn marks_directory<E: Environment + ?Sized>(
         );
     }
     Some(marks)
+}
+
+/// Where `edge` leaves the reports about sites. It writes there, so nothing else may lie in it. `others` are the other directories, that of the routes
+/// first.
+fn reports_directory<E: Environment + ?Sized>(
+    reader: &mut Reader<'_, E>,
+    others: [Option<&Path>; 5],
+) -> Option<PathBuf> {
+    const NAME: &str = "STUFFCLOUD_EDGE_REPORTS_DIR";
+    let reports = reader.var(NAME).map(PathBuf::from)?;
+    if others
+        .iter()
+        .flatten()
+        .any(|other| share_files(&reports, other))
+    {
+        reader.fail(
+            NAME,
+            "must be none of STUFFCLOUD_DATA_DIR, STUFFCLOUD_ROUTES_DIR, STUFFCLOUD_SITES_DIR, STUFFCLOUD_EDGE_DIR and STUFFCLOUD_EDGE_MARKS_DIR, nor inside one of them nor around it: edge can be reached from the internet and writes there",
+        );
+    }
+    let [routes, ..] = others;
+    if routes.is_none() {
+        reader.fail(
+            NAME,
+            "needs STUFFCLOUD_ROUTES_DIR: without it there are no sites to report",
+        );
+    }
+    Some(reports)
 }
 
 fn site_directories<E: Environment + ?Sized>(
@@ -926,6 +958,16 @@ fn site_directories<E: Environment + ?Sized>(
         edge_dir.as_deref(),
         [data_dir, routes_dir.as_deref(), sites_dir.as_deref()],
     );
+    let reports_dir = reports_directory(
+        reader,
+        [
+            routes_dir.as_deref(),
+            data_dir,
+            sites_dir.as_deref(),
+            edge_dir.as_deref(),
+            marks_dir.as_deref(),
+        ],
+    );
     let sites_reserve_megabytes = reader.number(
         "STUFFCLOUD_SITES_RESERVE_MB",
         DEFAULT_RESERVE_MEGABYTES,
@@ -936,6 +978,7 @@ fn site_directories<E: Environment + ?Sized>(
         routes: routes_dir,
         edge: edge_dir,
         marks: marks_dir,
+        reports: reports_dir,
         sites: sites_dir,
         reserve_bytes: sites_reserve_megabytes.saturating_mul(1_000_000),
     }
@@ -974,6 +1017,7 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
         routes: routes_dir,
         edge: edge_dir,
         marks: edge_marks_dir,
+        reports: edge_reports_dir,
         sites: sites_dir,
         reserve_bytes: sites_reserve_bytes,
     } = site_directories(&mut reader, data_dir.as_deref());
@@ -1039,6 +1083,7 @@ pub fn from_env<E: Environment + ?Sized>(env: &E) -> Result<Config, ConfigErrors
             routes_dir,
             edge_dir,
             edge_marks_dir,
+            edge_reports_dir,
             sites_dir,
             sites_reserve_bytes,
             app_url,
@@ -1353,6 +1398,54 @@ mod tests {
         let config = from_env(&without).unwrap();
         assert_eq!(config.edge_marks_dir, None);
         assert!(config.site_routes().can_protect() && !config.site_routes().can_read_once());
+    }
+
+    /// `edge` writes there too.
+    #[test]
+    fn the_reports_of_edge_have_a_directory_of_their_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let [routes, sites, edge, marks, reports] =
+            ["routes", "sites", "edge", "marks", "reports"].map(|name| dir.path().join(name));
+        let with = |reports: &Path| {
+            base(&data)
+                .with("STUFFCLOUD_ROUTES_DIR", routes.to_str().unwrap())
+                .with("STUFFCLOUD_SITES_DIR", sites.to_str().unwrap())
+                .with("STUFFCLOUD_EDGE_DIR", edge.to_str().unwrap())
+                .with("STUFFCLOUD_EDGE_MARKS_DIR", marks.to_str().unwrap())
+                .with("STUFFCLOUD_EDGE_REPORTS_DIR", reports.to_str().unwrap())
+        };
+        let config = from_env(&with(&reports)).unwrap();
+        assert_eq!(config.edge_reports_dir.as_ref(), Some(&reports));
+        for other in [&data, &routes, &sites, &edge, &marks] {
+            for wrong in [other, &other.join("reports")] {
+                let refused = from_env(&with(wrong)).unwrap_err().to_string();
+                assert!(
+                    refused.contains(
+                        "STUFFCLOUD_EDGE_REPORTS_DIR: must be none of STUFFCLOUD_DATA_DIR"
+                    ),
+                    "{wrong:?}: {refused}"
+                );
+            }
+        }
+        assert!(from_env(&with(dir.path())).is_err());
+        let alone = base(&data).with("STUFFCLOUD_EDGE_REPORTS_DIR", reports.to_str().unwrap());
+        let refused = from_env(&alone).unwrap_err().to_string();
+        assert!(
+            refused.contains("STUFFCLOUD_EDGE_REPORTS_DIR: needs STUFFCLOUD_ROUTES_DIR"),
+            "{refused}"
+        );
+        // Sites can be reported where none has a password.
+        let without = base(&data)
+            .with("STUFFCLOUD_ROUTES_DIR", routes.to_str().unwrap())
+            .with("STUFFCLOUD_EDGE_REPORTS_DIR", reports.to_str().unwrap());
+        assert_eq!(
+            from_env(&without).unwrap().edge_reports_dir,
+            Some(reports.clone())
+        );
+        let none = base(&data).with("STUFFCLOUD_ROUTES_DIR", routes.to_str().unwrap());
+        assert_eq!(from_env(&none).unwrap().edge_reports_dir, None);
     }
 
     #[test]

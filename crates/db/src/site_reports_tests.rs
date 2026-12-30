@@ -556,8 +556,8 @@ fn handled_cases_go_after_half_a_year_and_open_ones_stay() {
     assert_eq!(scene.db.purge_cases(NOW).unwrap(), 1);
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 24, ..ProptestConfig::default() })]
+crate::tests::database_proptest! {
+    #![cases(24)]
 
     /// Whatever comes in which order, and also twice: every report about a site is kept or counted, once if it is kept, and no case holds more than
     /// its share.

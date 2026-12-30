@@ -103,6 +103,13 @@
 //! stuffcloud-app site settle-texts unread [--dry-run]
 //!                            nobody has read the texts that nobody gets for now, because the app could not know: after a move to
 //!                            another server, and never after an older database was put back (docs/EDGE.md)
+//! stuffcloud-app report list [--state open|handled] [--after <id>] [--limit <n>]
+//! stuffcloud-app report get <id>
+//! stuffcloud-app report handle <id> [--dry-run] < <document>
+//! stuffcloud-app site-block list [--after <id>] [--limit <n>]
+//! stuffcloud-app site-block remove <id> [--dry-run]
+//!                            reports about sites and the sites that moderators took down (H-11, ADR 0082): `handle` reads
+//!                            the document of the API from stdin (`{"take_down": true, "note": "..."}`)
 //! stuffcloud-app user list [--search <text>] [--role <role>] [--state <active|disabled>]
 //!                          [--limit <n>] [--after <login>]
 //! stuffcloud-app user get <login>
@@ -180,6 +187,7 @@ use crate::mail::{Delivery, Mailer, QUEUE_CAPACITY};
 use crate::maintenance::{PURGE_INTERVAL, spawn_purger};
 use crate::password::{Blocklist, Passwords};
 use crate::problem::Problem;
+use crate::report_files::{ReportFiles, TAKE_EVERY, spawn_report_keeper};
 use crate::secrets::{KEY_FILE_VARIABLE, Stored, Vault, log_problems, protect_totp};
 use crate::site_passwords::not_configured;
 use crate::site_routes::{CHECK_EVERY, SiteRoutes, TICK, spawn_keeper};
@@ -190,8 +198,9 @@ use crate::text_reads::lacks_marks;
 use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
 use crate::{
-    bootstrap, cli_audit, cli_identities, cli_invitations, cli_limits, cli_sessions, cli_settings,
-    cli_sign_in_changes, cli_sites, cli_usage, cli_user, cli_zones, openapi, server, telemetry,
+    bootstrap, cli_audit, cli_identities, cli_invitations, cli_limits, cli_reports, cli_sessions,
+    cli_settings, cli_sign_in_changes, cli_sites, cli_usage, cli_user, cli_zones, openapi, server,
+    telemetry,
 };
 
 /// Success.
@@ -204,7 +213,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | caddyfile | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | session list <login> | session end <login> <id> | session end-all <login> [--revoke-tokens] [--end-edit-links] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | user release <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | limits get <login> | limits put <login> [--dry-run] < <document> | usage list [--after <next>] [--limit <n>] | usage disk | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | zone held-names <domain> [--after <name>] [--limit <n>] | zone release-name <domain> <name> [--former-app] [--dry-run] | site list [--after <id>] [--limit <n>] [--hosting allowed|lost] | site get <id> | site take-down <id> [--dry-run] | site delete <id> [--dry-run] | site set-password <id> [--dry-run] < <document> | site remove-password <id> [--dry-run] | site set-edit-link <id> [--dry-run] | site remove-edit-link <id> [--dry-run] | site replace-keys [--dry-run] | site settle-texts read [--dry-run] | site settle-texts unread [--dry-run] | site check-archive <file> | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]\n\nsettings put texts: texts above 2000 text_kilobytes need more memory of the server, up to 40 MB for each 1000 more";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | caddyfile | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | session list <login> | session end <login> <id> | session end-all <login> [--revoke-tokens] [--end-edit-links] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | user release <login> [--dry-run] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | limits get <login> | limits put <login> [--dry-run] < <document> | usage list [--after <next>] [--limit <n>] | usage disk | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | zone held-names <domain> [--after <name>] [--limit <n>] | zone release-name <domain> <name> [--former-app] [--dry-run] | site list [--after <id>] [--limit <n>] [--hosting allowed|lost] | site get <id> | site take-down <id> [--dry-run] | site delete <id> [--dry-run] | site set-password <id> [--dry-run] < <document> | site remove-password <id> [--dry-run] | site set-edit-link <id> [--dry-run] | site remove-edit-link <id> [--dry-run] | site replace-keys [--dry-run] | site settle-texts read [--dry-run] | site settle-texts unread [--dry-run] | site check-archive <file> | report list [--state open|handled] [--after <id>] [--limit <n>] | report get <id> | report handle <id> [--dry-run] < <document> | site-block list [--after <id>] [--limit <n>] | site-block remove <id> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]\n\nsettings put texts: texts above 2000 text_kilobytes need more memory of the server, up to 40 MB for each 1000 more";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -301,6 +310,19 @@ pub fn run<E: Environment + ?Sized>(
             out,
             err,
         ),
+        [command, rest @ ..] if command == "report" => opened_command(
+            env,
+            |open| {
+                let config = config::from_env(env).map_err(|errors| errors.to_string())?;
+                let intake = ReportFiles::new(config.edge_reports_dir).intake();
+                cli_reports::report(open, intake, rest, &mut std::io::stdin())
+            },
+            out,
+            err,
+        ),
+        [command, rest @ ..] if command == "site-block" => {
+            opened_command(env, |open| cli_reports::site_block(open, rest), out, err)
+        }
         [command, action, login] if command == "user" && action == "export" => {
             // It writes itself, piece by piece: the audit rows of a year are too many for one text.
             finish_written(
@@ -1258,12 +1280,13 @@ fn serve<E: Environment + ?Sized>(env: &E, err: &mut dyn Write) -> u8 {
 }
 
 /// Starts what the app does by itself besides sending mail.
-fn spawn_keepers(state: &AppState) -> [Option<JoinHandle<()>>; 4] {
+fn spawn_keepers(state: &AppState) -> [Option<JoinHandle<()>>; 5] {
     [
         Some(spawn_purger(state.clone(), PURGE_INTERVAL)),
         spawn_keeper(state.clone(), TICK, CHECK_EVERY),
         Some(spawn_time_keeper(state.clone(), site_work::INTERVAL)),
         spawn_store_keeper(state.clone(), site_work::INTERVAL),
+        Some(spawn_report_keeper(state.clone(), TAKE_EVERY)),
     ]
 }
 
@@ -1359,7 +1382,8 @@ pub fn start(config: &Config) -> Result<(), String> {
     .with_vault(vault)
     .with_audit_retention(config.audit_retention_days)
     .with_site_routes(site_routes)
-    .with_hosting(Arc::new(configured_hosting(config)));
+    .with_hosting(Arc::new(configured_hosting(config)))
+    .with_report_files(Arc::new(ReportFiles::new(config.edge_reports_dir.clone())));
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

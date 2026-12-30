@@ -249,7 +249,7 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
     );
     run(
         "INSERT INTO site_reports (case_id, file_id, reason, note, reported_at)
-         SELECT id, zeroblob(8) || CAST(printf('%08d', id) AS BLOB), 'other', ?2, ?3 FROM report_cases WHERE owner_id = ?1",
+         SELECT id, CAST(printf('%016d', id) AS BLOB), 'other', ?2, ?3 FROM report_cases WHERE owner_id = ?1",
         &[&id, &format!("{name}-report"), &(NOW + 43)],
     );
     run(

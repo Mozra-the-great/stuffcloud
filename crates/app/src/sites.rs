@@ -273,7 +273,7 @@ pub struct SiteMeta {
     #[schema(example = "alice")]
     pub owner: Option<String>,
     /// `draft`: never published. `published`: online, unless its zone is switched off, its account disabled or
-    /// `hosting_lost` over. `expired`: its
+    /// `hosting_lost` over, or `blocked_since` is there. `expired`: its
     /// end has come; a new end brings it back until it is deleted. `unpublished`: somebody took it offline.
     pub state: SiteState,
     /// When its time is over (RFC 3339, UTC); absent for one that is permanent, and for one that was never published.
@@ -282,6 +282,9 @@ pub struct SiteMeta {
     /// The owner may not host the site where it is any more, so it goes offline after seven days, or is by now. Absent: the owner may.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hosting_lost: Option<HostingLostDocument>,
+    /// A moderator took the site down at this time (RFC 3339, UTC): it is offline, whatever its state is, until a moderator ends that. Absent: nobody did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_since: Option<String>,
     /// What the published version uses.
     pub usage: UsageDocument,
     /// Whether visitors have to give a password. Nobody is shown which.
@@ -328,6 +331,7 @@ impl SiteDocument {
                     .hosting_lost
                     .map(HostingLostDocument::new)
                     .transpose()?,
+                blocked_since: site.blocked_at.map(rfc3339).transpose()?,
                 usage: site.usage.into(),
                 has_password: site.password.is_some(),
                 text: site

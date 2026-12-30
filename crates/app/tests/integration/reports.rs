@@ -291,8 +291,9 @@ async fn what_is_refused() {
         let reply = scene.ask(Method::POST, &path, body).await;
         reply.assert_problem(404, "not-found");
     }
-    let site = scene.ask(Method::DELETE, &format!("{BLOCKS}/x"), None);
-    site.await.assert_problem(404, "not-found");
+    let site = format!("{BLOCKS}/x");
+    let reply = scene.ask(Method::DELETE, &site, None).await;
+    reply.assert_problem(404, "not-found");
     let long = json!({"take_down": true, "note": "a".repeat(1_001)});
     scene
         .handle(1, long)

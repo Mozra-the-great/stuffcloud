@@ -300,7 +300,8 @@ code they run, so the limits, the cases and the scope stay as they are.
   integration tests 41 s instead of 74 (four threads, the profile `mutants`). Nothing else tests less: the migrations have
   tests of their own, and `check_schema` runs for each copy.
 - **Miri and `proptest-deep`:** the check for easy passwords read its lists for each password and compared every word at every
-  place. It reads them once now, with the same verdicts (ADR 0076, addendum). Its unit tests are a leg of their own.
+  place. It reads them once now, with the same verdicts (ADR 0076, addendum). Its unit tests are two legs of their own:
+  the two that measure the work for the worst passwords, and the others.
 - **TypeScript mutants:** for a mutant in code that runs while a file loads Stryker runs every related test file until one fails, and Vitest
   begins with the longest ones. `web/stryker.sequencer.ts` begins with those that import the mutated file. Only the order changes.
 - **48 shards** for the Rust mutants instead of 36: the slowest hosted runners take more than twice as long for the same tests as the

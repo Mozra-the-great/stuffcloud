@@ -5,7 +5,7 @@
 ### Fixed
 - The nightly deep tests stay within their time limits again (#563, #567): the tests of the database copy a migrated file instead of
   running every migration, a mutant of `web/` meets the tests of its own file first (this also shortens `web-mutants` of pull
-  requests), the unit tests under Miri are two legs, and the Rust mutants have 48 shards instead of 36.
+  requests), the unit tests under Miri are three legs, and the Rust mutants have 48 shards instead of 36.
 - The tests pass Clippy of the beta toolchain. (#567)
 
 ### Added

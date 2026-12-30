@@ -28,9 +28,23 @@ def jobs(workflow: str) -> dict[str, str]:
     return dict(zip(parts[1::2], parts[2::2], strict=True))
 
 
+def are_all(parts: list[str]) -> bool:
+    """Whether these filters run every test: the first leaves out a part of the names (`--skip a`), each further one runs what
+    the one before left out, and may leave out a part of that again (`a --skip b`), and the last one leaves out nothing (`b`)."""
+    remaining = list(parts)
+    left_out = ""
+    while remaining and remaining != [left_out]:
+        following = [part for part in remaining if re.fullmatch(rf"{re.escape(left_out)} ?--skip \S+", part)]
+        if len(following) != 1:
+            return False
+        remaining.remove(following[0])
+        left_out = following[0].split()[-1]
+    return bool(remaining)
+
+
 def miri_targets(job: str) -> list[str]:
-    """What the legs run, sorted: `lib`, `doc` and the names of the integration tests. Two legs with `--lib` are one `lib`
-    when one of them leaves out (`tests: --skip <part of the names>`) exactly what the other one runs."""
+    """What the legs run, sorted: `lib`, `doc` and the names of the integration tests. Several legs with `--lib` are one `lib`
+    when their filters (`tests`) are all of the unit tests together."""
     found: list[str] = []
     parts: list[str] = []
     for leg in re.split(r"^          - leg: ", job, flags=re.MULTILINE)[1:]:
@@ -52,8 +66,7 @@ def miri_targets(job: str) -> list[str]:
                 raise ValueError(f"unknown target {word!r}")
         found += ["doc"] * len(re.findall(r"^            doc: true$", leg, flags=re.MULTILINE))
     if parts:
-        left_out, *rest = sorted(parts)
-        if len(left_out.split()) != 2 or [f"--skip {part}" for part in rest] != [left_out]:
+        if not are_all(parts):
             raise ValueError(f"the legs of the unit tests are not all of them: {parts}")
         found.append("lib")
     return sorted(found)
@@ -162,13 +175,17 @@ class Reading(unittest.TestCase):
             with self.subTest(broken=broken), self.assertRaises(ValueError):
                 miri_targets(broken)
 
-    def test_the_unit_tests_may_be_two_legs_that_are_all_of_them(self) -> None:
+    def test_the_unit_tests_may_be_several_legs_that_are_all_of_them(self) -> None:
         def legs(*tests: str) -> str:
             return "".join(f"          - leg: x\n            targets: --lib\n            tests: {part}\n" for part in tests)
 
         self.assertEqual(miri_targets(legs("--skip a::", "a::")), ["lib"])
         self.assertEqual(miri_targets(legs("a::", "--skip a::")), ["lib"])
-        for broken in (["a::"], ["--skip a::"], ["--skip a::", "b::"], ["--skip a::", "a::", "a::"], ["a::", "a::"],
+        self.assertEqual(miri_targets(legs("a:: --skip b::", "b::", "--skip a::")), ["lib"])
+        for broken in (["--skip a::", "a:: --skip b::"], ["--skip a::", "a:: --skip b::", "a::"],
+                       ["--skip a::", "b:: --skip c::", "c::"], ["--skip a::", "a::", "b::"],
+                       ["--skip a::", "a:: --skip b::", "b::", "b::"], ["a:: --skip b::", "b::"],
+                       ["a::"], ["--skip a::"], ["--skip a::", "b::"], ["--skip a::", "a::", "a::"], ["a::", "a::"],
                        ["--skip a:: --skip b::", "a:: --skip b::"]):
             with self.subTest(broken=broken), self.assertRaises(ValueError):
                 miri_targets(legs(*broken))

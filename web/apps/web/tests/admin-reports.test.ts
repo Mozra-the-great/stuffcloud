@@ -569,15 +569,15 @@ describe('the page', () => {
   });
 
   it.each([
-    ['deleted', whole({ site: null }), 'The site is deleted.'],
+    ['deleted', whole({ site: null }), (): string => 'The site is deleted.'],
     [
       'blocked already',
       whole({ site: site({ blocked_since: LAST }) }),
-      `Blocked since ${when(LAST)}`,
+      (): string => `Blocked since ${when(LAST)}`,
     ],
   ])('offers no block for a site that is %s', async (_name, found, text) => {
     await opened(undefined, found);
-    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.getByText(text())).toBeTruthy();
     expect(button('Take the site down')).toBeNull();
     expect(button('Close without a measure')).toBeTruthy();
   });

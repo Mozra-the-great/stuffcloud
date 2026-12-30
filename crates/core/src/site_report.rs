@@ -34,8 +34,8 @@ pub const MAX_FORM_BYTES: usize =
 /// The longest name of a [`Reason`].
 const MAX_REASON_BYTES: usize = 8;
 
-/// The largest file of a report.
-pub const MAX_FILE_BYTES: usize = 4_096;
+/// The largest file of a report: the longest address, a note of the characters that take the most bytes, and the largest time.
+pub const MAX_FILE_BYTES: usize = 3_319;
 
 /// What stands in a note for a character that would not show, or would change how the rest is shown.
 pub const REPLACED: char = '\u{FFFD}';
@@ -377,7 +377,7 @@ mod tests {
             host = format!("{}.{host}", "a".repeat(63.min(252 - host.len())));
         }
         assert_eq!(host.len(), 253);
-        for note in ["\u{20ac}", "\""] {
+        for (note, bytes) in [("\u{20ac}", MAX_FILE_BYTES), ("\"", MAX_FILE_BYTES - 1_000)] {
             let longest = Report {
                 host: host.clone(),
                 note: note.repeat(MAX_NOTE_UNITS),
@@ -385,7 +385,7 @@ mod tests {
                 ..report("")
             };
             let file = longest.to_file();
-            assert!(file.len() <= MAX_FILE_BYTES, "{}", file.len());
+            assert_eq!(file.len(), bytes);
             assert_eq!(Report::from_file(&file), Some(longest));
         }
     }

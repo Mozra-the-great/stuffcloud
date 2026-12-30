@@ -45,6 +45,7 @@ use crate::auth::read_user;
 use crate::hosting_periods::{HostingLoss, loss_of};
 use crate::routes::answers_for_routes;
 use crate::site_life::SiteStep;
+use crate::site_reports::has_open_case;
 use crate::site_texts::pictures_allowed;
 use crate::store::{self, Change, Preconditions, WriteContext, audit, etag_for, finish};
 use crate::zones::{StoredZone, read_zone, site_bases};

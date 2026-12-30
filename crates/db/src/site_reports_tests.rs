@@ -107,7 +107,7 @@ impl Scene {
     }
 
     fn take(&self, number: i64, host: &str) -> Taken {
-        let report = about(host, "a note", NOW + number);
+        let report = about(host, "a note", NOW.saturating_add(number));
         self.db
             .take_report(id(number), &report, NOW + 1_000_000)
             .unwrap()
@@ -569,7 +569,7 @@ proptest! {
         let scene = Scene::new();
         let _shed = scene.site("shed");
         let mut kept = std::collections::BTreeSet::new();
-        let mut counted = 0;
+        let mut counted = Vec::new();
         for (index, (number, in_garden, at)) in reports.into_iter().enumerate() {
             if index == handle_at {
                 for case in scene.cases() {
@@ -580,13 +580,13 @@ proptest! {
             match scene.db.take_report(id(number), &about(host, "", at), NOW).unwrap() {
                 Taken::Kept => prop_assert!(kept.insert(number)),
                 Taken::Known => prop_assert!(kept.contains(&number)),
-                Taken::Counted => counted += 1,
+                Taken::Counted => counted.push(number),
                 Taken::NoSite => prop_assert!(false),
             }
         }
         let number = |sql| usize::try_from(scene.number(sql)).unwrap();
         prop_assert_eq!(number("SELECT count(*) FROM site_reports"), kept.len());
-        prop_assert_eq!(number("SELECT sum(not_kept) FROM report_cases"), counted);
+        prop_assert_eq!(number("SELECT sum(not_kept) FROM report_cases"), counted.len());
         prop_assert!(number("SELECT max(n) FROM (SELECT count(*) AS n FROM site_reports GROUP BY case_id)") <= 20);
         for case in scene.cases() {
             prop_assert!(!case.reports.is_empty());

@@ -101,6 +101,16 @@ class E2eLegs(unittest.TestCase):
         assert needs is not None
         self.assertIn("e2e", needs[1].split(", "))
 
+    def test_a_failure_leaves_its_trace(self) -> None:
+        # Some failures come once in hundreds of runs; the trace of that run is all there is to explain them.
+        config = (E2E / "playwright.config.ts").read_text(encoding="utf-8")
+        self.assertIn("    trace: 'retain-on-failure',\n", config)
+        self.assertIn("outputDir: resolve(APP_ROOT, 'test-results'),", config)
+        upload = self.job.split("      - name: Upload the report and the screenshots\n")[1]
+        self.assertTrue(upload.startswith("        if: ${{ always() }}\n"))
+        self.assertIn("            web/apps/web/test-results\n", upload)
+        self.assertIn("          retention-days: 14\n", upload)
+
     def test_the_projects_are_the_browsers_and_take_every_spec(self) -> None:
         config = (E2E / "playwright.config.ts").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"\bname: '([^']+)'", config), BROWSERS)

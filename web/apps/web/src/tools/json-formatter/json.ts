@@ -94,6 +94,8 @@ export type JsonParse =
 export interface ParseOptions {
   /** Refuse everything JSON5 adds (comments, trailing commas, single quotes, ...). */
   readonly strict: boolean;
+  /** Called at the start of every value. What it throws ends the reading and goes on to the caller. */
+  readonly onValue?: () => void;
 }
 
 /** Line and column (from 1) of an offset; `\r\n`, `\n` and a lone `\r` end a line. */
@@ -147,14 +149,21 @@ const NUMBER_RUN = /[0-9A-Za-z.+-]/;
 const IDENTIFIER_START = /[\p{ID_Start}$_]/u;
 const IDENTIFIER_PART = /[\p{ID_Continue}$‌‍]/u;
 const WORD_PART = /[\w$]/;
-/** Asked with `undefined` at the end of the text, which is never in it, so the loop in `skip` always ends. */
-const JSON5_SPACE: ReadonlySet<string | undefined> = new Set([
-  '\v',
-  '\f',
-  '\u00a0',
-  '\ufeff',
-  '\u2028',
-  '\u2029',
+/**
+ * White space, and whether only JSON5 has it. Asked with `undefined` at the end of the text, which is never in
+ * it, so the loop in `skip` always ends.
+ */
+const SPACE: ReadonlyMap<string | undefined, boolean> = new Map([
+  [' ', false],
+  ['\t', false],
+  ['\n', false],
+  ['\r', false],
+  ['\v', true],
+  ['\f', true],
+  ['\u00a0', true],
+  ['\ufeff', true],
+  ['\u2028', true],
+  ['\u2029', true],
 ]);
 const SIMPLE_ESCAPES = new Set(['"', '\\', '/', 'b', 'f', 'n', 'r', 't']);
 /** Run on a slice of at most 4 (2) characters: four (two) hexadecimal digits are all of it, so no anchors. */
@@ -168,6 +177,7 @@ class Reader {
   constructor(
     readonly text: string,
     readonly strict: boolean,
+    readonly onValue: (() => void) | undefined,
   ) {}
 
   /** Records a JSON5 feature; a strict reader refuses it at `offset`. */
@@ -217,20 +227,25 @@ class Reader {
   skip(): void {
     const { text } = this;
     for (;;) {
-      const char = this.peek();
-      if (char === ' ' || char === '\t' || char === '\n' || char === '\r') {
+      const char = text[this.position];
+      if (char !== '/') {
+        // Most characters end here, after one lookup: this runs between all the parts of a document.
+        const json5 = SPACE.get(char);
+        if (json5 === undefined) {
+          return;
+        }
+        if (json5) {
+          this.feature('whitespace', this.position);
+        }
         this.position += 1;
-      } else if (JSON5_SPACE.has(text[this.position])) {
-        this.feature('whitespace', this.position);
-        this.position += 1;
-      } else if (char === '/' && text.charAt(this.position + 1) === '/') {
+      } else if (text.charAt(this.position + 1) === '/') {
         this.feature('comment', this.position);
         this.position += 2;
         // At the end of the text `peek()` is '', which `includes` finds in every string.
         while (!'\n\r\u2028\u2029'.includes(this.peek())) {
           this.position += 1;
         }
-      } else if (char === '/' && text.charAt(this.position + 1) === '*') {
+      } else if (text.charAt(this.position + 1) === '*') {
         this.feature('comment', this.position);
         const close = text.indexOf('*/', this.position + 2);
         if (close === -1) {
@@ -243,8 +258,9 @@ class Reader {
     }
   }
 
+  /** The value at the position; the caller has skipped the white space in front of it. */
   value(depth: number): JsonNode {
-    this.skip();
+    this.onValue?.();
     const start = this.position;
     const char = this.peek();
     if (char === '{' || char === '[') {
@@ -467,6 +483,7 @@ class Reader {
         this.unexpected('colon');
       }
       this.position += 1;
+      this.skip();
       const value = this.value(depth + 1);
       members.push({ key, value, start: memberStart, end: value.end });
       this.skip();
@@ -525,10 +542,10 @@ class Reader {
 /**
  * Reads a JSON document. Without `strict` it also reads what JSON5 adds (comments, trailing
  * commas, single quotes, unquoted keys, `+1` / `.5` / `0x1F`, more escapes) and says which of
- * those it met. Never throws: a problem comes back as `{ ok: false }`.
+ * those it met. A problem comes back as `{ ok: false }`; only `onValue` can make it throw.
  */
 export function parseJson(text: string, options: ParseOptions): JsonParse {
-  const reader = new Reader(text, options.strict);
+  const reader = new Reader(text, options.strict, options.onValue);
   // A byte order mark in front of a pasted file is not part of the document.
   reader.position = text.startsWith('\ufeff') ? 1 : 0;
   try {

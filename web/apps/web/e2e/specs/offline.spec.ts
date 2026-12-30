@@ -111,6 +111,27 @@ test.describe('offline use', () => {
     expect(paths.every((path) => path === '/' || path.startsWith('/assets/'))).toBe(true);
   });
 
+  test('pages open while the worker takes over, however long that takes', async ({ page }) => {
+    // Firefox now and then never answers `clients.claim()` (#381); here it never does, in both browsers. A
+    // navigation waits until the worker is activated, so it must not wait for the claim.
+    server().replace(
+      'sw.js',
+      (text) => `Clients.prototype.claim = () => new Promise(() => undefined);\n${text}`,
+    );
+    await openHome(page);
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const registration = await navigator.serviceWorker.getRegistration();
+          return registration?.active?.state ?? 'none';
+        }),
+      )
+      .toMatch(/^activat(?:ing|ed)$/);
+    await openBase64(page);
+    // This page was opened through the worker, so it is the active one.
+    await waitForServiceWorker(page);
+  });
+
   test('the shell and a tool used online work without a network', async ({ page }) => {
     await openHome(page);
     await waitForServiceWorker(page);

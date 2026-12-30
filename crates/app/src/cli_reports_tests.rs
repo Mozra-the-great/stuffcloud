@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 use stuffcloud_core::site_report::{Reason, Report, ReportId};
-use stuffcloud_db::{AuditRow, Database};
+use stuffcloud_db::Database;
 
 use super::*;
 use crate::cli::{EXIT_FAILURE, EXIT_OK, EXIT_USAGE, opened_command, run};
@@ -54,13 +54,11 @@ fn report_garden(db: &Database, number: u128) {
     let _taken = db.take_report(id, &report, i64::MAX).unwrap();
 }
 
-fn actions(db: &Database) -> Vec<(String, String, Option<String>)> {
-    let page = db.audit_page(&stuffcloud_core::audit::AuditQuery::default());
-    page.unwrap()
-        .rows
-        .into_iter()
-        .map(|row: AuditRow| (row.action, row.key, row.actor))
-        .filter(|(action, _, _)| action.starts_with("report.") || action.ends_with("ed"))
+/// The rows of the audit log about reports and blocks.
+fn actions(db: &Database) -> Vec<(String, Option<String>, Option<String>)> {
+    let rows = db.audit_log().unwrap().into_iter();
+    rows.filter(|row| row.action.starts_with("report.") || row.action.starts_with("site."))
+        .map(|row| (row.action, row.key, row.actor))
         .collect()
 }
 
@@ -85,17 +83,17 @@ fn the_operator_takes_a_site_down_and_ends_that() {
     assert_eq!(done["dry_run"], true);
     assert_eq!(done["case"]["handling"]["taken_down"], true);
     assert_eq!(ok(&["site-block", "list"], "", &env), json!({"sites": []}));
-    let served = dir.path().join("served");
-    let route = |name: &str| {
-        std::fs::read_dir(&served)
-            .unwrap()
-            .any(|entry| entry.unwrap().file_name().to_string_lossy().contains(name))
+    let served = dir.path().join("served").join("example.org");
+    let is_served = || {
+        std::fs::read_dir(&served).is_ok_and(|mut files| {
+            files.any(|file| !file.unwrap().file_name().to_string_lossy().starts_with('.'))
+        })
     };
     let done = ok(&["report", "handle", "1"], form, &env);
     assert_eq!(done["dry_run"], false);
     assert_eq!(done["case"]["handling"]["note"], "a copy of a bank");
     // What the web server serves follows at once.
-    assert!(!route("garden"));
+    assert!(!is_served());
     let blocked = ok(&["site-block", "list"], "", &env);
     assert_eq!(blocked["sites"][0]["address"], "garden.example.org");
     assert_eq!(blocked["sites"][0]["state"], "published");
@@ -107,19 +105,22 @@ fn the_operator_takes_a_site_down_and_ends_that() {
     let trial = ok(&["site-block", "remove", "1", "--dry-run"], "", &env);
     assert_eq!(trial["dry_run"], true);
     assert_eq!(trial["site"]["blocked_since"], Value::Null);
-    assert!(!route("garden"));
+    assert!(!is_served());
     let ended = ok(&["site-block", "remove", "1"], "", &env);
     assert_eq!(
         (&ended["dry_run"], &ended["site"]["owner"]),
         (&json!(false), &json!("alice"))
     );
-    assert!(route("garden"));
+    assert!(is_served());
     let handled = ok(&["report", "list", "--state", "handled"], "", &env);
     assert_eq!(handled["cases"][0]["id"], 1);
     let actions = actions(&db);
     for action in ["report.handled", "site.blocked", "site.released"] {
         let row = actions.iter().find(|(name, _, _)| name == action).unwrap();
-        assert_eq!((row.1.as_str(), row.2.as_deref()), ("1", Some("operator")));
+        assert_eq!(
+            (row.1.as_deref(), row.2.as_deref()),
+            (Some("1"), Some("operator"))
+        );
     }
 }
 
@@ -138,17 +139,17 @@ fn what_is_refused() {
             "",
             "parameter \"limit\" must be a number from 1 to 200",
         ),
-        (&["report", "get", "2"], "", "there is no report \"2\""),
-        (&["report", "get", "x"], "", "there is no report \"x\""),
+        (&["report", "get", "2"], "", "report \"2\" does not exist"),
+        (&["report", "get", "x"], "", "report \"x\" does not exist"),
         (
             &["report", "handle", "2"],
             r#"{"take_down":false}"#,
-            "there is no report \"2\"",
+            "report \"2\" does not exist",
         ),
         (
             &["report", "handle", "x"],
             r#"{"take_down":false}"#,
-            "there is no report \"x\"",
+            "report \"x\" does not exist",
         ),
         (&["report", "handle", "1"], "{", "not valid JSON"),
         (&["report", "handle", "1"], "{}", "take_down"),
@@ -157,7 +158,11 @@ fn what_is_refused() {
             "",
             "there is no blocked site 1",
         ),
-        (&["site-block", "remove", "x"], "", "there is no site \"x\""),
+        (
+            &["site-block", "remove", "x"],
+            "",
+            "site \"x\" does not exist",
+        ),
     ] {
         let said = refused(args, form, &env);
         assert!(said.contains(message), "{args:?}: {said}");

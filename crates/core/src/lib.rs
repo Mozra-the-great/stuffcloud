@@ -47,7 +47,8 @@
 //! retry schedule of the mails ([`mail`]).
 //!
 //! Single sign-on (A-06) adds the `oidc` settings group, the addresses of a provider and the roles its
-//! groups give ([`oidc`]); its answers are checked in the `oidc` crate.
+//! groups give ([`oidc`]); its answers are checked in the `oidc` crate. Accounts that log in through the provider only, and for how
+//! long after a login there, are [`provider_only`] (#526, ADR 0081).
 //!
 //! What the owner of an account is told about changes to the ways it is logged in to is in
 //! [`sign_in_change`].
@@ -103,6 +104,7 @@ pub mod password_form;
 pub mod path;
 pub mod platform_page;
 pub mod policy;
+pub mod provider_only;
 pub mod query;
 pub mod read_once;
 pub mod recovery;

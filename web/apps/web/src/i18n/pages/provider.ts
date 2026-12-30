@@ -49,6 +49,8 @@ export const en = {
   'link.checking': 'Loading your account',
   'link.about':
     'When your account is linked with one at the sign-in provider of this server, you can sign in through the provider. Your other ways to sign in stay.',
+  'link.onlyWay':
+    'An admin has restricted your account to the sign-in provider: you can sign in there only, and at least one linked account stays.',
   'link.list': 'Linked accounts',
   'link.none': 'Your account is not linked.',
   'link.usable': 'Signs you in.',
@@ -78,6 +80,8 @@ export const en = {
     'You cannot sign in through it any more, and your sessions in other browsers and on other devices end. API tokens stay valid. Your account at the provider stays as it is.',
   'link.removed': 'Unlinked. Your other sessions have ended.',
   'link.notRemoved': 'The server did not answer, and your account is still linked. Try again.',
+  'link.lastOnlyWay':
+    'Your account can be signed in to through the provider only, so its last link was not removed. An admin can lift the restriction.',
   'link.lastWay':
     'This is the only way to sign in to your account, so it was not unlinked. Add a passkey first, or ask the administrator for a link to set a password.',
   'provider.nameTitle': 'Choose a login name',
@@ -141,6 +145,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'link.checking': 'Dein Konto wird geladen',
   'link.about':
     'Ist dein Konto mit einem beim Anmeldeanbieter dieses Servers verknüpft, kannst du dich über den Anbieter anmelden. Deine anderen Wege, dich anzumelden, bleiben.',
+  'link.onlyWay':
+    'Ein Admin hat dein Konto auf den Anmeldeanbieter beschränkt: Du kannst dich nur dort anmelden, und mindestens ein verknüpftes Konto bleibt.',
   'link.list': 'Verknüpfte Konten',
   'link.none': 'Dein Konto ist nicht verknüpft.',
   'link.usable': 'Meldet dich an.',
@@ -171,6 +177,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'link.removed': 'Die Verknüpfung ist gelöst. Deine anderen Sitzungen sind beendet.',
   'link.notRemoved':
     'Der Server hat nicht geantwortet, und dein Konto ist noch verknüpft. Versuch es noch einmal.',
+  'link.lastOnlyWay':
+    'Bei deinem Konto kannst du dich nur über den Anbieter anmelden, deshalb wurde die letzte Verknüpfung nicht gelöst. Ein Admin kann die Beschränkung aufheben.',
   'link.lastWay':
     'Das ist der einzige Weg, dich bei deinem Konto anzumelden, deshalb wurde die Verknüpfung nicht gelöst. Füge zuerst einen Passkey hinzu, oder bitte die Administration um einen Link, mit dem du ein Passwort setzt.',
   'provider.nameTitle': 'Wähle einen Anmeldenamen',

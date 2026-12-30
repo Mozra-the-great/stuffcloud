@@ -44,6 +44,8 @@ Domain types and validation, API building blocks. No I/O.
 ## Settings (`src/`)
 
 - `legal.rs`: the settings group `legal`, what the operator says about themselves; ADR 0044
+- `provider_only.rs`: accounts that log in through the provider only and for how long after a login there, the settings
+  group `provider-only`; ADR 0081
 - `required_factor.rs`: whom the instance asks for a second factor and for how long an account may lack it, the settings
   group `second-factor`; ADR 0077, ADR 0080
 - `settings.rs`: the shapes of the settings groups
@@ -116,6 +118,7 @@ Property tests (proptest), one file per topic, and the attack corpus:
 - `passkey_properties.rs`
 - `policy_properties.rs`
 - `properties.rs`
+- `provider_only_properties.rs`: how long a login through the provider lasts, with clocks that are wrong; ADR 0081
 - `regression.rs`: attack corpus
 - `second_factor_properties.rs`
 - `secret_properties.rs`

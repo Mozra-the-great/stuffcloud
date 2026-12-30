@@ -22,6 +22,7 @@ use stuffcloud_core::admin_account::{
     AccountQuery, AccountState, AdminAccountSpec, takes_the_last_admin,
 };
 use stuffcloud_core::etag::EntityTag;
+use stuffcloud_core::provider_only::ProviderAccess;
 use stuffcloud_core::session::{Role, UserKind, latest_start};
 
 use crate::accounts::{INVITATION_KIND, read_record};
@@ -29,6 +30,7 @@ use crate::auth::{USER_KIND, audit, audit_change, change_role, end_all, user_fro
 use crate::factor_times::{FactorDeadline, deadline_of};
 use crate::hosting_periods::HostingMoves;
 use crate::passkeys::second_step_on;
+use crate::provider_only::access_of;
 use crate::routes::{answers_for_routes, moved_sites, owns_sites, served_sites};
 use crate::second_factor::forget_challenges;
 use crate::site_life::restart_grace_of_account;
@@ -59,6 +61,8 @@ pub struct AccountDetails {
     pub admin_until: Option<i64>,
     /// How much time it has to set up the second factor it needs and lacks; `None`: it lacks none.
     pub factor_deadline: Option<FactorDeadline>,
+    /// What is known of it when it logs in through the provider only; `None`: it does not have to (ADR 0081).
+    pub provider_access: Option<ProviderAccess>,
 }
 
 impl AccountDetails {
@@ -223,6 +227,7 @@ fn details(conn: &Connection, row: RawAccount) -> Result<AccountDetails, DbError
         second_factor,
         admin_until,
         factor_deadline: deadline_of(conn, id)?.filter(|_deadline| !second_factor),
+        provider_access: access_of(conn, id)?,
     })
 }
 

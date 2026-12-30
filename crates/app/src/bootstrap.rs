@@ -36,6 +36,7 @@ use stuffcloud_core::field::{FieldError, FieldErrorCode, JsonPointer};
 use stuffcloud_core::legal::Legal;
 use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::oidc::Oidc;
+use stuffcloud_core::provider_only::ProviderOnly;
 use stuffcloud_core::required_factor::RequiredFactor;
 use stuffcloud_core::scope::Permission;
 use stuffcloud_core::secret::{stored_in, values_in};
@@ -179,6 +180,11 @@ fn parse_group(
         Some((
             RequiredFactor::GROUP,
             parse_resource::<RequiredFactor>(document, at),
+        ))
+    } else if group == ProviderOnly::GROUP {
+        Some((
+            ProviderOnly::GROUP,
+            parse_resource::<ProviderOnly>(document, at),
         ))
     } else if group == Signup::GROUP {
         Some((Signup::GROUP, parse_resource::<Signup>(document, at)))

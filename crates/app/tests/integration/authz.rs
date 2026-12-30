@@ -277,6 +277,7 @@ fn authentication(caller: &Caller, id: i64, now: i64) -> Authentication {
             expires_at: None,
             token_hash: [0; 32].into(),
             owner_lacks_factor: false,
+            awaits_provider: false,
         }),
         Caller::EditLink => Authentication::EditLink(EditCaller {
             site: 1,
@@ -316,6 +317,7 @@ fn real_authentication(app: &TestApp, caller: &Caller, user: &User) -> Authentic
                 expires_at: None,
                 token_hash: hash,
                 owner_lacks_factor: token.owner_lacks_factor,
+                awaits_provider: false,
             })
         }
         other => authentication(other, user.id, EPOCH),
@@ -369,7 +371,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 158] = [
+const REQUIREMENTS: [(&str, &str, &str); 163] = [
     ("/api/v1/hosting", "GET", "sites:read"),
     ("/api/v1/sites", "GET", "sites:read"),
     // The matrix gives `sites:write` to everyone for the sites of #54; these belong to an account.
@@ -689,6 +691,22 @@ const REQUIREMENTS: [(&str, &str, &str); 158] = [
     ("/api/v1/settings/quotas", "GET", "admin:settings:read"),
     ("/api/v1/settings/quotas", "PUT", "admin:settings:write"),
     (
+        "/api/v1/settings/provider-only",
+        "GET",
+        "admin:settings:read",
+    ),
+    // A token must not lengthen the time after which it waits itself (ADR 0081).
+    (
+        "/api/v1/settings/provider-only",
+        "PUT",
+        "admin:settings:write (step-up)",
+    ),
+    (
+        "/api/v1/settings/provider-only",
+        "DELETE",
+        "admin:settings:write (step-up)",
+    ),
+    (
         "/api/v1/settings/second-factor",
         "GET",
         "admin:settings:read",
@@ -743,6 +761,17 @@ const REQUIREMENTS: [(&str, &str, &str); 158] = [
     (
         "/api/v1/admin/users/{login}/sessions",
         "DELETE",
+        "admin:users:write (step-up)",
+    ),
+    // Lifting the restriction opens ways into the account again (ADR 0081).
+    (
+        "/api/v1/admin/users/{login}/sign-in",
+        "GET",
+        "admin:users:read",
+    ),
+    (
+        "/api/v1/admin/users/{login}/sign-in",
+        "PUT",
         "admin:users:write (step-up)",
     ),
     // Whoever gives more time lets the password alone set up a factor again (ADR 0080).
@@ -939,6 +968,8 @@ const fn open_while(hold: Hold) -> &'static [(&'static str, &'static str)] {
     match hold {
         Hold::Locked => &OPEN_WHILE_LOCKED,
         Hold::SettingUp | Hold::None => &OPEN_WHILE_SETTING_UP,
+        // Only tokens are ever in it, and none of them passes.
+        Hold::AwaitsProvider => &[],
     }
 }
 
@@ -958,7 +989,7 @@ fn only_the_listed_routes_are_open(hold: Hold) {
 
 #[test]
 fn the_routes_open_to_an_account_without_its_factor_are_the_listed_ones() {
-    for hold in [Hold::SettingUp, Hold::Locked] {
+    for hold in [Hold::SettingUp, Hold::Locked, Hold::AwaitsProvider] {
         only_the_listed_routes_are_open(hold);
     }
 }
@@ -974,6 +1005,64 @@ async fn the_matrix_of_an_account_without_the_factor_it_needs() {
 #[tokio::test]
 async fn the_matrix_of_an_account_that_is_locked_for_it() {
     matrix_of(Hold::Locked).await;
+}
+
+/// Every route against the tokens of a person who has to log in through the provider again (ADR 0081): the public ones pass, and every
+/// other one that the token could otherwise use says what it waits for.
+#[tokio::test]
+async fn the_matrix_of_a_token_that_waits_for_the_provider() {
+    let app = TestApp::frozen(Policy::Production);
+    let declared = declared_routes();
+    let (mut refused, mut open) = (0, 0);
+    for (index, (name, caller)) in callers().into_iter().enumerate() {
+        let Caller::Token {
+            role,
+            kind: UserKind::Person,
+            ..
+        } = &caller
+        else {
+            continue;
+        };
+        let login = format!("waits{index}");
+        let user = app
+            .db
+            .create_user(&login, UserKind::Person, *role, None, EPOCH)
+            .unwrap();
+        let Authentication::Token(token) = real_authentication(&app, &caller, &user) else {
+            panic!("no token");
+        };
+        let waiting = Authentication::Token(ApiCaller {
+            awaits_provider: true,
+            ..token
+        });
+        let router = router_for(&app, waiting);
+        for route in &declared {
+            let reply = router.clone().oneshot(request_for(route)).await.unwrap();
+            let status = reply.status().as_u16();
+            let what = format!("{name}: {} {} answered {status}", route.method, route.path);
+            if route.requirement == Requirement::Public {
+                assert!(status != 401 && status != 403, "{what}");
+                open += 1;
+                continue;
+            }
+            let (wanted, slug) = match expected(&caller, route.requirement) {
+                Expected::Allowed | Expected::StepUp => {
+                    refused += 1;
+                    (403, "provider-login-required")
+                }
+                Expected::Status(401) => (401, "unauthenticated"),
+                Expected::Status(_) => (403, "forbidden"),
+            };
+            assert_eq!(status, wanted, "{what}");
+            let body = axum::body::to_bytes(reply.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let wanted = format!("{}{slug}", stuffcloud_app::problem::TYPE_BASE);
+            assert_eq!(problem["type"], wanted, "{what}");
+        }
+    }
+    assert!(refused > 100 && open > 50, "{refused} refused, {open} open");
 }
 
 async fn matrix_of(hold: Hold) {

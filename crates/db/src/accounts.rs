@@ -28,6 +28,7 @@ use std::fmt;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use stuffcloud_core::account::{Email, Identifier, Login};
 use stuffcloud_core::policy::Hold;
+use stuffcloud_core::provider_only::ProviderAccess;
 use stuffcloud_core::session::{HOUR_MS, Role, SignedInWith, Timeouts, UserKind, latest_start};
 use stuffcloud_core::sign_in_change::SignInChange;
 
@@ -39,6 +40,7 @@ use crate::auth::{
 use crate::edit_links::end_account_links;
 use crate::factor_times::LOGIN_FACTOR_OVERDUE;
 use crate::passkeys::{IsUsable, has_usable_passkey, second_step_on};
+use crate::provider_only::access_of;
 use crate::required_factors::hold_of;
 use crate::second_factor::{
     LOGIN_SECOND_STEP_STARTED, forget_challenges, insert_challenge, is_active, purge_challenges,
@@ -83,6 +85,8 @@ pub struct Profile {
     pub email: Option<String>,
     /// Whether the account has a password.
     pub has_password: bool,
+    /// What is known of it when it logs in through the provider only ([`crate::provider_only`]).
+    pub provider_access: Option<ProviderAccess>,
 }
 
 /// An account to create.
@@ -635,6 +639,7 @@ impl Database {
             user,
             email,
             has_password,
+            provider_access: access_of(&conn, user_id)?,
         }))
     }
 

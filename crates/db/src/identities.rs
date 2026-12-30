@@ -29,10 +29,14 @@ use stuffcloud_core::sign_in_change::SignInChange;
 use crate::accounts::{has_password, insert_person, taken};
 use crate::admin_accounts::{another_usable_admin, is_disabled};
 use crate::auth::{
-    USER_KIND, actor, audit, audit_sparsely, change_role, insert_session, read_user, rotate_in,
+    USER_KIND, actor, audit, audit_sparsely, change_role, end_all, insert_session, read_user,
+    rotate_in,
 };
 use crate::factor_times::LOGIN_FACTOR_OVERDUE;
 use crate::passkeys::{IsUsable, has_usable_passkey};
+use crate::provider_only::{
+    SESSIONS_ENDED_BY_PROVIDER_ONLY, access_is_over, mark, note_vouched, restricts_new_accounts,
+};
 use crate::required_factors::hold_of;
 use crate::second_factor::{end_other_sessions, forget_challenges};
 use crate::sign_in_changes::record as record_change;
@@ -423,6 +427,15 @@ impl Database {
                 };
                 // Without a role yet, so that the one the groups give has its audit row.
                 let created = insert_person(&tx, account.login, email, Role::User, None, now)?;
+                if restricts_new_accounts(&tx)? {
+                    mark(
+                        &tx,
+                        created.id,
+                        true,
+                        Some(&provider_actor(created.id)),
+                        now,
+                    )?;
+                }
                 (insert(&tx, created.id, person, now)?, created.id)
             }
         };
@@ -455,6 +468,11 @@ impl Database {
             params![now, id],
         )?;
         note(&tx, now, user_id, "identity.login", id)?;
+        // A session that was over for want of this login does not come back with it. A token does: it says that it waits.
+        if access_is_over(&tx, user_id, now)? {
+            let _ended = end_all(&tx, user_id, None, SESSIONS_ENDED_BY_PROVIDER_ONLY, now)?;
+        }
+        note_vouched(&tx, user_id, now)?;
         let new = NewSession {
             user_id,
             token_hash: start.tokens.token_hash,
@@ -507,6 +525,7 @@ impl Database {
             return Ok(IdentityLink::AlreadyLinked);
         }
         let id = insert(&tx, user_id, person, now)?;
+        note_vouched(&tx, user_id, now)?;
         record_change(&tx, user_id, SignInChange::ProviderLinked, now)?;
         let _ended = end_other_sessions(&tx, user_id, Some(session_id), now)?;
         if !rotate_in(&tx, session_id, rotation, now)? {
@@ -594,6 +613,7 @@ impl Database {
             return Ok(IdentityStepUp::NotLinked);
         };
         note(&tx, now, user_id, "identity.step_up", id)?;
+        note_vouched(&tx, user_id, now)?;
         let marked = tx.execute(
             "UPDATE sessions SET stepped_up_at = ?1 WHERE id = ?2 AND user_id = ?3",
             params![proven_at.min(now), session_id, user_id],

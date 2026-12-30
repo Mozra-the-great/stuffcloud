@@ -46,6 +46,7 @@ export interface SettingsGroup<Value, Draft extends object> {
 
 type Signup = components['schemas']['Signup'];
 type RequiredFactor = components['schemas']['RequiredFactor'];
+type ProviderOnly = components['schemas']['ProviderOnly'];
 type ReservedNames = components['schemas']['ReservedNames'];
 type TokenLimits = components['schemas']['TokenLimits'];
 type Quotas = components['schemas']['Quotas'];
@@ -152,6 +153,56 @@ export const requiredFactor: SettingsGroup<
     title: 'admin.factor.ask',
     what: 'admin.factor.askWhat',
   },
+};
+
+/** The most days an account can be used after its last sign-in at the provider. */
+export const MAX_ACCESS_DAYS = 90;
+
+function accessDaysInvalid(): string {
+  return t('admin.factor.daysInvalid', { max: MAX_ACCESS_DAYS });
+}
+
+/** ADR 0081. */
+export const providerOnly: SettingsGroup<
+  ProviderOnly,
+  { access_days: string; new_accounts: boolean }
+> = {
+  api: {
+    get: (client) => client.GET('/api/v1/settings/provider-only'),
+    put: (client, body, params) => client.PUT('/api/v1/settings/provider-only', { body, params }),
+    remove: (client, params) => client.DELETE('/api/v1/settings/provider-only', { params }),
+    parse: ({ access_days: days, new_accounts: fresh }) =>
+      typeof days === 'number' && typeof fresh === 'boolean'
+        ? { access_days: days, new_accounts: fresh }
+        : undefined,
+  },
+  defaults: { access_days: 7, new_accounts: false },
+  toDraft: (value) => ({
+    access_days: String(value?.access_days ?? 7),
+    new_accounts: value?.new_accounts ?? false,
+  }),
+  check: (draft) => {
+    const days = wholeNumber(draft.access_days);
+    return days >= 1 && days <= MAX_ACCESS_DAYS ? {} : { access_days: accessDaysInvalid };
+  },
+  toValue: (draft) => ({
+    access_days: wholeNumber(draft.access_days),
+    new_accounts: draft.new_accounts,
+  }),
+  describe: (value) =>
+    value === undefined
+      ? []
+      : [
+          {
+            label: 'admin.provider.days',
+            text: t('admin.factor.daysText', { count: value.access_days }),
+          },
+          {
+            label: 'admin.provider.fresh',
+            text: t(value.new_accounts ? 'admin.people.yes' : 'admin.people.no'),
+          },
+        ],
+  invalid: { access_days: accessDaysInvalid },
 };
 
 /** The names of a text: one per line, or separated by commas or spaces; small letters, as the server wants them. */

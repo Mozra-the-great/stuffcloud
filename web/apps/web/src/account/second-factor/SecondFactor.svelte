@@ -203,6 +203,10 @@
         say('factor.lastFactor');
         await backToOverview();
         return;
+      case 'provider-only':
+        say('factor.providerOnly');
+        await backToOverview();
+        return;
       case 'signed-out': {
         const before = login;
         // Another tab may have renewed the session: then the overview is back, and the visitor can try again.

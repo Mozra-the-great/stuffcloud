@@ -191,6 +191,10 @@
         say('factor.lastFactor');
         await backToOverview();
         return;
+      case 'provider-only':
+        say('factor.providerOnly');
+        await backToOverview();
+        return;
       case 'signed-out': {
         const before = login;
         // Another tab may have renewed the session: then the list is back, and the visitor can try again.
@@ -253,6 +257,7 @@
       case 'signed-out':
       case 'changed':
       case 'last-factor':
+      case 'provider-only':
       case 'fields':
       case 'step-up-needed':
         await refused(result, ADD, 'passkeys.lostStart');
@@ -284,6 +289,7 @@
       case 'signed-out':
       case 'changed':
       case 'last-factor':
+      case 'provider-only':
       case 'fields':
       case 'step-up-needed':
         await refused(result, { kind: 'remove', passkey }, 'passkeys.lostRemove');
@@ -394,6 +400,7 @@
       case 'signed-out':
       case 'changed':
       case 'last-factor':
+      case 'provider-only':
       case 'fields':
       case 'step-up-needed':
         await refused(result, ADD, 'passkeys.lostAdd');
@@ -430,6 +437,7 @@
       case 'signed-out':
       case 'changed':
       case 'last-factor':
+      case 'provider-only':
       case 'fields':
       case 'step-up-needed':
         await refused(result, { kind: 'rename', passkey }, 'passkeys.lostRename');

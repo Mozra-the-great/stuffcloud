@@ -124,6 +124,14 @@ password or a login at the provider, and starts no session. A session from befor
 Nothing was deleted, and the sites of the account stay online. An API token of the account gets
 [second-factor-setup-required](#second-factor-setup-required), as before the end.
 
+<a id="provider-login-required"></a>
+## provider-login-required (403)
+
+The API token belongs to an account that logs in through the sign-in provider only (`PUT /api/v1/admin/users/{login}/sign-in`, ADR 0081), and
+its owner has not logged in there for as long as the settings group `provider-only` allows (`access_days`, 7 by default). The token was not revoked:
+it works again as soon as the owner logs in through the provider in a browser. Until then it reaches public routes only. Automation that must not
+wait for a person belongs to a service account.
+
 <a id="second-factor-locked"></a>
 ## second-factor-locked (403)
 
@@ -230,12 +238,15 @@ This instance has no texts that can be read once, because its operator has not s
 The change of a role or a state (`PUT /api/v1/admin/users/{login}`) would leave the instance without
 an admin who can log in: a person with the role `admin`, active, with a password. Service accounts and
 disabled accounts do not count. Make another person an admin first, then retry.
+The same answer comes when an admin is to log in through the provider only (`PUT /api/v1/admin/users/{login}/sign-in`)
+while no other admin has a password: one has to stay for the day the provider is gone.
 
 <a id="own-account"></a>
 ## own-account (409)
 
 The change of a role or a state (`PUT /api/v1/admin/users/{login}`) is one of the caller's own account.
-Another admin does it, or the operator on the host with `stuffcloud-app user put`.
+Another admin does it, or the operator on the host with `stuffcloud-app user put`. The same holds for how the account
+logs in (`PUT /api/v1/admin/users/{login}/sign-in`, `stuffcloud-app user sign-in`).
 
 <a id="limit-reached"></a>
 ## limit-reached (409)
@@ -266,6 +277,22 @@ Nothing of the archive is kept, and what is published is as it was. Try an archi
 The passkey is the only way left to log in: the account has no password and no other passkey of the
 current app address (ADR 0031). Set a password first (a reset link does it, also for an account
 without one) or add another passkey, then remove this one.
+
+The link with a sign-in provider can be the last way too: always for an account that logs in through the provider only (ADR 0081).
+
+<a id="provider-only"></a>
+## provider-only (409)
+
+An admin restricted the account to the login through the sign-in provider (ADR 0081). It gets no password, reset link, passkey or authenticator app,
+whoever asks. Nothing was changed. An admin lifts it with `PUT /api/v1/admin/users/{login}/sign-in` and `{"provider_only": false}`, the operator with
+`stuffcloud-app user sign-in <login> any`; after that a reset link gives the account a password.
+
+<a id="no-linked-provider"></a>
+## no-linked-provider (409)
+
+The account cannot be restricted to the login through the sign-in provider, because it is not linked with the provider that the settings group `oidc`
+names now: nobody could log in to it any more. The person logs in and links it (`/account/provider`), then try again. Without the group there is no
+provider at all.
 
 <a id="last-second-factor"></a>
 ## last-second-factor (409)

@@ -676,6 +676,24 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/admin/users/{login}/sign-in": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/admin/users/{login}/sign-in`. */
+        readonly get: operations["getUserSignIn"];
+        /** `PUT /api/v1/admin/users/{login}/sign-in`. */
+        readonly put: operations["putUserSignIn"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/admin/users/{login}/tokens": {
         readonly parameters: {
             readonly query?: never;
@@ -1179,6 +1197,25 @@ export interface paths {
         readonly post?: never;
         /** `DELETE /api/v1/settings/oidc` (single sign-on is off again; linked accounts stay linked). */
         readonly delete: operations["deleteOidc"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/settings/provider-only": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/settings/provider-only`. */
+        readonly get: operations["getProviderOnly"];
+        /** `PUT /api/v1/settings/provider-only`. */
+        readonly put: operations["putProviderOnly"];
+        readonly post?: never;
+        /** `DELETE /api/v1/settings/provider-only` (reset to the defaults). */
+        readonly delete: operations["deleteProviderOnly"];
         readonly options?: never;
         readonly head?: never;
         readonly patch?: never;
@@ -1953,8 +1990,75 @@ export interface components {
             readonly kind: components["schemas"]["UserKind"];
             /** @description Login name. */
             readonly login: string;
+            /** @description Only then: until when its sessions and API tokens work without another login through the provider (RFC 3339, UTC). */
+            readonly provider_access_until?: string | null;
+            /**
+             * @description Whether an admin restricted the account to the login through the sign-in provider (ADR 0081): it has no other way in, and can set
+             *     up none.
+             */
+            readonly provider_only: boolean;
             /** @description Role. */
             readonly role: components["schemas"]["Role"];
+        };
+        /** @description How a person logs in (`PUT /api/v1/admin/users/{login}/sign-in`). */
+        readonly AccountSignIn: {
+            /**
+             * @description Whether the account can log in through the sign-in provider only. `true` removes its password, passkeys, authenticator app,
+             *     recovery codes and reset link for good, and none of them can be set up while it holds. `false` gives nothing of it back.
+             */
+            readonly provider_only: boolean;
+        };
+        /** @description How a person logs in. */
+        readonly AccountSignInDocument: components["schemas"]["AccountSignIn"] & {
+            /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
+            readonly meta: components["schemas"]["AccountSignInMeta"];
+        };
+        /** @description The read-only part of how a person logs in. */
+        readonly AccountSignInMeta: {
+            /**
+             * @description Until when it can be used without another login through the provider (RFC 3339, UTC): its sessions end then and its API tokens
+             *     wait. A time that has passed: they do. Absent when it does not have to log in there, or has not done so yet.
+             */
+            readonly access_until?: string | null;
+            /** @description The strong entity tag, exactly as in the `ETag` header (with quotes). */
+            readonly etag: string;
+            /** @description The login name. */
+            readonly login: string;
+            /** @description Since when the account logs in through the provider only (RFC 3339, UTC); absent when it does not have to. */
+            readonly since?: string | null;
+        };
+        /** @description The answer to a write of how a person logs in. */
+        readonly AccountSignInWritten: {
+            /**
+             * @description The live API tokens that were revoked (or would be), with what they made: only when the restriction is lifted while they waited,
+             *     so that none works again that nobody logged in for. Never a secret. Absent when there are none.
+             */
+            readonly affected_tokens?: readonly components["schemas"]["TokenDocument"][];
+            /** @description Every field that changed (or would change). */
+            readonly diff: readonly components["schemas"]["FieldChange"][];
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            /**
+             * Format: int64
+             * @description How many browser sessions of the account ended (or would end).
+             */
+            readonly ended_sessions: number;
+            /** @description What the restriction removed (or would remove). */
+            readonly removed: components["schemas"]["RemovedSignInWays"];
+            /** @description How the person logs in after the write. */
+            readonly resource: components["schemas"]["AccountSignInDocument"];
+            /** @description What happened: `updated` or `unchanged`. */
+            readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description Whether the settings group `second-factor` asked a second factor of the account, which it no longer does: whether the person needs
+             *     one is decided at the provider from now on (ADR 0077).
+             */
+            readonly second_factor_left_to_provider: boolean;
+            /**
+             * Format: int64
+             * @description How many live API tokens of the account wait after the write until the person logs in through the provider. They are not revoked.
+             */
+            readonly waiting_tokens: number;
         };
         /**
          * @description Whether an account may be used.
@@ -2034,6 +2138,16 @@ export interface components {
             readonly id: number;
             /** @description The login name (the key of the resource). */
             readonly login: string;
+            /**
+             * @description Only then: until when its sessions and API tokens work without another login there (RFC 3339, UTC). A time that has passed:
+             *     they do not. Absent when it has not logged in there yet.
+             */
+            readonly provider_access_until?: string | null;
+            /**
+             * @description Since when the account logs in through the sign-in provider only (`PUT .../sign-in`, ADR 0081; RFC 3339, UTC). Absent when it does
+             *     not have to.
+             */
+            readonly provider_only_since?: string | null;
             /** @description Whether the account has a second factor: an active authenticator app or a passkey. */
             readonly second_factor: boolean;
             /**
@@ -2609,6 +2723,24 @@ export interface components {
             readonly meta: components["schemas"]["ResourceMeta"];
         };
         /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
+        readonly Envelope_ProviderOnly: {
+            /**
+             * Format: int32
+             * @description For how many days after its last login through the provider such an account can be used (1 to 90, default 7): its sessions end
+             *     then, and its API tokens wait for the next login. It counts at once for every such account.
+             * @example 7
+             */
+            readonly access_days: number;
+            /**
+             * @description Whether an account that a first login through the provider makes can log in through the provider only from the start. It changes
+             *     no account that is there.
+             */
+            readonly new_accounts: boolean;
+        } & {
+            /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
+            readonly meta: components["schemas"]["ResourceMeta"];
+        };
+        /** @description A resource as `GET` returns it: the writable shape plus `meta`. */
         readonly Envelope_Quotas: {
             /**
              * Format: int32
@@ -2919,6 +3051,10 @@ export interface components {
             readonly password_last_used_at?: string | null;
             /** @description When the password was set. */
             readonly password_set_at?: string | null;
+            /** @description Since when it logs in through the sign-in provider only (ADR 0081). */
+            readonly provider_only_since?: string | null;
+            /** @description When the provider last said who the person is: a login, a confirmation or a link. */
+            readonly provider_seen_at?: string | null;
             /** @description The role. */
             readonly role: components["schemas"]["Role"];
             /** @description When it changed last. */
@@ -3911,6 +4047,24 @@ export interface components {
              */
             readonly state: string;
         };
+        /**
+         * @description Settings group `provider-only`: accounts that log in through the sign-in provider only. Which accounts those are is set for each
+         *     one (`PUT /api/v1/admin/users/{login}/sign-in`).
+         */
+        readonly ProviderOnly: {
+            /**
+             * Format: int32
+             * @description For how many days after its last login through the provider such an account can be used (1 to 90, default 7): its sessions end
+             *     then, and its API tokens wait for the next login. It counts at once for every such account.
+             * @example 7
+             */
+            readonly access_days: number;
+            /**
+             * @description Whether an account that a first login through the provider makes can log in through the provider only from the start. It changes
+             *     no account that is there.
+             */
+            readonly new_accounts: boolean;
+        };
         /** @description Where the browser goes. */
         readonly ProviderRedirect: {
             /**
@@ -4022,6 +4176,25 @@ export interface components {
             readonly id: string;
             /** @description What the browser shows: the same host. */
             readonly name: string;
+        };
+        /** @description The ways to log in that a restriction to the provider removes for good. Lifting it gives none of them back. */
+        readonly RemovedSignInWays: {
+            /** @description Whether it had an active authenticator app. */
+            readonly authenticator: boolean;
+            /**
+             * Format: int64
+             * @description How many passkeys it had.
+             */
+            readonly passkeys: number;
+            /** @description Whether it had a password. */
+            readonly password: boolean;
+            /**
+             * Format: int64
+             * @description How many recovery codes were left.
+             */
+            readonly recovery_codes: number;
+            /** @description Whether a password reset link for it still worked. */
+            readonly reset_link: boolean;
         };
         /**
          * @description `PublicKeyCredentialRequestOptionsJSON`: hand it to
@@ -4493,7 +4666,7 @@ export interface components {
          * @description What changed.
          * @enum {string}
          */
-        readonly SignInChange: "passkey_added" | "passkey_removed" | "totp_on" | "totp_off" | "recovery_codes_renewed" | "password_changed" | "password_reset" | "second_factor_reset" | "api_token_created" | "api_token_changed" | "service_token_created" | "service_token_changed" | "provider_linked" | "provider_unlinked";
+        readonly SignInChange: "passkey_added" | "passkey_removed" | "totp_on" | "totp_off" | "recovery_codes_renewed" | "password_changed" | "password_reset" | "second_factor_reset" | "api_token_created" | "api_token_changed" | "service_token_created" | "service_token_changed" | "provider_linked" | "provider_unlinked" | "provider_only_on" | "provider_only_off";
         /** @description A change to a way the account is logged in to. */
         readonly SignInChangeEntry: {
             /** @description When (RFC 3339, UTC). */
@@ -5353,6 +5526,27 @@ export interface components {
             readonly factor_demand?: components["schemas"]["FactorDemandDocument"] | null;
             readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
             readonly resource?: components["schemas"]["Envelope_Oidc"] | null;
+            /** @description What happened. */
+            readonly result: components["schemas"]["WriteChange"];
+            /**
+             * @description What happened (or would happen) to each stored secret; absent when none was touched. A new
+             *     value is always `set` or `replaced`, never compared with the stored one.
+             */
+            readonly secrets?: readonly components["schemas"]["SecretFieldChange"][];
+        };
+        /** @description The answer to a write. */
+        readonly WriteResult_ProviderOnly: {
+            /**
+             * @description Every field that changed (or would change). When the stored document was changed outside the app, also what
+             *     is lost of it: each field that is unknown, or one entry with an empty pointer when it is no JSON object.
+             *     A value that may be a secret shows as `[redacted]`.
+             */
+            readonly diff: readonly components["schemas"]["FieldChange"][];
+            /** @description Whether this was a dry run (then nothing was changed). */
+            readonly dry_run: boolean;
+            readonly factor_demand?: components["schemas"]["FactorDemandDocument"] | null;
+            readonly lost_logins?: components["schemas"]["LostLoginsDocument"] | null;
+            readonly resource?: components["schemas"]["Envelope_ProviderOnly"] | null;
             /** @description What happened. */
             readonly result: components["schemas"]["WriteChange"];
             /**
@@ -6232,7 +6426,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The passkey is registered already, the account has the most it may (limit-reached), or the app address cannot have passkeys (passkeys-unavailable) */
+            /** @description The passkey is registered already, the account has the most it may (limit-reached), it logs in through the sign-in provider only (provider-only), or the app address cannot have passkeys (passkeys-unavailable) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -6558,7 +6752,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The account has the most passkeys it may (limit-reached), or the app address cannot have passkeys (passkeys-unavailable) */
+            /** @description The account has the most passkeys it may (limit-reached), it logs in through the sign-in provider only (provider-only), or the app address cannot have passkeys (passkeys-unavailable) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -6914,7 +7108,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The account has an active authenticator; remove it first */
+            /** @description The account has an active authenticator; remove it first. Or it logs in through the sign-in provider only (provider-only) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
@@ -8885,6 +9079,15 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The account logs in through the sign-in provider only (provider-only) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     readonly releaseUserSecondFactor: {
@@ -9028,6 +9231,175 @@ export interface operations {
             };
             /** @description It is the caller's own account (own-account): DELETE /api/v1/auth/sessions signs that out everywhere */
             readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getUserSignIn: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                /** @description The person's login name */
+                readonly login: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Whether the person logs in through the sign-in provider only */
+            readonly 200: {
+                headers: {
+                    /** @description Strong entity tag, for If-Match */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AccountSignInDocument"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account or token lacks the permission admin:users:read */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No person has this login name */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putUserSignIn: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report what would be removed and what would end, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session (required for browser sessions) */
+                readonly "X-CSRF-Token"?: string | null;
+            };
+            readonly path: {
+                /** @description The person's login name */
+                readonly login: string;
+            };
+            readonly cookie?: never;
+        };
+        /** @description The full writable shape; a `meta` member is ignored */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["AccountSignIn"];
+            };
+        };
+        readonly responses: {
+            /** @description Updated or unchanged (or a dry run). provider_only: true removes the password, the passkeys, the authenticator app, the recovery codes and the reset link of the account for good, refuses to set any of them up again, and ends its sessions; its API tokens go on for as long after its last login through the provider as the settings group provider-only says. provider_only: false gives nothing back: the person logs in through the provider still, and a reset link gives the account a password */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AccountSignInWritten"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account lacks the permission admin:users:write, the session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No person has this login name (nothing is created) */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The account is an admin and no other active admin has a password (last-admin), it is the caller's own account (own-account), or it is not linked with the provider of the settings (no-linked-provider) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields */
+            readonly 422: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -12333,6 +12705,233 @@ export interface operations {
                 };
             };
             /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0026), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getProviderOnly: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description For how long an account that logs in through the provider only can be used after a login there, and whether new accounts are such ones */
+            readonly 200: {
+                headers: {
+                    /** @description Strong entity tag, for If-Match */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["Envelope_ProviderOnly"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account or token lacks the permission admin:settings:read (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Never written: the defaults apply (7 days, new accounts are not restricted) */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putProviderOnly: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report the diff, change nothing */
+                readonly dry_run?: boolean;
+                /** @description Set (true) or clear (false) the mark "managed as code" (meta.managed); without it the mark stays as it is */
+                readonly managed?: boolean;
+            };
+            readonly header?: {
+                /** @description Write only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+                /** @description `*`: create only */
+                readonly "If-None-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The full writable shape; a `meta` member is ignored */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ProviderOnly"];
+            };
+        };
+        readonly responses: {
+            /** @description Updated or unchanged (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_ProviderOnly"];
+                };
+            };
+            /** @description Created */
+            readonly 201: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_ProviderOnly"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0081), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md) */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields, all of them listed */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly deleteProviderOnly: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Report what would be deleted, change nothing */
+                readonly dry_run?: boolean;
+            };
+            readonly header?: {
+                /** @description Delete only if the current ETag matches */
+                readonly "If-Match"?: string | null;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Deleted (or a dry run) */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WriteResult_ProviderOnly"];
+                };
+            };
+            /** @description Malformed header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not authenticated */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Authenticated, but the account lacks the permission admin:settings:write, the request is an API token's (only a browser session may change this group, ADR 0081), or the session has not confirmed its password or a passkey recently (step-up-required) (docs/api/permissions.md) */
             readonly 403: {
                 headers: {
                     readonly [name: string]: unknown;

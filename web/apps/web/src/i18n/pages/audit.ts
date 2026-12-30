@@ -109,6 +109,8 @@ export const en = {
   'audit.action.sessionDisabling': 'Session ended: account disabled',
   'audit.action.sessionPasswordChange': 'Session ended: password changed',
   'audit.action.sessionPasswordReset': 'Session ended: password reset',
+  'audit.action.sessionProviderOnly':
+    'Session ended: account restricted to the sign-in provider, or its time without it over',
   'audit.action.sessionFactorRelease': 'Session ended: more time given for a second factor',
   'audit.action.sessionRoleChange': 'Session ended: role changed',
   'audit.action.sessionFactorChange': 'Session ended: second factor changed',
@@ -161,6 +163,8 @@ export const en = {
   'audit.action.userResetAllowed': 'Reset links allowed again',
   'audit.action.userRole': 'Role changed',
   'audit.action.userFactorOverdue': 'Time for setting up a second factor is over',
+  'audit.action.userProviderOnly': 'Account restricted to the sign-in provider',
+  'audit.action.userProviderLifted': 'Restriction to the sign-in provider lifted',
   'audit.action.userFactorReleased': 'More time given for a second factor',
   'audit.action.userSiteFilesLimit': 'Limit of the account for files per site changed',
   'audit.action.userSiteFoldersLimit': 'Limit of the account for folders per site changed',
@@ -287,6 +291,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'audit.action.sessionDisabling': 'Sitzung beendet: Konto gesperrt',
   'audit.action.sessionPasswordChange': 'Sitzung beendet: Passwort geändert',
   'audit.action.sessionPasswordReset': 'Sitzung beendet: Passwort zurückgesetzt',
+  'audit.action.sessionProviderOnly':
+    'Sitzung beendet: Konto auf den Anmeldeanbieter beschränkt oder die Zeit ohne ihn um',
   'audit.action.sessionFactorRelease':
     'Sitzung beendet: mehr Zeit für einen zweiten Faktor gegeben',
   'audit.action.sessionRoleChange': 'Sitzung beendet: Rolle geändert',
@@ -341,6 +347,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'audit.action.userResetAllowed': 'Reset-Links wieder erlaubt',
   'audit.action.userRole': 'Rolle geändert',
   'audit.action.userFactorOverdue': 'Zeit zum Einrichten eines zweiten Faktors ist abgelaufen',
+  'audit.action.userProviderOnly': 'Konto auf den Anmeldeanbieter beschränkt',
+  'audit.action.userProviderLifted': 'Beschränkung auf den Anmeldeanbieter aufgehoben',
   'audit.action.userFactorReleased': 'Mehr Zeit für einen zweiten Faktor gegeben',
   'audit.action.userSiteFilesLimit': 'Grenze des Kontos für Dateien je Seite geändert',
   'audit.action.userSiteFoldersLimit': 'Grenze des Kontos für Ordner je Seite geändert',

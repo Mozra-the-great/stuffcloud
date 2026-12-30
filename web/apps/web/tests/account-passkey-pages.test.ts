@@ -484,6 +484,7 @@ describe('removing a passkey', () => {
   it.each([
     ['the last way in', problem(409, 'last-login-method'), /^This passkey is the only way/],
     ['the last factor', problem(409, 'last-second-factor'), /no recovery code left\. Make new/],
+    ['a restriction', problem(409, 'provider-only'), /admin has restricted your account to the/],
     ['another tab', problem(404, 'not-found'), /^This was changed in the meantime/],
     ['no answer', 'lost' as const, /look here whether the passkey is gone/],
   ])('goes back to the list after %s', async (_name, step, text) => {

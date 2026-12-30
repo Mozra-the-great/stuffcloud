@@ -22,6 +22,9 @@ use crate::account_limits::{
     self, AccountLimitsDocument, AccountLimitsMeta, AccountLimitsWritten, LimitsInEffect,
     LimitsUsed, OwnLimits,
 };
+use crate::account_sign_in::{
+    self, AccountSignInDocument, AccountSignInMeta, AccountSignInWritten, RemovedSignInWays,
+};
 use crate::account_usage::{self, AccountUsageList, DiskUsage};
 use crate::accounts::{self, AccountProfile};
 use crate::admin_accounts::{
@@ -93,6 +96,7 @@ use stuffcloud_core::passkey::{
     AssertionAnswer, AttestationAnswer, NewCredential, PasskeyAssertionRequest,
     PasskeyLoginOptionsRequest, PasskeyRegistrationRequest, PasskeySpec, SignedCredential,
 };
+use stuffcloud_core::provider_only::AccountSignIn;
 use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest};
 use stuffcloud_core::secret::SecretField;
 use stuffcloud_core::session::SignedInWith;
@@ -172,6 +176,8 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         admin_accounts::get_user,
         admin_accounts::put_user,
         admin_accounts::release_user_factor,
+        account_sign_in::get_user_sign_in,
+        account_sign_in::put_user_sign_in,
         account_deletion::delete_user,
         settings::get_reserved_names,
         settings::put_reserved_names,
@@ -179,6 +185,9 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         settings::get_signup,
         settings::put_signup,
         settings::delete_signup,
+        settings::get_provider_only,
+        settings::put_provider_only,
+        settings::delete_provider_only,
         settings::get_required_factor,
         settings::put_required_factor,
         settings::delete_required_factor,
@@ -331,6 +340,11 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         ExportedSite,
         ExportedHeldName,
         ExportedLimits,
+        AccountSignIn,
+        AccountSignInDocument,
+        AccountSignInMeta,
+        AccountSignInWritten,
+        RemovedSignInWays,
         AccountLimits,
         AccountLimitsDocument,
         AccountLimitsMeta,

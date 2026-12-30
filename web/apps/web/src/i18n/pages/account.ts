@@ -191,6 +191,12 @@ export const en = {
     other: 'A passkey, {count} recovery codes left',
   },
   'account.passkeys': 'Passkeys',
+  'account.signIn': 'Sign-in',
+  'account.providerOnly': 'Through the sign-in provider only',
+  'account.providerOnlyWhat':
+    'An admin has set this. A password, passkeys and an authenticator app are not possible for this account.',
+  'account.providerUntil':
+    'Without a new sign-in at the provider, your sessions end on {date} and your API tokens stop until you sign in there again.',
   'account.managePasskeys': 'Manage passkeys',
   'account.manageProvider': 'Manage the sign-in provider',
   'account.manageTokens': 'Manage API tokens',
@@ -221,6 +227,8 @@ export const en = {
     'A token of a service account is none of yours: nothing you do with your own account revokes it. If you do not recognise it, look at the service accounts in the admin area and revoke it there, or ask another admin.',
   'changes.providerLinked': 'Account of the sign-in provider linked',
   'changes.providerUnlinked': 'Account of the sign-in provider unlinked',
+  'changes.providerOnlyOn': 'Account restricted to the sign-in provider',
+  'changes.providerOnlyOff': 'Restriction to the sign-in provider lifted',
   'login.orPasskey': 'Or without a password:',
   'login.passkey': 'Sign in with a passkey',
   'login.orProvider': 'Or through the sign-in provider of this server:',
@@ -454,6 +462,12 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     other: 'Ein Passkey, {count} Wiederherstellungscodes übrig',
   },
   'account.passkeys': 'Passkeys',
+  'account.signIn': 'Anmeldung',
+  'account.providerOnly': 'Nur über den Anmeldeanbieter',
+  'account.providerOnlyWhat':
+    'Das hat ein Admin festgelegt. Ein Passwort, Passkeys und eine Authenticator-App sind für dieses Konto nicht möglich.',
+  'account.providerUntil':
+    'Ohne eine neue Anmeldung beim Anbieter enden deine Sitzungen am {date}, und deine API-Tokens pausieren, bis du dich dort wieder anmeldest.',
   'account.managePasskeys': 'Passkeys verwalten',
   'account.manageProvider': 'Anmeldeanbieter verwalten',
   'account.manageTokens': 'API-Tokens verwalten',
@@ -484,6 +498,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Die API-Tokens eines Dienstkontos sind keine von dir: Nichts, was du mit deinem eigenen Konto tust, widerruft sie. Erkennst du eine Änderung nicht wieder, sieh dir im Admin-Bereich die Dienstkonten an und widerrufe die Tokens dort, oder frage einen anderen Admin.',
   'changes.providerLinked': 'Konto des Anmeldeanbieters verknüpft',
   'changes.providerUnlinked': 'Verknüpfung mit dem Anmeldeanbieter entfernt',
+  'changes.providerOnlyOn': 'Konto auf den Anmeldeanbieter beschränkt',
+  'changes.providerOnlyOff': 'Beschränkung auf den Anmeldeanbieter aufgehoben',
   'login.orPasskey': 'Oder ohne Passwort:',
   'login.passkey': 'Mit einem Passkey anmelden',
   'login.orProvider': 'Oder über den Anmeldeanbieter dieses Servers:',

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use stuffcloud_core::account::{Email, Login};
 use stuffcloud_db::{Database, NewAccount, Registration, ResetIssue, TokenHash};
 
@@ -159,6 +159,73 @@ fn the_operator_releases_an_account() {
     );
     let (code, _out, _err) = call(&["user", "release"], &env);
     assert_eq!(code, EXIT_USAGE);
+}
+
+/// The way on the host into an account whose provider is gone (#526, ADR 0081), and the way there.
+#[test]
+fn the_operator_restricts_an_account_and_lifts_it() {
+    let (_dir, env, db) = instance();
+    let free = ok(&["user", "sign-in", "alice"], &env);
+    assert_eq!(free["provider_only"], false);
+    assert_eq!(
+        failed(&["user", "sign-in", "alice", "provider-only"], &env),
+        "Not linked with the provider (409): \"alice\" is not linked with the sign-in provider of the settings, so nobody could log in to it any more; the person links it first, at /account/provider"
+    );
+    let path = from_env(&env).unwrap().database_path();
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .execute_batch(
+            "UPDATE users SET provider_seen_at = 5;
+             INSERT INTO oidc_identities (user_id, issuer, subject, created_at)
+             SELECT id, 'https://id.example.com', login, 1 FROM users;
+             INSERT INTO resources (kind, key, body, etag, created_at, updated_at)
+             VALUES ('settings', 'oidc', '{\"issuer\":\"https://id.example.com\"}', 'x', 0, 0);",
+        )
+        .unwrap();
+    let before = db.audit_log().unwrap().len();
+    let dry = ok(
+        &["user", "sign-in", "alice", "provider-only", "--dry-run"],
+        &env,
+    );
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(db.audit_log().unwrap().len(), before);
+    let mut done = ok(&["user", "sign-in", "alice", "provider-only"], &env);
+    assert_eq!(done["result"], "updated");
+    assert_eq!(done["removed"], dry["removed"]);
+    assert_eq!(
+        done["diff"],
+        json!([{"pointer": "/provider_only", "before": false, "after": true}])
+    );
+    let read = ok(&["user", "sign-in", "alice"], &env);
+    assert_eq!(done["resource"].take(), read);
+    assert_eq!(read["provider_only"], true);
+    assert!(read["meta"]["since"].is_string() && read["meta"]["access_until"].is_string());
+    assert!(
+        failed(&["reset-link", "alice"], &env).contains("provider"),
+        "no way around it"
+    );
+    // The last admin with a password stays, on the host too.
+    assert_eq!(
+        failed(&["user", "sign-in", "root", "provider-only"], &env),
+        "Last admin (409): besides \"root\" there is no active admin with a password, and one has to stay for the day the provider is gone; make another person an admin first"
+    );
+    let lifted = ok(&["user", "sign-in", "alice", "any"], &env);
+    assert_eq!(lifted["result"], "updated");
+    assert_eq!(lifted["resource"]["provider_only"], false);
+    assert_eq!(
+        ok(&["user", "sign-in", "alice", "any"], &env)["result"],
+        "unchanged"
+    );
+    let (code, _out, _err) = call(&["reset-link", "alice"], &env);
+    assert_eq!(code, EXIT_OK);
+    assert_eq!(
+        failed(&["user", "sign-in", "nobody"], &env),
+        "Not found (404): no person has the login name \"nobody\""
+    );
+    assert_eq!(
+        failed(&["user", "sign-in", "alice", "password"], &env),
+        "\"password\" is not a way to log in (any or provider-only)"
+    );
 }
 
 #[test]
@@ -445,6 +512,10 @@ fn what_is_no_command_prints_the_usage() {
         &["user", "delete", "alice", "bob"],
         &["user", "export"],
         &["user", "export", "alice", "--dry-run"],
+        &["user", "sign-in"],
+        &["user", "sign-in", "alice", "--dry-run"],
+        &["user", "sign-in", "alice", "any", "--limit", "1"],
+        &["user", "sign-in", "alice", "any", "any"],
         &["user", "allow-reset-links"],
         &["user", "allow-reset-links", "alice", "--limit", "1"],
     ] {
@@ -556,12 +627,14 @@ fn the_operator_deletes_no_account_with_files_while_hosting_is_off() {
 }
 
 /// Every operation on the accounts of persons, and the host command that does it.
-const PARITY: [(&str, &str); 9] = [
+const PARITY: [(&str, &str); 11] = [
     ("deleteUser", "user delete <login>"),
     ("listUsers", "user list ["),
     ("getUser", "user get <login>"),
     ("endUserSessions", "session end-all <login>"),
     ("putUser", "user put <login> <role> <state>"),
+    ("getUserSignIn", "user sign-in <login> [any|provider-only"),
+    ("putUserSignIn", "user sign-in <login> [any|provider-only"),
     ("releaseUserSecondFactor", "user release <login>"),
     ("createPasswordResetLink", "reset-link <login>"),
     ("getUserLimits", "limits get <login>"),

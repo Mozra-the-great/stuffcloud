@@ -44,11 +44,15 @@ pub enum SignInChange {
     ProviderLinked,
     /// An account of the provider was unlinked.
     ProviderUnlinked,
+    /// An admin restricted the account to the login through the provider; every other way in was removed (ADR 0081).
+    ProviderOnlyOn,
+    /// An admin lifted that restriction.
+    ProviderOnlyOff,
 }
 
 impl SignInChange {
     /// Every kind.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::PasskeyAdded,
         Self::PasskeyRemoved,
         Self::TotpOn,
@@ -63,6 +67,8 @@ impl SignInChange {
         Self::ServiceTokenChanged,
         Self::ProviderLinked,
         Self::ProviderUnlinked,
+        Self::ProviderOnlyOn,
+        Self::ProviderOnlyOff,
     ];
 
     /// The name in the API and in the database.
@@ -83,6 +89,8 @@ impl SignInChange {
             Self::ServiceTokenChanged => "service_token_changed",
             Self::ProviderLinked => "provider_linked",
             Self::ProviderUnlinked => "provider_unlinked",
+            Self::ProviderOnlyOn => "provider_only_on",
+            Self::ProviderOnlyOff => "provider_only_off",
         }
     }
 
@@ -164,6 +172,8 @@ mod tests {
                 "service_token_changed",
                 "provider_linked",
                 "provider_unlinked",
+                "provider_only_on",
+                "provider_only_off",
             ]
         );
         for kind in SignInChange::ALL {

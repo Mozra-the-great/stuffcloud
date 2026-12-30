@@ -477,6 +477,8 @@ pub const TABLES: &[StoredTable] = &[
             ("updated_at", Shown),
             ("disabled_at", Shown),
             ("admin_until", Shown),
+            ("provider_only_since", Shown),
+            ("provider_seen_at", Shown),
         ],
         rows: Some("id = ?1"),
     },
@@ -562,6 +564,8 @@ pub struct AccountData {
     pub second_factor: SecondFactorStatus,
     /// The last use of the authenticator app.
     pub totp_last_used_at: Option<i64>,
+    /// When the provider last said who the person is.
+    pub provider_seen_at: Option<i64>,
     /// The passkeys.
     pub passkeys: Vec<Passkey>,
     /// The accounts at identity providers.
@@ -665,6 +669,11 @@ fn read(conn: &Connection, user_id: i64, now: i64) -> Result<AccountData, DbErro
         password_last_used_at: password.and_then(|(_set_at, used)| used),
         second_factor: second_factor::status(conn, user_id, now)?,
         totp_last_used_at: credential_times(conn, user_id, "totp")?.and_then(|(_made, used)| used),
+        provider_seen_at: conn.query_row(
+            "SELECT provider_seen_at FROM users WHERE id = ?1",
+            [user_id],
+            |row| row.get(0),
+        )?,
         passkeys: passkeys::select(conn, "user_id = ?1", [user_id])?,
         identities: identities(conn, user_id)?,
         sessions: sessions(conn, user_id)?,

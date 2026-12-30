@@ -314,7 +314,9 @@ test('signs a person out everywhere without disabling the account, with the keyb
   api,
   a11y,
 }, testInfo) => {
-  api.tokens = [{ owner: 'bob', name: 'nightly', scopes: ['sites:read'], expires: null }];
+  api.tokens = [
+    { owner: 'bob', name: 'nightly', scopes: ['sites:read'], expires: null, maker: 'bob' },
+  ];
   await page.goto('/admin/users');
   await hit(page, 'Sign out bob everywhere');
   await expect(step(page, 'Sign out bob everywhere?')).toBeFocused();
@@ -356,5 +358,84 @@ test('more time for a second factor, with the keyboard alone', async ({ page, ap
   await expect(status(page)).toHaveText('bob has the whole time again to set up a second factor.');
   await expect(row(page, 'bob')).toContainText('Missing, time until');
   await a11y.check(page, 'people, more time given');
+  expect(api.unknown).toEqual([]);
+});
+
+test('an account that signs in through the provider only, with the keyboard alone', async ({
+  page,
+  api,
+  a11y,
+}, testInfo) => {
+  api.people = [
+    person(ALICE.login, { role: 'admin' }),
+    person('bob', { sessions: 2 }),
+    person('carol', { providerUntil: '2026-12-20T12:00:00Z' }),
+  ];
+  api.tokens = [
+    { owner: 'bob', name: 'nightly', scopes: ['sites:read'], expires: null, maker: 'bob' },
+  ];
+  await page.goto('/admin/users');
+  await expect(row(page, 'bob')).toContainText('Every way');
+  await expect(row(page, 'carol')).toContainText('Provider only, new sign-in there needed');
+  await hit(page, 'Let bob sign in through the provider only');
+  await confirm(page);
+  await expect(step(page, 'Let bob sign in through the provider only?')).toBeFocused();
+  await expect(page.getByText('This is removed: the password and 2 passkeys.')).toBeVisible();
+  await expect(page.getByText('This ends: 2 sessions.')).toBeVisible();
+  await expect(page.getByText('no longer asks a second factor of this account')).toBeVisible();
+  await a11y.check(page, 'people, question of the provider only');
+  await attachScreenshot(page, testInfo, 'admin-people-provider-only');
+  await hit(page, 'Provider only');
+  await expect(status(page)).toHaveText('bob can sign in through the provider only.');
+  await expect(row(page, 'bob')).toContainText('Provider only, access until');
+  await a11y.check(page, 'people, provider only');
+
+  await hit(page, 'Allow other ways to sign in for bob');
+  await expect(step(page, 'Let bob sign in in other ways again?')).toBeFocused();
+  await expect(page.getByRole('table', { name: 'These API tokens are revoked' })).toContainText(
+    'nightly',
+  );
+  await a11y.check(page, 'people, question of other ways');
+  await hit(page, 'Allow other ways');
+  await expect(status(page)).toHaveText('bob can set up other ways to sign in again.');
+  await expect(row(page, 'bob')).toContainText('Every way');
+  expect(api.unknown).toEqual([]);
+});
+
+test('an account that cannot be left to the provider', async ({ page, api, a11y }) => {
+  api.fresh = true;
+  api.people = [person(ALICE.login, { role: 'admin' }), person('carol')];
+  await page.goto('/admin/users');
+  await hit(page, 'Let carol sign in through the provider only');
+  await expect(alert(page)).toContainText('carol is not linked with the sign-in provider');
+  await expect(step(page, 'Accounts')).toBeFocused();
+  await a11y.check(page, 'people, not linked');
+});
+
+test('for how long an account of the provider can be used, with the keyboard alone', async ({
+  page,
+  api,
+  a11y,
+}, testInfo) => {
+  api.fresh = true;
+  await page.goto('/admin/provider-only');
+  const days = page.getByRole('textbox', { name: 'Days after a sign-in at the provider' });
+  await expect(days).toHaveValue('7');
+  await a11y.check(page, 'provider only');
+  await attachScreenshot(page, testInfo, 'admin-provider-only');
+  await expectKeyboardOnly(page, 'provider only');
+  await page.goto('/admin/provider-only');
+  await days.fill('91');
+  await hit(page, 'Save');
+  await expect(page.getByText('Enter a whole number from 1 to 90.')).toBeVisible();
+  await expect(days).toBeFocused();
+  await a11y.check(page, 'provider only, wrong days');
+  await days.fill('14');
+  await page.getByRole('checkbox', { name: /^Restrict new accounts/ }).focus();
+  await page.keyboard.press('Space');
+  await hit(page, 'Save');
+  await expect(status(page)).toHaveText('Saved.');
+  expect(api.setting('provider-only')).toEqual({ access_days: 14, new_accounts: true });
+  await a11y.check(page, 'provider only, saved');
   expect(api.unknown).toEqual([]);
 });

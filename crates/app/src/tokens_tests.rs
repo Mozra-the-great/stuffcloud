@@ -479,6 +479,7 @@ fn the_grantor_of_a_request() {
         expires_at: Some(NOW + 5),
         token_hash: [7; 32].into(),
         owner_lacks_factor: false,
+        awaits_provider: false,
     });
     let grantor = Grantor::of(&token, NOW);
     assert_eq!(

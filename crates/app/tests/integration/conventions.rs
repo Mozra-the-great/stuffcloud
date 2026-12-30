@@ -576,6 +576,10 @@ fn two_documents(group: &str) -> (Value, Value) {
             (texts(10), texts(11))
         }
         "reserved-names" => (json!({"names": ["intranet"]}), json!({"names": ["wiki"]})),
+        "provider-only" => (
+            json!({"access_days": 7, "new_accounts": false}),
+            json!({"access_days": 14, "new_accounts": true}),
+        ),
         "second-factor" => (
             json!({"required_for": "nobody", "deadline_days": 30}),
             json!({"required_for": "administrators", "deadline_days": 14}),

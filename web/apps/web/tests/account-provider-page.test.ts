@@ -9,6 +9,7 @@ import {
   later,
   PASSWORD,
   problem,
+  profile,
   signedIn,
   signedOut,
   wrongFields,
@@ -806,6 +807,21 @@ describe('the page of the linked accounts', () => {
     expect(await screen.findByText('Unlinked. Your other sessions have ended.')).toBeTruthy();
     expect(screen.getByText('Your account is not linked.')).toBeTruthy();
     expect(document.activeElement?.textContent).toBe('Linked accounts');
+  });
+
+  it('tells a restricted account that the provider stays its only way', async () => {
+    const { user } = await openLinks((server) => {
+      server.on(LINKS, links({}));
+      server.on('GET /account', profile({ provider_only: true, has_password: false }));
+      server.on(UNLINK, problem(409, 'last-login-method'));
+    });
+    expect(screen.getByText(/^An admin has restricted your account to the/)).toBeTruthy();
+    expect(screen.queryByText(/Your other ways to sign in stay/)).toBeNull();
+    await press(user, `Unlink ${ISSUER}`);
+    await press(user, 'Unlink');
+    await waitFor(() => {
+      expect(alertText()).toMatch(/through the provider only, so its last link was not removed/);
+    });
   });
 
   it.each([

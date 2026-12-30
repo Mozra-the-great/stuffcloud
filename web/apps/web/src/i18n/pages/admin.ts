@@ -109,6 +109,21 @@ export const en = {
     one: '{count} account without a password is left to the sign-in provider.',
     other: '{count} accounts without a password are left to the sign-in provider.',
   },
+  'admin.provider.title': 'Sign-in through the provider only',
+  'admin.provider.about': 'How long accounts that can sign in there only can be used after it.',
+  'admin.provider.what':
+    'An admin can restrict an account to the sign-in provider: then it has no password, passkey or authenticator app here, and is out here too some time after it is locked there. Which accounts those are is set in the list of accounts.',
+  'admin.provider.toPeople': 'To the accounts',
+  'admin.provider.service':
+    'Service accounts are not concerned: nobody signs in to them. Whoever leaves may know their API tokens, so look through them. Whoever has to be out today is disabled in the list of accounts.',
+  'admin.provider.days': 'Days after a sign-in at the provider',
+  'admin.provider.daysHint':
+    'A whole number from 1 to {max}. After that the sessions of such an account end, and its API tokens wait until the person signs in at the provider again. It counts at once for every such account; with more days, tokens that wait now can work again.',
+  'admin.provider.fresh': 'Restrict new accounts of the provider from the start',
+  'admin.provider.freshHint':
+    'Accounts that a first sign-in through the provider creates. It changes no account that exists.',
+  'admin.provider.reset':
+    'Then restricted accounts can be used for 7 days after a sign-in at the provider, and new accounts are not restricted. Restricted accounts stay so.',
   'admin.names.title': 'Reserved names',
   'admin.names.about': 'Site names nobody can take, besides the ones stuffcloud reserves itself.',
   'admin.names.list': 'Reserved names',
@@ -572,6 +587,47 @@ export const en = {
   'admin.people.releaseDone': '{login} has the whole time again to set up a second factor.',
   'admin.people.releaseLost':
     'The server did not answer, so it is not certain whether {login} has more time. Do it again to be sure: it harms nothing.',
+  'admin.people.signIn': 'Sign-in',
+  'admin.people.everyWay': 'Every way',
+  'admin.people.providerUntil': 'Provider only, access until {date}',
+  'admin.people.providerAgain': 'Provider only, new sign-in there needed',
+  'admin.people.restrict': 'Provider only',
+  'admin.people.restrictOne': 'Let {login} sign in through the provider only',
+  'admin.people.lift': 'Allow other ways',
+  'admin.people.liftOne': 'Allow other ways to sign in for {login}',
+  'admin.people.askRestrict': 'Let {login} sign in through the provider only?',
+  'admin.people.askLift': 'Let {login} sign in in other ways again?',
+  'admin.people.restrictWhat':
+    'What the account can sign in with here is removed for good and cannot be set up again. Lifting the restriction gives none of it back. If the provider is gone one day, only an admin can help this person.',
+  'admin.people.liftWhat':
+    'Then the account can have a password, passkeys and an authenticator app again. Nothing that was removed comes back; until then the provider stays the only way in.',
+  'admin.people.removes': 'This is removed: {what}.',
+  'admin.people.removesNothing': 'The account has no other way to sign in, so nothing is removed.',
+  'admin.people.itsPassword': 'the password',
+  'admin.people.itsApp': 'the authenticator app',
+  'admin.people.itsCodes': { one: '{count} recovery code', other: '{count} recovery codes' },
+  'admin.people.itsPasskeys': { one: '{count} passkey', other: '{count} passkeys' },
+  'admin.people.itsLink': 'the open password link',
+  'admin.people.waiting': {
+    one: '{count} API token waits until the person signs in at the provider.',
+    other: '{count} API tokens wait until the person signs in at the provider.',
+  },
+  'admin.people.factorToProvider':
+    'This server no longer asks a second factor of this account. Ask for it at the provider.',
+  'admin.people.liftLink':
+    'If {login} cannot sign in at the provider, create a reset link for a password afterwards.',
+  'admin.people.liftHost':
+    'If {login} cannot sign in at the provider, only the operator can help, on the machine of the server: stuffcloud-app reset-link {login}.',
+  'admin.people.liftTokens':
+    'API tokens that wait for a sign-in at the provider are revoked, with what they made: otherwise they would work again without one.',
+  'admin.people.restrictDone': '{login} can sign in through the provider only.',
+  'admin.people.liftDone': '{login} can set up other ways to sign in again.',
+  'admin.people.notLinked':
+    'Not possible: {login} is not linked with the sign-in provider of this server, so nobody could sign in to the account any more. The person links it on the own account page.',
+  'admin.people.keepsAdmin':
+    'Not possible: no other active admin has a password. Without one nobody could manage this server when the provider is down.',
+  'admin.people.signInOwn':
+    'Nobody can change how they sign in to their own account here. Another admin can.',
   'admin.people.active': 'Active',
   'admin.people.disabled': 'Disabled',
   'admin.people.formerRole': '{role}, was an admin',
@@ -812,6 +868,22 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     one: '{count} Konto ohne Passwort bleibt dem Anmeldeanbieter überlassen.',
     other: '{count} Konten ohne Passwort bleiben dem Anmeldeanbieter überlassen.',
   },
+  'admin.provider.title': 'Anmeldung nur über den Anbieter',
+  'admin.provider.about':
+    'Wie lange Konten, die sich nur dort anmelden können, danach benutzbar sind.',
+  'admin.provider.what':
+    'Ein Admin kann ein Konto auf den Anmeldeanbieter beschränken: Dann hat es hier kein Passwort, keinen Passkey und keine Authenticator-App, und wer dort gesperrt ist, ist es nach einiger Zeit auch hier. Welche Konten das sind, legst du in der Liste der Konten fest.',
+  'admin.provider.toPeople': 'Zu den Konten',
+  'admin.provider.service':
+    'Dienstkonten betrifft das nicht: Niemand meldet sich dort an. Wer geht, kennt vielleicht ihre API-Tokens, also sieh sie durch. Wer noch heute draußen sein muss, wird in der Liste der Konten gesperrt.',
+  'admin.provider.days': 'Tage nach einer Anmeldung beim Anbieter',
+  'admin.provider.daysHint':
+    'Eine ganze Zahl von 1 bis {max}. Danach enden die Sitzungen eines solchen Kontos, und seine API-Tokens warten, bis sich die Person wieder beim Anbieter anmeldet. Das gilt sofort für jedes solche Konto; mit mehr Tagen können Tokens, die gerade warten, wieder funktionieren.',
+  'admin.provider.fresh': 'Neue Konten des Anbieters von Anfang an beschränken',
+  'admin.provider.freshHint':
+    'Konten, die bei der ersten Anmeldung über den Anbieter entstehen. Bestehende Konten ändert das nicht.',
+  'admin.provider.reset':
+    'Dann sind beschränkte Konten 7 Tage nach einer Anmeldung beim Anbieter benutzbar, und neue Konten sind nicht beschränkt. Beschränkte Konten bleiben es.',
   'admin.names.title': 'Reservierte Namen',
   'admin.names.about':
     'Seitennamen, die niemand nehmen kann, zusätzlich zu denen, die stuffcloud selbst reserviert.',
@@ -1291,6 +1363,51 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     '{login} hat wieder die ganze Zeit, um einen zweiten Faktor einzurichten.',
   'admin.people.releaseLost':
     'Der Server hat nicht geantwortet, es ist also nicht sicher, ob {login} mehr Zeit hat. Mach es zur Sicherheit noch einmal: Es schadet nicht.',
+  'admin.people.signIn': 'Anmeldung',
+  'admin.people.everyWay': 'Jeder Weg',
+  'admin.people.providerUntil': 'Nur Anbieter, Zugang bis {date}',
+  'admin.people.providerAgain': 'Nur Anbieter, neue Anmeldung dort nötig',
+  'admin.people.restrict': 'Nur Anbieter',
+  'admin.people.restrictOne': 'Nur Anbieter für die Anmeldung: {login}',
+  'admin.people.lift': 'Andere Wege erlauben',
+  'admin.people.liftOne': 'Andere Wege erlauben, sich anzumelden: {login}',
+  'admin.people.askRestrict': '{login} nur noch über den Anbieter anmelden lassen?',
+  'admin.people.askLift': '{login} wieder andere Wege zur Anmeldung erlauben?',
+  'admin.people.restrictWhat':
+    'Womit sich das Konto hier anmelden kann, wird endgültig entfernt und lässt sich nicht neu einrichten. Wird die Beschränkung aufgehoben, kommt nichts davon zurück. Fällt der Anbieter einmal weg, kann nur ein Admin dieser Person helfen.',
+  'admin.people.liftWhat':
+    'Dann sind für das Konto wieder ein Passwort, Passkeys und eine Authenticator-App möglich. Was entfernt wurde, kommt nicht zurück; bis dahin bleibt der Anbieter der einzige Weg.',
+  'admin.people.removes': 'Entfernt wird: {what}.',
+  'admin.people.removesNothing':
+    'Das Konto hat keinen anderen Weg zur Anmeldung, es wird also nichts entfernt.',
+  'admin.people.itsPassword': 'das Passwort',
+  'admin.people.itsApp': 'die Authenticator-App',
+  'admin.people.itsCodes': {
+    one: '{count} Wiederherstellungscode',
+    other: '{count} Wiederherstellungscodes',
+  },
+  'admin.people.itsPasskeys': { one: '{count} Passkey', other: '{count} Passkeys' },
+  'admin.people.itsLink': 'der offene Passwort-Link',
+  'admin.people.waiting': {
+    one: '{count} API-Token wartet, bis sich die Person beim Anbieter anmeldet.',
+    other: '{count} API-Tokens warten, bis sich die Person beim Anbieter anmeldet.',
+  },
+  'admin.people.factorToProvider':
+    'Dieser Server verlangt von diesem Konto keinen zweiten Faktor mehr. Verlange ihn beim Anbieter.',
+  'admin.people.liftLink':
+    'Kann sich {login} nicht beim Anbieter anmelden, erstelle danach einen Link für ein Passwort.',
+  'admin.people.liftHost':
+    'Kann sich {login} nicht beim Anbieter anmelden, kann nur der Betreiber helfen, auf dem Rechner des Servers: stuffcloud-app reset-link {login}.',
+  'admin.people.liftTokens':
+    'API-Tokens, die auf eine Anmeldung beim Anbieter warten, werden widerrufen, mit allem, was sie erstellt haben: Sonst würden sie ohne eine wieder funktionieren.',
+  'admin.people.restrictDone': '{login} kann sich nur noch über den Anbieter anmelden.',
+  'admin.people.liftDone': '{login} kann wieder andere Wege zur Anmeldung einrichten.',
+  'admin.people.notLinked':
+    'Nicht möglich: {login} ist nicht mit dem Anmeldeanbieter dieses Servers verknüpft, niemand könnte sich also mehr anmelden. Die Person verknüpft das Konto auf der eigenen Kontoseite.',
+  'admin.people.keepsAdmin':
+    'Nicht möglich: Kein anderer aktiver Admin hat ein Passwort. Ohne einen könnte niemand diesen Server verwalten, wenn der Anbieter ausfällt.',
+  'admin.people.signInOwn':
+    'Niemand kann hier ändern, wie man sich beim eigenen Konto anmeldet. Ein anderer Admin kann es.',
   'admin.people.active': 'Aktiv',
   'admin.people.disabled': 'Gesperrt',
   'admin.people.formerRole': '{role}, war Admin',

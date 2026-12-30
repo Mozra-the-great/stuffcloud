@@ -76,6 +76,7 @@ use crate::auth::{
     USER_KIND, User, audit, audit_role, read_user, token_actor, touch_due, user_from,
 };
 use crate::hosting_periods::{HostingMoves, follow_role};
+use crate::provider_only::access_is_over;
 use crate::required_factors::{lacks_factor, lacks_factor_column};
 use crate::routes::{answers_for_routes, owns_sites, served_sites};
 use crate::sessions::sign_out_in;
@@ -196,6 +197,9 @@ pub struct IssuedSecret {
 pub enum TokenLookup {
     /// The token is valid (its use was recorded when due).
     Active(ApiToken),
+    /// The token is live, but its owner logs in through the provider only and has to do so again before it works
+    /// ([`crate::provider_only`], ADR 0081). Its use is not recorded.
+    Waiting(ApiToken),
     /// The token exists but has expired; it is refused (and purged later).
     Expired,
     /// No token has this hash (never issued, revoked, or rotated away).
@@ -1451,6 +1455,9 @@ impl Database {
         };
         if token.is_expired(now) {
             return Ok(TokenLookup::Expired);
+        }
+        if access_is_over(&conn, token.owner.id, now)? {
+            return Ok(TokenLookup::Waiting(token));
         }
         if !use_due(token.last_used_at, now) {
             return Ok(TokenLookup::Active(token));

@@ -209,6 +209,7 @@ fn an_account_shows_its_details() {
             second_factor: false,
             admin_until: None,
             factor_deadline: None,
+            provider_access: None,
         }
     );
     assert_eq!(
@@ -222,6 +223,7 @@ fn an_account_shows_its_details() {
             second_factor: false,
             admin_until: None,
             factor_deadline: None,
+            provider_access: None,
         }
     );
     assert_eq!(db.person(&login("robot")).unwrap(), None);

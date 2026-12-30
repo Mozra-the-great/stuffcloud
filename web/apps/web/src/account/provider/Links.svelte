@@ -12,7 +12,7 @@
   import type { Stop } from '../desk/lists.ts';
   import Step from '../desk/Step.svelte';
   import { failureText } from '../failure.ts';
-  import { readFeatures } from '../offers.ts';
+  import { readFeatures, readProfile } from '../offers.ts';
   import { ACCOUNT_PATH, LINKS_PATH, loginPath } from '../paths.ts';
   import StepUp from '../second-factor/StepUp.svelte';
   import { sharedSession, type SessionStore } from '../session.ts';
@@ -38,6 +38,8 @@
   let login = $state('');
   /** What the provider is called; `undefined` when the server has none now. */
   let provider = $state<string | undefined>();
+  /** An admin has restricted the account to the provider (ADR 0081). */
+  let restricted = $state(false);
   let phase = $state.raw<Phase>('list');
   let open = true;
   /** Asked again after every answer: the visitor may have left meanwhile. */
@@ -67,12 +69,13 @@
       navigate(loginPath(LINKS_PATH), { replace: true });
       return;
     }
-    const features = await readFeatures(session);
+    const [features, profile] = await Promise.all([readFeatures(session), readProfile(session)]);
     if (closed()) {
       return;
     }
     login = view.login;
     provider = features?.provider;
+    restricted = profile?.provider_only === true;
     phase = 'list';
     status = features === undefined ? 'silent' : 'ready';
   }
@@ -139,7 +142,7 @@
       await desk.load();
       await show('list');
     } else if (answer.kind === 'last-way') {
-      desk.notice = () => t('link.lastWay');
+      desk.notice = () => t(restricted ? 'link.lastOnlyWay' : 'link.lastWay');
       await show('list');
     } else {
       await stopped(
@@ -169,7 +172,7 @@
   <section class="page" aria-busy={status === 'checking'}>
     <h1 class="page-title">{t('link.title')}</h1>
     {#if status === 'ready'}
-      <p>{t('link.about')}</p>
+      <p>{t(restricted ? 'link.onlyWay' : 'link.about')}</p>
       <DeskFrame {desk}>
         {#snippet children(items: readonly Link[])}
           {#if phase === 'list'}

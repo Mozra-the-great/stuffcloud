@@ -364,7 +364,10 @@ async fn no_time_passes_while_nobody_can_set_up_a_factor() {
                 keep_time(&state).await.unwrap();
                 app.clock.advance(HOUR_MS);
             }
-            let over = count(&app, "SELECT COUNT(*) FROM factor_times WHERE over_at IS NOT NULL") == 1;
+            let over = count(
+                &app,
+                "SELECT COUNT(*) FROM factor_times WHERE over_at IS NOT NULL",
+            ) == 1;
             assert_eq!(over, key_works || passkeys, "{origin} {key_works}");
         }
     }

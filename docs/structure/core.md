@@ -109,6 +109,8 @@ Property tests (proptest), one file per topic, and the attack corpus:
 - `easy_password_properties.rs`
 - `factor_deadline_properties.rs`: the time an account may lack a second factor, with clocks that are wrong; ADR 0080
 - `hidden_char_properties.rs`
+- `hosting_period_properties.rs`: the days that a site stays online without the right to host, with clocks that are wrong;
+  ADR 0078
 - `mail_properties.rs`
 - `oidc_properties.rs`
 - `passkey_properties.rs`

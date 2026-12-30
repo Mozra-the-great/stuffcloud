@@ -4420,6 +4420,109 @@
         }
       }
     },
+    "/api/v1/admin/users/{login}/second-factor/release": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "`POST /api/v1/admin/users/{login}/second-factor/release`.",
+        "operationId": "releaseUserSecondFactor",
+        "parameters": [
+          {
+            "name": "login",
+            "in": "path",
+            "description": "The person's login name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "description": "Report what would happen, change nothing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "description": "The CSRF token from GET /api/v1/auth/session (required for browser sessions)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account has the whole time to set up a second factor again (settings group second-factor), and is no longer locked for it. Until it has set one up, whoever knows its password can do that: if somebody else may know it, make a reset link first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FactorReleased"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed or unknown query parameter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The account lacks the permission admin:users:write, the session needs a step-up (step-up-required), the caller is an API token, or the Origin or CSRF check failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No person has this login name",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It is the caller's own account (own-account)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/users/{login}/sessions": {
       "delete": {
         "tags": [
@@ -5294,7 +5397,7 @@
             }
           },
           "403": {
-            "description": "Origin or CSRF check failed",
+            "description": "The password is right, but the time for setting up the second factor that the instance asks for is over: an admin has to release the account (second-factor-overdue), or the Origin or CSRF check failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17008,7 +17111,8 @@
           "created_at",
           "updated_at",
           "has_password",
-          "second_factor"
+          "second_factor",
+          "second_factor_overdue"
         ],
         "properties": {
           "admin_until": {
@@ -17056,6 +17160,17 @@
           "second_factor": {
             "type": "boolean",
             "description": "Whether the account has a second factor: an active authenticator app or a passkey."
+          },
+          "second_factor_overdue": {
+            "type": "boolean",
+            "description": "Whether the account is locked because that time is over, until somebody releases it\n(`POST .../second-factor/release`). An admin whose time is over is not while no other admin could release them."
+          },
+          "second_factor_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Until when the account has time to set up the second factor that the instance asks of it (RFC 3339, UTC; ADR 0080). Absent when\nit lacks none. A time that has passed: it is over."
           },
           "updated_at": {
             "type": "string",
@@ -18207,9 +18322,18 @@
             "type": "object",
             "description": "Settings group `second-factor`: who needs a second factor. A group that was never written means `nobody`.\n\nIt is about persons whose password alone would log in. Service accounts have no password, and somebody who can log in\nonly through the sign-in provider is left to the provider.",
             "required": [
-              "required_for"
+              "required_for",
+              "deadline_days"
             ],
             "properties": {
+              "deadline_days": {
+                "type": "integer",
+                "format": "int32",
+                "description": "How many days such an account has to set one up (1 to 365, default 30). Then it is locked until an admin\nreleases it. Only days on which the server runs count. A longer time counts for every account that is not locked yet, a\nshorter one only for those whose time begins later.",
+                "example": 30,
+                "maximum": 365,
+                "minimum": 1
+              },
               "required_for": {
                 "$ref": "#/components/schemas/RequiredFor",
                 "description": "Whose accounts need one. Such an account that has none can only set one up, log out and delete itself."
@@ -19152,9 +19276,17 @@
         "description": "How many accounts the settings group `second-factor` is about (ADR 0077).",
         "required": [
           "to_set_up",
-          "without_password"
+          "without_password",
+          "locked"
         ],
         "properties": {
+          "locked": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many of `to_set_up` are locked at once, because their time to set one up was used up before (ADR 0080).",
+            "example": 0,
+            "minimum": 0
+          },
           "to_set_up": {
             "type": "integer",
             "format": "int32",
@@ -19168,6 +19300,29 @@
             "description": "How many the setting asks one of, and which are left alone because they have no password here: they log in\nthrough the sign-in provider, or not at all yet.",
             "example": 3,
             "minimum": 0
+          }
+        }
+      },
+      "FactorReleased": {
+        "type": "object",
+        "description": "The answer to a release.",
+        "required": [
+          "result",
+          "dry_run",
+          "resource"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "description": "Whether this was a dry run (then nothing was changed)."
+          },
+          "resource": {
+            "$ref": "#/components/schemas/AdminAccountDocument",
+            "description": "The account after it."
+          },
+          "result": {
+            "$ref": "#/components/schemas/WriteChange",
+            "description": "`updated`: the account has the whole time again; `unchanged`: nothing of it was used up."
           }
         }
       },
@@ -21067,9 +21222,18 @@
         "type": "object",
         "description": "Settings group `second-factor`: who needs a second factor. A group that was never written means `nobody`.\n\nIt is about persons whose password alone would log in. Service accounts have no password, and somebody who can log in\nonly through the sign-in provider is left to the provider.",
         "required": [
-          "required_for"
+          "required_for",
+          "deadline_days"
         ],
         "properties": {
+          "deadline_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many days such an account has to set one up (1 to 365, default 30). Then it is locked until an admin\nreleases it. Only days on which the server runs count. A longer time counts for every account that is not locked yet, a\nshorter one only for those whose time begins later.",
+            "example": 30,
+            "maximum": 365,
+            "minimum": 1
+          },
           "required_for": {
             "$ref": "#/components/schemas/RequiredFor",
             "description": "Whose accounts need one. Such an account that has none can only set one up, log out and delete itself."
@@ -21419,6 +21583,13 @@
           "required": {
             "type": "boolean",
             "description": "Whether the account needs a second factor, whether it has one or not (settings group `second-factor`,\nADR 0077): without its last one it can only set up another.\nAlways sent; optional in the schema because it came later (a client reads a missing one as `false`)."
+          },
+          "set_up_until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Until when the account has time to set one up, or would have if it lost the one it has (RFC 3339, UTC): then it is\nlocked until an admin releases it (ADR 0080). A time that has passed when nothing is left. The time counts while the server\nruns, so the end can move to a later date. Absent when `required` is `false`."
           },
           "totp": {
             "$ref": "#/components/schemas/TotpStatus",
@@ -21831,6 +22002,10 @@
             "format": "int64",
             "description": "How many recovery codes are left; only in the answer to a login that a recovery code completed (`GET /api/v1/account/second-factor` always says it).",
             "minimum": 0
+          },
+          "second_factor_overdue": {
+            "type": "boolean",
+            "description": "Whether the time for that is over: the account is locked until an admin releases it, and only logging out works\n(403 `second-factor-overdue`, ADR 0080). No login starts such a session; one that was there before can get into this state.\nAlways sent; optional in the schema because it came later (a client reads a missing one as `false`)."
           },
           "second_factor_setup_required": {
             "type": "boolean",

@@ -1155,7 +1155,7 @@ mod tests {
                 &NewAccount {
                     login: &login,
                     email: Some(&email),
-                    role,
+                    role: Role::User,
                     password_hash: "phc",
                 },
                 None,
@@ -1909,7 +1909,7 @@ mod tests {
                 &NewAccount {
                     login: &login,
                     email: Some(&email),
-                    role: Role::User,
+                    role,
                     password_hash: "phc",
                 },
                 None,
@@ -2101,11 +2101,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert_eq!(recording.attempts(), 2);
         let sent = recording.sent();
-        assert_eq!(
-            sent.len(),
-            1,
-            "nobody asks one of bob"
-        );
+        assert_eq!(sent.len(), 1, "nobody asks one of bob");
         assert_eq!(sent[0].to.as_str(), "alice@example.org");
         assert!(sent[0].subject.contains("second factor"));
         let end = db

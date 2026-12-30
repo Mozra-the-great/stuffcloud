@@ -55,7 +55,7 @@ fn report_garden(db: &Database, number: u128) {
 }
 
 /// The rows of the audit log about reports and blocks.
-fn actions(db: &Database) -> Vec<(String, Option<String>, Option<String>)> {
+fn actions(db: &Database) -> Vec<(String, String, Option<String>)> {
     let rows = db.audit_log().unwrap().into_iter();
     rows.filter(|row| row.action.starts_with("report.") || row.action.starts_with("site."))
         .map(|row| (row.action, row.key, row.actor))

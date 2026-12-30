@@ -228,7 +228,6 @@ impl Metrics {
             "1 when the last comparison of the route files with the database could not read one of them",
             routes_unchecked.clone(),
         );
-        let read_once = ReadOnceGauges::registered(&mut registry);
         let storage_closed = Gauge::default();
         registry.register(
             "site_storage_closed",
@@ -253,7 +252,6 @@ impl Metrics {
             "How long the oldest of them waits",
             removals_age.clone(),
         );
-        let reports = ReportGauges::registered(&mut registry);
         let turned_away = TurnedAway::registered(&mut registry);
         registry.register(
             "build",
@@ -264,6 +262,8 @@ impl Metrics {
             )]),
         );
         Self {
+            read_once: ReadOnceGauges::registered(&mut registry),
+            reports: ReportGauges::registered(&mut registry),
             registry,
             requests,
             durations,
@@ -272,8 +272,6 @@ impl Metrics {
             secrets_unavailable,
             routes_left_open,
             routes_missing,
-            read_once,
-            reports,
             routes_unchecked,
             storage_closed,
             storage_unsettled,

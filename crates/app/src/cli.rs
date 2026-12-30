@@ -301,27 +301,8 @@ pub fn run<E: Environment + ?Sized>(
             out,
             err,
         ),
-        [command, rest @ ..] if command == "site" => opened_command(
-            env,
-            |open| {
-                let passwords = || passwords_of_sites(env);
-                cli_sites::work(open, &passwords, rest, &mut std::io::stdin())
-            },
-            out,
-            err,
-        ),
-        [command, rest @ ..] if command == "report" => opened_command(
-            env,
-            |open| {
-                let config = config::from_env(env).map_err(|errors| errors.to_string())?;
-                let intake = ReportFiles::new(config.edge_reports_dir).intake();
-                cli_reports::report(open, intake, rest, &mut std::io::stdin())
-            },
-            out,
-            err,
-        ),
-        [command, rest @ ..] if command == "site-block" => {
-            opened_command(env, |open| cli_reports::site_block(open, rest), out, err)
+        [command, rest @ ..] if ["site", "report", "site-block"].contains(&command.as_str()) => {
+            site_command(env, command, rest, out, err)
         }
         [command, action, login] if command == "user" && action == "export" => {
             // It writes itself, piece by piece: the audit rows of a year are too many for one text.
@@ -335,6 +316,33 @@ pub fn run<E: Environment + ?Sized>(
         }
         _ => usage(err),
     }
+}
+
+/// Runs a command about sites (`site`), what was reported about them (`report`) or those that are blocked (`site-block`).
+fn site_command<E: Environment + ?Sized>(
+    env: &E,
+    command: &str,
+    rest: &[String],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    opened_command(
+        env,
+        |open| match command {
+            "site" => {
+                let passwords = || passwords_of_sites(env);
+                cli_sites::work(open, &passwords, rest, &mut std::io::stdin())
+            }
+            "report" => {
+                let config = config::from_env(env).map_err(|errors| errors.to_string())?;
+                let intake = ReportFiles::new(config.edge_reports_dir).intake();
+                cli_reports::report(open, intake, rest, &mut std::io::stdin())
+            }
+            _ => cli_reports::site_block(open, rest),
+        },
+        out,
+        err,
+    )
 }
 
 /// What a command that writes answers before the first start has succeeded.
@@ -1299,6 +1307,15 @@ fn configured_hosting(config: &Config) -> Hosting {
     hosting
 }
 
+/// The same state with the directories of the sites.
+fn with_sites(state: AppState, config: &Config, site_routes: Arc<SiteRoutes>) -> AppState {
+    let reports = ReportFiles::new(config.edge_reports_dir.clone());
+    state
+        .with_site_routes(site_routes)
+        .with_hosting(Arc::new(configured_hosting(config)))
+        .with_report_files(Arc::new(reports))
+}
+
 /// Answers requests until SIGTERM or Ctrl+C.
 async fn answer_requests(listener: TcpListener, state: AppState) {
     let connections = Connections::new(ConnectionLimits::default(), state.metrics());
@@ -1380,10 +1397,8 @@ pub fn start(config: &Config) -> Result<(), String> {
         mailer,
     )
     .with_vault(vault)
-    .with_audit_retention(config.audit_retention_days)
-    .with_site_routes(site_routes)
-    .with_hosting(Arc::new(configured_hosting(config)))
-    .with_report_files(Arc::new(ReportFiles::new(config.edge_reports_dir.clone())));
+    .with_audit_retention(config.audit_retention_days);
+    let state = with_sites(state, config, site_routes);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

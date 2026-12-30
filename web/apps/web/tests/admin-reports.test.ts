@@ -14,8 +14,15 @@ import {
   type Case,
   type ReportedSite,
 } from '../src/admin/reports.ts';
-import { reasonsText, whenText, whoText } from '../src/admin/reports/texts.ts';
+import {
+  outcomeText,
+  reasonsText,
+  STATE_TEXTS,
+  whenText,
+  whoText,
+} from '../src/admin/reports/texts.ts';
 import { i18n } from '../src/i18n/index.ts';
+import { t } from '../src/i18n/pages/reports.ts';
 import {
   fakeServer,
   json,
@@ -164,6 +171,7 @@ describe('what the server says', () => {
     { state: 'lost' },
     { etag: undefined },
     { blocked_since: 'yesterday' },
+    { blocked_since: 5 },
   ])('is no site with %j', (more) => {
     expect(siteOf(site(more) as Entry)).toBeUndefined();
   });
@@ -318,6 +326,19 @@ describe('the requests', () => {
 });
 
 describe('the words', () => {
+  it('name what came of a case and the state of a site', () => {
+    expect(outcomeText(undefined)).toBe('');
+    const handling = { at: new Date(LATER), takenDown: false, note: '' };
+    expect(outcomeText(handling)).toBe('Closed, site left as it was');
+    expect(outcomeText({ ...handling, takenDown: true })).toBe('Site taken down');
+    expect(Object.entries(STATE_TEXTS).map(([state, key]) => [state, t(key)])).toEqual([
+      ['draft', 'Not published yet'],
+      ['published', 'Online'],
+      ['expired', 'Expired'],
+      ['unpublished', 'Taken offline by its owner or an admin'],
+    ]);
+  });
+
   it('name reasons, times and visitors', () => {
     expect(reasonsText(['phishing', 'malware', 'illegal', 'rights', 'other'])).toBe(
       'Phishing or fraud, Malware, Illegal content, Violation of rights, Something else',
@@ -428,6 +449,7 @@ describe('the page', () => {
     }, 'admin');
     await heading('Open reports');
     expect(cells()).toEqual(['Phishing or fraud, Something else', '23', when(FIRST), 'View']);
+    expect(screen.getByText(/^What visitors reported about sites, and/)).toBeTruthy();
     expect(screen.getByText(/^One line for each reported site/)).toBeTruthy();
     expect(screen.queryByText(/at the moment/)).toBeNull();
     expect(button('Next page')).toBeNull();

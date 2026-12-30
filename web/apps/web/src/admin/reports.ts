@@ -95,16 +95,15 @@ export function siteOf(entry: Fields): ReportedSite | undefined {
   const { id, address, owner, has_password: hasPassword, blocked_since: blocked, etag } = entry;
   const visibility = VISIBILITIES.find((one) => one === entry['visibility']);
   const state = SITE_STATES.find((one) => one === entry['state']);
-  // Missing (or null) when it is not blocked.
-  const isBlocked = typeof blocked === 'string';
-  const blockedSince = isBlocked ? timeOf(blocked) : undefined;
+  // Missing (or null) when it is not blocked, which is no time.
+  const blockedSince = timeOf(blocked);
   return typeof id === 'number' &&
     typeof address === 'string' &&
     typeof hasPassword === 'boolean' &&
     typeof etag === 'string' &&
     visibility !== undefined &&
     state !== undefined &&
-    isBlocked === (blockedSince !== undefined)
+    (typeof blocked === 'string') === (blockedSince !== undefined)
     ? {
         id,
         address,

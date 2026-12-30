@@ -44,6 +44,29 @@ function segmentsOf(bytes: Uint8Array): { readonly marker: number; readonly cont
   }
 }
 
+/** 150 pictures of every size, quality and kind of content; the kind is the number of the picture modulo 5. */
+function pictures(): {
+  readonly name: string;
+  readonly picture: Raster;
+  readonly quality: number;
+}[] {
+  const next = random(353);
+  return Array.from({ length: 150 }, (_, run) => {
+    const [width, height] = [whole(next, 1, 40), whole(next, 1, 40)];
+    const quality = whole(next, 1, 100);
+    const [a, b, c] = [whole(next, 1, 9), whole(next, 0, 255), whole(next, 0, 255)];
+    const level = [
+      () => whole(next, 0, 255),
+      () => b,
+      (x: number, y: number) => (((x >> (a & 3)) + (y >> (a & 3))) % 2 === 0 ? 0 : 255),
+      (x: number, y: number) => (b * (width - x) + c * x) / width + (y % a),
+      () => (next() < 0.03 ? 0 : 255),
+    ][run % 5] as (x: number, y: number) => number;
+    const name = `run ${String(run)}: ${String(width)} x ${String(height)}, quality ${String(quality)}`;
+    return { name, picture: grey(width, height, level), quality };
+  });
+}
+
 describe('encodeGreyJpeg', () => {
   it('writes the segments of a baseline JPEG with one component', () => {
     const bytes = encodeGreyJpeg(
@@ -95,21 +118,16 @@ describe('encodeGreyJpeg', () => {
     }
   });
 
-  it('is read by both readers with the picture it was made of, whatever size, content and quality', () => {
-    const next = random(353);
-    for (let run = 0; run < 150; run += 1) {
-      const [width, height] = [whole(next, 1, 40), whole(next, 1, 40)];
-      const quality = whole(next, 1, 100);
-      const [a, b, c] = [whole(next, 1, 9), whole(next, 0, 255), whole(next, 0, 255)];
-      const level = [
-        () => whole(next, 0, 255),
-        () => b,
-        (x: number, y: number) => (((x >> (a & 3)) + (y >> (a & 3))) % 2 === 0 ? 0 : 255),
-        (x: number, y: number) => (b * (width - x) + c * x) / width + (y % a),
-        () => (next() < 0.03 ? 0 : 255),
-      ][run % 5] as (x: number, y: number) => number;
-      const picture = grey(width, height, level);
-      const name = `run ${String(run)}: ${String(width)} x ${String(height)}, quality ${String(quality)}`;
+  // One test for each kind of content: all of them in one took more than half of the time limit in CI (#381).
+  it.each([
+    ['noise', 0],
+    ['one level', 1],
+    ['a chessboard', 2],
+    ['a slope with a pattern', 3],
+    ['white with a few black dots', 4],
+  ])('is read by both readers with the picture it was made of: %s', (_content, kind) => {
+    for (const { name, picture, quality } of pictures().filter((_, run) => run % 5 === kind)) {
+      const { width, height } = picture;
       const bytes = encodeGreyJpeg(picture, quality);
       const one = read(bytes);
       const two = decodeJpeg(bytes);

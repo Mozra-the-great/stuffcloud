@@ -55,9 +55,10 @@ describe('the pixel-art filter (properties)', () => {
       const before = copy(picture);
       const first = renderGrid(picture, settings);
       const second = renderGrid(copy(picture), settings);
-      expect(Array.from(second.grid.data)).toEqual(Array.from(first.grid.data));
+      // Byte by byte in one call: `toEqual` on lists of numbers took most of the time of this test (#381).
+      expect(Buffer.from(second.grid.data).equals(Buffer.from(first.grid.data))).toBe(true);
       expect(second.colours).toBe(first.colours);
-      expect(Array.from(picture.data)).toEqual(Array.from(before.data));
+      expect(Buffer.from(picture.data).equals(Buffer.from(before.data))).toBe(true);
     }
   });
 

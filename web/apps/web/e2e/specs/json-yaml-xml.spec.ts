@@ -141,7 +141,9 @@ test.describe('json-yaml-xml', () => {
 
   test('converts a large document in the background and stays usable', async ({ page, a11y }) => {
     await open(page);
-    const items = Array.from({ length: 60_000 }, (_, index) => ({
+    // 1.5 MB with 180,000 values: enough for seconds of work in the worker, and half of the time the test had with
+    // twice as much, which was more than half of its limit in Chromium (#381).
+    const items = Array.from({ length: 30_000 }, (_, index) => ({
       id: index,
       name: `item ${String(index)}`,
       tags: ['a', 'b'],

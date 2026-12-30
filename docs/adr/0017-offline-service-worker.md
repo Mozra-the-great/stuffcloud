@@ -39,7 +39,7 @@ model in two ways:
      file `index.html` loads, the chunks of the app's own pages (`src/app/pages`: home, tools list, not found)
      and everything those import statically (CSS, fonts, logo, mascots, tool stickers).
    - Activate: delete the caches of older builds (own prefix `stuffcloud-` only, other caches are left alone),
-     then `clients.claim()`.
+     then `clients.claim()` (not waited for since the addendum of 2026-12-30).
    - Fetch: only same-origin `GET`s without a `Range` header. Navigations are network first, with the precached
      shell page as the fallback when the network fails (an answer of the server, an error included, is passed
      on as it is; the precached page is never replaced at runtime, so the cache stays one consistent build).
@@ -156,6 +156,29 @@ carry what a person put into a tool; a second parameter, another path or another
 worker's pass-through of a navigation to that address (resource type `fetch`, one per navigation) is allowed as well,
 every other query on a worker request stays a violation. The path of a page stays free; `leaky-tool` shows the rule
 failing with a disguised copy of a file in the address of a frame, which the `content` rule cannot recognise.
+
+## Addendum (2026-12-30): the activation does not wait for `clients.claim()` (#381)
+
+Decision 2 stands, but the worker no longer holds its activation until the claim is done: `activate` waits for the
+old caches only, then calls `clients.claim()` and lets it finish on its own.
+
+The reason is a fault seen in Firefox (Playwright 1.66.1). When a page of the app is just opening while the worker activates,
+`claim()` sometimes does not settle. The worker then stays `activating`, and a browser holds back every navigation to the
+origin until the worker is activated. So no page of the app opened any more, not in another tab either, while the page
+that was open went on working. The longest a test waited was 29 seconds; whether Firefox ends this by itself later was not tried.
+Measured in CI with a worker that reported each step to the server:
+
+| Worker | Claims that did not settle | Of them, next page did not open | Visits |
+|---|---|---|---|
+| waits for the claim (as before) | 6 | 6 | 3559 |
+| does not wait | 2 | 0 | 2701 |
+
+Before that, 7 of 5100 visits with the shipped worker hung, all with the worker `activating` and no controller, and none of
+1274 with service workers blocked. Three of the six in the table hung after `location.assign`, as after a click on a link, so
+visitors could meet it too. Why Firefox does not settle the claim is not known.
+
+What changes: a page may be uncontrolled for a moment after the worker is `activated`. Nothing in the app relies on the
+order. When a claim does not settle, the page that was opening may stay without the worker until its next navigation.
 
 ## Links
 

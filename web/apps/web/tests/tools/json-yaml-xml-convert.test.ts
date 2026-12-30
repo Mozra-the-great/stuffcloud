@@ -501,6 +501,24 @@ describe('hostile documents', () => {
     });
   });
 
+  it('refuses it while it is read, not after the rest of it was', () => {
+    // The list itself is a value too. The `!` is an error that only a reader that comes so far can find.
+    expect(error('json', 'yaml', `[${'0,'.repeat(MAX_NODES - 1)}0!`)).toEqual({
+      where: 'limit',
+      format: 'json',
+      code: 'tooManyValues',
+      max: MAX_NODES,
+    });
+  });
+
+  it('reads as many values as are allowed', () => {
+    expect(error('json', 'yaml', `[${'0,'.repeat(MAX_NODES - 2)}0!`)).toMatchObject({
+      where: 'read',
+      code: 'unexpectedChar',
+      found: '!',
+    });
+  });
+
   it('counts every use of a shared value', () => {
     // 40 aliases of a 60 000 value list: small as text, 2.4 million values when expanded.
     const items = Array.from({ length: 60_000 }, () => '0').join(', ');

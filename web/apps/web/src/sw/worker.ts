@@ -65,11 +65,17 @@ async function install(
   await scope.skipWaiting();
 }
 
-/** Deletes the caches of older builds and takes control of the open pages. */
+/**
+ * Deletes the caches of older builds, then takes control of the open pages, without waiting until that is
+ * done. Until a worker is activated the browser holds back every navigation to the origin, and in Firefox
+ * `claim()` sometimes does not settle when a page is opening at that moment: no page of the app opened any
+ * more (#381, ADR 0017 addendum).
+ */
 async function activate(scope: WorkerScope, cache: string): Promise<void> {
   const stale = staleCaches(await scope.caches.keys(), cache);
   await Promise.all(stale.map((name) => scope.caches.delete(name)));
-  await scope.clients.claim();
+  // When a claim fails, the open pages stay without the worker until their next navigation.
+  scope.clients.claim().catch(() => undefined);
 }
 
 /**

@@ -679,13 +679,20 @@ describe('property: only white space and keyword case change', () => {
 });
 
 describe('large and deep input', () => {
+  const long = `select ${Array.from({ length: 100_000 }, (_, index) => `a${String(index)}`).join(' + ')} from t`;
+
   it('formats a long statement in one line quickly', () => {
-    const sql = `select ${Array.from({ length: 100_000 }, (_, index) => `a${String(index)}`).join(' + ')} from t`;
     const started = performance.now();
-    const out = format(sql, { minify: true });
-    expect(out.startsWith('SELECT a0 + a1')).toBe(true);
-    expect(format(sql).split(String.fromCharCode(10)).length).toBeGreaterThan(3);
+    const out = format(long, { minify: true });
     expect(performance.now() - started).toBeLessThan(timeBudget(5000));
+    expect(out.startsWith('SELECT a0 + a1')).toBe(true);
+  });
+
+  it('formats a long statement over several lines quickly', () => {
+    const started = performance.now();
+    const out = format(long);
+    expect(performance.now() - started).toBeLessThan(timeBudget(5000));
+    expect(out.split(String.fromCharCode(10)).length).toBeGreaterThan(3);
   });
 
   it('does not indent nested queries without end', () => {

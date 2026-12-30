@@ -249,6 +249,10 @@ shell and then takes over the page. What follows from it:
   the build on its own server (`serveBuildCopy` in `support/service-worker.ts`) and stops that server for a real loss of
   the network. A spec that aborts a chunk with `page.route` to show an error state blocks the worker for that test
   (`test.use({ serviceWorkers: 'block' })`) and says why next to it.
+- **A navigation without a request in the trace.** While a worker controls or is taking over the origin, Firefox asks it first, and
+  Playwright reports the request only after the worker has answered. A navigation that waits for the worker therefore looks as if
+  the browser had never started it. That was how the hanging `clients.claim()` showed (#381, ADR 0017 addendum): look at
+  `navigator.serviceWorker.getRegistrations()` before anything else.
 - `waitForServiceWorker(page)` waits until the page is controlled by the active worker.
 
 ## Two checkouts on one machine

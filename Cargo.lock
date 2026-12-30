@@ -2729,6 +2729,7 @@ name = "stuffcloud-edge"
 version = "0.0.0"
 dependencies = [
  "argon2",
+ "getrandom 0.4.4",
  "http-body-util",
  "hyper",
  "hyper-util",

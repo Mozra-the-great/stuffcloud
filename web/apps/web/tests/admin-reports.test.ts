@@ -379,7 +379,7 @@ describe('the page', () => {
   const status = (): string =>
     document.querySelector('main .k-status-message[role="status"]')?.textContent.trim() ?? '';
   const cells = (): string[] =>
-    within(screen.getByRole('row', { name: /garden\.example\.org/ }))
+    within(screen.getByRole('row', { name: /^garden\.example\.org/ }))
       .getAllByRole('cell')
       .map((cell) => cell.textContent.trim());
   const facts = (): string[] =>
@@ -750,7 +750,7 @@ describe('the page', () => {
     await heading('Blocked sites');
     await screen.findByRole('row', { name: /garden/ });
     expect(cells()).toEqual(['bob', 'Online', when(LAST), 'Release']);
-    expect(screen.getByRole('row', { name: /b\.example\.org/ }).textContent).toContain('Nobody');
+    expect(screen.getByRole('row', { name: /^b\.example\.org/ }).textContent).toContain('Nobody');
     expect(screen.getByText(/^A moderator took these sites down/)).toBeTruthy();
     expect(screen.getByText('The server cannot read 1 more site of this page.')).toBeTruthy();
     await press(user, 'Release garden.example.org');

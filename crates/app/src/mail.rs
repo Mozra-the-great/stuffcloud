@@ -8,7 +8,8 @@
 //! change leaves a row in the database, and `notify_once` looks for due ones every [`NOTICE_INTERVAL`]. So no
 //! handler has to think of it, a restart loses none, and what the operator does on the host is mailed too.
 //!
-//! The mail to somebody whose sites go offline in some days (#525, ADR 0078) waits in the database the same way (`hosting`).
+//! The mail to somebody whose sites go offline in some days (#525, ADR 0078) waits in the database the same way (`hosting`), and so does
+//! the reminder of the second factor that an account has to set up (#566, ADR 0080, `factor`).
 //!
 //! - **Optional.** The mailer works only while the settings group `smtp` exists
 //!   ([`smtp_settings`]); it is read for every job and every attempt, so an admin who sets
@@ -71,6 +72,8 @@ use crate::secrets::{Unavailable, Vault};
 use crate::settings::KIND as SETTINGS_KIND;
 use crate::state::AppState;
 
+#[path = "mail_factor.rs"]
+mod factor;
 #[path = "mail_hosting.rs"]
 mod hosting;
 
@@ -382,6 +385,7 @@ async fn notify(state: AppState, delivery: Delivery, round: Round) {
     loop {
         notify_once(&state, &delivery, round).await;
         hosting::notify_once(&state, &delivery, round).await;
+        factor::notify_once(&state, &delivery, round).await;
         tokio::time::sleep(delivery.notice_interval).await;
     }
 }
@@ -1151,7 +1155,7 @@ mod tests {
                 &NewAccount {
                     login: &login,
                     email: Some(&email),
-                    role: Role::User,
+                    role,
                     password_hash: "phc",
                 },
                 None,
@@ -1893,6 +1897,10 @@ mod tests {
     }
 
     fn person(state: &AppState, name: &str, domain: &str) -> i64 {
+        person_as(state, name, domain, Role::User)
+    }
+
+    fn person_as(state: &AppState, name: &str, domain: &str, role: Role) -> i64 {
         let login = Login::parse(name).unwrap();
         let email = Email::parse(&format!("{name}@{domain}")).unwrap();
         let _created = state
@@ -2054,6 +2062,66 @@ mod tests {
                 .unwrap()
         };
         until(|| due(Round::First).is_empty() && due(Round::Again).is_empty()).await;
+    }
+
+    /// #566: one reminder when the time for a second factor is nearly over, tried again when the server defers it, and nobody's name
+    /// or address in the log.
+    #[tokio::test]
+    async fn whoever_lacks_a_second_factor_gets_one_reminder() {
+        let log = capture();
+        let recording = Recording::new();
+        recording.fail_next(SendError::answered(FailureKind::Deferred, 451));
+        let state = state_with_recording(&log, &recording);
+        let alice = person_as(&state, "alice", "example.org", Role::Admin);
+        let bob = person(&state, "bob", "example.org");
+        let db = state.database();
+        let ctx = write_context(1);
+        let body = r#"{"required_for":"administrators","deadline_days":2}"#;
+        let _written = db
+            .put(
+                "settings",
+                "second-factor",
+                body,
+                &Preconditions::default(),
+                &ctx,
+            )
+            .unwrap();
+        store(&state, &smtp());
+        // The clock of the count moves by an hour at most with each look.
+        let now = state.now_millis();
+        let hour = stuffcloud_core::session::HOUR_MS;
+        for look in 0..24 {
+            let _pass = db.settle_factor_times(now - (24 - look) * hour).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(recording.attempts(), 0, "more than a day is left");
+        let _pass = db.settle_factor_times(now).unwrap();
+        until(|| !recording.sent().is_empty()).await;
+        until(|| metrics_of(&state).contains(&counter("sent", 1))).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(recording.attempts(), 2);
+        let sent = recording.sent();
+        assert_eq!(
+            sent.len(),
+            1,
+            "nobody asks one of bob"
+        );
+        assert_eq!(sent[0].to.as_str(), "alice@example.org");
+        assert!(sent[0].subject.contains("second factor"));
+        let end = db
+            .second_factor_status(alice, state.now_millis())
+            .unwrap()
+            .set_up_until
+            .unwrap();
+        assert!(sent[0].text.contains(&rfc3339(end).unwrap()));
+        assert_eq!(
+            db.second_factor_status(bob, now).unwrap().set_up_until,
+            None
+        );
+        let lines = log.text();
+        for word in ["alice", "example.org"] {
+            assert!(!lines.contains(word), "{word}");
+        }
     }
 
     /// The mails to alice as (reset links, notices).

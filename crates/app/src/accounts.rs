@@ -55,7 +55,9 @@ use stuffcloud_db::{
 };
 use utoipa::ToSchema;
 
-use crate::access::{Attempt, admitted, audit_attempt, flush_audit_gap, note_audit_gap};
+use crate::access::{
+    Attempt, SECOND_FACTOR_OVERDUE, admitted, audit_attempt, flush_audit_gap, note_audit_gap,
+};
 use crate::auth::{
     Authentication, IssuedTokens, new_session, new_token, note_rejection, start_session,
 };
@@ -544,6 +546,12 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
             reservation.refund();
             challenge_response(&challenge, expires_at, methods)
         }
+        // As above: the password was right, and nobody is logged in. Only here does the answer say what is wrong with the account.
+        PasswordLogin::FactorOverdue => {
+            reservation.refund();
+            note_rejection(state, SECOND_FACTOR_OVERDUE, method);
+            Err(Problem::factor_overdue())
+        }
         // A reset or change committed while the password was checked: the password given is
         // no longer the account's, so the login fails as with a wrong one.
         PasswordLogin::PasswordChanged => Err(refuse_login(
@@ -572,7 +580,7 @@ async fn login_inner(state: &AppState, request: Request<Body>) -> Result<Respons
         (status = 202, description = "The password is right and the account has a second factor: nothing is logged in yet. Send the challenge with a code to POST /api/v1/auth/login/second-factor, or, when `methods` lists `passkey`, to POST /api/v1/auth/passkey/options", body = SecondFactorChallenge),
         (status = 400, description = "Malformed body", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "Wrong login or password (the same answer for an unknown account)", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 403, description = "Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The password is right, but the time for setting up the second factor that the instance asks for is over: an admin has to release the account (second-factor-overdue), or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
         (status = 422, description = "Invalid fields (empty or too long)", body = ProblemBody, content_type = "application/problem+json"),

@@ -113,6 +113,17 @@ own state, confirm its password, log out and delete itself, and its API tokens r
 again afterwards. [permissions.md](permissions.md) lists the routes that stay open. `GET /api/v1/auth/session` says it
 beforehand (`second_factor_setup_required`). The `detail` for an API token only says that its owner has to log in in a browser.
 
+<a id="second-factor-overdue"></a>
+## second-factor-overdue (403)
+
+The account needs a second factor, and the time for setting one up is over (`deadline_days` of the settings group
+`second-factor`, ADR 0080). It is locked until an admin releases it (`POST /api/v1/admin/users/{login}/second-factor/release`,
+or `stuffcloud-app user release <login>` on the host); then it has the whole time again. A login answers this only after the right
+password or a login at the provider, and starts no session. A session from before can only log out
+(`DELETE /api/v1/auth/session` and `/api/v1/auth/sessions`); `GET /api/v1/auth/session` says it (`second_factor_overdue`).
+Nothing was deleted, and the sites of the account stay online. An API token of the account gets
+[second-factor-setup-required](#second-factor-setup-required), as before the end.
+
 <a id="second-factor-locked"></a>
 ## second-factor-locked (403)
 

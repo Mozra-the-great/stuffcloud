@@ -389,6 +389,7 @@ async fn the_session_endpoint_hands_out_csrf_tokens() {
         [
             "authenticated",
             "csrf_token",
+            "second_factor_overdue",
             "second_factor_setup_required"
         ]
     );

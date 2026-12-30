@@ -30,7 +30,7 @@ use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, on};
 use serde_json::Value;
-use stuffcloud_core::policy::{self, Access, Decision, Denial, Requirement, Subject, grant};
+use stuffcloud_core::policy::{self, Access, Decision, Denial, Hold, Requirement, Subject, grant};
 use stuffcloud_core::scope::Permission;
 use stuffcloud_core::session::Role;
 use stuffcloud_db::auth::{ACCESS_DENIED, USER_KIND, actor, token_actor};
@@ -50,8 +50,8 @@ use crate::state::AppState;
 /// policy; tests of other features may use one that allows everything, which is why the state
 /// holds a trait object. Nothing else in the application decides.
 pub trait AccessPolicy: Send + Sync + fmt::Debug {
-    /// The decision for one request; `lacks_second_factor`: its account has to set one up first (ADR 0077).
-    fn decide(&self, subject: &Subject<'_>, access: Access, lacks_second_factor: bool) -> Decision;
+    /// The decision for one request; `hold`: what is left to its account for lack of a second factor (ADR 0077, ADR 0080).
+    fn decide(&self, subject: &Subject<'_>, access: Access, hold: Hold) -> Decision;
 }
 
 /// The permission matrix of `stuffcloud_core::policy`.
@@ -59,8 +59,8 @@ pub trait AccessPolicy: Send + Sync + fmt::Debug {
 pub struct MatrixPolicy;
 
 impl AccessPolicy for MatrixPolicy {
-    fn decide(&self, subject: &Subject<'_>, access: Access, lacks_second_factor: bool) -> Decision {
-        policy::admit(subject, access, lacks_second_factor)
+    fn decide(&self, subject: &Subject<'_>, access: Access, hold: Hold) -> Decision {
+        policy::admit(subject, access, hold)
     }
 }
 
@@ -78,8 +78,9 @@ pub struct Declared {
     pub path: String,
     /// What the route needs.
     pub requirement: Requirement,
-    /// Whether it is open to an account that has to set up a second factor first (ADR 0077).
-    pub while_setting_up: bool,
+    /// The heaviest hold of an account that can still use it: one that has to set up a second factor first (ADR 0077), or one
+    /// whose time for that is over (ADR 0080).
+    pub open_to: Hold,
     /// What it takes as its body.
     pub takes: Takes,
 }
@@ -249,7 +250,7 @@ impl Endpoints {
             // The document has no name for a part that goes over several segments.
             path: path.replace("{*", "{"),
             requirement: access.requirement,
-            while_setting_up: access.while_setting_up,
+            open_to: access.open_to,
             takes,
         });
         self
@@ -273,7 +274,7 @@ async fn enforce(State(guard): State<Guard>, request: Request, next: Next) -> Re
             guard.state.policy().decide(
                 &authentication.subject(guard.state.now_millis()),
                 guard.access,
-                authentication.lacks_factor(),
+                authentication.hold(),
             ),
             Refused::of(authentication),
             who(authentication),
@@ -577,6 +578,10 @@ pub const PERMISSIONS_REDUCED: &str = "permissions_reduced";
 /// (`DbError::SecondFactorMissing`, ADR 0077): the same as when the guard refuses.
 pub const SECOND_FACTOR_MISSING: &str = Denial::SecondFactorMissing.code();
 
+/// The rule name of a login or a write that was refused because the time to set up a second factor was over by then
+/// (`DbError::SecondFactorOverdue`, ADR 0080): the same as when the guard refuses.
+pub const SECOND_FACTOR_OVERDUE: &str = Denial::SecondFactorOverdue.code();
+
 /// The rule name of a change or rotation of a token that the requesting token did not make (#317).
 pub const FOREIGN_TOKEN: &str = "foreign_token";
 
@@ -601,7 +606,7 @@ pub const OWN_ACCOUNT: &str = "own_account";
 fn refused_subject(rule: &str) -> (&'static str, &'static str) {
     if [LAST_ADMIN, OWN_ACCOUNT].contains(&rule) {
         ("admin:users", "write")
-    } else if rule == SECOND_FACTOR_MISSING {
+    } else if [SECOND_FACTOR_MISSING, SECOND_FACTOR_OVERDUE].contains(&rule) {
         ("account", "use")
     } else {
         ("token", "use")
@@ -672,6 +677,7 @@ pub fn problem_for(denial: Denial, requirement: Requirement, by_token: bool) -> 
             ),
         ),
         Denial::SecondFactorMissing => Problem::factor_missing(by_token),
+        Denial::SecondFactorOverdue => Problem::factor_overdue(),
     }
 }
 
@@ -799,7 +805,8 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
          \n\
          `Without the factor`: whether the route stays open to a browser session whose account needs a second factor and\n\
          has none (settings group `second-factor`, ADR 0077). Every other route answers 403 `second-factor-setup-required`\n\
-         then, and an API token of such an account passes public routes only.\n\
+         then, and an API token of such an account passes public routes only. `until locked`: only as long as the account has\n\
+         time to set one up (`deadline_days`, ADR 0080); after that the answer is 403 `second-factor-overdue`.\n\
          \n\
          | Method | Path | Requirement | Body | Without the factor |\n\
          |---|---|---|---|---|\n",
@@ -824,7 +831,11 @@ pub fn permissions_markdown(declared: &[Declared]) -> String {
             route.method,
             route.path,
             route.takes.label(),
-            yes_no(route.while_setting_up || route.requirement == Requirement::Public)
+            match (route.requirement, route.open_to) {
+                (Requirement::Public, _) | (_, Hold::Locked) => "yes",
+                (_, Hold::SettingUp) => "until locked",
+                (_, Hold::None) => "no",
+            }
         );
     }
     out
@@ -843,7 +854,7 @@ mod tests {
             // The document has no name for a part that goes over several segments.
             path: path.replace("{*", "{"),
             requirement,
-            while_setting_up: false,
+            open_to: Hold::None,
             takes: Takes::Nothing,
         }
     }
@@ -858,7 +869,9 @@ mod tests {
         for rule in [LAST_ADMIN, OWN_ACCOUNT] {
             assert_eq!(refused_subject(rule), audit_subject(accounts), "{rule}");
         }
-        assert_eq!(refused_subject(SECOND_FACTOR_MISSING), ("account", "use"));
+        for rule in [SECOND_FACTOR_MISSING, SECOND_FACTOR_OVERDUE] {
+            assert_eq!(refused_subject(rule), ("account", "use"), "{rule}");
+        }
         for rule in [
             PERMISSIONS_REDUCED,
             FOREIGN_TOKEN,
@@ -878,15 +891,31 @@ mod tests {
             role: Role::Admin,
         };
         assert_eq!(
-            MatrixPolicy.decide(&Subject::Session(admin), write_settings().into(), false),
+            MatrixPolicy.decide(
+                &Subject::Session(admin),
+                write_settings().into(),
+                Hold::None
+            ),
             Decision::Allow
         );
         assert_eq!(
-            MatrixPolicy.decide(&Subject::Session(admin), write_settings().into(), true),
+            MatrixPolicy.decide(
+                &Subject::Session(admin),
+                write_settings().into(),
+                Hold::SettingUp
+            ),
             Decision::Deny(Denial::SecondFactorMissing)
         );
         assert_eq!(
-            MatrixPolicy.decide(&Subject::Anonymous, write_settings().into(), true),
+            MatrixPolicy.decide(
+                &Subject::Session(admin),
+                write_settings().into(),
+                Hold::Locked
+            ),
+            Decision::Deny(Denial::SecondFactorOverdue)
+        );
+        assert_eq!(
+            MatrixPolicy.decide(&Subject::Anonymous, write_settings().into(), Hold::Locked),
             Decision::Deny(Denial::Unauthenticated)
         );
     }
@@ -1236,8 +1265,12 @@ mod tests {
             },
             declared(Method::GET, "/b", Requirement::Public),
             Declared {
-                while_setting_up: true,
+                open_to: Hold::Locked,
                 ..declared(Method::DELETE, "/a", Requirement::Session)
+            },
+            Declared {
+                open_to: Hold::SettingUp,
+                ..declared(Method::POST, "/a", Requirement::Session)
             },
             declared(
                 Method::POST,
@@ -1259,6 +1292,7 @@ mod tests {
         assert!(text.ends_with(
             "| Method | Path | Requirement | Body | Without the factor |\n|---|---|---|---|---|\n\
              | DELETE | `/a` | session | none | yes |\n\
+             | POST | `/a` | session | none | until locked |\n\
              | GET | `/b` | public | none | yes |\n\
              | PUT | `/b` | `admin:settings:write` | 16 KiB | no |\n\
              | POST | `/c` | `account:write` with step-up | none | no |\n\

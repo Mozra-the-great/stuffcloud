@@ -110,6 +110,57 @@ fn the_operator_lists_and_reads_accounts() {
     );
 }
 
+/// The way back on the host for an account that is locked because it has no second factor (ADR 0080).
+#[test]
+fn the_operator_releases_an_account() {
+    let (_dir, env, db) = instance();
+    let ctx = operator_context(false);
+    let body = r#"{"required_for":"everybody","deadline_days":1}"#;
+    let _written = db
+        .put(
+            "settings",
+            "second-factor",
+            body,
+            &Preconditions::default(),
+            &ctx,
+        )
+        .unwrap();
+    let day = 24 * stuffcloud_core::session::HOUR_MS;
+    let meta = |env: &MapEnvironment| ok(&["user", "get", "alice"], env)["meta"].clone();
+    for hour in 0..=24 {
+        assert_eq!(meta(&env)["second_factor_overdue"], false, "{hour}");
+        let now = ctx.now - day + hour * stuffcloud_core::session::HOUR_MS;
+        let _pass = db.settle_factor_times(now).unwrap();
+    }
+    // `root` is as late, and nobody else could release anybody.
+    let root = ok(&["user", "get", "root"], &env);
+    assert_eq!(root["meta"]["second_factor_overdue"], false);
+    // With an admin in time `alice` is locked, which she is without one too.
+    assert_eq!(meta(&env)["second_factor_overdue"], true);
+    let dry = ok(&["user", "release", "alice", "--dry-run"], &env);
+    assert_eq!(
+        (&dry["result"], &dry["dry_run"]),
+        (&"updated".into(), &true.into())
+    );
+    assert_eq!(meta(&env)["second_factor_overdue"], true);
+    let done = ok(&["user", "release", "alice"], &env);
+    assert_eq!(done["result"], "updated");
+    assert_eq!(done["resource"]["meta"]["second_factor_overdue"], false);
+    assert!(done["resource"]["meta"]["second_factor_until"].is_string());
+    assert_eq!(meta(&env)["second_factor_overdue"], false);
+    assert_eq!(
+        ok(&["user", "release", "alice"], &env)["result"],
+        "unchanged"
+    );
+    assert_eq!(ok(&["user", "release", "root"], &env)["result"], "updated");
+    assert_eq!(
+        failed(&["user", "release", "nobody"], &env),
+        "Not found (404): no person has the login name \"nobody\""
+    );
+    let (code, _out, _err) = call(&["user", "release"], &env);
+    assert_eq!(code, EXIT_USAGE);
+}
+
 #[test]
 fn the_operator_changes_role_and_state() {
     let (_dir, env, db) = instance();
@@ -505,12 +556,13 @@ fn the_operator_deletes_no_account_with_files_while_hosting_is_off() {
 }
 
 /// Every operation on the accounts of persons, and the host command that does it.
-const PARITY: [(&str, &str); 8] = [
+const PARITY: [(&str, &str); 9] = [
     ("deleteUser", "user delete <login>"),
     ("listUsers", "user list ["),
     ("getUser", "user get <login>"),
     ("endUserSessions", "session end-all <login>"),
     ("putUser", "user put <login> <role> <state>"),
+    ("releaseUserSecondFactor", "user release <login>"),
     ("createPasswordResetLink", "reset-link <login>"),
     ("getUserLimits", "limits get <login>"),
     (

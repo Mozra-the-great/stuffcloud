@@ -18,6 +18,8 @@ export interface SecondFactor {
   readonly passkeys: number;
   /** The server asks a second factor of this account, whether it has one or not (ADR 0077). */
   readonly required: boolean;
+  /** Until when it has time to set one up, or would have without the one it has (ADR 0080). */
+  readonly setUpUntil: Date | undefined;
 }
 
 const STATUSES: readonly unknown[] = [
@@ -49,6 +51,7 @@ export async function readSecondFactor(session: SessionStore): Promise<SecondFac
     failedAttempts: Number(data['failed_attempts'] ?? 0),
     passkeys: Number(data['passkeys'] ?? 0),
     required: data['required'] === true,
+    setUpUntil: dateOf(data['set_up_until']),
   };
 }
 

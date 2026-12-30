@@ -104,6 +104,7 @@
         'privacy.signIn.passkey',
         ['privacy.signIn.app', { time: text(hours(facts.wrongCodeHours)) }],
         'privacy.signIn.codes',
+        'privacy.signIn.deadline',
         [
           'privacy.signIn.links',
           {

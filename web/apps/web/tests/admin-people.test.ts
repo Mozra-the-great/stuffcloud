@@ -6,12 +6,14 @@ import {
   changePerson,
   deletePerson,
   endedText,
+  factorText,
   isDemotion,
   isSearch,
   isThere,
   NO_FILTER,
   readPeople,
   readPerson,
+  releasePerson,
   signedOutText,
   signOutPerson,
   toCheckText,
@@ -97,6 +99,8 @@ const PERSON: Person = {
   role: 'user',
   state: 'active',
   secondFactor: false,
+  factorUntil: undefined,
+  factorOverdue: false,
   formerAdmin: false,
   etag: '"user-active"',
   created: new Date(CREATED),
@@ -141,6 +145,8 @@ describe('reading the accounts', () => {
               email: 'carol@example.com',
               second_factor: true,
               admin_until: CREATED,
+              second_factor_until: CREATED,
+              second_factor_overdue: true,
             }),
           ],
           'carol',
@@ -158,6 +164,8 @@ describe('reading the accounts', () => {
           role: 'moderator',
           state: 'disabled',
           secondFactor: true,
+          factorUntil: new Date(CREATED),
+          factorOverdue: true,
           formerAdmin: true,
           etag: '"moderator-disabled"',
         },
@@ -1060,5 +1068,128 @@ describe('changing an account on the page', () => {
     send(written());
     await Promise.resolve();
     expect(opened.server.seen).toHaveLength(calls);
+  });
+});
+
+describe('more time for a second factor (#566, ADR 0080)', () => {
+  const RELEASE = 'POST /admin/users/bob/second-factor/release';
+  const released = (): Response =>
+    json({ result: 'updated', dry_run: false, resource: account('bob') });
+  const heading = (name: string): Promise<HTMLElement> =>
+    screen.findByRole('heading', { level: 2, name });
+  const said = (): string =>
+    screen
+      .getAllByRole('status')
+      .map(({ textContent }) => textContent.trim())
+      .find((text) => text !== '') ?? '';
+
+  it.each([
+    [{}, 'No'],
+    [{ secondFactor: true }, 'Yes'],
+    [{ factorUntil: new Date(CREATED), factorOverdue: true }, 'Missing, account locked'],
+    [{ factorUntil: new Date(CREATED) }, 'Missing, its time is over'],
+  ])('says what the account has (%#)', (more, text) => {
+    expect(factorText({ ...PERSON, ...more }, new Date(CREATED))).toBe(text);
+  });
+
+  it('says until when, up to that moment', () => {
+    const before = new Date(new Date(CREATED).getTime() - 1);
+    expect(factorText({ ...PERSON, factorUntil: new Date(CREATED) }, before)).toMatch(
+      /^Missing, time until .*2026/,
+    );
+  });
+
+  it.each([
+    [released(), { kind: 'released' }],
+    [json({ result: 'updated' }), { kind: 'unreachable' }],
+    [problem(409, 'own-account'), { kind: 'own-account' }],
+    [STEP_UP, { kind: 'step-up-needed' }],
+    ['lost' as const, { kind: 'unreachable' }],
+  ])('knows every answer (%#)', async (answer, result) => {
+    const [session] = store((server) => {
+      server.on(RELEASE, answer);
+    });
+    expect(await releasePerson(session, 'bob')).toMatchObject(result);
+  });
+
+  async function page(prepare: (server: FakeServer) => void): Promise<Opened> {
+    const opened = open(
+      'admin',
+      (server) => {
+        server.on('GET /auth/session', signedIn());
+        server.on('GET /account', profile({ role: 'admin' }));
+        server.on(
+          LIST,
+          people([
+            account('bob', 'user', 'active', {
+              second_factor_until: CREATED,
+              second_factor_overdue: true,
+            }),
+            account('carol'),
+          ]),
+        );
+        prepare(server);
+      },
+      '',
+      'users',
+    );
+    await screen.findByText('Missing, account locked');
+    return opened;
+  }
+
+  it('is offered only where the factor is missing, and asked about', async () => {
+    const { user, server } = await page((fake) => {
+      fake.on(RELEASE, released());
+    });
+    expect(screen.getAllByRole('button', { name: /more time/ })).toHaveLength(1);
+    await press(user, 'Give bob more time for the second factor');
+    expect(document.activeElement).toBe(await heading('Give bob the whole time again?'));
+    expect(screen.getByText(/make a link for a new password first\.$/)).toBeTruthy();
+    expect(server.operations()).not.toContain(RELEASE);
+    server.on(LIST, people([account('bob')]));
+    await press(user, 'Give more time');
+    await waitFor(() => {
+      expect(said()).toBe('bob has the whole time again to set up a second factor.');
+    });
+    expect(screen.queryByText('Missing, account locked')).toBeNull();
+  });
+
+  it('goes on after the session is confirmed', async () => {
+    const { user, server } = await page((fake) => {
+      fake.on(RELEASE, STEP_UP, released());
+      fake.on('POST /auth/step-up', json({ csrf_token: TOKENS.third, expires_at: CREATED }));
+    });
+    await press(user, 'Give bob more time for the second factor');
+    await heading('Give bob the whole time again?');
+    await press(user, 'Give more time');
+    await user.type(await screen.findByLabelText('Current password'), `${PASSWORD}{Enter}`);
+    await waitFor(() => {
+      expect(said()).toBe('bob has the whole time again to set up a second factor.');
+    });
+    expect(server.operations().filter((name) => name === RELEASE)).toHaveLength(2);
+  });
+
+  it.each([
+    ['lost' as const, /not certain whether bob has more time\. Do it again/],
+    [problem(409, 'own-account'), /own account/],
+  ])('says why it did not work (%#)', async (answer, text) => {
+    const { user } = await page((fake) => {
+      fake.on(RELEASE, answer);
+    });
+    await press(user, 'Give bob more time for the second factor');
+    await heading('Give bob the whole time again?');
+    await press(user, 'Give more time');
+    await waitFor(() => {
+      expect(alertText()).toMatch(text);
+    });
+  });
+
+  it('can be left', async () => {
+    const { user, server } = await page(() => undefined);
+    await press(user, 'Give bob more time for the second factor');
+    await heading('Give bob the whole time again?');
+    await press(user, 'Cancel');
+    await heading('Accounts');
+    expect(server.operations()).not.toContain(RELEASE);
   });
 });

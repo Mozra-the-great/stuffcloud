@@ -23,6 +23,8 @@ export const en = {
     'This server does not use a sign-in provider any more. Sign in with your password or a passkey.',
   'provider.silent':
     'The sign-in provider does not answer this server. Start again in a moment, or sign in with your password.',
+  'provider.overdue':
+    'The provider knows you, but the time for setting up a second factor here is over. The account is locked until an admin of this server releases it.',
   'provider.refused': 'The server refused the request. Start again.',
   'provider.lost':
     'The server does not answer, so it is not certain that you are signed in. Try again.',
@@ -112,6 +114,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Dieser Server benutzt keinen Anmeldeanbieter mehr. Melde dich mit deinem Passwort oder einem Passkey an.',
   'provider.silent':
     'Der Anmeldeanbieter antwortet diesem Server nicht. Beginne gleich noch einmal, oder melde dich mit deinem Passwort an.',
+  'provider.overdue':
+    'Der Anbieter kennt dich, aber die Zeit, hier einen zweiten Faktor einzurichten, ist abgelaufen. Das Konto ist gesperrt, bis ein Admin dieses Servers es freigibt.',
   'provider.refused': 'Der Server hat die Anfrage abgelehnt. Beginne von vorn.',
   'provider.lost':
     'Der Server antwortet nicht, es ist also nicht sicher, ob du angemeldet bist. Versuch es noch einmal.',

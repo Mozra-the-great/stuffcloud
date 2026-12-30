@@ -23,7 +23,7 @@ use stuffcloud_app::server::{declared_routes, endpoints};
 use stuffcloud_app::state::Clock;
 use stuffcloud_app::tokens::issued;
 use stuffcloud_core::account::Login;
-use stuffcloud_core::policy::Requirement;
+use stuffcloud_core::policy::{Hold, Requirement};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_db::{NewAccount, Registration, Session, TokenLookup, User, WriteContext};
@@ -268,7 +268,7 @@ fn authentication(caller: &Caller, id: i64, now: i64) -> Authentication {
             created_at: if *fresh { now } else { 0 },
             last_seen_at: 0,
             stepped_up_at: None,
-            lacks_factor: false,
+            hold: Hold::None,
         }),
         Caller::Token { role, kind, scopes } => Authentication::Token(ApiCaller {
             owner: user(id, *role, *kind),
@@ -745,6 +745,12 @@ const REQUIREMENTS: [(&str, &str, &str); 157] = [
         "DELETE",
         "admin:users:write (step-up)",
     ),
+    // Whoever gives more time lets the password alone set up a factor again (ADR 0080).
+    (
+        "/api/v1/admin/users/{login}/second-factor/release",
+        "POST",
+        "admin:users:write (step-up)",
+    ),
     ("/api/v1/auth/step-up", "POST", "session"),
     ("/api/v1/auth/step-up/passkey", "POST", "session"),
     ("/api/v1/auth/step-up/passkey/options", "POST", "session"),
@@ -923,32 +929,69 @@ const OPEN_WHILE_SETTING_UP: [(&str, &str); 14] = [
     ("POST", "/api/v1/auth/step-up/oidc/options"),
 ];
 
-#[test]
-fn the_routes_open_while_setting_up_are_the_listed_ones() {
+/// What is left when the time for that is over (ADR 0080): to log out.
+const OPEN_WHILE_LOCKED: [(&str, &str); 2] = [
+    ("DELETE", "/api/v1/auth/session"),
+    ("DELETE", "/api/v1/auth/sessions"),
+];
+
+const fn open_while(hold: Hold) -> &'static [(&'static str, &'static str)] {
+    match hold {
+        Hold::Locked => &OPEN_WHILE_LOCKED,
+        Hold::SettingUp | Hold::None => &OPEN_WHILE_SETTING_UP,
+    }
+}
+
+fn only_the_listed_routes_are_open(hold: Hold) {
     let mut open: Vec<(String, String)> = declared_routes()
         .into_iter()
-        .filter(|route| route.while_setting_up)
+        .filter(|route| route.open_to >= hold)
         .map(|route| (route.method.to_string(), route.path))
         .collect();
     open.sort();
-    let listed: Vec<(String, String)> = OPEN_WHILE_SETTING_UP
+    let listed: Vec<(String, String)> = open_while(hold)
         .iter()
         .map(|(method, path)| ((*method).to_owned(), (*path).to_owned()))
         .collect();
     assert_eq!(open, listed);
 }
 
+#[test]
+fn the_routes_open_to_an_account_without_its_factor_are_the_listed_ones() {
+    for hold in [Hold::SettingUp, Hold::Locked] {
+        only_the_listed_routes_are_open(hold);
+    }
+}
+
 /// The matrix once more, for accounts without the second factor they need: every route that is not public and not on
 /// the list answers `second-factor-setup-required`, where the account could otherwise go on.
 #[tokio::test]
 async fn the_matrix_of_an_account_without_the_factor_it_needs() {
+    matrix_of(Hold::SettingUp).await;
+}
+
+/// And once more, for accounts whose time to set one up is over: nothing but logging out is left to a session from before.
+#[tokio::test]
+async fn the_matrix_of_an_account_that_is_locked_for_it() {
+    matrix_of(Hold::Locked).await;
+}
+
+async fn matrix_of(hold: Hold) {
     let app = TestApp::frozen(Policy::Production);
     app.sql(
         "INSERT INTO resources (kind, key, body, etag, created_at, updated_at)
          VALUES ('settings', 'second-factor', '{\"required_for\":\"everybody\"}', 'x', 0, 0)",
     );
+    // Somebody could release the admins.
+    let root = NewAccount {
+        login: &Login::parse("root").unwrap(),
+        email: None,
+        role: Role::Admin,
+        password_hash: "not a hash",
+    };
+    let _root = app.db.register(&root, None, EPOCH).unwrap();
     let declared = declared_routes();
-    let (mut held, mut open) = (0, 0);
+    let (mut refused, mut open) = (0, 0);
     for (index, (name, caller)) in callers().into_iter().enumerate() {
         let (role, is_token) = match &caller {
             Caller::Session {
@@ -975,12 +1018,19 @@ async fn the_matrix_of_an_account_without_the_factor_it_needs() {
         };
         for route in &declared {
             // Anew each time: a logout ends the session.
-            let router = router_for(&app, real_authentication(&app, &caller, &created));
+            app.sql("DELETE FROM factor_times");
+            let mut authentication = real_authentication(&app, &caller, &created);
+            if hold == Hold::Locked {
+                crate::required_factor::use_up_the_time(&app, "root");
+                if let Authentication::Session(session) = &mut authentication {
+                    session.hold = Hold::Locked;
+                }
+            }
+            let router = router_for(&app, authentication);
             let reply = router.oneshot(request_for(route)).await.unwrap();
             let status = reply.status().as_u16();
             let what = format!("{name}: {} {} answered {status}", route.method, route.path);
-            let listed =
-                OPEN_WHILE_SETTING_UP.contains(&(route.method.as_str(), route.path.as_str()));
+            let listed = open_while(hold).contains(&(route.method.as_str(), route.path.as_str()));
             let usual = expected(&caller, route.requirement);
             let passes = route.requirement == Requirement::Public || (listed && !is_token);
             let slug = match usual {
@@ -991,8 +1041,12 @@ async fn the_matrix_of_an_account_without_the_factor_it_needs() {
                 }
                 Expected::StepUp if passes => "step-up-required",
                 Expected::Allowed | Expected::StepUp => {
-                    held += 1;
-                    "second-factor-setup-required"
+                    refused += 1;
+                    if hold == Hold::Locked && !is_token {
+                        "second-factor-overdue"
+                    } else {
+                        "second-factor-setup-required"
+                    }
                 }
                 Expected::Status(401) => "unauthenticated",
                 Expected::Status(_) => "forbidden",
@@ -1010,7 +1064,7 @@ async fn the_matrix_of_an_account_without_the_factor_it_needs() {
             assert_eq!(problem["type"], wanted, "{what}");
         }
     }
-    assert!(held > 500 && open > 100, "{held} held, {open} open");
+    assert!(refused > 500 && open > 50, "{refused} refused, {open} open");
 }
 
 #[tokio::test]
@@ -1036,7 +1090,7 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
                 method,
                 path: SETTINGS.to_owned(),
                 requirement: Requirement::Public,
-                while_setting_up: false,
+                open_to: Hold::None,
                 takes: Takes::Nothing,
             };
             let reply = router.clone().oneshot(request_for(&route)).await.unwrap();
@@ -1063,7 +1117,7 @@ async fn a_token_with_admin_scopes_owned_by_a_non_admin_is_refused() {
         method: Method::PUT,
         path: SETTINGS.to_owned(),
         requirement: Requirement::Public,
-        while_setting_up: false,
+        open_to: Hold::None,
         takes: Takes::Nothing,
     };
     let reply = router.oneshot(request_for(&put)).await.unwrap();
@@ -1100,7 +1154,7 @@ async fn without_the_authentication_middleware_everything_is_anonymous() {
         method: Method::PUT,
         path: SETTINGS.to_owned(),
         requirement: Requirement::Public,
-        while_setting_up: false,
+        open_to: Hold::None,
         takes: Takes::Nothing,
     };
     let reply = router.clone().oneshot(request_for(&put)).await.unwrap();
@@ -1109,7 +1163,7 @@ async fn without_the_authentication_middleware_everything_is_anonymous() {
         method: Method::GET,
         path: "/healthz".to_owned(),
         requirement: Requirement::Public,
-        while_setting_up: false,
+        open_to: Hold::None,
         takes: Takes::Nothing,
     };
     let reply = router.oneshot(request_for(&get)).await.unwrap();

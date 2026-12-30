@@ -3939,7 +3939,7 @@ fn session_of(db: &Database, user: &User) -> crate::Credential {
         id: session.id,
         token_hash,
         expires_at: NOW + 10_000,
-        lacked_factor: false,
+        held: stuffcloud_core::policy::Hold::None,
     })
 }
 

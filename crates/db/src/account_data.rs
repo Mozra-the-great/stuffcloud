@@ -158,6 +158,22 @@ pub const TABLES: &[StoredTable] = &[
         ],
         rows: None,
     },
+    // The copy says until when the account has time, or would have without its factor.
+    StoredTable {
+        name: "factor_times",
+        columns: &[
+            ("user_id", Internal),
+            ("length_ms", Internal),
+            ("used_ms", Internal),
+            ("running_from", Internal),
+            ("stopped_from", Internal),
+            ("over_at", Internal),
+            ("mail", Internal),
+            ("mail_failures", Internal),
+            ("mail_next_at", Internal),
+        ],
+        rows: Some("user_id = ?1"),
+    },
     // The copy says it at each site.
     StoredTable {
         name: "hosting_periods",

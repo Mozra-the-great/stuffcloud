@@ -24,17 +24,20 @@
 //!
 //! Both also carry whether their account lacked the second factor it needs ([`crate::required_factors`],
 //! ADR 0077). One that lacks it now and did not then may write nothing any more
-//! ([`DbError::SecondFactorMissing`]); one that lacked it then came in through a route that is open for that.
+//! ([`DbError::SecondFactorMissing`]); one that lacked it then came in through a route that is open for that. A session
+//! whose account was locked meanwhile, because its time for that is over (ADR 0080), may not go on either
+//! ([`DbError::SecondFactorOverdue`]).
 
 use std::sync::OnceLock;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use stuffcloud_core::policy::Hold;
 use stuffcloud_core::scope::{Scopes, beyond};
 use stuffcloud_core::session::UserKind;
 
 use crate::auth::User;
 use crate::edit_links::{ActingLink, still_opens};
-use crate::required_factors::session_lacks_factor;
+use crate::required_factors::session_hold;
 use crate::tokens::{ActingToken, acting_row, effective_scopes};
 use crate::{Database, DbError, TokenHash};
 
@@ -47,8 +50,8 @@ pub struct ActingSession {
     pub token_hash: TokenHash,
     /// When the session ends at the latest (its absolute timeout, Unix milliseconds).
     pub expires_at: i64,
-    /// Whether its account lacked the second factor it needs when the request was authenticated.
-    pub lacked_factor: bool,
+    /// What was left to its account for lack of a second factor when the request was authenticated.
+    pub held: Hold,
 }
 
 /// What a request authenticated with.
@@ -63,7 +66,7 @@ pub enum Credential {
         /// What the token was allowed to do when the request was authenticated: its scopes within
         /// the role of its account.
         permissions: Scopes,
-        /// As in [`ActingSession::lacked_factor`], for the owner of the token.
+        /// Whether the owner of the token lacked the second factor it needs then.
         lacked_factor: bool,
     },
     /// The edit link of a text (ADR 0069).
@@ -100,6 +103,8 @@ pub enum Lost {
     Permissions,
     /// The account has to set up a second factor first ([`DbError::SecondFactorMissing`]).
     SecondFactor,
+    /// The time for that is over ([`DbError::SecondFactorOverdue`]).
+    SecondFactorTime,
 }
 
 /// The caller of a handle and the time of its write.
@@ -116,10 +121,10 @@ impl Acting {
     fn check(&self, conn: &Connection) -> Result<(), DbError> {
         match &self.credential {
             Credential::Session(session) => {
-                let lacks_factor = session_lacks_factor(conn, session.id, &session.token_hash[..])?
-                    .filter(|_lacks| self.now < session.expires_at)
+                let hold = session_hold(conn, session.id, &session.token_hash[..])?
+                    .filter(|_hold| self.now < session.expires_at)
                     .ok_or(DbError::CredentialEnded(CredentialKind::Session))?;
-                self.check_factor(CredentialKind::Session, lacks_factor, session.lacked_factor)
+                self.check_hold(CredentialKind::Session, hold, session.held)
             }
             Credential::EditLink(link) => {
                 if still_opens(conn, link, self.now)? {
@@ -140,22 +145,31 @@ impl Acting {
                     let _first = self.lost.get_or_init(|| Lost::Permissions);
                     return Err(DbError::PermissionsReduced);
                 }
-                self.check_factor(
+                // A token is not told which of the two holds it is.
+                let hold = |lacks| {
+                    if lacks { Hold::SettingUp } else { Hold::None }
+                };
+                self.check_hold(
                     CredentialKind::Token,
-                    row.owner_lacks_factor,
-                    *lacked_factor,
+                    hold(row.owner_lacks_factor),
+                    hold(*lacked_factor),
                 )
             }
         }
     }
 
-    /// Refuses when the account lacks the factor it needs now and did not `then`.
-    fn check_factor(&self, kind: CredentialKind, now: bool, then: bool) -> Result<(), DbError> {
-        if now && !then {
-            let _first = self.lost.get_or_init(|| Lost::SecondFactor);
-            return Err(DbError::SecondFactorMissing(kind));
+    /// Refuses when less is left to the account `now` than was `then`.
+    fn check_hold(&self, kind: CredentialKind, now: Hold, then: Hold) -> Result<(), DbError> {
+        if now <= then {
+            return Ok(());
         }
-        Ok(())
+        let (lost, error) = if now == Hold::Locked {
+            (Lost::SecondFactorTime, DbError::SecondFactorOverdue)
+        } else {
+            (Lost::SecondFactor, DbError::SecondFactorMissing(kind))
+        };
+        let _first = self.lost.get_or_init(|| lost);
+        Err(error)
     }
 }
 
@@ -164,7 +178,7 @@ impl Database {
     /// each of them is refused with [`DbError::CredentialEnded`], and changes nothing, when the
     /// credential has ended by then, and with [`DbError::PermissionsReduced`] when it is a token
     /// that may do less than it did, or [`DbError::SecondFactorMissing`] when its account has to set up
-    /// a second factor since (see the module documentation). Reads are not checked.
+    /// a second factor since, or [`DbError::SecondFactorOverdue`] when its time for that is over since (see the module documentation). Reads are not checked.
     #[must_use]
     pub fn acting_as(&self, credential: Credential, now: i64) -> Self {
         Self {
@@ -186,7 +200,7 @@ impl Database {
     /// # Errors
     ///
     /// [`DbError::CredentialEnded`], [`DbError::PermissionsReduced`], [`DbError::SecondFactorMissing`],
-    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    /// [`DbError::SecondFactorOverdue`], [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
     pub fn check_caller(&self) -> Result<(), DbError> {
         let conn = self.lock()?;
         self.acting
@@ -194,8 +208,8 @@ impl Database {
             .map_or(Ok(()), |acting| acting.check(&conn))
     }
 
-    /// Why something this handle was asked to do was refused with [`DbError::PermissionsReduced`] or
-    /// [`DbError::SecondFactorMissing`]. Whoever records such refusals asks the handle, because the
+    /// Why something this handle was asked to do was refused with [`DbError::PermissionsReduced`],
+    /// [`DbError::SecondFactorMissing`] or [`DbError::SecondFactorOverdue`]. Whoever records such refusals asks the handle, because the
     /// operation may have turned the error into one of its own (#354). `None` for a handle without
     /// a caller.
     #[must_use]

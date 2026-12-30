@@ -979,7 +979,7 @@ fn writes_of_a_session_that_ended_do_nothing() {
             id: own.id,
             token_hash: own.token_hash,
             expires_at: NOW + 1000,
-            lacked_factor: false,
+            held: Hold::None,
         }),
         NOW,
     );

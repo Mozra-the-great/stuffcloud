@@ -26,6 +26,7 @@ use axum::extract::State;
 use axum::http::{Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
+use stuffcloud_core::policy::Hold;
 use stuffcloud_core::query::SessionsQuery;
 use stuffcloud_core::second_factor::fresh_until;
 use stuffcloud_core::session::{Role, Timeouts, UserKind};
@@ -99,6 +100,11 @@ pub struct SessionState {
     /// Always sent; optional in the schema because it came later (a client reads a missing one as `false`).
     #[schema(required = false)]
     pub second_factor_setup_required: bool,
+    /// Whether the time for that is over: the account is locked until an admin releases it, and only logging out works
+    /// (403 `second-factor-overdue`, ADR 0080). No login starts such a session; one that was there before can get into this state.
+    /// Always sent; optional in the schema because it came later (a client reads a missing one as `false`).
+    #[schema(required = false)]
+    pub second_factor_overdue: bool,
 }
 
 /// Leaves the CSRF token out.
@@ -113,6 +119,7 @@ impl std::fmt::Debug for SessionState {
                 "second_factor_setup_required",
                 &self.second_factor_setup_required,
             )
+            .field("second_factor_overdue", &self.second_factor_overdue)
             .finish_non_exhaustive()
     }
 }
@@ -164,7 +171,8 @@ pub fn describe(
                 .transpose()?,
         }),
         recovery_codes_remaining: None,
-        second_factor_setup_required: session.lacks_factor,
+        second_factor_setup_required: session.hold.lacks_factor(),
+        second_factor_overdue: session.hold == Hold::Locked,
     })
 }
 
@@ -209,6 +217,7 @@ async fn session_state(state: &AppState, request: Request<Body>) -> Result<Respo
             session: None,
             recovery_codes_remaining: None,
             second_factor_setup_required: false,
+            second_factor_overdue: false,
         },
         Some(session) => describe(session, &token, state.auth().timeouts, state.now_millis())?,
     };
@@ -332,10 +341,11 @@ mod tests {
             session: None,
             recovery_codes_remaining: Some(9),
             second_factor_setup_required: true,
+            second_factor_overdue: false,
         };
         assert_eq!(
             format!("{state:?}"),
-            "SessionState { authenticated: true, user: None, session: None, recovery_codes_remaining: Some(9), second_factor_setup_required: true, .. }"
+            "SessionState { authenticated: true, user: None, session: None, recovery_codes_remaining: Some(9), second_factor_setup_required: true, second_factor_overdue: false, .. }"
         );
     }
 

@@ -166,7 +166,8 @@ fn fill(app: &TestApp, name: &str, n: i64) {
          INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
          VALUES ('sites.example.org', 'held-{n}', {id}, {});
          INSERT INTO account_limits (user_id, sites, storage_megabytes, site_megabytes, site_files, site_folders, updated_at)
-         VALUES ({id}, 4711, 4718, 4719, 4720, 4721, {});",
+         VALUES ({id}, 4711, 4718, 4719, 4720, 4721, {});
+         INSERT INTO factor_times (user_id, length_ms, used_ms, running_from, over_at) VALUES ({id}, 4731, 4730, 4729, {});",
         at(26),
         at(27),
         at(30),
@@ -179,6 +180,7 @@ fn fill(app: &TestApp, name: &str, n: i64) {
         at(35),
         live(28),
         at(29),
+        at(36),
     )
     .unwrap();
     app.sql(&sql);

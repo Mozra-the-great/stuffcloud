@@ -105,6 +105,7 @@
   const ENDS: Readonly<Record<Rest['kind'], ProviderKey>> = {
     invalid: 'provider.invalid',
     over: 'provider.nameOver',
+    overdue: 'provider.overdue',
     'provider-off': 'provider.off',
     'provider-silent': 'provider.silent',
     // No code is asked for here, so these two are answers of something else.
@@ -202,6 +203,7 @@
         }
         return;
       case 'invalid':
+      case 'overdue':
       case 'provider-off':
       case 'provider-silent':
       case 'locked':

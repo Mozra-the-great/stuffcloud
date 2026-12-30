@@ -370,6 +370,12 @@ Authentication
   without a password here are left to the provider (`amr` and `acr` are not read). Nobody turns it on for the own account without
   having a factor (`409 own-second-factor-missing`); the host may. Every write and dry run says how many accounts have to set one up
   (`factor_demand`).
+- **A deadline for that** (#566, ADR 0080): `deadline_days` of the same group, 1 to 365, 30 by default. The time counts while the app runs, is used up
+  once, and is compared each minute with who lacks a factor. Afterwards the account is locked: a login with the right password answers
+  `403 second-factor-overdue` and starts no session, a session from before can only log out, tokens stay as they were, sites and edit links go on.
+  An admin releases it (`POST /api/v1/admin/users/{login}/second-factor/release`, `stuffcloud-app user release <login>`), which gives the
+  whole time again. An admin is never locked while no other usable admin is in time. The page of the second factor says until when there is
+  time, a mail reminds once, and the list of accounts says who lacks a factor and who is locked.
 - **Passkeys** (A-04, ADR 0031; API, host CLI and web pages): user verification is always
   required, so a passkey is two factors in one. It **logs in alone**, without a login name and without a
   code (`POST /api/v1/auth/passkey/options`, then `POST /api/v1/auth/passkey`), completes the second

@@ -139,12 +139,15 @@ fn acting(session: &Session) -> Credential {
         id: session.id,
         token_hash: session.token_hash,
         expires_at: NOW + T.absolute_ms,
-        lacked_factor: session.lacks_factor,
+        held: session.hold,
     })
 }
 
 fn put(db: &Database, required_for: RequiredFor, dry_run: bool) -> PutOutcome {
-    let body = canonical(&RequiredFactor { required_for });
+    let body = canonical(&RequiredFactor {
+        required_for,
+        ..RequiredFactor::default()
+    });
     db.put(
         "settings",
         RequiredFactor::GROUP,
@@ -226,7 +229,8 @@ fn the_query_is_the_rule() {
             demand,
             FactorDemand {
                 to_set_up,
-                without_password
+                without_password,
+                locked: 0
             }
         );
         assert!(!lacks(&db, robot), "a service account is no person");
@@ -290,28 +294,28 @@ fn a_lookup_says_it_at_once() {
     let (_dir, db) = db();
     let id = person(&db, "alice", Role::User, PASSWORD_ONLY);
     let begun = session(&db, id, 1);
-    assert!(!begun.lacks_factor);
+    assert!(!begun.hold.lacks_factor());
     let (_token, token_hash) = token(&db, id, 2);
     let of_token = || match db.find_token(&token_hash, NOW).unwrap() {
         TokenLookup::Active(token) => token.owner_lacks_factor,
         other => panic!("{other:?}"),
     };
-    assert!(!found(&db, 1).lacks_factor);
+    assert!(!found(&db, 1).hold.lacks_factor());
     assert!(!of_token());
     let _ = written(put(&db, RequiredFor::Everybody, false));
-    assert!(found(&db, 1).lacks_factor);
+    assert!(found(&db, 1).hold.lacks_factor());
     assert!(of_token());
     assert!(
-        session(&db, id, 3).lacks_factor,
+        session(&db, id, 3).hold.lacks_factor(),
         "a login after the setting"
     );
     let _ = written(put(&db, RequiredFor::Administrators, false));
-    assert!(!found(&db, 1).lacks_factor);
+    assert!(!found(&db, 1).hold.lacks_factor());
     assert!(!of_token());
     let _changed = db.set_role(id, Role::Admin, None, NOW).unwrap();
-    assert!(session(&db, id, 4).lacks_factor, "the new role");
+    assert!(session(&db, id, 4).hold.lacks_factor(), "the new role");
     add_app(&db, id);
-    assert!(!session(&db, id, 5).lacks_factor);
+    assert!(!session(&db, id, 5).hold.lacks_factor());
 }
 
 /// A token of `id`, with the hash of its secret.
@@ -410,7 +414,8 @@ fn nobody_locks_themselves_out() {
         written(put(&alice, RequiredFor::Nobody, true)).factor_demand,
         Some(FactorDemand {
             to_set_up: 0,
-            without_password: 0
+            without_password: 0,
+            locked: 0
         })
     );
     // A person whom the rule does not concern.
@@ -423,6 +428,7 @@ fn nobody_locks_themselves_out() {
     let demand = Some(FactorDemand {
         to_set_up: 1,
         without_password: 0,
+        locked: 0,
     });
     assert_eq!((dry.change, dry.factor_demand), (Change::Created, demand));
     assert!(!lacks(&db, other), "a dry run");
@@ -468,7 +474,7 @@ fn every_part_of_the_lookups_uses_an_index() {
         let mut statement = conn
             .prepare(&format!(
                 "EXPLAIN QUERY PLAN SELECT {} FROM {from} WHERE {condition}",
-                lacks_factor_column!()
+                hold_column!()
             ))
             .unwrap();
         let plan: Vec<String> = statement
@@ -476,7 +482,13 @@ fn every_part_of_the_lookups_uses_an_index() {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        for table in ["SEARCH r ", "SEARCH w ", "SEARCH t ", "SEARCH k "] {
+        for table in [
+            "SEARCH r ",
+            "SEARCH w ",
+            "SEARCH t ",
+            "SEARCH k ",
+            "SEARCH f ",
+        ] {
             assert!(
                 plan.iter().any(|step| step.starts_with(table)),
                 "{table}: {plan:?}"

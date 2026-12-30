@@ -46,7 +46,12 @@ export type SessionView =
    * the set-up, signing out and deleting the account work. A page that needs more treats it as no session, and the
    * login page leads on to the set-up.
    */
-  | { readonly kind: 'factor-missing'; readonly login: string };
+  | { readonly kind: 'factor-missing'; readonly login: string }
+  /**
+   * The time for the set-up is over: only signing out works until an admin releases the account (ADR 0080). A session from
+   * before can be in this state; no sign-in starts one.
+   */
+  | { readonly kind: 'factor-overdue'; readonly login: string };
 
 /** Why a request did not work, whatever it asked for. */
 export type Failure =
@@ -64,7 +69,10 @@ export type Failure =
 /** Why a sign-in did not work. */
 export type Refusal =
   /** Wrong name, password or code, or the second step has ended: the server does not say which. */
-  { readonly kind: 'invalid' } | Failure;
+  | { readonly kind: 'invalid' }
+  /** The password is right, and the time for setting up a second factor is over (ADR 0080). */
+  | { readonly kind: 'overdue' }
+  | Failure;
 
 export type SignInResult =
   | {
@@ -120,6 +128,11 @@ export function failureOf({ error, response }: Reply): Failure {
   return { kind: response.status >= 500 ? 'unreachable' : 'refused' };
 }
 
+/** Whether the account is locked, because its time for setting up a second factor is over (ADR 0080). */
+export function isOverdue(reply: Reply | undefined): boolean {
+  return isProblem(reply?.error, 'second-factor-overdue');
+}
+
 /** The CSRF token where the types of a login want it; the client sets the same header on every write. */
 // Stryker disable next-line all: the client's middleware sets this header from the same store on every write, so nothing changes without it
 export const tokenParams = (token: string) => ({ header: { 'X-CSRF-Token': token } }) as const;
@@ -142,6 +155,9 @@ function isAnother(before: string | undefined, now: string | undefined): boolean
 function viewOf(state: SessionAnswer): SessionView {
   if (!state.authenticated) {
     return { kind: 'signed-out' };
+  }
+  if (state.second_factor_overdue === true) {
+    return { kind: 'factor-overdue', login: state.user.login };
   }
   if (state.second_factor_setup_required === true) {
     return { kind: 'factor-missing', login: state.user.login };
@@ -396,6 +412,10 @@ export class SessionStore {
         }),
       );
     }
+    // Somebody who signs in reads it on the page of the login.
+    if (isOverdue(reply) && loginOf(this.#view) !== undefined) {
+      this.#told.add(toast.warn(t('account.factorOver'), { key: 'second-factor', duration: 0 }));
+    }
     return reply;
   }
 
@@ -460,6 +480,9 @@ export class SessionStore {
     }
     const { data, response } = reply;
     if (data === undefined) {
+      if (isOverdue(reply)) {
+        return { kind: 'overdue' };
+      }
       // 422: a field of an impossible length or form is a wrong one; the page has checked for empty ones.
       return response.status === 401 || response.status === 422
         ? { kind: 'invalid' }

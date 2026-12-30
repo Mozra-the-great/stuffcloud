@@ -98,6 +98,9 @@
     if (demand !== undefined && demand.toSetUp > 0) {
       texts.push(t('admin.factor.toSetUp', { count: demand.toSetUp }));
     }
+    if (demand !== undefined && demand.locked > 0) {
+      texts.push(t('admin.factor.locked', { count: demand.locked }));
+    }
     if (demand !== undefined && demand.toProvider > 0) {
       texts.push(t('admin.factor.toProvider', { count: demand.toProvider }));
     }

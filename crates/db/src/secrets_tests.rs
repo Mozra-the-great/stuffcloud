@@ -640,7 +640,7 @@ fn a_caller_whose_credential_ended_changes_no_secret() {
             id: 5,
             token_hash: [0; 32].into(),
             expires_at: 100,
-            lacked_factor: false,
+            held: stuffcloud_core::policy::Hold::None,
         }),
         2,
     );

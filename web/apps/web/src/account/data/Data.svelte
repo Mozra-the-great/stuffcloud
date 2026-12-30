@@ -64,7 +64,8 @@
     if (view === undefined) {
       return { kind: 'unreachable' };
     }
-    if (loginOf(view) === undefined) {
+    // The page of the login leads on to the one that says why an account is locked (ADR 0080).
+    if (loginOf(view) === undefined || view.kind === 'factor-overdue') {
       return { kind: 'signed-out' };
     }
     held = view.kind === 'factor-missing';

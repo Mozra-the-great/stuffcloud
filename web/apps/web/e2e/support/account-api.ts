@@ -145,6 +145,8 @@ const SETTINGS =
   /^(GET|PUT|DELETE) \/settings\/(signup|second-factor|smtp|oidc|reserved-names|tokens|quotas|lifetimes|texts|archives|appearance|tools|legal)$/;
 
 /** What works for an account that has to set up a second factor first (docs/api/permissions.md), and what is public. */
+const OPEN_WHILE_LOCKED =
+  /^(?:\w+ \/auth\/(?:session|sessions|login)|GET \/(?:features|settings\/(?:signup|legal|appearance|tools)))$/;
 const OPEN_WHILE_HELD =
   /^(?:\w+ \/auth\/|GET \/(?:features|settings\/(?:signup|legal|appearance|tools)|account(?:\/(?:second-factor|passkeys|identities))?)$|DELETE \/account$|POST \/account\/(?:totp(?:\/confirm)?|passkeys(?:\/options)?)$)/;
 
@@ -213,6 +215,9 @@ export interface MockPerson {
   readonly version: number;
   /** Whether it was an admin once. */
   readonly former?: boolean;
+  /** Until when it has time for the second factor it lacks, and whether it is locked since (ADR 0080). */
+  readonly factorUntil?: string;
+  readonly factorOverdue?: boolean;
 }
 
 /** A session of the own account, as the list of its page shows it (#512). */
@@ -365,6 +370,8 @@ export class AccountApi {
     },
   ];
   peoplePerPage = 50;
+  /** Nobody who lacks the second factor they need has time left. */
+  outOfTime = false;
   /** The sessions of the own account. */
   sessions: readonly MockSession[] = SESSIONS;
   /** The zones by domain, and the sites in them. */
@@ -447,6 +454,11 @@ export class AccountApi {
     return this.signedIn && this.#needsFactor && !this.secondFactor && this.passkeys.length === 0;
   }
 
+  /** Whether the time for that is over (ADR 0080). */
+  get locked(): boolean {
+    return this.outOfTime && this.held;
+  }
+
   /** Writes a settings group as somebody else would: with a new version. `undefined` removes it. */
   write(group: Group, value: Readonly<Record<string, unknown>> | undefined): void {
     if (value === undefined) {
@@ -521,6 +533,9 @@ export class AccountApi {
   #answer(operation: string, request: Request, token: string | undefined): Answer {
     if (request.method() !== 'GET' && token !== this.token) {
       return problem(403, 'csrf-rejected', 'the CSRF token does not match');
+    }
+    if (this.locked && !OPEN_WHILE_LOCKED.test(operation)) {
+      return problem(403, 'second-factor-overdue');
     }
     if (this.held && !OPEN_WHILE_HELD.test(operation)) {
       return problem(403, 'second-factor-setup-required');
@@ -754,6 +769,9 @@ export class AccountApi {
     }
     if (area === 'users' && method === 'DELETE' && path.endsWith('/sessions')) {
       return this.#signOutPerson(first, new URL(request.url()).searchParams);
+    }
+    if (area === 'users' && path.endsWith('/second-factor/release')) {
+      return this.#release(first);
     }
     if (area === 'users' && !path.includes('/tokens')) {
       return this.#person(method, first, request);
@@ -1256,6 +1274,27 @@ export class AccountApi {
     };
   }
 
+  /** The whole time for a second factor again (ADR 0080). */
+  #release(login: string): Answer {
+    const stored = this.people.find((one) => one.login === login);
+    if (stored === undefined) {
+      return problem(404, 'not-found');
+    }
+    if (!this.fresh) {
+      return problem(403, 'step-up-required');
+    }
+    const released: MockPerson = {
+      ...stored,
+      factorUntil: '2099-01-21T12:00:00Z',
+      factorOverdue: false,
+    };
+    this.people = this.people.map((one) => (one === stored ? released : one));
+    return {
+      status: 200,
+      body: { result: 'updated', dry_run: false, resource: this.#account(released) },
+    };
+  }
+
   /** The accounts of people (ADR 0033): pages of `peoplePerPage`, and the rules of a change. */
   #person(method: string, login: string, request: Request): Answer {
     const { searchParams: query } = new URL(request.url());
@@ -1346,7 +1385,16 @@ export class AccountApi {
     };
   }
 
-  #account({ login, email, role, state, version, former }: MockPerson): object {
+  #account({
+    login,
+    email,
+    role,
+    state,
+    version,
+    former,
+    factorUntil,
+    factorOverdue,
+  }: MockPerson): object {
     return {
       role,
       state,
@@ -1359,6 +1407,8 @@ export class AccountApi {
         updated_at: '2026-12-20T12:00:00Z',
         has_password: true,
         second_factor: false,
+        ...(factorUntil === undefined ? {} : { second_factor_until: factorUntil }),
+        second_factor_overdue: factorOverdue === true,
         ...(former === true ? { admin_until: '2026-12-21T12:00:00Z' } : {}),
       },
     };
@@ -1758,7 +1808,7 @@ export class AccountApi {
         dry_run: dry,
         diff: [],
         ...lost(value['issuer']),
-        ...(demanded ? { factor_demand: { to_set_up: 2, without_password: 1 } } : {}),
+        ...(demanded ? { factor_demand: { to_set_up: 2, without_password: 1, locked: 0 } } : {}),
         resource: answer(written),
       },
     };
@@ -1787,6 +1837,9 @@ export class AccountApi {
           ],
         } satisfies components['schemas']['SecondFactorChallenge'],
       };
+    }
+    if (this.outOfTime && this.#needsFactor) {
+      return problem(403, 'second-factor-overdue');
     }
     return this.#enter({});
   }
@@ -2019,6 +2072,7 @@ export class AccountApi {
           failed_attempts: this.failedAttempts,
           passkeys: this.passkeys.length,
           required: this.#needsFactor,
+          ...(this.#needsFactor ? { set_up_until: '2099-01-21T12:00:00Z' } : {}),
         } satisfies Body<'SecondFactorState'>,
       };
     }
@@ -2294,6 +2348,7 @@ export class AccountApi {
       authenticated: true,
       csrf_token: this.token,
       ...(this.held ? { second_factor_setup_required: true } : {}),
+      ...(this.locked ? { second_factor_overdue: true } : {}),
       user: { login: this.who.login, role: this.role, kind: 'person' },
       session: {
         created_at: '2026-12-22T09:30:00Z',

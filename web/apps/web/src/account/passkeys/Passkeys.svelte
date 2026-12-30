@@ -68,6 +68,8 @@
   let app = $state(false);
   /** The server asks a second factor of this account (ADR 0077). */
   let required = $state(false);
+  /** Until when it has time for one, or would have without the last one (ADR 0080). */
+  let until = $state.raw<Date | undefined>();
   /** It has none, so a passkey is what it needs to go on. */
   let held = $state(false);
   /** Whether the instance can have passkeys at its address; `true` until it says no. */
@@ -124,7 +126,8 @@
       return 'silent';
     }
     const signedIn = loginOf(view);
-    if (signedIn === undefined) {
+    // The page of the login leads on to the one that says why an account is locked (ADR 0080).
+    if (signedIn === undefined || view.kind === 'factor-overdue') {
       if (signedOut !== undefined) {
         toast.warn(t(signedOut), { duration: 0 });
       }
@@ -141,6 +144,7 @@
     login = signedIn;
     held = view.kind === 'factor-missing';
     required = factor.required;
+    until = factor.setUpUntil;
     passkeys = found;
     app = factor.status === 'active';
     return 'known';
@@ -563,7 +567,7 @@
       <p>{t('passkeys.askRemoveWhat')}</p>
       {#if !app && passkeys?.length === 1}
         {#if required}
-          <Needed after />
+          <Needed after {until} />
         {:else}
           <p>{t('passkeys.askRemoveLast')}</p>
         {/if}
@@ -587,7 +591,7 @@
         {t(passkeys.length === 0 ? 'passkeys.none' : 'passkeys.yours')}
       </h2>
       {#if held}
-        <Needed />
+        <Needed {until} />
       {/if}
       <p>{t('passkeys.what')}</p>
       {#if passkeys.length > 0}

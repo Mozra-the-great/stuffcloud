@@ -58,11 +58,15 @@ pub(crate) fn work(open: &Opener<'_>, args: &[String]) -> Result<String, Command
                     .set(name, value)
                     .map_err(|error| CommandError::Failed(error.to_string()))?;
             }
-            json(&admin_accounts::list(&(open.read)()?, &query).map_err(failed)?)
+            json(
+                &admin_accounts::list(&(open.read)()?, &query, operator_context(false).now)
+                    .map_err(failed)?,
+            )
         }
-        (["get", login], [], false) => {
-            json(&admin_accounts::read(&(open.read)()?, login).map_err(failed)?)
-        }
+        (["get", login], [], false) => json(
+            &admin_accounts::read(&(open.read)()?, login, operator_context(false).now)
+                .map_err(failed)?,
+        ),
         (["put", login, role, state], [], dry_run) => {
             let spec = AdminAccountSpec {
                 role: Role::parse(role).map_err(|_unknown| {
@@ -98,6 +102,15 @@ pub(crate) fn work(open: &Opener<'_>, args: &[String]) -> Result<String, Command
         (["allow-reset-links", login], [], dry_run) => json(
             &admin_accounts::allow_reset_links(&(open.write)()?, login, &operator_context(dry_run))
                 .map_err(failed)?,
+        ),
+        (["release", login], [], dry_run) => json(
+            &admin_accounts::release_factor(
+                &(open.write)()?,
+                login,
+                None,
+                &operator_context(dry_run),
+            )
+            .map_err(failed)?,
         ),
         _ => Err(CommandError::Usage),
     }

@@ -66,6 +66,9 @@
     if (reason.kind === 'invalid') {
       return challenge === undefined ? t('login.invalid') : t('login.invalidCode');
     }
+    if (reason.kind === 'overdue') {
+      return t('login.overdue');
+    }
     if (reason.kind === 'sign-in-over') {
       return t('passkey.signInOver');
     }
@@ -171,6 +174,7 @@
       case 'no-passkey':
       case 'passkeys-off':
       case 'invalid':
+      case 'overdue':
       case 'wait':
       case 'locked':
       case 'app-unavailable':

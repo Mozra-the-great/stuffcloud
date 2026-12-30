@@ -12,7 +12,7 @@ use stuffcloud_db::{Database, DbError, Lost, served};
 
 use crate::access::{
     AccessPolicy, DenialKey, PERMISSIONS_REDUCED, Refused, SECOND_FACTOR_MISSING,
-    note_refused_write,
+    SECOND_FACTOR_OVERDUE, note_refused_write,
 };
 use crate::accounts::Accounts;
 use crate::auth::{AuthSettings, Authentication};
@@ -453,6 +453,7 @@ impl AppState {
                 let rule = match lost {
                     Lost::Permissions => PERMISSIONS_REDUCED,
                     Lost::SecondFactor => SECOND_FACTOR_MISSING,
+                    Lost::SecondFactorTime => SECOND_FACTOR_OVERDUE,
                 };
                 note_refused_write(&state, db, &refused, rule);
             }

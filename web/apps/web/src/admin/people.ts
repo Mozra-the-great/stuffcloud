@@ -31,6 +31,10 @@ export interface Person {
   readonly role: Role;
   readonly state: State;
   readonly secondFactor: boolean;
+  /** Until when it has time to set up the second factor it needs and lacks; `undefined`: it lacks none (ADR 0080). */
+  readonly factorUntil: Date | undefined;
+  /** The account is locked, because that time is over. */
+  readonly factorOverdue: boolean;
   /** The account was an admin once: links for a new password come only from the host (ADR 0037). */
   readonly formerAdmin: boolean;
   readonly etag: string;
@@ -74,6 +78,8 @@ function personOf(entry: Readonly<Record<string, unknown>>): Person | undefined 
         role,
         state,
         secondFactor: meta['second_factor'] === true,
+        factorUntil: timeOf(meta['second_factor_until']),
+        factorOverdue: meta['second_factor_overdue'] === true,
         formerAdmin: typeof meta['admin_until'] === 'string',
         etag,
         created,
@@ -160,6 +166,35 @@ export async function isThere(
     return now.id === id;
   }
   return stopOf(reply).kind === 'gone' ? false : undefined;
+}
+
+/** What the list says about the second factor of an account at `now`. */
+export function factorText({ secondFactor, factorUntil, factorOverdue }: Person, now: Date): string {
+  if (factorUntil === undefined) {
+    return t(secondFactor ? 'admin.people.yes' : 'admin.people.no');
+  }
+  if (factorOverdue) {
+    return t('admin.people.factorLocked');
+  }
+  return factorUntil <= now
+    ? t('admin.people.factorOver')
+    : t('admin.people.factorUntil', { date: i18n.date(factorUntil, { dateStyle: 'medium' }) });
+}
+
+/** Gives a person the whole time to set up a second factor again, whether the account is locked or not (ADR 0080). */
+export async function releasePerson(
+  session: SessionStore,
+  login: string,
+): Promise<{ readonly kind: 'released' } | { readonly kind: 'own-account' } | Stop> {
+  const reply = await session.write((client) =>
+    client.POST('/api/v1/admin/users/{login}/second-factor/release', {
+      params: { path: { login } },
+    }),
+  );
+  if (isRecord(reply?.data) && isRecord(reply.data['resource'])) {
+    return { kind: 'released' };
+  }
+  return isProblem(reply?.error, 'own-account') ? { kind: 'own-account' } : stopOf(reply);
 }
 
 /** What goes along when somebody is signed out everywhere (#512). */

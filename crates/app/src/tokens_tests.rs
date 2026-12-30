@@ -7,7 +7,7 @@
 
 use serde_json::json;
 use stuffcloud_core::api_token::{DAY_MS, secret_from};
-use stuffcloud_core::policy::role_permissions;
+use stuffcloud_core::policy::{Hold, role_permissions};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::Role;
 use stuffcloud_db::{Session, TokenLookup};
@@ -465,7 +465,7 @@ fn the_grantor_of_a_request() {
         created_at: NOW,
         last_seen_at: NOW,
         stepped_up_at: None,
-        lacks_factor: false,
+        hold: Hold::None,
     });
     assert_eq!(
         Grantor::of(&session, NOW),

@@ -254,6 +254,10 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
          VALUES (?1, 4711, 4718, 4719, 4720, 4721, ?2)",
         &[&id, &(NOW + 30)],
     );
+    run(
+        "INSERT INTO factor_times (user_id, length_ms, used_ms, running_from, over_at) VALUES (?1, 4731, 4730, 4729, ?2)",
+        &[&id, &(NOW + 31)],
+    );
     user
 }
 

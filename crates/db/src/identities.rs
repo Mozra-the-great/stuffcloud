@@ -21,14 +21,19 @@ use stuffcloud_core::account::{Email, Login};
 use stuffcloud_core::admin_account::takes_the_last_admin;
 use stuffcloud_core::oidc::Oidc;
 use stuffcloud_core::passkey::keeps_a_login;
+use stuffcloud_core::policy::Hold;
 use stuffcloud_core::second_factor::NO_PROOF;
 use stuffcloud_core::session::{Role, SignedInWith, Timeouts};
 use stuffcloud_core::sign_in_change::SignInChange;
 
 use crate::accounts::{has_password, insert_person, taken};
 use crate::admin_accounts::{another_usable_admin, is_disabled};
-use crate::auth::{actor, audit, change_role, insert_session, read_user, rotate_in};
+use crate::auth::{
+    USER_KIND, actor, audit, audit_sparsely, change_role, insert_session, read_user, rotate_in,
+};
+use crate::factor_times::LOGIN_FACTOR_OVERDUE;
 use crate::passkeys::{IsUsable, has_usable_passkey};
+use crate::required_factors::hold_of;
 use crate::second_factor::{end_other_sessions, forget_challenges};
 use crate::sign_in_changes::record as record_change;
 use crate::store::{WriteContext, finish};
@@ -144,6 +149,8 @@ pub enum ProviderLogin {
     Disabled(i64),
     /// The groups would take the role from the account with this id, the last usable admin.
     LastAdmin(i64),
+    /// The account lacks the second factor it needs, and its time to set one up is over (ADR 0080): no session starts.
+    FactorOverdue,
 }
 
 /// Result of [`Database::link_identity`].
@@ -415,6 +422,18 @@ impl Database {
         };
         if is_disabled(&tx, user_id)? {
             return Ok(ProviderLogin::Disabled(user_id));
+        }
+        if hold_of(&tx, user_id)? == Hold::Locked {
+            let _is_noted = audit_sparsely(
+                &tx,
+                now,
+                Some(&actor(user_id)),
+                LOGIN_FACTOR_OVERDUE,
+                USER_KIND,
+                &user_id.to_string(),
+            )?;
+            tx.commit()?;
+            return Ok(ProviderLogin::FactorOverdue);
         }
         let user = read_user(&tx, user_id)?.ok_or(DbError::UnknownUser(user_id))?;
         let service_accounts_to_check = match settle_role(&tx, &user, person.role, now)? {

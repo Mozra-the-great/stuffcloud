@@ -82,6 +82,11 @@ export const en = {
     'All people with an account. Service accounts have none; their API tokens go on working, so look through them.',
   'admin.factor.what':
     'Whoever needs one and has none can only set one up, sign out or delete the account, starting with the next request. Their API tokens do nothing until then. Sites stay online.',
+  'admin.factor.days': 'Days to set one up',
+  'admin.factor.daysHint':
+    'A whole number from 1 to {max}. Whoever still has none after that is locked until an admin releases the account in the list of accounts. A longer time counts for everybody who still has some left; a shorter one only for those whose time begins later. The time runs only while the server runs.',
+  'admin.factor.daysInvalid': 'Enter a whole number from 1 to {max}.',
+  'admin.factor.daysText': { one: '{count} day', other: '{count} days' },
   'admin.factor.provider':
     'Accounts without a password here sign in through the sign-in provider. Ask for the second factor there: this server does not check how the provider let somebody in.',
   'admin.factor.own': 'You need a second factor yourself before you can ask others for one.',
@@ -94,6 +99,11 @@ export const en = {
   'admin.factor.toSetUp': {
     one: '{count} account has to set one up first.',
     other: '{count} accounts have to set one up first.',
+  },
+  'admin.factor.locked': {
+    one: '{count} of them is locked at once, because its time was used up before. You can release it in the list of accounts.',
+    other:
+      '{count} of them are locked at once, because their time was used up before. You can release them in the list of accounts.',
   },
   'admin.factor.toProvider': {
     one: '{count} account without a password is left to the sign-in provider.',
@@ -551,6 +561,17 @@ export const en = {
   'admin.people.factor': 'Second factor',
   'admin.people.yes': 'Yes',
   'admin.people.no': 'No',
+  'admin.people.factorUntil': 'Missing, time until {date}',
+  'admin.people.factorOver': 'Missing, its time is over',
+  'admin.people.factorLocked': 'Missing, account locked',
+  'admin.people.release': 'Give more time',
+  'admin.people.releaseOne': 'Give {login} more time for the second factor',
+  'admin.people.askRelease': 'Give {login} the whole time again?',
+  'admin.people.releaseWhat':
+    'The account can then set up a second factor again, and is no longer locked for it. Until it has done that, the password alone is enough to set one up: if somebody else may know it, make a link for a new password first.',
+  'admin.people.releaseDone': '{login} has the whole time again to set up a second factor.',
+  'admin.people.releaseLost':
+    'The server did not answer, so it is not certain whether {login} has more time. Do it again to be sure: it harms nothing.',
   'admin.people.active': 'Active',
   'admin.people.disabled': 'Disabled',
   'admin.people.formerRole': '{role}, was an admin',
@@ -761,6 +782,11 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Alle Personen mit einem Konto. Dienstkonten haben keinen; ihre API-Tokens gelten weiter, also sieh sie durch.',
   'admin.factor.what':
     'Wer einen braucht und keinen hat, kann ab der nächsten Anfrage nur noch einen einrichten, sich abmelden oder das Konto löschen. Die eigenen API-Tokens tun bis dahin nichts. Seiten bleiben online.',
+  'admin.factor.days': 'Tage zum Einrichten',
+  'admin.factor.daysHint':
+    'Eine ganze Zahl von 1 bis {max}. Wer danach noch keinen hat, ist gesperrt, bis ein Admin das Konto in der Liste der Konten freigibt. Eine längere Zeit gilt für alle, die noch welche übrig haben; eine kürzere nur für die, deren Zeit später beginnt. Die Zeit läuft nur, solange der Server läuft.',
+  'admin.factor.daysInvalid': 'Gib eine ganze Zahl von 1 bis {max} ein.',
+  'admin.factor.daysText': { one: '{count} Tag', other: '{count} Tage' },
   'admin.factor.provider':
     'Konten ohne Passwort hier melden sich über den Anmeldeanbieter an. Verlange den zweiten Faktor dort: Dieser Server prüft nicht, wie der Anbieter jemanden hereingelassen hat.',
   'admin.factor.own':
@@ -776,6 +802,11 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.factor.toSetUp': {
     one: '{count} Konto muss erst einen einrichten.',
     other: '{count} Konten müssen erst einen einrichten.',
+  },
+  'admin.factor.locked': {
+    one: '{count} davon ist sofort gesperrt, weil seine Zeit schon aufgebraucht war. Du kannst es in der Liste der Konten freigeben.',
+    other:
+      '{count} davon sind sofort gesperrt, weil ihre Zeit schon aufgebraucht war. Du kannst sie in der Liste der Konten freigeben.',
   },
   'admin.factor.toProvider': {
     one: '{count} Konto ohne Passwort bleibt dem Anmeldeanbieter überlassen.',
@@ -1248,6 +1279,17 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.people.factor': 'Zweiter Faktor',
   'admin.people.yes': 'Ja',
   'admin.people.no': 'Nein',
+  'admin.people.factorUntil': 'Fehlt, Zeit bis {date}',
+  'admin.people.factorOver': 'Fehlt, die Zeit ist abgelaufen',
+  'admin.people.factorLocked': 'Fehlt, Konto gesperrt',
+  'admin.people.release': 'Mehr Zeit geben',
+  'admin.people.releaseOne': '{login} mehr Zeit für den zweiten Faktor geben',
+  'admin.people.askRelease': '{login} noch einmal die ganze Zeit geben?',
+  'admin.people.releaseWhat':
+    'Dann kann das Konto wieder einen zweiten Faktor einrichten und ist nicht mehr deswegen gesperrt. Bis das geschehen ist, reicht dafür das Passwort allein: Wenn es jemand anders kennen könnte, erstelle zuerst einen Link für ein neues Passwort.',
+  'admin.people.releaseDone': '{login} hat wieder die ganze Zeit, um einen zweiten Faktor einzurichten.',
+  'admin.people.releaseLost':
+    'Der Server hat nicht geantwortet, es ist also nicht sicher, ob {login} mehr Zeit hat. Mach es zur Sicherheit noch einmal: Es schadet nicht.',
   'admin.people.active': 'Aktiv',
   'admin.people.disabled': 'Gesperrt',
   'admin.people.formerRole': '{role}, war Admin',

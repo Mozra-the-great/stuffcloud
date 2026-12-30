@@ -904,6 +904,7 @@ fn a_passkey_asks_for_the_second_step_of_a_password_login() {
             PasswordLogin::Challenge { methods, .. } => Some((methods.totp, methods.passkey)),
             PasswordLogin::Session(_) => None,
             PasswordLogin::PasswordChanged => panic!("the password is the same"),
+            PasswordLogin::FactorOverdue => panic!("nobody asks for a factor"),
         }
     };
     assert_eq!(methods(HOST), None);

@@ -28,7 +28,7 @@ test('from the login through the set-up to the page, with the keyboard alone', a
   api,
   a11y,
 }, testInfo) => {
-  api.write('second-factor', { required_for: 'everybody' });
+  api.write('second-factor', { required_for: 'everybody', deadline_days: 30 });
   await page.goto('/login?next=%2Faccount%2Ftokens');
   await page.getByRole('textbox', { name: 'Login name or e-mail address' }).focus();
   await page.keyboard.type(ALICE.login);
@@ -39,6 +39,7 @@ test('from the login through the set-up to the page, with the keyboard alone', a
   await expect(title(page, 'Second factor')).toBeVisible();
   await expect(page).toHaveURL('/account/second-factor?next=%2Faccount%2Ftokens');
   await expect(page.getByText(NEEDED)).toBeVisible();
+  await expect(page.getByText(/^You have time until .*2099/)).toBeVisible();
   await a11y.check(page, 'second factor needed');
   await attachScreenshot(page, testInfo, 'factor-needed');
   // Another page of the account leads back here.
@@ -84,12 +85,45 @@ test('from the login through the set-up to the page, with the keyboard alone', a
 
 test('whoever does not want one signs out', async ({ page, api }) => {
   api.signedIn = true;
-  api.write('second-factor', { required_for: 'everybody' });
+  api.write('second-factor', { required_for: 'everybody', deadline_days: 30 });
   await page.goto('/account');
   await expect(page.getByText(NEEDED)).toBeVisible();
   await hit(page, 'Sign out');
   await expect(title(page, 'Sign in')).toBeFocused();
   expect(api.signedIn).toBe(false);
+});
+
+test('an account that is out of time is told so, and signs out', async ({
+  page,
+  api,
+  a11y,
+}, testInfo) => {
+  api.write('second-factor', { required_for: 'everybody', deadline_days: 30 });
+  api.outOfTime = true;
+  await page.goto('/login');
+  await page.getByRole('textbox', { name: 'Login name or e-mail address' }).focus();
+  await page.keyboard.type(ALICE.login);
+  await page.getByLabel('Password', { exact: true }).focus();
+  await page.keyboard.type(ALICE.password);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('main .k-status-message[role="alert"]')).toContainText(
+    'The account is locked until an admin of this server releases it.',
+  );
+  expect(api.signedIn).toBe(false);
+  await a11y.check(page, 'login, out of time for a second factor');
+
+  // A session from before.
+  api.signedIn = true;
+  await page.goto('/account/data');
+  await expect(step(page, 'This account is locked')).toBeVisible();
+  await a11y.check(page, 'account locked');
+  await attachScreenshot(page, testInfo, 'factor-locked');
+  await expectKeyboardOnly(page, 'account locked');
+  await page.goto('/account/second-factor');
+  await hit(page, 'Sign out');
+  await expect(title(page, 'Sign in')).toBeFocused();
+  expect(api.signedIn).toBe(false);
+  expect(api.unknown).toEqual([]);
 });
 
 test('a demand that begins while a page is open leaves the page as it is', async ({
@@ -102,7 +136,7 @@ test('a demand that begins while a page is open leaves the page as it is', async
   await page.goto('/admin/quotas');
   const sites = page.getByRole('textbox', { name: 'Sites per account' });
   await sites.fill('7');
-  api.write('second-factor', { required_for: 'administrators' });
+  api.write('second-factor', { required_for: 'administrators', deadline_days: 30 });
   await page.keyboard.press('Enter');
   const toasts = page.getByRole('region', { name: 'Notifications' });
   await expect(toasts).toContainText('Nothing was changed: this server now asks');
@@ -154,7 +188,7 @@ test('an admin asks for it, with the keyboard alone', async ({ page, api, a11y }
   await attachScreenshot(page, testInfo, 'admin-factor-question');
   await hit(page, 'Save');
   await expect(status(page)).toContainText(`Saved. ${told}`);
-  expect(api.setting('second-factor')).toEqual({ required_for: 'administrators' });
+  expect(api.setting('second-factor')).toEqual({ required_for: 'administrators', deadline_days: 30 });
   await a11y.check(page, 'who needs a second factor, saved');
   expect(api.unknown).toEqual([]);
 });
@@ -164,7 +198,7 @@ test('fits in 320 pixels, in German', async ({ page, api, a11y }) => {
   await page.goto('/account');
   await button(page, 'Deutsch').click();
   await page.setViewportSize({ width: 320, height: 640 });
-  api.write('second-factor', { required_for: 'everybody' });
+  api.write('second-factor', { required_for: 'everybody', deadline_days: 30 });
   await page.goto('/account/second-factor');
   await expect(page.getByText(/^Dieser Server verlangt einen zweiten Faktor/)).toBeVisible();
   await expectNoHorizontalScroll(page);

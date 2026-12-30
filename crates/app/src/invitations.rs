@@ -599,6 +599,7 @@ mod tests {
 
     #[test]
     fn the_admin_and_the_credential_come_from_the_authentication() {
+        use stuffcloud_core::policy::Hold;
         use stuffcloud_core::scope::Scopes;
         use stuffcloud_core::session::{Role, UserKind};
         use stuffcloud_db::{Session, User};
@@ -621,7 +622,7 @@ mod tests {
             created_at: 0,
             last_seen_at: 0,
             stepped_up_at: None,
-            lacks_factor: false,
+            hold: Hold::None,
         }));
         assert_eq!(
             admin_actor(&parts).unwrap(),

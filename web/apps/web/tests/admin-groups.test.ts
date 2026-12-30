@@ -487,23 +487,47 @@ describe('the settings of archives', () => {
 });
 
 describe('who needs a second factor', () => {
-  const nobody = { required_for: 'nobody' } as const;
-  const admins = { required_for: 'administrators' } as const;
-  const everybody = { required_for: 'everybody' } as const;
+  const nobody = { required_for: 'nobody', deadline_days: 30 } as const;
+  const admins = { required_for: 'administrators', deadline_days: 14 } as const;
+  const everybody = { required_for: 'everybody', deadline_days: 1 } as const;
 
   it('is read, shown and written as it is', () => {
-    expect(FACTOR_CHOICES.map((one) => requiredFactor.describe({ required_for: one }))).toEqual(
-      ['Nobody', 'Admins', 'Everybody'].map((text) => [{ label: 'admin.factor.who', text }]),
+    expect(
+      FACTOR_CHOICES.map((one) => requiredFactor.describe({ ...admins, required_for: one })),
+    ).toEqual(
+      ['Nobody', 'Admins', 'Everybody'].map((text) => [
+        { label: 'admin.factor.who', text },
+        { label: 'admin.factor.days', text: '14 days' },
+      ]),
     );
+    expect(requiredFactor.describe(everybody)[1]?.text).toBe('1 day');
     expect(requiredFactor.describe(undefined)).toEqual([]);
     expect(requiredFactor.api.parse(admins)).toEqual(admins);
-    expect(requiredFactor.api.parse({ required_for: 'moderators' })).toBeUndefined();
+    expect(requiredFactor.api.parse({ ...admins, required_for: 'moderators' })).toBeUndefined();
+    expect(requiredFactor.api.parse({ ...admins, deadline_days: '14' })).toBeUndefined();
     expect(requiredFactor.defaults).toEqual(nobody);
-    expect(requiredFactor.toDraft(everybody)).toEqual(everybody);
-    expect(requiredFactor.toDraft(undefined)).toEqual(nobody);
-    expect(requiredFactor.toValue(admins)).toEqual(admins);
-    expect(requiredFactor.check(admins)).toEqual({});
-    expect(requiredFactor.invalid).toEqual({});
+    expect(requiredFactor.toDraft(everybody)).toEqual({
+      required_for: 'everybody',
+      deadline_days: '1',
+    });
+    expect(requiredFactor.toDraft(undefined)).toEqual({
+      required_for: 'nobody',
+      deadline_days: '30',
+    });
+    expect(requiredFactor.toValue({ ...admins, deadline_days: ' 14 ' })).toEqual(admins);
+  });
+
+  it('gives from a day to a year', () => {
+    const problemOf = (days: string): string | undefined =>
+      requiredFactor.check({ required_for: 'nobody', deadline_days: days })['deadline_days']?.();
+    for (const fine of ['1', '30', '365']) {
+      expect(problemOf(fine)).toBeUndefined();
+    }
+    const text = 'Enter a whole number from 1 to 365.';
+    for (const wrong of ['', '0', '366', '-1', '1.5', 'x']) {
+      expect(problemOf(wrong)).toBe(text);
+    }
+    expect(requiredFactor.invalid['deadline_days']?.([])).toBe(text);
   });
 
   it('is asked about when more people would need one', () => {

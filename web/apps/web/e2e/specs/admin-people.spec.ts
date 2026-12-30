@@ -337,3 +337,24 @@ test('signs a person out everywhere without disabling the account, with the keyb
   expect(api.tokens).toEqual([]);
   expect(api.unknown).toEqual([]);
 });
+
+test('more time for a second factor, with the keyboard alone', async ({ page, api, a11y }) => {
+  api.people = [
+    person(ALICE.login, { role: 'admin' }),
+    person('bob', { factorUntil: '2026-12-20T12:00:00Z', factorOverdue: true }),
+    person('carol', { factorUntil: '2099-01-21T12:00:00Z' }),
+  ];
+  await page.goto('/admin/users');
+  await expect(row(page, 'bob')).toContainText('Missing, account locked');
+  await expect(row(page, 'carol')).toContainText('Missing, time until');
+  await a11y.check(page, 'people, locked for a second factor');
+  await hit(page, 'Give bob more time for the second factor');
+  await expect(step(page, 'Give bob the whole time again?')).toBeFocused();
+  await a11y.check(page, 'people, question of more time');
+  await hit(page, 'Give more time');
+  await confirm(page);
+  await expect(status(page)).toHaveText('bob has the whole time again to set up a second factor.');
+  await expect(row(page, 'bob')).toContainText('Missing, time until');
+  await a11y.check(page, 'people, more time given');
+  expect(api.unknown).toEqual([]);
+});

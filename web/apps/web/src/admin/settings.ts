@@ -65,6 +65,8 @@ export interface FactorDemand {
   readonly toSetUp: number;
   /** How many have no password here, and are left to the sign-in provider. */
   readonly toProvider: number;
+  /** How many of the first are locked at once: their time was used up before (ADR 0080). */
+  readonly locked: number;
 }
 
 export type WriteResult<Value> =
@@ -127,7 +129,11 @@ function demandOf(data: unknown): FactorDemand | undefined {
   return isRecord(data) &&
     typeof data['to_set_up'] === 'number' &&
     typeof data['without_password'] === 'number'
-    ? { toSetUp: data['to_set_up'], toProvider: data['without_password'] }
+    ? {
+        toSetUp: data['to_set_up'],
+        toProvider: data['without_password'],
+        locked: Number(data['locked'] ?? 0),
+      }
     : undefined;
 }
 

@@ -46,6 +46,8 @@ export const en = {
     one: 'You used a recovery code. {count} is left.',
     other: 'You used a recovery code. {count} are left.',
   },
+  'login.overdue':
+    'The password is right, but the time for setting up a second factor is over. The account is locked until an admin of this server releases it.',
   'login.refused': 'The server refused the request. Reload the page and try again.',
   'login.unreachable': 'The server does not answer. Check the connection and try again.',
   'account.title': 'Account',
@@ -256,6 +258,8 @@ export const en = {
   'account.admin': 'Admin area',
   'account.factorNow':
     'Nothing was changed: this server now asks for a second factor. Set one up, then try again here.',
+  'account.factorOver':
+    'Nothing was changed: the time for setting up a second factor is over. The account is locked until an admin of this server releases it.',
 } as const satisfies Readonly<Record<string, Message>>;
 
 /** German texts: exactly the keys of `en` (a missing or an extra key does not compile). */
@@ -303,6 +307,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     one: 'Du hast einen Wiederherstellungscode verwendet. {count} ist noch übrig.',
     other: 'Du hast einen Wiederherstellungscode verwendet. {count} sind noch übrig.',
   },
+  'login.overdue':
+    'Das Passwort stimmt, aber die Zeit zum Einrichten eines zweiten Faktors ist abgelaufen. Das Konto ist gesperrt, bis ein Admin dieses Servers es freigibt.',
   'login.refused':
     'Der Server hat die Anfrage abgelehnt. Lade die Seite neu und versuche es noch einmal.',
   'login.unreachable':
@@ -518,6 +524,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'account.admin': 'Admin-Bereich',
   'account.factorNow':
     'Es wurde nichts geändert: Dieser Server verlangt jetzt einen zweiten Faktor. Richte einen ein und versuch es hier noch einmal.',
+  'account.factorOver':
+    'Es wurde nichts geändert: Die Zeit zum Einrichten eines zweiten Faktors ist abgelaufen. Das Konto ist gesperrt, bis ein Admin dieses Servers es freigibt.',
 };
 
 export const messages = defineMessages(en, de);

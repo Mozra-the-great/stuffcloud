@@ -765,3 +765,48 @@ describe('sharedSession', () => {
     expect(window.localStorage.length + window.sessionStorage.length).toBe(0);
   });
 });
+
+describe('a session that is out of time for a second factor (ADR 0080)', () => {
+  const overdue = (): Response => problem(403, 'second-factor-overdue');
+  const locked = (): Response =>
+    signedIn(TOKENS.second, {
+      second_factor_setup_required: true,
+      second_factor_overdue: true,
+    });
+  const SAID = 'Nothing was changed: the time for setting up a second factor is over';
+
+  beforeEach(() => {
+    toast.clear();
+  });
+
+  afterEach(() => {
+    toast.clear();
+  });
+
+  it('is one of its own', async () => {
+    const { server, session } = setup();
+    server.on(READ, locked());
+    await expect(session.read()).resolves.toEqual({ kind: 'factor-overdue', login: 'alice' });
+  });
+
+  it('is never started: the login says why, and once', async () => {
+    const { server, session } = setup();
+    server.on(READ, signedOut());
+    server.on(LOGIN, overdue());
+    await expect(session.signIn('alice', PASSWORD)).resolves.toEqual({ kind: 'overdue' });
+    expect(session.view).toEqual({ kind: 'signed-out' });
+    expect(document.body.textContent).not.toContain(SAID);
+  });
+
+  it('is what a page hears that is open', async () => {
+    const said = vi.spyOn(toast, 'warn');
+    const { server, session } = setup();
+    server.on(READ, signedIn());
+    server.on('GET /account', overdue());
+    await session.read();
+    await session.ask((client) => client.GET('/api/v1/account'));
+    expect(said).toHaveBeenCalledTimes(1);
+    expect(said.mock.calls[0]?.[0]).toContain(SAID);
+    said.mockRestore();
+  });
+});

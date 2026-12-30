@@ -18,8 +18,8 @@ use std::time::Duration;
 use stuffcloud_core::api_token::DAY_MS;
 use stuffcloud_core::site_state::Version;
 use stuffcloud_db::{
-    Database, ExpectedFiles, HostingPass, Settled, Site, SiteBatch, SiteRemoval, SiteStep,
-    SiteVersion, Whose, WriteContext, moves_on,
+    Database, ExpectedFiles, FactorPass, HostingPass, Settled, Site, SiteBatch, SiteRemoval,
+    SiteStep, SiteVersion, Whose, WriteContext, moves_on,
 };
 use stuffcloud_storage::{DraftId, KeyError, SiteKey, StorageBackend, StorageError, StoreId, Tree};
 use tokio::task::JoinHandle;
@@ -70,6 +70,7 @@ pub async fn keep_time(state: &AppState) -> Result<(), Problem> {
     let now = state.now_millis();
     // Said at the end: what goes wrong here must not keep the other sites online.
     let begins = state.steady_millis() >= CLOCK_SET_MS;
+    let factors = settle_factors(state, now).await;
     let hosting = state.db(move |db| db.settle_hosting(now, begins)).await;
     state.hosting().sweep_paces(now, state.steady_millis());
     for _pass in 0..MAX_PASSES {
@@ -92,7 +93,37 @@ pub async fn keep_time(state: &AppState) -> Result<(), Problem> {
         tracing::info!(target: "stuffcloud::hosting", versions = dropped_versions, names = free_names, "unused versions dropped and unused names freed");
     }
     let _said = report_hosting(&hosting?);
+    let _said = report_factors(factors?);
     Ok(())
+}
+
+/// Whether anybody can set up a second factor here. With a key for secrets that cannot be used nobody can add an authenticator app, and
+/// without a domain name of the app nobody can add a passkey (ADR 0077, decision 9).
+fn can_set_up_factors(state: &AppState) -> bool {
+    state.vault().problem().is_none() || state.passkeys().rp_id().is_some()
+}
+
+/// Counts the time in which accounts may lack a second factor (ADR 0080). While nobody can set one up, no time passes.
+async fn settle_factors(state: &AppState, now: i64) -> Result<FactorPass, Problem> {
+    if !can_set_up_factors(state) {
+        return Ok(FactorPass::default());
+    }
+    state.db(move |db| db.settle_factor_times(now)).await
+}
+
+/// Says how many accounts have to set up a second factor since this pass, and how many are out of time: numbers only. Returns whether
+/// there was something to say.
+pub(crate) fn report_factors(pass: FactorPass) -> bool {
+    let nothing = pass == FactorPass::default();
+    if !nothing {
+        tracing::info!(
+            target: "stuffcloud::security",
+            begun = pass.begun,
+            over = pass.over,
+            "accounts that have to set up a second factor in time, or did not"
+        );
+    }
+    !nothing
 }
 
 /// Says what became of the sites whose owners may not host them (ADR 0078): numbers only. Returns whether there was something to say.
@@ -891,6 +922,10 @@ mod tests {
 
     #[test]
     fn a_pass_without_anything_to_say_says_nothing() {
+        assert!(!report_factors(FactorPass::default()));
+        for (begun, over) in [(1, 0), (0, 1)] {
+            assert!(report_factors(FactorPass { begun, over }));
+        }
         assert!(!report_hosting(&HostingPass::default()));
         let ended = HostingPass {
             ended: 1,

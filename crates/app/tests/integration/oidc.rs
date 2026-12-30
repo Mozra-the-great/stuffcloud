@@ -304,7 +304,7 @@ async fn browser_of(app: &TestApp, reply: &Reply) -> Browser {
             created_at: 0,
             last_seen_at: 0,
             stepped_up_at: None,
-            lacks_factor: false,
+            hold: stuffcloud_core::policy::Hold::None,
         },
         token,
         csrf: value("__Host-stuffcloud-csrf"),
@@ -1572,6 +1572,28 @@ async fn the_demand_for_a_second_factor_is_for_accounts_with_a_password() {
             assert_eq!(answer.status, 200, "{}", answer.text());
         }
     }
+}
+
+/// ADR 0080: the provider is no way around the time that is over, and the answer says why. Nothing is counted as a guess.
+#[tokio::test]
+async fn a_login_through_the_provider_does_not_open_an_account_that_is_out_of_time() {
+    let sso = Sso::new().await;
+    let _linked = sso.linked("bob", Role::User, "bob").await;
+    crate::required_factor::ask(&sso.app, "everybody");
+    crate::required_factor::use_up_the_time(&sso.app, "root");
+    let sessions = crate::factor_deadline::count(&sso.app, "SELECT COUNT(*) FROM sessions");
+    for _again in 0..2 {
+        let (_begun, reply) = sso.log_in(&json!({"sub": "bob"})).await;
+        reply.assert_problem(403, "second-factor-overdue");
+    }
+    assert_eq!(
+        crate::factor_deadline::count(&sso.app, "SELECT COUNT(*) FROM sessions"),
+        sessions
+    );
+    assert_eq!(sso.rows("login.second_factor_overdue").len(), 1);
+    // Somebody without a password here is the business of the provider.
+    let (_begun, reply) = sso.log_in(&json!({"preferred_username": "alice"})).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
 }
 
 /// Somebody else may still be logged in at the provider in this browser: a link needs a new login there, and says

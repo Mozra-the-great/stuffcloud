@@ -42,7 +42,7 @@ use stuffcloud_db::{
 };
 use utoipa::ToSchema;
 
-use crate::access::{Attempt, audit_attempt, audit_refused_last_admin};
+use crate::access::{Attempt, SECOND_FACTOR_OVERDUE, audit_attempt, audit_refused_last_admin};
 use crate::accounts::{
     Client, audit_failed_login, client_of, field, logged_in_response, or_refund, parse_body,
     throttled,
@@ -304,6 +304,12 @@ async fn answer_login(
         ProviderLogin::Disabled(user_id) => {
             audit_failed_login(state, user_id);
             REASON_PROVIDER_NO_ACCOUNT
+        }
+        // The provider knows who it is, so nothing counts against anybody, and the person may read why.
+        ProviderLogin::FactorOverdue => {
+            reservation.refund();
+            note_rejection(state, SECOND_FACTOR_OVERDUE, method);
+            return Err(Problem::factor_overdue());
         }
         ProviderLogin::LastAdmin(user_id) => {
             audit_refused_last_admin(state, user_id).await;

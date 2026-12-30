@@ -98,26 +98,53 @@ const FACTOR_TEXTS: Readonly<Record<RequiredFactor['required_for'], AdminKey>> =
   everybody: 'admin.factor.everybody',
 };
 
-/** ADR 0077. */
-export const requiredFactor: SettingsGroup<RequiredFactor, { required_for: string }> = {
+/** The most days an account can have to set up a second factor. */
+export const MAX_FACTOR_DAYS = 365;
+
+function factorDaysInvalid(): string {
+  return t('admin.factor.daysInvalid', { max: MAX_FACTOR_DAYS });
+}
+
+/** ADR 0077, ADR 0080. */
+export const requiredFactor: SettingsGroup<
+  RequiredFactor,
+  { required_for: string; deadline_days: string }
+> = {
   api: {
     get: (client) => client.GET('/api/v1/settings/second-factor'),
     put: (client, body, params) => client.PUT('/api/v1/settings/second-factor', { body, params }),
     remove: (client, params) => client.DELETE('/api/v1/settings/second-factor', { params }),
-    parse: ({ required_for: whom }) => {
+    parse: ({ required_for: whom, deadline_days: days }) => {
       const known = FACTOR_CHOICES.find((one) => one === whom);
-      return known === undefined ? undefined : { required_for: known };
+      return known === undefined || typeof days !== 'number'
+        ? undefined
+        : { required_for: known, deadline_days: days };
     },
   },
-  defaults: { required_for: 'nobody' },
-  toDraft: (value) => ({ required_for: value?.required_for ?? 'nobody' }),
-  check: () => ({}),
-  toValue: (draft) => ({ required_for: draft.required_for as RequiredFactor['required_for'] }),
+  defaults: { required_for: 'nobody', deadline_days: 30 },
+  toDraft: (value) => ({
+    required_for: value?.required_for ?? 'nobody',
+    deadline_days: String(value?.deadline_days ?? 30),
+  }),
+  check: (draft) => {
+    const days = wholeNumber(draft.deadline_days);
+    return days >= 1 && days <= MAX_FACTOR_DAYS ? {} : { deadline_days: factorDaysInvalid };
+  },
+  toValue: (draft) => ({
+    required_for: draft.required_for as RequiredFactor['required_for'],
+    deadline_days: wholeNumber(draft.deadline_days),
+  }),
   describe: (value) =>
     value === undefined
       ? []
-      : [{ label: 'admin.factor.who', text: t(FACTOR_TEXTS[value.required_for]) }],
-  invalid: {},
+      : [
+          { label: 'admin.factor.who', text: t(FACTOR_TEXTS[value.required_for]) },
+          {
+            label: 'admin.factor.days',
+            text: t('admin.factor.daysText', { count: value.deadline_days }),
+          },
+        ],
+  invalid: { deadline_days: factorDaysInvalid },
   // More people than before: they find the set-up at their next request.
   asksFirst: {
     when: (before, after) =>

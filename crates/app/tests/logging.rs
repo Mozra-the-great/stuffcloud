@@ -27,7 +27,7 @@ use stuffcloud_app::server::router;
 use stuffcloud_app::state::{AppState, SystemClock};
 use stuffcloud_app::telemetry::targets;
 use stuffcloud_core::api_token::{ApiSecret, secret_from};
-use stuffcloud_core::policy::{Access, Decision, Subject};
+use stuffcloud_core::policy::{Access, Decision, Hold, Subject};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_db::{Database, Preconditions, TokenFields, WriteContext};
@@ -72,7 +72,7 @@ impl AccessPolicy for AllowAll {
         &self,
         _subject: &Subject<'_>,
         _access: Access,
-        _lacks_second_factor: bool,
+        _lacks_second_factor: Hold,
     ) -> Decision {
         Decision::Allow
     }

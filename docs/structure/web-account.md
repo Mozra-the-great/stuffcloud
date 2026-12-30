@@ -39,7 +39,7 @@ checks it), and a tool never imports anything from here. The `.ts` files are mut
 - `desk/lists.ts`: reading a list and why a write changed nothing
 - `desk/Once.svelte`: a link or secret shown once
 - `desk/Step.svelte`: one step
-- `factor-needed/`: what an account reads that needs a second factor and has none (ADR 0077)
+- `factor-needed/`: what an account reads that needs a second factor and has none (ADR 0077), or is locked for it (ADR 0080)
 - `passkeys/`: the page `/account/passkeys`
 - `provider/`: the sign-in through a provider
 - `provider/links.ts`, `provider/Links.svelte`: the page `/account/provider`

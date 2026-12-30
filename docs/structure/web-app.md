@@ -39,6 +39,7 @@ German and English, typed keys, checked in CI.
 - `pages/legal.ts`: of the privacy page and the imprint
 - `pages/passkeys.ts`: of the passkey page
 - `pages/provider.ts`: of the way back from a provider and of the linked account
+- `pages/reports.ts`: the reports about sites in the admin area (#55)
 - `pages/second-factor.ts`: of the second factor, for every page that confirms a session
 - `pages/sessions.ts`: of the page of the own sessions
 - `pages/texts.ts`: of the edit links of texts, and of the page of whoever has one

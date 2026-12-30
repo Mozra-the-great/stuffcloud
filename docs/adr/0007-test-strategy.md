@@ -310,6 +310,8 @@ code they run, so the limits, the cases and the scope stay as they are.
   red night (`scripts/ci/job_times.py`).
 - **Alternatives considered:** `ignoreStatic` of Stryker (rejected: it skips mutants); more shards for `apps/web` (not needed: one mutant
   took up to two minutes wherever it ran); fewer cases or skipped tests under Miri (rejected: a smaller check).
+- **64 shards since 2026-12-30:** the first night with 48 shards had none cut off, but a shard took 75 minutes on average and up to
+  101 of 120, depending on the runner (204 mutants each; 116 to 206 s for the unchanged tests). More shards, not more time.
 
 ## Links
 

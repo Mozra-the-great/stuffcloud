@@ -2,11 +2,14 @@
 //!
 //! - **A case is everything that was reported about one site** until a moderator has dealt with it. So a site takes one line of the queue,
 //!   however often it is reported.
-//! - **What is kept has an end**: [`REPORTS_PER_CASE`] reports of a case, and [`REPORTS_KEPT`] altogether. Beyond that a report is only counted.
-//!   The first one of a case is always kept, so nobody can fill the queue with one site to keep another one out.
+//! - **What is kept has an end**: [`REPORTS_PER_CASE`] reports of a case, and [`REPORTS_KEPT`] of all open ones. Beyond that a report is only counted.
+//!   The first one of each reason is kept beyond that, so nobody can fill the queue with one site to keep another one out, or a case with harmless
+//!   reports to hide what others say. Those have an end too ([`REPORTS_MOST`]); then a report waits in its file.
+//! - **Handled cases take no place of open ones.** They have an end of their own ([`HANDLED_KEPT`]), and the oldest go first.
+//! - **The name of a site that is blocked or in an open case is held for nobody** when it is deleted ([`crate::sites`]).
 //! - **A block is a condition next to the state of a site** ([`crate::routes`]). The state goes on without it, and nothing that the owner does ends it.
 //!   Only [`Database::release_site`] does, or the end of the site.
-//! - **A case goes** some time after it was handled ([`CASES_KEPT_MS`]), or with the account of the owner. An open one waits as long as it takes.
+//! - **A case goes** some time after it was handled ([`CASES_KEPT_MS`]) at the latest, or with the account of the owner. An open one waits as long as it takes.
 //! - Who handled a case is in the audit log only, and what was reported is not in there.
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
@@ -31,11 +34,17 @@ pub const SITE_BLOCKED: &str = "site.blocked";
 /// Audit action: a moderator released a blocked site.
 pub const SITE_RELEASED: &str = "site.released";
 
-/// The most reports that are kept of one case.
+/// The most reports that are kept of one case, besides the first one of each reason.
 pub const REPORTS_PER_CASE: i64 = 20;
 
-/// The most reports that are kept. The first one of a case is kept beyond that.
+/// The most reports that are kept of all open cases. The first one of each reason in a case is kept beyond that.
 pub const REPORTS_KEPT: i64 = 5_000;
+
+/// The most reports of open cases altogether.
+pub const REPORTS_MOST: i64 = 20_000;
+
+/// The most reports that are kept of all handled cases. The case that was handled last stays.
+pub const HANDLED_KEPT: i64 = 5_000;
 
 /// How long a case is kept after it was handled: 183 days, half a year.
 pub const CASES_KEPT_MS: i64 = 183 * DAY_MS;
@@ -54,6 +63,8 @@ pub enum Taken {
     Known,
     /// There is no site at its address.
     NoSite,
+    /// It would have to be kept, and there is no place ([`REPORTS_MOST`]). Its file has to stay.
+    Full,
 }
 
 /// A report as a moderator reads it.
@@ -65,6 +76,8 @@ pub struct KeptReport {
     pub note: String,
     /// When (Unix milliseconds).
     pub reported_at: i64,
+    /// How many others with this reason were only counted; not 0 only in the first report of a reason.
+    pub not_kept: u64,
 }
 
 /// What a moderator did with a case.
@@ -91,8 +104,6 @@ pub struct ReportCase {
     pub last_at: i64,
     /// The reports that are kept, the oldest first.
     pub reports: Vec<KeptReport>,
-    /// How many others there were.
-    pub not_kept: u64,
     /// What came of it; `None`: it is open.
     pub handling: Option<Handling>,
     /// The site as it is now with the login name of its owner; `None`: it is gone, or cannot be read.
@@ -141,15 +152,15 @@ struct RawCase {
 }
 
 const SELECT_CASE: &str =
-    "SELECT id, address, opened_at, last_at, not_kept, handled_at, taken_down, note, site_id
+    "SELECT id, address, opened_at, last_at, handled_at, taken_down, note, site_id
      FROM report_cases";
 
 fn raw_case(row: &Row<'_>) -> rusqlite::Result<RawCase> {
-    let handling = match row.get(5)? {
+    let handling = match row.get(4)? {
         Some(at) => Some(Handling {
             at,
-            taken_down: row.get(6)?,
-            note: row.get(7)?,
+            taken_down: row.get(5)?,
+            note: row.get(6)?,
         }),
         None => None,
     };
@@ -160,12 +171,11 @@ fn raw_case(row: &Row<'_>) -> rusqlite::Result<RawCase> {
             opened_at: row.get(2)?,
             last_at: row.get(3)?,
             reports: Vec::new(),
-            not_kept: u64::try_from(row.get::<_, i64>(4)?).unwrap_or_default(),
             handling,
             site: None,
             last_report: 0,
         },
-        site_id: row.get(8)?,
+        site_id: row.get(7)?,
     })
 }
 
@@ -184,7 +194,7 @@ fn owner_of(conn: &Connection, site: &Site) -> Result<Option<String>, DbError> {
 fn whole(conn: &Connection, raw: RawCase) -> Result<ReportCase, DbError> {
     let mut case = raw.case;
     let mut statement = conn.prepare(
-        "SELECT id, reason, note, reported_at FROM site_reports WHERE case_id = ?1 ORDER BY id",
+        "SELECT id, reason, note, reported_at, not_kept FROM site_reports WHERE case_id = ?1 ORDER BY id",
     )?;
     let mut rows = statement.query([case.id])?;
     while let Some(row) = rows.next()? {
@@ -195,6 +205,7 @@ fn whole(conn: &Connection, raw: RawCase) -> Result<ReportCase, DbError> {
             reason: Reason::parse(&reason).unwrap_or(Reason::Other),
             note: row.get(2)?,
             reported_at: row.get(3)?,
+            not_kept: u64::try_from(row.get::<_, i64>(4)?).unwrap_or_default(),
         });
     }
     let (sites, _unreadable) = select_readable(conn, "WHERE s.id = ?1", [raw.site_id])?;
@@ -254,8 +265,42 @@ fn open_case(
     )?)
 }
 
+/// Whether reports about the site wait for a moderator.
+pub(crate) fn has_open_case(conn: &Connection, site_id: i64) -> Result<bool, DbError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM report_cases WHERE site_id = ?1 AND handled_at IS NULL)",
+        [site_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// The first report of a case with this reason.
+fn first_of(tx: &Transaction<'_>, case: i64, reason: Reason) -> Result<Option<i64>, DbError> {
+    Ok(tx.query_row(
+        "SELECT min(id) FROM site_reports WHERE case_id = ?1 AND reason = ?2",
+        params![case, reason.as_str()],
+        |row| row.get(0),
+    )?)
+}
+
+/// Deletes the handled cases that are too many, the oldest first, but never `last`.
+fn trim_handled(tx: &Transaction<'_>, last: i64) -> Result<(), DbError> {
+    let _rows = tx.execute(
+        "DELETE FROM report_cases WHERE id IN (
+             SELECT id FROM (
+                 SELECT id, sum(size) OVER (ORDER BY id = ?1 DESC, handled_at DESC, id DESC) AS total
+                 FROM (SELECT c.id, c.handled_at, count(r.id) AS size
+                       FROM report_cases c JOIN site_reports r ON r.case_id = c.id
+                       WHERE c.handled_at IS NOT NULL GROUP BY c.id))
+             WHERE total > ?2)",
+        [last, HANDLED_KEPT],
+    )?;
+    Ok(())
+}
+
 impl Database {
-    /// Takes a report over that `edge` left in the file `id`. When this returns, it is in the database, and the file can go.
+    /// Takes a report over that `edge` left in the file `id`. When this returns, it is in the database, and the file can go, except after
+    /// [`Taken::Full`].
     ///
     /// # Errors
     ///
@@ -279,16 +324,27 @@ impl Database {
         let at = report.at.min(now);
         let case = open_case(&tx, &report.host, site, at)?;
         let (here, all): (i64, i64) = tx.query_row(
-            "SELECT (SELECT count(*) FROM site_reports WHERE case_id = ?1), (SELECT count(*) FROM site_reports)",
+            "SELECT (SELECT count(*) FROM site_reports WHERE case_id = ?1),
+                    (SELECT count(*) FROM site_reports r JOIN report_cases c ON c.id = r.case_id WHERE c.handled_at IS NULL)",
             [case],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        let is_kept = here == 0 || (here < REPORTS_PER_CASE && all < REPORTS_KEPT);
+        let first = first_of(&tx, case, report.reason)?;
+        if first.is_none() && all >= REPORTS_MOST {
+            return Ok(Taken::Full);
+        }
         let _rows = tx.execute(
-            "UPDATE report_cases SET last_at = max(last_at, ?2), not_kept = not_kept + ?3 WHERE id = ?1",
-            params![case, at, !is_kept],
+            "UPDATE report_cases SET last_at = max(last_at, ?2) WHERE id = ?1",
+            [case, at],
         )?;
-        if is_kept {
+        // One that is the first of its reason has none to be counted in.
+        let counted_in = first.filter(|_first| here >= REPORTS_PER_CASE || all >= REPORTS_KEPT);
+        if let Some(first) = counted_in {
+            let _rows = tx.execute(
+                "UPDATE site_reports SET not_kept = not_kept + 1 WHERE id = ?1",
+                [first],
+            )?;
+        } else {
             let _rows = tx.execute(
                 "INSERT INTO site_reports (case_id, file_id, reason, note, reported_at)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -296,7 +352,7 @@ impl Database {
             )?;
         }
         tx.commit()?;
-        Ok(if is_kept { Taken::Kept } else { Taken::Counted })
+        Ok(counted_in.map_or(Taken::Kept, |_first| Taken::Counted))
     }
 
     /// A page of the queue: the open cases, the oldest first, or the handled ones, the newest first.
@@ -358,7 +414,7 @@ impl Database {
         Ok(u64::try_from(open).unwrap_or_default())
     }
 
-    /// Notes what came of a case, and blocks its site when `take_down`.
+    /// Notes what came of a case, and blocks its site when `take_down`. The oldest handled cases go when there are too many.
     ///
     /// # Errors
     ///
@@ -391,6 +447,7 @@ impl Database {
             params![id, ctx.now, take_down, note],
         )?;
         audit(&tx, ctx, REPORT_HANDLED, REPORT_KIND, &id.to_string())?;
+        trim_handled(&tx, id)?;
         let Some(raw) = case_with(&tx, id)? else {
             return Ok(CaseStep::NotFound);
         };

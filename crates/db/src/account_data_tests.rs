@@ -243,13 +243,13 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
         &[&id, &(NOW + 40)],
     );
     run(
-        "INSERT INTO report_cases (site_id, owner_id, address, opened_at, last_at, not_kept)
-         SELECT id, owner_id, ?2, ?3, ?4, 4725 FROM sites WHERE owner_id = ?1",
+        "INSERT INTO report_cases (site_id, owner_id, address, opened_at, last_at)
+         SELECT id, owner_id, ?2, ?3, ?4 FROM sites WHERE owner_id = ?1",
         &[&id, &format!("{name}-reported"), &(NOW + 41), &(NOW + 42)],
     );
     run(
-        "INSERT INTO site_reports (case_id, file_id, reason, note, reported_at)
-         SELECT id, CAST(printf('%016d', id) AS BLOB), 'other', ?2, ?3 FROM report_cases WHERE owner_id = ?1",
+        "INSERT INTO site_reports (case_id, file_id, reason, note, reported_at, not_kept)
+         SELECT id, CAST(printf('%016d', id) AS BLOB), 'other', ?2, ?3, 4725 FROM report_cases WHERE owner_id = ?1",
         &[&id, &format!("{name}-report"), &(NOW + 43)],
     );
     run(

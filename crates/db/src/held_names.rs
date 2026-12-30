@@ -30,7 +30,8 @@ pub struct OwnedHold {
     pub name: String,
     /// `<name>.<site base>`.
     pub address: String,
-    /// The login name of the only account that can take it; `None`: the account is gone, nobody can.
+    /// The login name of the only account that can take it; `None`: nobody can. The account is gone, or the site was blocked or reported
+    /// (ADR 0082).
     pub owner: Option<String>,
     /// When everybody can have it (Unix milliseconds).
     pub held_until: i64,

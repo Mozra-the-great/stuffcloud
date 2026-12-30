@@ -13,8 +13,6 @@ CREATE TABLE report_cases (
     -- The first report and the last one, by the clock of `edge` (Unix milliseconds).
     opened_at   INTEGER NOT NULL,
     last_at     INTEGER NOT NULL,
-    -- Reports beyond the largest number that is kept: only counted.
-    not_kept    INTEGER NOT NULL DEFAULT 0 CHECK (not_kept >= 0),
     -- What came of it: when, whether the site was blocked, and what the moderator noted. Who that was says the audit log.
     handled_at  INTEGER,
     taken_down  INTEGER CHECK (taken_down IN (0, 1)),
@@ -34,7 +32,9 @@ CREATE TABLE site_reports (
     file_id     BLOB    NOT NULL UNIQUE CHECK (length(file_id) = 16),
     reason      TEXT    NOT NULL CHECK (reason IN ('phishing', 'malware', 'illegal', 'rights', 'other')),
     note        TEXT    NOT NULL,
-    reported_at INTEGER NOT NULL
+    reported_at INTEGER NOT NULL,
+    -- In the first report of each reason, which is always kept: how many others with this reason were only counted.
+    not_kept    INTEGER NOT NULL DEFAULT 0 CHECK (not_kept >= 0)
 ) STRICT;
 CREATE INDEX site_reports_by_case ON site_reports (case_id);
 

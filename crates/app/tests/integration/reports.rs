@@ -103,7 +103,7 @@ async fn a_report_reaches_the_moderators_as_it_was_written() {
         "id": 1,
         "address": "garden.example.org",
         "count": 2,
-        "reasons": ["phishing", "other"],
+        "reasons": [{"reason": "phishing", "count": 1}, {"reason": "other", "count": 1}],
         "first_reported_at": time,
         "last_reported_at": time,
         "site": {
@@ -136,6 +136,73 @@ async fn a_report_reaches_the_moderators_as_it_was_written() {
     // Its owner is not told.
     let site = scene.hosted.get(GARDEN).await;
     assert!(!site.text().contains("report") && !site.text().contains("blocked"));
+}
+
+/// A flood of one reason hides no other, and a moderator sees how often each was given.
+#[tokio::test]
+async fn the_reasons_are_counted() {
+    let scene = scene().await;
+    for number in 0..22 {
+        scene.report(number, Reason::Other, "").await;
+    }
+    let before = scene.read(&format!("{REPORTS}/1")).await;
+    scene.report(30, Reason::Phishing, NOTE).await;
+    scene.report(31, Reason::Phishing, "").await;
+    let case = scene.read(&format!("{REPORTS}/1")).await;
+    assert_ne!(case["etag"], before["etag"]);
+    assert_eq!(
+        case["reasons"],
+        json!([{"reason": "phishing", "count": 2}, {"reason": "other", "count": 22}])
+    );
+    assert_eq!((&case["count"], &case["not_kept"]), (&json!(24), &json!(3)));
+    assert_eq!(case["reports"].as_array().unwrap().len(), 21);
+    assert_eq!(case["reports"][20]["note"], NOTE);
+}
+
+/// Without a place in the database a report waits in its file.
+#[tokio::test]
+async fn a_report_without_a_place_is_not_lost() {
+    let scene = scene().await;
+    scene.report(1, Reason::Other, "").await;
+    scene.hosted.tamper(
+        "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 19999)
+         INSERT INTO site_reports (case_id, file_id, reason, note, reported_at)
+         SELECT 1, CAST(printf('%016d', i) AS BLOB), 'other', '', 1 FROM n",
+    );
+    scene.leave(2, Reason::Phishing, NOTE);
+    let pass = take_over_once(&scene.hosted.app.state).await.unwrap();
+    let waits = Pass {
+        stuck: 1,
+        ..Pass::default()
+    };
+    assert_eq!(pass, Ok(waits));
+    assert_eq!(
+        std::fs::read_dir(directory(&scene.hosted.app))
+            .unwrap()
+            .count(),
+        1
+    );
+    assert_eq!(
+        scene.handle(1, json!({"take_down": false})).await.status,
+        200
+    );
+    scene.report(2, Reason::Phishing, NOTE).await;
+    assert_eq!(scene.read(REPORTS).await["cases"][0]["count"], 1);
+}
+
+/// The way around a block that the security review of #573 found.
+#[tokio::test]
+async fn a_blocked_site_does_not_come_back_under_its_name() {
+    let scene = scene().await;
+    scene.report(1, Reason::Phishing, "").await;
+    let done = scene.handle(1, json!({"take_down": true})).await;
+    assert_eq!(done.status, 200, "{}", done.text());
+    let alice = &scene.hosted.alice;
+    let gone = scene.hosted.ask(alice, Method::DELETE, GARDEN, None).await;
+    let until = rfc3339(EPOCH + 90 * DAY).unwrap();
+    assert_eq!(gone.json()["name_held_until"], json!(until));
+    let held = "SELECT count(*) FROM site_name_holds WHERE name = 'garden' AND owner_id IS NULL";
+    assert_eq!(scene.hosted.number(held), 1);
 }
 
 #[tokio::test]

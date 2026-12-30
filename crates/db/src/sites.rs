@@ -33,7 +33,8 @@ use stuffcloud_core::site_text::{NextText, PageForm, ReadOnce, SavedText, TextRe
 use stuffcloud_core::subdomain::{RANDOM_LEN, Subdomain};
 use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_core::zone::{
-    Domain, ReservedBy, derived_names, label_towards, name_hold, reserved_by, site_address,
+    Domain, ReservedBy, derived_names, held_until, label_towards, name_hold, reserved_by,
+    site_address,
 };
 
 use crate::account_deletion::count_traces;
@@ -206,14 +207,17 @@ impl Site {
             .is_some_and(|version| version.text.is_some() || self.text.is_some())
     }
 
-    /// Until when the name stays with the owner when the site is deleted at `now`; `None`: everybody can
+    /// Until when others cannot have the name when the site is deleted at `now`; `None`: everybody can
     /// have it at once.
     ///
     /// The site has to earn that ([`stuffcloud_core::zone::name_hold`]). Otherwise the hold goes on that the
-    /// name had when its owner took it back.
+    /// name had when its owner took it back. The name of a blocked site is always held, for its owner neither. It is too
+    /// while reports about the site wait, which this does not say, because its owner would read here that there are some (ADR 0082).
     #[must_use]
     pub fn name_hold(&self, now: i64) -> Option<i64> {
-        let earned = if self.chosen {
+        let earned = if self.blocked_at.is_some() {
+            Some(held_until(now))
+        } else if self.chosen {
             name_hold(self.first_published_at, now)
         } else {
             None
@@ -969,21 +973,37 @@ fn obstacle(
     Ok(held.then_some(SiteCreation::NameTaken))
 }
 
-/// Deletes a site; its name is held for the owner when [`Site::name_hold`] says so. The files it may have are
+/// Until when a name is held, and for whom, when its site is deleted at `now`.
+///
+/// Nobody gets the name of a site that is blocked or that open reports are about, whatever its age: whoever deletes such a site and makes it
+/// again would get rid of the block, or of the decision (ADR 0082).
+fn hold_after(
+    conn: &Connection,
+    site: &Site,
+    now: i64,
+) -> Result<Option<(i64, Option<i64>)>, DbError> {
+    if site.blocked_at.is_some() || has_open_case(conn, site.id)? {
+        let until = site.name_hold(now).unwrap_or(i64::MIN).max(held_until(now));
+        return Ok(Some((until, None)));
+    }
+    Ok(site.name_hold(now).map(|until| (until, site.owner_id)))
+}
+
+/// Deletes a site; its name is held as [`hold_after`] says. The files it may have are
 /// written down to be removed. Every deletion comes here.
 pub(crate) fn delete_in(
     tx: &Transaction<'_>,
     site: &Site,
     ctx: &WriteContext,
 ) -> Result<(), DbError> {
-    if let Some(until) = site.name_hold(ctx.now) {
+    if let Some((until, owner_id)) = hold_after(tx, site, ctx.now)? {
         let _rows = tx.execute(
             "INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
-             SELECT z.site_base, s.name, s.owner_id, ?2
+             SELECT z.site_base, s.name, ?3, ?2
              FROM sites s JOIN zones z ON z.id = s.zone_id WHERE s.id = ?1
              ON CONFLICT (site_base, name) DO UPDATE
              SET owner_id = excluded.owner_id, held_until = excluded.held_until",
-            params![site.id, until],
+            params![site.id, until, owner_id],
         )?;
     }
     remove_files(tx, site, site.life().leaves().site, ctx.now)?;
@@ -1091,12 +1111,12 @@ pub(crate) fn stranded_by_account(
 }
 
 /// Deletes every site of a person who is about to go. When it is gone, the holds of its chosen names
-/// have no owner and stop everybody until they end.
+/// have no owner and stop everybody until they end. Returns how many names [`Site::name_hold`] keeps.
 pub(crate) fn delete_sites_of(
     tx: &Transaction<'_>,
     user_id: i64,
     ctx: &WriteContext,
-) -> Result<(), DbError> {
+) -> Result<usize, DbError> {
     let mut statement = tx.prepare(&format!(
         "{SELECT_SITE} WHERE s.owner_id = ?1 ORDER BY s.id"
     ))?;
@@ -1104,10 +1124,15 @@ pub(crate) fn delete_sites_of(
         .query_map([user_id], raw)?
         .collect::<Result<_, _>>()?;
     // One that cannot be read must not keep somebody from leaving.
+    let mut held = 0_usize;
     for row in rows {
-        delete_in(tx, &row.into_deletable()?, ctx)?;
+        let site = row.into_deletable()?;
+        if site.name_hold(ctx.now).is_some() {
+            held = held.saturating_add(1);
+        }
+        delete_in(tx, &site, ctx)?;
     }
-    Ok(())
+    Ok(held)
 }
 
 /// The sites of an account, and the ids of those that cannot be read.

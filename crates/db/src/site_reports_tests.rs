@@ -201,6 +201,11 @@ fn done(step: CaseStep) -> ReportCase {
     }
 }
 
+/// How many reports of a case were only counted.
+fn counted(case: &ReportCase) -> u64 {
+    case.reports.iter().map(|report| report.not_kept).sum()
+}
+
 #[test]
 fn reports_about_one_site_are_one_case() {
     let scene = Scene::new();
@@ -219,9 +224,10 @@ fn reports_about_one_site_are_one_case() {
         reason: Reason::Phishing,
         note: "a note".to_owned(),
         reported_at: at,
+        not_kept: 0,
     };
     assert_eq!(garden.reports, [report(NOW + 5), report(NOW + 2)]);
-    assert_eq!((garden.not_kept, &garden.handling), (0, &None));
+    assert_eq!((counted(garden), &garden.handling), (0, &None));
     let (site, owner) = other.site.as_ref().unwrap();
     assert_eq!((site.id, owner.as_deref()), (shed, Some("alice")));
     assert_eq!(
@@ -282,7 +288,7 @@ fn what_is_kept_has_an_end_and_the_first_report_of_a_site_gets_in() {
     assert_eq!(scene.take(21, GARDEN), Taken::Counted);
     assert_eq!(scene.take(22, GARDEN), Taken::Counted);
     let garden = scene.cases().remove(0);
-    assert_eq!((garden.reports.len(), garden.not_kept), (20, 2));
+    assert_eq!((garden.reports.len(), counted(&garden)), (20, 2));
     assert_eq!(garden.last_at, NOW + 22);
     // Others fill the rest.
     scene.sql(
@@ -847,8 +853,34 @@ fn handled_reports_take_no_place_of_open_ones() {
     assert!(scene.db.report_case(3).unwrap().is_some());
     // Also when the clock was set back, the case that was closed just now stays.
     let _done = done(scene.handle(2, false, 5));
-    assert!(scene.db.report_case(2).unwrap().is_some());
-    assert_eq!(scene.number("SELECT count(*) FROM report_cases"), 1);
+    for (case, stays) in [(2, true), (3, false), (4, true)] {
+        let found = scene.db.report_case(case).unwrap();
+        assert_eq!(found.is_some(), stays, "{case}");
+    }
+}
+
+/// Then a report waits in its file, and `edge` turns people away once there are too many of those.
+#[test]
+fn the_first_reports_have_an_end_too() {
+    let scene = Scene::new();
+    let _shed = scene.site("shed");
+    assert_eq!(scene.take(1, GARDEN), Taken::Kept);
+    let fill = |from: i64, to: i64| {
+        scene.sql(&format!(
+            "WITH RECURSIVE n (i) AS (SELECT {from} UNION ALL SELECT i + 1 FROM n WHERE i < {to})
+             INSERT INTO site_reports (case_id, file_id, reason, note, reported_at)
+             SELECT 1, CAST(printf('%016d', i) AS BLOB), 'other', '', 1 FROM n"
+        ));
+    };
+    fill(1, 19_999);
+    assert_eq!(scene.take(2, "shed.example.org"), Taken::Full);
+    assert_eq!(scene.db.open_cases().unwrap(), 1);
+    // What only counts needs no place.
+    assert_eq!(scene.take(3, GARDEN), Taken::Counted);
+    scene.sql("DELETE FROM site_reports WHERE id = 20000");
+    assert_eq!(scene.take(2, "shed.example.org"), Taken::Kept);
+    let _done = done(scene.handle(1, false, NOW));
+    assert_eq!(scene.take(4, GARDEN), Taken::Kept);
 }
 
 /// A flood of harmless reports hides none that says something else.
@@ -880,43 +912,51 @@ fn the_first_report_of_each_reason_is_kept_and_seen() {
         assert_eq!(scene.cases()[0].etag(), tag);
     }
     let case = scene.cases().remove(0);
-    assert_eq!((case.reports.len(), case.not_kept), (24, 5));
+    assert_eq!((case.reports.len(), counted(&case)), (24, 5));
 }
 
 crate::tests::database_proptest! {
     #![cases(24)]
 
     /// Whatever comes in which order, and also twice: every report about a site is kept or counted, once if it is kept, and no case holds more than
-    /// its share.
+    /// its share or hides a reason.
     #[test]
     fn no_report_is_lost_or_kept_twice(
-        reports in prop::collection::vec((0_i64..40, any::<bool>(), 0_i64..100), 1..80),
-        handle_at in 0_usize..80,
+        reports in prop::collection::vec((0_i64..60, any::<bool>(), 0_i64..100, 0_usize..5), 1..120),
+        handle_at in 0_usize..120,
     ) {
         let scene = Scene::new();
         let _shed = scene.site("shed");
         let mut kept = std::collections::BTreeSet::new();
         let mut counted = Vec::new();
-        for (index, (number, in_garden, at)) in reports.into_iter().enumerate() {
+        for (index, (number, in_garden, at, reason)) in reports.into_iter().enumerate() {
             if index == handle_at {
                 for case in scene.cases() {
                     let _done = scene.handle(case.id, false, NOW);
                 }
             }
             let host = if in_garden { GARDEN } else { "shed.example.org" };
-            match scene.db.take_report(id(number), &about(host, "", at), NOW).unwrap() {
+            let report = Report {
+                reason: Reason::ALL[reason],
+                ..about(host, "", at)
+            };
+            match scene.db.take_report(id(number), &report, NOW).unwrap() {
                 Taken::Kept => prop_assert!(kept.insert(number)),
                 Taken::Known => prop_assert!(kept.contains(&number)),
                 Taken::Counted => counted.push(number),
-                Taken::NoSite => prop_assert!(false),
+                Taken::NoSite | Taken::Full => prop_assert!(false),
             }
         }
         let number = |sql| usize::try_from(scene.number(sql)).unwrap();
         prop_assert_eq!(number("SELECT count(*) FROM site_reports"), kept.len());
-        prop_assert_eq!(number("SELECT sum(not_kept) FROM report_cases"), counted.len());
-        prop_assert!(number("SELECT max(n) FROM (SELECT count(*) AS n FROM site_reports GROUP BY case_id)") <= 20);
+        prop_assert_eq!(number("SELECT sum(not_kept) FROM site_reports"), counted.len());
+        prop_assert!(number("SELECT max(n) FROM (SELECT count(*) AS n FROM site_reports GROUP BY case_id)") <= 24);
         for case in scene.cases() {
             prop_assert!(!case.reports.is_empty());
+            let mut seen = std::collections::HashSet::new();
+            for report in &case.reports {
+                prop_assert!(seen.insert(report.reason) || report.not_kept == 0);
+            }
             prop_assert!(case.last_at >= case.reports.iter().map(|one| one.reported_at).max().unwrap());
         }
     }

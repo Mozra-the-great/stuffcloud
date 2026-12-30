@@ -219,11 +219,11 @@ fn erase(
     if let Some(email) = &account.email {
         revoke_invitations_for(tx, email, ctx)?;
     }
-    delete_sites_of(tx, user_id, ctx)?;
+    let held_before = names_held_for(tx, user_id, ctx.now)?.len();
+    let held_now = delete_sites_of(tx, user_id, ctx)?;
     if files == SiteFiles::Stay && files_wait_of(tx, user_id)? {
         return Ok(None);
     }
-    let held_names = names_held_for(tx, user_id, ctx.now)?.len();
     let (invitations_left, reset_links_left) = live_links(tx, ctx.now)?;
     // Whatever else refers to the account goes with this row.
     let _rows = tx.execute("DELETE FROM users WHERE id = ?1", [user_id])?;
@@ -250,7 +250,7 @@ fn erase(
         identities,
         sign_in_changes,
         sites,
-        held_names,
+        held_names: held_before.saturating_add(held_now),
         service_accounts_to_check,
         service_token_untold,
     }))

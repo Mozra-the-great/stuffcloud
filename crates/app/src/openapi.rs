@@ -47,8 +47,8 @@ use crate::passkeys::{
 use crate::problem::ProblemBody;
 use crate::report_files::Intake;
 use crate::reports::{
-    self, HandlingDocument, ReportCaseDocument, ReportCaseSummary, ReportDocument, ReportHandled,
-    ReportList, ReportedSite, SiteBlockEnded, SiteBlockList,
+    self, HandlingDocument, ReasonCount, ReportCaseDocument, ReportCaseSummary, ReportDocument,
+    ReportHandled, ReportList, ReportedSite, SiteBlockEnded, SiteBlockList,
 };
 use crate::resource::{FieldChange, ResourceMeta, WriteChange};
 use crate::second_factor::{
@@ -463,6 +463,7 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         ReportedSite,
         HandlingDocument,
         ReportDocument,
+        ReasonCount,
         ReportCaseSummary,
         ReportCaseDocument,
         ReportList,

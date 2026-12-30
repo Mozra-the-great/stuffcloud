@@ -127,6 +127,15 @@ impl ReportDocument {
     }
 }
 
+/// How often a reason was given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ReasonCount {
+    /// The reason.
+    pub reason: Reason,
+    /// How many reports had it, those included that were only counted.
+    pub count: u64,
+}
+
 /// Everything that was reported about one site until a moderator dealt with it, without the reports themselves.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ReportCaseSummary {
@@ -138,8 +147,8 @@ pub struct ReportCaseSummary {
     pub address: String,
     /// How many reports there were.
     pub count: u64,
-    /// The reasons in the reports that are kept, each once.
-    pub reasons: Vec<Reason>,
+    /// The reasons that were given, each once.
+    pub reasons: Vec<ReasonCount>,
     /// When the first one came (RFC 3339, UTC).
     pub first_reported_at: String,
     /// When the last one came.
@@ -160,7 +169,7 @@ pub struct ReportCaseDocument {
     /// The case.
     #[serde(flatten)]
     pub case: ReportCaseSummary,
-    /// The first reports, the oldest first.
+    /// The first reports, and at least one of each reason; the oldest first.
     pub reports: Vec<ReportDocument>,
     /// How many others there were; only their number is kept.
     pub not_kept: u64,
@@ -169,13 +178,25 @@ pub struct ReportCaseDocument {
 impl ReportCaseDocument {
     fn new(case: ReportCase) -> Result<Self, Problem> {
         let etag = format!("\"{}\"", case.etag());
-        let kept = u64::try_from(case.reports.len()).unwrap_or(u64::MAX);
-        let is_there = |reason: &Reason| case.reports.iter().any(|report| report.reason == *reason);
+        let not_kept = case.reports.iter().map(|report| report.not_kept).sum();
+        let reasons: Vec<ReasonCount> = Reason::ALL
+            .into_iter()
+            .map(|reason| ReasonCount {
+                reason,
+                count: case
+                    .reports
+                    .iter()
+                    .filter(|report| report.reason == reason)
+                    .map(|report| report.not_kept.saturating_add(1))
+                    .sum(),
+            })
+            .filter(|one| one.count > 0)
+            .collect();
         Ok(Self {
             case: ReportCaseSummary {
                 id: case.id,
-                count: kept.saturating_add(case.not_kept),
-                reasons: Reason::ALL.into_iter().filter(is_there).collect(),
+                count: reasons.iter().map(|one| one.count).sum(),
+                reasons,
                 first_reported_at: rfc3339(case.opened_at)?,
                 last_reported_at: rfc3339(case.last_at)?,
                 site: case
@@ -191,7 +212,7 @@ impl ReportCaseDocument {
                 .into_iter()
                 .map(ReportDocument::new)
                 .collect::<Result<_, _>>()?,
-            not_kept: case.not_kept,
+            not_kept,
         })
     }
 }

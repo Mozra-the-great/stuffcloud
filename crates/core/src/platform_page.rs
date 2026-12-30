@@ -218,7 +218,8 @@ pub const REPORTED: Page<'static> = Page {
     form: Form::None,
 };
 
-/// There were too many reports, from this visitor or about this site. It does not say which.
+/// There were too many reports, from this visitor or about this site. The page does not say which. The time to wait next to it can: whoever reports
+/// something for the first time and has to wait learns that this site was reported often just now. Any refusal tells that, however round the time is.
 pub const TOO_MANY_REPORTS: Page<'static> = Page {
     english: (
         "Your report was not saved",

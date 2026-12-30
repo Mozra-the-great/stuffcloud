@@ -164,8 +164,9 @@ pub use site_reads::{
     SITE_TEXT_READ_UNKNOWN, WIPE_AFTER_MS,
 };
 pub use site_reports::{
-    CASE_PURGE_BATCH, CASES_KEPT_MS, CasePage, CaseStep, Handling, KeptReport, REPORT_HANDLED,
-    REPORT_KIND, REPORTS_KEPT, REPORTS_PER_CASE, ReportCase, SITE_BLOCKED, SITE_RELEASED, Taken,
+    CASE_PURGE_BATCH, CASES_KEPT_MS, CasePage, CaseStep, HANDLED_KEPT, Handling, KeptReport,
+    REPORT_HANDLED, REPORT_KIND, REPORTS_KEPT, REPORTS_MOST, REPORTS_PER_CASE, ReportCase,
+    SITE_BLOCKED, SITE_RELEASED, Taken,
 };
 pub use site_texts::{NewText, TextStart};
 pub use sites::{

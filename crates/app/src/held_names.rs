@@ -4,7 +4,8 @@
 //!
 //! - The list belongs to a zone: a name is held below a site base, and without a zone there nobody could take it. It does not
 //!   count for the limit of its account then either (ADR 0055).
-//! - Only the name of a site that was published for a day is held ([`stuffcloud_core::zone::name_hold`]).
+//! - Only the name of a site that was published for a day is held ([`stuffcloud_core::zone::name_hold`]), and that of one that was blocked or that
+//!   open reports were about, which nobody can take (ADR 0082).
 //! - Reading needs `admin:zones:read`, releasing `admin:zones:write`. A release is in the audit log with the address.
 //! - A former address of the app is held too and in the same list (`former_app`). Its release needs a confirmation of its
 //!   own (SF53, ADR 0052): whoever gets the name inherits what browsers and password managers keep for the old app.
@@ -53,8 +54,8 @@ pub struct HeldNameDocument {
     /// Where the site was.
     #[schema(example = "garden.example.org")]
     pub address: String,
-    /// The login name of the account that can take it; absent when that account is deleted or there was no site, then
-    /// nobody can.
+    /// The login name of the account that can take it; absent when that account is deleted, the site was blocked or reported, or there was
+    /// no site: then nobody can.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(example = "alice")]
     pub owner: Option<String>,

@@ -77,6 +77,10 @@ const MARKS_WARNING_MS: u64 = 60_000;
 const REPORTS_WARNING_MS: u64 = 60_000;
 
 const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
+/// How the browser makes a request: `navigate` for a link or a form.
+const SEC_FETCH_MODE: HeaderName = HeaderName::from_static("sec-fetch-mode");
+/// Where the browser shows the answer: `document` for a page of its own, `iframe` for a frame.
+const SEC_FETCH_DEST: HeaderName = HeaderName::from_static("sec-fetch-dest");
 const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
 
 /// One side of `edge`. The two share nothing but the file of `app`.
@@ -516,6 +520,14 @@ impl Service {
         }
     }
 
+    /// Whether the browser says that this is a form that somebody sees being sent. A script of the site could use up the paces of its visitors with
+    /// `fetch` or a hidden frame otherwise. Browsers that say nothing are believed: old ones, and every one in a site without HTTPS.
+    fn is_seen(headers: &HeaderMap) -> bool {
+        [(SEC_FETCH_MODE, "navigate"), (SEC_FETCH_DEST, "document")]
+            .iter()
+            .all(|(name, wanted)| headers.get_all(name).iter().all(|value| value == wanted))
+    }
+
     /// Takes a report about the site of the request.
     async fn report<B>(&self, request: Request<B>, now: i64) -> Answer
     where
@@ -532,6 +544,10 @@ impl Service {
         if let Err(status) = self.sent_by(headers, &address, body.size_hint().lower(), most) {
             discard(body).await;
             return answer::refused(status);
+        }
+        if !Self::is_seen(headers) {
+            discard(body).await;
+            return answer::refused(StatusCode::FORBIDDEN);
         }
         let Ok(_place) = self.forms.try_acquire() else {
             discard(body).await;

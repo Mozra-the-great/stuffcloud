@@ -379,8 +379,8 @@ pub struct SiteWritten {
     pub dry_run: bool,
     /// What changed (or would change) of the visibility, the state, the end, the new version, whether there is a password, and the text.
     pub diff: Vec<FieldChange>,
-    /// After a deletion: until when only its owner can take the name again (RFC 3339, UTC). Absent when everybody can as soon as
-    /// the files are gone.
+    /// After a deletion: until when only its owner can take the name again (RFC 3339, UTC), or nobody when the site was blocked. Absent
+    /// when everybody can as soon as the files are gone. The name of a site that somebody reported can be held for nobody without a word of it here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name_held_until: Option<String>,
     /// The site after the write; absent after a deletion.

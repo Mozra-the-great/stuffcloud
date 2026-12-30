@@ -71,10 +71,10 @@ impl Scene {
 
     /// How many reports about the garden there are: kept, and only counted.
     fn known(&self) -> (usize, u64) {
-        self.db
-            .report_case(1)
-            .unwrap()
-            .map_or((0, 0), |case| (case.reports.len(), case.not_kept))
+        self.db.report_case(1).unwrap().map_or((0, 0), |case| {
+            let counted = case.reports.iter().map(|report| report.not_kept).sum();
+            (case.reports.len(), counted)
+        })
     }
 }
 

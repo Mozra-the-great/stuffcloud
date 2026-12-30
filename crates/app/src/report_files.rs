@@ -17,7 +17,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 use stuffcloud_core::site_report::{MAX_FILE_BYTES, Report, ReportId};
-use stuffcloud_db::{Database, DbError};
+use stuffcloud_db::{Database, DbError, Taken};
 use tokio::task::JoinHandle;
 use utoipa::ToSchema;
 
@@ -58,7 +58,7 @@ pub struct Pass {
     pub taken: usize,
     /// Files with the name of a report that were none.
     pub damaged: usize,
-    /// Files that could not be read or not be deleted. They stay, and the next pass tries again. One more when there are so many names that the pass
+    /// Files that could not be read or not be deleted, or for which the database has no place. They stay, and the next pass tries again. One more when there are so many names that the pass
     /// did not look at all of them.
     pub stuck: usize,
 }
@@ -203,9 +203,14 @@ impl ReportFiles {
             if !done.contains(&id) {
                 match read(&path) {
                     Ok(Content::Report(report)) => {
-                        let _taken = db
+                        let taken = db
                             .take_report(id, &report, now)
                             .map_err(|error: DbError| error.to_string())?;
+                        if taken == Taken::Full {
+                            // The directory fills up then, and visitors read that their report was not saved.
+                            pass.stuck = pass.stuck.saturating_add(1);
+                            continue;
+                        }
                         pass.taken = pass.taken.saturating_add(1);
                     }
                     Ok(Content::Damaged) => pass.damaged = pass.damaged.saturating_add(1),
@@ -244,7 +249,7 @@ impl ReportFiles {
                 ..
             }) => return,
             Ok(pass) => format!(
-                "{} files could not be read or deleted, or there are too many, and {} were damaged and are gone",
+                "{} files could not be read or deleted, or wait because there are too many reports, and {} were damaged and are gone",
                 pass.stuck, pass.damaged
             ),
             Err(reason) => reason.clone(),

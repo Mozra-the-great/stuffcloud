@@ -21,6 +21,7 @@ use stuffcloud_core::body::{Action, MAX_VALUES, Writable, parse_action, parse_wr
 use stuffcloud_core::legal::{Legal, MAX_ADDITIONS_CHARS, MAX_IMPRINT_CHARS};
 use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::mail::ResetMailRequest;
+use stuffcloud_core::moderation::HandleReportRequest;
 use stuffcloud_core::oidc::Oidc;
 use stuffcloud_core::oidc_login::{ProviderAccountRequest, ProviderAnswer};
 use stuffcloud_core::passkey::{
@@ -220,6 +221,9 @@ fn largest(method: &Method, path: &str) -> Largest {
         ("PUT", "/sites/{domain}/{name}/lifetime") => {
             action::<LifetimeRequest>(json!({"lifetime": "2030-01-31T12:00:00Z"}))
         }
+        ("POST", "/admin/reports/{id}/handle") => action::<HandleReportRequest>(
+            json!({"take_down": true, "note": "\u{1f345}".repeat(1000)}),
+        ),
         ("PUT", "/sites/{domain}/{name}/password") => action::<SitePasswordRequest>(
             json!({"password": "\u{1f345}\u{1f346}".repeat(new_password.len() / 2)}),
         ),

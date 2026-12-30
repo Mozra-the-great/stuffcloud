@@ -252,12 +252,12 @@ pub async fn take_over_once(state: &AppState) -> Option<Result<Pass, String>> {
     let passed = state
         .db(move |db| {
             let outcome = files.take_over(db, now, SystemTime::now());
-            files.note(&outcome);
             Ok((outcome, db.open_cases()?))
         })
         .await;
     match passed {
         Ok((outcome, open)) => {
+            state.report_files().note(&outcome);
             let is_stuck = outcome.as_ref().map_or(true, |pass| pass.stuck > 0);
             state.metrics().set_reports(open, is_stuck);
             Some(outcome)

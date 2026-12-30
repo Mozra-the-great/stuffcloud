@@ -18,9 +18,12 @@ const NAMELESS: ReadonlyMap<string, AdminKey> = new Map([
 /** `name`: who the account is, when the page knows it; otherwise its number stands for it. */
 export function actorText(actor: string, name?: string): string {
   const match = ACTOR.exec(actor);
-  const [, site, how] = OF_SITE.exec(actor) ?? [];
-  if (site !== undefined) {
-    return t(how === 'key' ? 'admin.actor.siteKey' : 'admin.actor.editLink', { site });
+  const ofSite = OF_SITE.exec(actor);
+  if (ofSite !== null) {
+    const [, site, how] = ofSite;
+    return t(how === 'key' ? 'admin.actor.siteKey' : 'admin.actor.editLink', {
+      site: String(site),
+    });
   }
   if (match === null) {
     const nameless = NAMELESS.get(actor);

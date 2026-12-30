@@ -4,6 +4,7 @@
 //! cannot make any where the zone does not allow it, whatever it sends.
 
 use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 use stuffcloud_app::auth::{Authentication, KeyCaller};
 use stuffcloud_app::resource::rfc3339;
 use stuffcloud_app::server::declared_routes;
-use stuffcloud_app::site_work::keep_time;
+use stuffcloud_app::site_work::{keep_time, spawn_store_keeper};
 use stuffcloud_core::policy::Requirement;
 use stuffcloud_core::token::Token;
 use stuffcloud_core::zone::Zone;
@@ -20,7 +21,7 @@ use stuffcloud_db::{Preconditions, WriteContext, token_hash};
 use tower::ServiceExt as _;
 
 use crate::common::{Browser, EPOCH, Policy, Reply, TestApp, csrf_headers};
-use crate::hosted::{DAY, Hosted, open_zone, put_zone};
+use crate::hosted::{DAY, Fault, Hosted, When, eventually, open_zone, put_zone};
 
 const HOSTING: &str = "/api/v1/anonymous-hosting";
 const SITES: &str = "/api/v1/anonymous-sites";
@@ -600,6 +601,49 @@ async fn a_site_that_is_not_published_is_deleted_after_a_day() {
     hosted.keep_store().await;
     assert_eq!(hosted.unserved(), Vec::<String>::new());
     assert_eq!(hosted.logged("anonymous=2"), 1);
+}
+
+/// Whoever deletes such a site wakes the store keeper, which comes once an hour here, and nobody else does.
+#[tokio::test]
+async fn the_files_of_a_deleted_site_go_at_once() {
+    let (hosted, visitor) = open().await;
+    let app = &hosted.app;
+    let keeper = spawn_store_keeper(app.state.clone(), Duration::from_hours(1)).unwrap();
+    eventually(|| hosted.store.calls().contains(&"sweep")).await;
+    let (one, _name) = visitor.made(app).await;
+    let (other, _name) = visitor.made(app).await;
+    for holder in [&one, &other] {
+        assert_eq!(holder.publish(app, "hello").await.status, 200);
+    }
+    let _before = hosted.store.calls();
+    // What fails waits for the next pass, so one more pass would be seen.
+    hosted.store.fail("remove", Fault::Broken(When::Before));
+    let deleted = one.ask(app, Method::DELETE, SITE, None).await;
+    assert_eq!(deleted.status, 200, "{}", deleted.text());
+    eventually(|| hosted.logged("deleting files") == 1).await;
+    let trial = format!("{SITE}?dry_run=true");
+    let trial = other.ask(app, Method::DELETE, &trial, None).await;
+    assert_eq!(trial.json()["dry_run"], true);
+    for step in ["take-down", "put-up"] {
+        assert_eq!(other.act(app, step).await.status, 200);
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(hosted.store.calls(), ["remove"]);
+    assert_eq!(hosted.served().len(), 2);
+    let deleted = other.ask(app, Method::DELETE, SITE, None).await;
+    assert_eq!(deleted.status, 200, "{}", deleted.text());
+    eventually(|| hosted.served().is_empty()).await;
+
+    // One that nobody published goes with what was uploaded.
+    let (draft, _name) = visitor.made(app).await;
+    let version = draft.start(app).await;
+    let sent = draft.upload(app, &version, "index.html", b"hello".to_vec());
+    assert_eq!(sent.await.status, 201);
+    assert_eq!(hosted.unserved().len(), 1);
+    app.clock.advance(DAY);
+    keep_time(&app.state).await.unwrap();
+    eventually(|| hosted.unserved().is_empty()).await;
+    keeper.abort();
 }
 
 /// A zone that takes no such sites, one that is switched off and one that does not exist get the same answer.

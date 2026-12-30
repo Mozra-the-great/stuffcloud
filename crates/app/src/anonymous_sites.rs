@@ -737,3 +737,27 @@ pub async fn delete_anonymous_site_file(
     };
     written.unwrap_or_else(IntoResponse::into_response)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whatever prints the answer that makes a site does not print its key.
+    #[test]
+    fn the_key_is_not_in_the_debug_output() {
+        let written = AnonymousSiteWritten {
+            site: SiteWritten {
+                result: WriteChange::Created,
+                dry_run: false,
+                diff: Vec::new(),
+                name_held_until: Some("2026-12-30T00:00:00Z".to_owned()),
+                resource: None,
+            },
+            key: Some("the-key-itself".to_owned()),
+        };
+        let text = format!("{written:?}");
+        assert!(text.starts_with("AnonymousSiteWritten { site: SiteWritten { result: Created"));
+        assert!(text.ends_with(", .. }"), "{text}");
+        assert!(!text.contains("the-key-itself"));
+    }
+}

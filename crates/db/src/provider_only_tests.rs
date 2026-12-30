@@ -732,7 +732,7 @@ fn the_restriction_removes_every_other_way_in_and_says_which() {
         factor_left_to_provider,
     } = done
     else {
-        panic!("{done:?}");
+        panic!("it was not written");
     };
     assert_eq!(change, Change::Updated);
     assert_eq!(previous.provider_access, None);
@@ -801,7 +801,7 @@ fn restricting_twice_changes_nothing() {
     let _alice = with_every_way_in(&db);
     let first = restrict(&db, "alice");
     let SignInWrite::Written { current, .. } = first else {
-        panic!("{first:?}");
+        panic!("it was not written");
     };
     let _own = entered(enter(&db, "alice", 9, NOW));
     let again = put_as(&db, "alice", true, None, &ctx(NOW + 1, false));
@@ -813,7 +813,7 @@ fn restricting_twice_changes_nothing() {
         ..
     } = again
     else {
-        panic!("{again:?}");
+        panic!("it was not written");
     };
     assert_eq!(change, Change::Unchanged);
     assert_eq!((removed, ended_sessions), (RemovedWays::default(), 0));
@@ -839,7 +839,7 @@ fn what_did_not_work_is_not_counted_and_goes_too() {
         assert!(matches!(issued, Ok(ResetIssue::Issued(_))));
         let done = restrict(&db, "alice");
         let SignInWrite::Written { removed, .. } = done else {
-            panic!("{done:?}");
+            panic!("it was not written");
         };
         let wanted = RemovedWays {
             password: true,
@@ -1097,7 +1097,7 @@ fn without_a_login_that_is_written_down_the_tokens_wait() {
         set_seen(&db, alice, seen);
         let dry = put_as(&db, "alice", true, None, &ctx(NOW, true));
         let SignInWrite::Written { waiting_tokens, .. } = dry else {
-            panic!("{dry:?}");
+            panic!("it was not written");
         };
         assert_eq!(waiting_tokens, waiting, "{seen:?}");
     }
@@ -1146,7 +1146,7 @@ fn lifting_gives_nothing_back_and_wakes_nothing_that_waited() {
             ..
         } = done
         else {
-            panic!("{done:?}");
+            panic!("it was not written");
         };
         assert_eq!(removed, RemovedWays::default());
         assert_eq!((ended_sessions, waiting_tokens), (1, 0));
@@ -1434,7 +1434,7 @@ fn a_second_factor_is_the_business_of_the_provider() {
             factor_left_to_provider,
             ..
         } => *factor_left_to_provider,
-        other => panic!("{other:?}"),
+        _refused => panic!("it was not written"),
     };
     let free = put_as(&db, "bob", true, None, &ctx(NOW, true));
     assert!(!left(&free));

@@ -385,6 +385,18 @@ describe('serveOffline', () => {
     expect(order).toEqual([`claim with stuffcloud-${ID},someone-else`]);
   });
 
+  it('activate: is over before the claim is, and does not mind one that fails (#381)', async () => {
+    const h = harness(() => Promise.resolve(answer('x')));
+    serveOffline(h.scope, MANIFEST);
+    // A browser that never answers: the navigations wait for the end of the activation, not for this.
+    h.claim.mockImplementation(() => new Promise<void>(() => undefined));
+    await lifecycle(h, 'activate');
+    expect(h.claim).toHaveBeenCalledTimes(1);
+    h.claim.mockImplementation(() => Promise.reject(new Error('not the active worker')));
+    await lifecycle(h, 'activate');
+    expect(h.claim).toHaveBeenCalledTimes(2);
+  });
+
   it('fetch: passes requests it must not touch to the browser', () => {
     const h = harness(() => Promise.resolve(answer('x')));
     serveOffline(h.scope, MANIFEST);

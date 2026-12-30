@@ -126,8 +126,17 @@ function problem(error: ConvertError): never {
 // -- reading -------------------------------------------------------------------------------
 
 function readJson(text: string): Read {
-  // Stryker disable next-line ObjectLiteral: `{}` leaves `strict` undefined, which the reader treats like `false`
-  const result = parseJson(text, { strict: false });
+  let values = 0;
+  const result = parseJson(text, {
+    strict: false,
+    // Counted while reading: a document over the limit is refused before the rest of it takes memory.
+    onValue: () => {
+      values += 1;
+      if (values > MAX_NODES) {
+        problem({ where: 'limit', format: 'json', code: 'tooManyValues', max: MAX_NODES });
+      }
+    },
+  });
   if (!result.ok) {
     const { error } = result;
     return problem({

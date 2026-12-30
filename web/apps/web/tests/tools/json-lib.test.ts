@@ -112,8 +112,28 @@ describe('parseJson: valid documents', () => {
     expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
   });
 
+  it('says when a value starts, and stops when the caller throws', () => {
+    let values = 0;
+    const count = (limit: number) => (): void => {
+      values += 1;
+      if (values > limit) {
+        throw new RangeError('enough');
+      }
+    };
+    const text = '{"a": [1, "x", null], "b": {}}';
+    expect(parseJson(text, { strict: true, onValue: count(6) }).ok).toBe(true);
+    expect(values).toBe(6);
+    values = 0;
+    expect(() => parseJson(text, { strict: true, onValue: count(5) })).toThrow(RangeError);
+  });
+
   it('lets the last duplicate key win, like JSON.parse', () => {
     expect(toValue(node('{"a":1,"a":2}'))).toEqual({ a: 2 });
+  });
+
+  it('reads a comment right behind any part of a document', () => {
+    const text = '/*0*/{/*1*/"a"/*2*/:/*3*/[/*4*/1/*5*/,/*6*/2/*7*/]/*8*/,/*9*/"b"//x\n:3}//end';
+    expect(toValue(node(text))).toEqual({ a: [1, 2], b: 3 });
   });
 
   it('reads a document nested as deep as allowed, and not one level deeper', () => {

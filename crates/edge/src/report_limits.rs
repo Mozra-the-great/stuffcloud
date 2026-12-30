@@ -105,8 +105,8 @@ mod tests {
     const NOW: i64 = 1_800_000_000_000;
     const HOUR: i64 = 3_600_000;
 
-    fn from(address: &str) -> Option<IpAddr> {
-        Some(address.parse().unwrap())
+    fn ip(address: &str) -> IpAddr {
+        address.parse().unwrap()
     }
 
     /// How many reports get in one after another, up to 100. `next` says who sends which one.
@@ -122,59 +122,79 @@ mod tests {
     #[test]
     fn a_line_reports_a_site_twice_and_then_once_an_hour() {
         let paces = Paces::new(100);
-        let one = from("192.0.2.1");
+        let one = Some(ip("192.0.2.1"));
         assert_eq!(many(&paces, NOW, |_| (one, "a".to_owned())), 2);
         assert_eq!(paces.admit(one, "a", NOW), Err(HOUR));
         // Another line in the same network, and the same one at another site.
-        assert_eq!(paces.admit(from("192.0.2.2"), "a", NOW), Ok(()));
+        assert_eq!(paces.admit(Some(ip("192.0.2.2")), "a", NOW), Ok(()));
         assert_eq!(paces.admit(one, "b", NOW), Ok(()));
         assert_eq!(paces.admit(one, "a", NOW + HOUR - 1), Err(1));
         assert_eq!(paces.admit(one, "a", NOW + HOUR), Ok(()));
         assert_eq!(paces.admit(one, "a", NOW + HOUR), Err(HOUR));
         // Every address of a /56 is the same line.
         let paces = Paces::new(100);
-        let lines = |number| (from(&format!("2001:db8:0:{number:x}::1")), "a".to_owned());
+        let lines = |number| {
+            (
+                Some(ip(&format!("2001:db8:0:{number:x}::1"))),
+                "a".to_owned(),
+            )
+        };
         assert_eq!(many(&paces, NOW, lines), 2);
     }
 
     #[test]
     fn a_line_has_ten_over_all_sites() {
         let paces = Paces::new(100);
-        let sites = |number| (from("192.0.2.1"), format!("site{number}"));
+        let sites = |number| (Some(ip("192.0.2.1")), format!("site{number}"));
         assert_eq!(many(&paces, NOW, sites), 10);
-        assert_eq!(paces.admit(from("192.0.2.1"), "b", NOW), Err(600_000));
-        assert_eq!(paces.admit(from("192.0.2.2"), "b", NOW), Ok(()));
-        assert_eq!(paces.admit(from("192.0.2.1"), "b", NOW + 600_000), Ok(()));
+        assert_eq!(paces.admit(Some(ip("192.0.2.1")), "b", NOW), Err(600_000));
+        assert_eq!(paces.admit(Some(ip("192.0.2.2")), "b", NOW), Ok(()));
+        assert_eq!(
+            paces.admit(Some(ip("192.0.2.1")), "b", NOW + 600_000),
+            Ok(())
+        );
     }
 
     #[test]
     fn a_network_has_sixty() {
         let paces = Paces::new(100);
-        let lines = |number| (from(&format!("192.0.2.{number}")), format!("site{number}"));
+        let lines = |number| {
+            (
+                Some(ip(&format!("192.0.2.{number}"))),
+                format!("site{number}"),
+            )
+        };
         assert_eq!(many(&paces, NOW, lines), 60);
-        assert_eq!(paces.admit(from("192.0.2.200"), "b", NOW), Err(60_000));
-        assert_eq!(paces.admit(from("198.51.100.1"), "b", NOW), Ok(()));
+        assert_eq!(paces.admit(Some(ip("192.0.2.200")), "b", NOW), Err(60_000));
+        assert_eq!(paces.admit(Some(ip("198.51.100.1")), "b", NOW), Ok(()));
     }
 
     #[test]
     fn a_site_has_ten_from_everybody_also_without_an_address() {
-        let networks = |number| (from(&format!("203.0.{number}.1")), "a".to_owned());
-        for next in [&networks as &dyn Fn(u8) -> _, &|_| (None, "a".to_owned())] {
+        let networks = |number| (Some(ip(&format!("203.0.{number}.1"))), "a".to_owned());
+        for known in [true, false] {
             let paces = Paces::new(100);
+            let next = |number| {
+                let (client, host) = networks(number);
+                (client.filter(|_client| known), host)
+            };
             assert_eq!(many(&paces, NOW, next), 10);
             assert_eq!(paces.admit(None, "a", NOW), Err(30_000));
             assert_eq!(paces.admit(None, "b", NOW), Ok(()));
         }
         // Nobody else is slowed down by those without one.
         let paces = Paces::new(100);
-        assert_eq!(many(&paces, NOW, |number| (None, format!("s{number}"))), 100);
+        assert_eq!(
+            many(&paces, NOW, |number| (None, format!("s{number}"))),
+            100
+        );
     }
 
     #[test]
     fn a_refused_report_counts_nowhere_and_says_the_longest_wait() {
         let paces = Paces::new(100);
         assert_eq!(many(&paces, NOW, |_| (None, "a".to_owned())), 10);
-        let one = from("192.0.2.1");
+        let one = Some(ip("192.0.2.1"));
         for _refused in 0..20 {
             assert_eq!(paces.admit(one, "a", NOW), Err(30_000));
         }
@@ -186,14 +206,23 @@ mod tests {
     #[test]
     fn a_clock_that_was_set_back_and_a_full_table_lock_nobody_out() {
         let paces = Paces::new(100);
-        let one = from("192.0.2.1");
+        let one = Some(ip("192.0.2.1"));
         assert_eq!(many(&paces, NOW, |_| (one, "a".to_owned())), 2);
         assert_eq!(paces.admit(one, "a", 1_000), Err(HOUR));
         assert_eq!(paces.admit(one, "a", 1_000 + HOUR), Ok(()));
 
         let paces = Paces::new(3);
-        assert_eq!(many(&paces, NOW, |number| (None, format!("s{number}"))), 100);
-        let kept: Vec<usize> = paces.spent.lock().unwrap().iter().map(HashMap::len).collect();
+        assert_eq!(
+            many(&paces, NOW, |number| (None, format!("s{number}"))),
+            100
+        );
+        let kept: Vec<usize> = paces
+            .spent
+            .lock()
+            .unwrap()
+            .iter()
+            .map(HashMap::len)
+            .collect();
         assert_eq!(kept, [0, 0, 0, 3]);
         assert_eq!(paces.admit(None, "b", NOW + HOUR), Ok(()));
         let kept = paces.spent.lock().unwrap()[3].len();

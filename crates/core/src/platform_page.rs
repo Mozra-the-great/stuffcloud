@@ -39,11 +39,7 @@ pub struct Page<'a> {
     pub form: Form,
 }
 
-const REPORT: (&str, &str, &str) = (
-    REPORT_PATH,
-    "Report this site",
-    "Diese Seite melden",
-);
+const REPORT: (&str, &str, &str) = (REPORT_PATH, "Report this site", "Diese Seite melden");
 
 /// The answer for every name that is not served here, whatever the reason. No link: it would lead back here.
 pub const UNKNOWN: Page<'static> = Page {
@@ -410,7 +406,11 @@ mod tests {
         let html = REPORT_SITE.html();
         assert_eq!(html.matches("<form ").count(), 1);
         assert!(html.contains("<form method=\"post\" action=\"/.stuffcloud/report\">"));
-        assert_eq!(html.matches("<input type=\"radio\" name=\"reason\" ").count(), 5);
+        assert_eq!(
+            html.matches("<input type=\"radio\" name=\"reason\" ")
+                .count(),
+            5
+        );
         for reason in Reason::ALL {
             let (english, german) = reason.labels();
             assert!(html.contains(&format!(
@@ -419,7 +419,9 @@ mod tests {
             )));
         }
         assert!(html.contains("<label for=\"note\">"));
-        assert!(html.contains("<textarea id=\"note\" name=\"note\" rows=\"6\" maxlength=\"1000\" "));
+        assert!(
+            html.contains("<textarea id=\"note\" name=\"note\" rows=\"6\" maxlength=\"1000\" ")
+        );
         assert!(html.contains("<legend>") && !html.contains("autofocus"));
         for page in [REPORTED, TOO_MANY_REPORTS, NOT_REPORTED] {
             assert!(!page.html().contains("<form"));

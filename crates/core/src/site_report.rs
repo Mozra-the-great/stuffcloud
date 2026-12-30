@@ -261,11 +261,11 @@ mod tests {
     #[test]
     fn every_reason_has_a_name_and_two_labels() {
         let names = Reason::ALL.map(Reason::as_str);
+        assert_eq!(names, ["phishing", "malware", "illegal", "rights", "other"]);
         assert_eq!(
-            names,
-            ["phishing", "malware", "illegal", "rights", "other"]
+            names.map(str::len).into_iter().max(),
+            Some(MAX_REASON_BYTES)
         );
-        assert_eq!(names.map(str::len).into_iter().max(), Some(MAX_REASON_BYTES));
         let mut labels = Vec::new();
         for reason in Reason::ALL {
             assert_eq!(Reason::parse(reason.as_str()), Some(reason));
@@ -416,7 +416,10 @@ mod tests {
         }
         let zero = r#"{"host":"holiday.example.org","reason":"phishing","note":"","at":0}"#;
         assert_eq!(Report::from_file(zero.as_bytes()).unwrap().at, 0);
-        assert_eq!(Report::from_file(&report(&"a".repeat(1_001)).to_file()), None);
+        assert_eq!(
+            Report::from_file(&report(&"a".repeat(1_001)).to_file()),
+            None
+        );
         let spaces = [report("").to_file(), vec![b' '; MAX_FILE_BYTES]].concat();
         assert_eq!(Report::from_file(&spaces), None);
     }

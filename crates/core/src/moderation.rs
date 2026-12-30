@@ -96,7 +96,10 @@ pub struct HandleReportRequest {
     pub take_down: bool,
     /// Why, for the other moderators. The owner of the site does not see it.
     #[serde(default)]
-    #[cfg_attr(feature = "openapi", schema(example = "It copies the login page of a bank."))]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(example = "It copies the login page of a bank.")
+    )]
     pub note: String,
 }
 
@@ -178,10 +181,7 @@ mod tests {
             assert_eq!(errors(fine), Vec::new());
         }
         for (note, message) in [
-            (
-                "a".repeat(1_001),
-                "a note has at most 1000 characters",
-            ),
+            ("a".repeat(1_001), "a note has at most 1000 characters"),
             (
                 "a\u{202e}b".to_owned(),
                 "a note has no characters that do not show",
@@ -207,10 +207,7 @@ mod tests {
         let read = |body: &str| crate::body::parse_action::<HandleReportRequest>(body.as_bytes());
         let request = read(r#"{"take_down":true}"#).unwrap();
         assert_eq!((request.take_down, request.note.as_str()), (true, ""));
-        assert_eq!(
-            read(r#"{"take_down":false,"note":"a"}"#).unwrap().note,
-            "a"
-        );
+        assert_eq!(read(r#"{"take_down":false,"note":"a"}"#).unwrap().note, "a");
         assert!(read(r#"{"note":"a"}"#).is_err());
         assert!(read(r#"{"take_down":true,"ban":true}"#).is_err());
     }

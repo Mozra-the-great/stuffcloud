@@ -96,7 +96,11 @@ async fn what_our_page_does_not_send_is_refused() {
         (&[("host", "Open.example.org"), own, FORM], FILLED, 404),
         (&[host, FORM], FILLED, 403),
         (&[host, foreign, FORM], FILLED, 403),
-        (&[host, ("origin", "http://open.example.org"), FORM], FILLED, 403),
+        (
+            &[host, ("origin", "http://open.example.org"), FORM],
+            FILLED,
+            403,
+        ),
         (&[host, own], FILLED, 400),
         (&[host, own, plain], FILLED, 400),
         (&[host, own, FORM], "", 400),
@@ -128,7 +132,10 @@ async fn a_slow_body_takes_a_place_and_no_more_time_than_others() {
     service.forms = Semaphore::new(0);
     let (body, taken) = pieces(2, End::Ends);
     let refused = answer_to(&service, NOW, request(body)).await;
-    assert_eq!(refused, shows(429, &[("retry-after", "1")], &TOO_MANY_REPORTS));
+    assert_eq!(
+        refused,
+        shows(429, &[("retry-after", "1")], &TOO_MANY_REPORTS)
+    );
     assert_eq!(taken.load(Ordering::Relaxed), 2);
 }
 
@@ -168,10 +175,19 @@ async fn what_cannot_be_kept_is_not_thanked_for() {
         };
         assert_eq!(mailbox.put(id, &about).unwrap(), Delivery::Kept);
     }
-    assert_eq!(report(&fixture.lan, OPEN, "192.0.2.1", FILLED).await, refused);
-    assert_eq!(report(&fixture.lan, HOME, "192.0.2.1", FILLED).await.status, 200);
+    assert_eq!(
+        report(&fixture.lan, OPEN, "192.0.2.1", FILLED).await,
+        refused
+    );
+    assert_eq!(
+        report(&fixture.lan, HOME, "192.0.2.1", FILLED).await.status,
+        200
+    );
     std::fs::remove_dir_all(&directory).unwrap();
-    assert_eq!(report(&fixture.lan, HOME, "192.0.2.1", FILLED).await, refused);
+    assert_eq!(
+        report(&fixture.lan, HOME, "192.0.2.1", FILLED).await,
+        refused
+    );
     // Without the setting nobody is asked to write one.
     let mut without = service(Side::Lan, fixture.directory.path(), Scheme::Https);
     without.reports = None;

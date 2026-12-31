@@ -69,6 +69,7 @@ const REASONS = {
   gone: 'upload.gone',
   changed: 'upload.changed',
   conflict: 'upload.changed',
+  'content-blocked': 'upload.contentBlocked',
 } as const satisfies Partial<Record<(Stop | HostingOff)['kind'], UploadKey>>;
 
 const pause = (ms: number): Promise<void> =>

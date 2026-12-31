@@ -13,7 +13,9 @@ import {
   texts,
   ARCHIVE_BOUNDS,
   ANONYMOUS_LIMITS,
+  BLOCKLIST_LIMITS,
   anonymousSites,
+  blocklistLimits,
   archives,
   quotas,
   reservedNames,
@@ -599,6 +601,53 @@ describe('the settings of sites without an account', () => {
   });
 });
 
+describe('the limits of the blocklist', () => {
+  const START = { hashes: 10_000, paths: 100, texts: 50 };
+
+  it('are read, checked and shown', () => {
+    expect(blocklistLimits.defaults).toEqual(START);
+    expect(blocklistLimits.toDraft(undefined)).toEqual({
+      hashes: '10000',
+      paths: '100',
+      texts: '50',
+    });
+    expect(blocklistLimits.api.parse({ ...START, meta: {} })).toEqual(START);
+    expect(blocklistLimits.api.parse({ ...START, texts: '50' })).toBeUndefined();
+    const bad = { hashes: '100001', paths: '1001', texts: '201' };
+    expect(Object.values(blocklistLimits.check(bad)).map((say) => say?.())).toEqual([
+      'Enter a whole number from 1 to 100,000.',
+      'Enter a whole number from 1 to 1,000.',
+      'Enter a whole number from 1 to 200.',
+    ]);
+    expect(blocklistLimits.check({ hashes: '100000', paths: '1000', texts: '200' })).toEqual({});
+    expect(blocklistLimits.describe({ ...START, texts: 1 })).toEqual([
+      { label: 'admin.blocklist.hashes', text: '10,000 files' },
+      { label: 'admin.blocklist.paths', text: '100 file names' },
+      { label: 'admin.blocklist.texts', text: '1 text' },
+    ]);
+  });
+
+  it('have the bounds of the server and a hint each', () => {
+    const root = resolve(import.meta.dirname, '../../../..');
+    const document = JSON.parse(readFileSync(resolve(root, 'docs/api/openapi.json'), 'utf8')) as {
+      components: {
+        schemas: {
+          BlocklistLimits: { properties: Record<string, { minimum: number; maximum: number }> };
+        };
+      };
+    };
+    const { properties } = document.components.schemas.BlocklistLimits;
+    expect(
+      Object.entries(properties).map(([name, { minimum, maximum }]) => [name, minimum, maximum]),
+    ).toEqual(BLOCKLIST_LIMITS.map(({ name, max }) => [name, 1, max]));
+    expect(BLOCKLIST_LIMITS.map(({ hint }) => hint)).toEqual([
+      'admin.blocklist.hashesHint',
+      'admin.blocklist.pathsHint',
+      'admin.blocklist.textsHint',
+    ]);
+  });
+});
+
 describe('who needs a second factor', () => {
   const nobody = { required_for: 'nobody', deadline_days: 30 } as const;
   const admins = { required_for: 'administrators', deadline_days: 14 } as const;
@@ -711,6 +760,7 @@ describe('the pages of the admin area', () => {
       '/admin/quotas',
       '/admin/usage',
       '/admin/reports',
+      '/admin/blocklist',
       '/admin/lifetimes',
       '/admin/texts',
       '/admin/archives',
@@ -739,6 +789,7 @@ describe('the pages of the admin area', () => {
         'quotas',
         'usage',
         'reports',
+        'blocklist',
         'lifetimes',
         'texts',
         'archives',

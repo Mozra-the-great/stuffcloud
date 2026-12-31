@@ -24,6 +24,27 @@ export const en = {
   'usage.state.expired': 'Expired',
   'usage.state.unpublished': 'Taken offline',
   'usage.state.blocked': 'Blocked',
+  'usage.view': 'Details',
+  'usage.viewBlock': 'Details of the block of {address}',
+  'usage.blockedOne': '{address} is blocked',
+  'usage.blockedWhat':
+    'A moderator of this server took the site down. It is offline until they release it, whatever you do. Its files are still there. If you delete it, its address stays blocked for a while.',
+  'usage.message': 'What the moderator wrote',
+  'usage.appeal': 'Say something against it',
+  'usage.appealWhat':
+    'The moderators and admins of this server read it. You can send one appeal for each block and cannot change it later. The answer is the release of the site, or a message here.',
+  'usage.appealText': 'Why the block is wrong',
+  'usage.appealHint': 'At most {max} characters, without passwords.',
+  'usage.appealMissing': 'Enter why the block is wrong.',
+  'usage.appealWrong': 'This is longer than {max} characters, or has characters that do not show.',
+  'usage.appealSend': 'Send the appeal',
+  'usage.appealSent': 'The moderators have your appeal about {address}.',
+  'usage.appealed': 'You sent an appeal on {date}. A moderator can read it.',
+  'usage.appealNotNow':
+    'Nothing was sent: the site is not blocked any more, or there is an appeal already.',
+  'usage.appealUnsure':
+    'The server did not answer, so it is not certain that the appeal arrived. Go back to the list to see it.',
+  'usage.toList': 'Back to your sites',
   'usage.blocked':
     'A moderator of this server took a site of yours down. It is offline until they release it. Nothing of it is deleted.',
   'usage.version': 'Published version',
@@ -63,6 +84,28 @@ export const de: Readonly<Record<UsageKey, Message>> = {
   'usage.state.expired': 'Abgelaufen',
   'usage.state.unpublished': 'Offline genommen',
   'usage.state.blocked': 'Gesperrt',
+  'usage.view': 'Einzelheiten',
+  'usage.viewBlock': 'Einzelheiten zur Sperre von {address}',
+  'usage.blockedOne': '{address} ist gesperrt',
+  'usage.blockedWhat':
+    'Ein Moderator dieses Servers hat die Seite gesperrt. Sie ist offline, bis er sie freigibt, egal was du tust. Ihre Dateien sind noch da. Wenn du sie löschst, bleibt ihre Adresse eine Weile gesperrt.',
+  'usage.message': 'Was der Moderator geschrieben hat',
+  'usage.appeal': 'Einspruch einlegen',
+  'usage.appealWhat':
+    'Die Moderatoren und Admins dieses Servers lesen ihn. Für jede Sperre kannst du einen Einspruch senden und ihn danach nicht ändern. Die Antwort ist die Freigabe der Seite oder eine Nachricht hier.',
+  'usage.appealText': 'Warum die Sperre falsch ist',
+  'usage.appealHint': 'Höchstens {max} Zeichen, ohne Passwörter.',
+  'usage.appealMissing': 'Schreib, warum die Sperre falsch ist.',
+  'usage.appealWrong':
+    'Das ist länger als {max} Zeichen, oder darin sind Zeichen, die man nicht sieht.',
+  'usage.appealSend': 'Einspruch senden',
+  'usage.appealSent': 'Die Moderatoren haben deinen Einspruch zu {address}.',
+  'usage.appealed': 'Du hast am {date} Einspruch eingelegt. Ein Moderator kann ihn lesen.',
+  'usage.appealNotNow':
+    'Nichts wurde gesendet: Die Seite ist nicht mehr gesperrt, oder es gibt schon einen Einspruch.',
+  'usage.appealUnsure':
+    'Der Server hat nicht geantwortet, darum ist nicht sicher, ob der Einspruch angekommen ist. Geh zurück zur Liste, um es zu sehen.',
+  'usage.toList': 'Zurück zu deinen Seiten',
   'usage.blocked':
     'Ein Moderator dieses Servers hat eine deiner Seiten gesperrt. Sie ist offline, bis er sie freigibt. Nichts davon ist gelöscht.',
   'usage.version': 'Veröffentlichte Version',

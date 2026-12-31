@@ -155,6 +155,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/admin/quotas',
   '/admin/usage',
   '/admin/reports',
+  '/admin/blocklist',
   '/admin/lifetimes',
   '/admin/texts',
   '/admin/archives',
@@ -250,6 +251,12 @@ const REPORTS_TURN: Readonly<Record<string, RegExp>> = {
   after: /^\d{1,19}$/,
 };
 const SITE_BLOCKS = `${API_PREFIX}admin/site-blocks`;
+const BLOCKS_TURN: Readonly<Record<string, RegExp>> = { appealed: /^true$/, after: /^\d{1,19}$/ };
+const BLOCKLIST = `${API_PREFIX}admin/blocklist`;
+const BLOCKLIST_TURN: Readonly<Record<string, RegExp>> = {
+  kind: /^(?:sha256|path|text)$/,
+  after: /^\d{1,19}$/,
+};
 
 /** Whether every parameter of `url` is one of `known`, once, with a value it takes. */
 function hasOnly(url: URL, known: Readonly<Record<string, RegExp>>): boolean {
@@ -337,7 +344,8 @@ function isListSearch(request: RecordedRequest, url: URL, page: URL): boolean {
         hasOnly(url, OWN_SITES_TURN)) ||
       (page.pathname === REPORTS_PAGE &&
         ((url.pathname === REPORTS && hasOnly(url, REPORTS_TURN)) ||
-          (url.pathname === SITE_BLOCKS && hasOnly(url, OWN_SITES_TURN)))) ||
+          (url.pathname === SITE_BLOCKS && hasOnly(url, BLOCKS_TURN)) ||
+          (url.pathname === BLOCKLIST && hasOnly(url, BLOCKLIST_TURN)))) ||
       (page.pathname === USAGE_PAGE && url.pathname === USAGE && hasOnly(url, USAGE_TURN)))
   );
 }

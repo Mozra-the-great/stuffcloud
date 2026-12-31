@@ -3,6 +3,7 @@ import { SessionStore } from '../src/account/session.ts';
 import {
   appearance,
   anonymousSites,
+  blocklistLimits,
   archives,
   lifetimes,
   quotas,
@@ -270,6 +271,7 @@ describe('the requests of the groups', () => {
         storage_megabytes: 6,
       },
     ],
+    ['blocklist', blocklistLimits, { hashes: 5, paths: 6, texts: 7 }],
     ['archives', archives, { ratio: 50, at_once: 4, at_once_per_account: 2 }],
     ['texts', texts, { max_files: 5, file_kilobytes: 6, text_kilobytes: 7, pictures: false }],
     ['appearance', appearance, { season: 'winter' }],

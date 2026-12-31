@@ -231,6 +231,22 @@ export const en = {
     'From 1 to {max}. Every file and every folder counts 4,096 bytes on top of its content. The sites of accounts do not count here.',
   'admin.anonymous.reset':
     'Then there can be 100 sites without an account with 1,000 MB together, each with 10 MB, 100 files and 100 folders, for 30 days at most.',
+  'admin.blocklist.title': 'Limits of blocked content',
+  'admin.blocklist.about':
+    'How many entries the list of blocked content can have. Moderators see and change the list itself under Reports.',
+  'admin.blocklist.hashes': 'Files',
+  'admin.blocklist.hashesHint':
+    'From 1 to {max}. A site that is taken down adds up to 200 of its files.',
+  'admin.blocklist.paths': 'File names',
+  'admin.blocklist.pathsHint':
+    'From 1 to {max}. The server compares every file that is published with each of them.',
+  'admin.blocklist.texts': 'Texts',
+  'admin.blocklist.textsHint':
+    'From 1 to {max}. The server searches every file that is published for each of them, so more texts make publishing slower.',
+  'admin.blocklist.reset':
+    'Then the list can have 10,000 files, 100 file names and 50 texts. An entry that is there stays, also when there are more.',
+  'admin.blocklist.pathsText': { one: '{count} file name', other: '{count} file names' },
+  'admin.blocklist.textsText': { one: '{count} text', other: '{count} texts' },
   'admin.limits.open': 'Limits',
   'admin.limits.of': 'Limits of {login}',
   'admin.limits.now': {
@@ -1015,6 +1031,22 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Von 1 bis {max}. Jede Datei und jeder Ordner zählt 4.096 Byte zusätzlich zum Inhalt. Die Seiten von Konten zählen hier nicht mit.',
   'admin.anonymous.reset':
     'Dann kann es 100 Seiten ohne Konto mit zusammen 1.000 MB geben, jede mit 10 MB, 100 Dateien und 100 Ordnern, für höchstens 30 Tage.',
+  'admin.blocklist.title': 'Grenzen der gesperrten Inhalte',
+  'admin.blocklist.about':
+    'Wie viele Einträge die Liste der gesperrten Inhalte haben kann. Die Liste selbst sehen und ändern Moderatoren unter Meldungen.',
+  'admin.blocklist.hashes': 'Dateien',
+  'admin.blocklist.hashesHint':
+    'Von 1 bis {max}. Eine Seite, die gesperrt wird, bringt bis zu 200 ihrer Dateien mit.',
+  'admin.blocklist.paths': 'Dateinamen',
+  'admin.blocklist.pathsHint':
+    'Von 1 bis {max}. Der Server vergleicht jede Datei, die veröffentlicht wird, mit jedem davon.',
+  'admin.blocklist.texts': 'Texte',
+  'admin.blocklist.textsHint':
+    'Von 1 bis {max}. Der Server durchsucht jede Datei, die veröffentlicht wird, nach jedem davon. Mehr Texte machen das Veröffentlichen langsamer.',
+  'admin.blocklist.reset':
+    'Dann kann die Liste 10.000 Dateien, 100 Dateinamen und 50 Texte haben. Ein Eintrag, der da ist, bleibt, auch wenn es mehr sind.',
+  'admin.blocklist.pathsText': { one: '{count} Dateiname', other: '{count} Dateinamen' },
+  'admin.blocklist.textsText': { one: '{count} Text', other: '{count} Texte' },
   'admin.limits.open': 'Grenzen',
   'admin.limits.of': 'Grenzen von {login}',
   'admin.limits.now': {

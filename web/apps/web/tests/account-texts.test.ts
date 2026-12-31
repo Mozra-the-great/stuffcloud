@@ -446,6 +446,7 @@ describe('what the form says', () => {
       [{ kind: 'forbidden' }, /^Not saved: the text cannot be changed at the moment/],
       [{ kind: 'conflict' }, /^Not saved: the text is just being published/],
       [{ kind: 'step-up-needed' }, /^The server refused the request/],
+      [{ kind: 'content-blocked' }, /^Not saved: a moderator of this server has blocked/],
       [{ kind: 'refused' }, /^The server refused the request/],
       [{ kind: 'wait', seconds: 5 }, /5 seconds/],
       [{ kind: 'locked' }, /recovery code/],

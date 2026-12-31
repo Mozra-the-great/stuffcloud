@@ -142,6 +142,7 @@ export class Desk<Item> {
         stop.kind === 'fields' ||
         stop.kind === 'conflict' ||
         stop.kind === 'limit' ||
+        stop.kind === 'content-blocked' ||
         stop.kind === 'step-up-needed'
           ? { kind: 'refused' }
           : stop;

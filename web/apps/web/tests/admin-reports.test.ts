@@ -3,18 +3,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionStore } from '../src/account/session.ts';
 import { ADMIN_PAGES, pagesFor } from '../src/admin/pages.ts';
 import {
+  banOwner,
+  blockOf,
   caseOf,
   handleCase,
   REASONS,
+  readBlock,
   readBlocked,
   readCase,
   readCases,
   releaseSite,
   siteOf,
   wholeCaseOf,
+  writeBlock,
+  type Block,
   type Case,
+  type Choice,
   type ReportedSite,
 } from '../src/admin/reports.ts';
+import {
+  addEntry,
+  entryOf,
+  readBlocklist,
+  removeEntry,
+  type Entry as BlockedEntry,
+} from '../src/admin/reports/blocklist.ts';
 import {
   outcomeText,
   reasonsText,
@@ -38,7 +51,7 @@ import {
 import { alertText, open, press, type Opened } from './account-page.ts';
 import { must, settle } from './app-helpers.ts';
 
-// What visitors reported about sites, and the sites that a moderator took down (#55, ADR 0082).
+// What visitors reported about sites, and the sites that a moderator took down (#55, ADR 0082 and 0084).
 
 const SESSION = 'GET /auth/session';
 const LIST = 'GET /admin/reports';
@@ -46,6 +59,10 @@ const ONE = 'GET /admin/reports/12';
 const HANDLE = 'POST /admin/reports/12/handle';
 const BLOCKS = 'GET /admin/site-blocks';
 const RELEASE = 'DELETE /admin/site-blocks/7';
+const BLOCK = 'GET /admin/site-blocks/7';
+const CHANGE = 'PUT /admin/site-blocks/7';
+const BAN = 'POST /admin/reports/12/ban-owner';
+const LISTED = 'GET /admin/blocklist';
 
 const FIRST = '2026-12-20T08:00:00Z';
 const LAST = '2026-12-21T09:00:00Z';
@@ -58,9 +75,11 @@ const site = (more: object = {}): object => ({
   visibility: 'public',
   has_password: false,
   state: 'published',
-  etag: '"s1"',
   ...more,
 });
+/** The same site, taken down. */
+const down = (more: object = {}): object =>
+  site({ blocked_since: LAST, block_etag: '"b1"', ...more });
 const summary = (more: object = {}): object => ({
   id: 12,
   address: 'garden.example.org',
@@ -99,8 +118,10 @@ const SITE: ReportedSite = {
   hasPassword: false,
   state: 'published',
   blockedSince: undefined,
-  etag: '"s1"',
+  appealedAt: undefined,
+  blockEtag: undefined,
 };
+const DOWN: ReportedSite = { ...SITE, blockedSince: new Date(LAST), blockEtag: '"b1"' };
 const CASE: Case = {
   id: 12,
   address: 'garden.example.org',
@@ -113,8 +134,51 @@ const CASE: Case = {
   last: new Date(LAST),
   site: SITE,
   handling: undefined,
+  ban: undefined,
+  appeal: undefined,
   etag: '"c1"',
 };
+const CLOSE: Choice = {
+  takeDown: false,
+  note: '',
+  blockContent: true,
+  message: '',
+  deleteSite: false,
+};
+const APPEAL = { sent_at: LATER, text: 'It is <b>mine</b>.' };
+const BANNED = { banned_at: LATER, reason: 'the third one' };
+const blockDocument = (more: object = {}, meta: object = {}): object => ({
+  note: 'a copy of a bank',
+  message: 'It asks for passwords.',
+  appeal_note: '',
+  block_content: true,
+  ...more,
+  meta: { etag: '"b1"', blocked_since: LAST, site: down(), ...meta },
+});
+const BLOCKED: Block = {
+  note: 'a copy of a bank',
+  message: 'It asks for passwords.',
+  appealNote: '',
+  blockContent: true,
+  site: DOWN,
+  appeal: undefined,
+  etag: '"b1"',
+};
+const HASH = 'ab'.repeat(32);
+const listedEntry = (entry: string, more: object = {}): object => ({
+  entry,
+  reason: 'a kit',
+  site: null,
+  meta: { etag: '"e1"' },
+  ...more,
+});
+const COUNTS = [
+  { kind: 'sha256', count: 1200, most: 10_000 },
+  { kind: 'path', count: 1, most: 100 },
+  { kind: 'text', count: 0, most: 50 },
+];
+const listed = (entries: readonly unknown[], more: object = {}): Response =>
+  json({ entries, counts: COUNTS, ...more });
 
 function store(prepare: (server: FakeServer) => void): [SessionStore, FakeServer] {
   const server = fakeServer();
@@ -144,6 +208,8 @@ describe('what the server says', () => {
           has_password: true,
           state: 'draft',
           blocked_since: LAST,
+          block_etag: '"b1"',
+          appealed_at: LATER,
         }) as Entry,
       ),
     ).toEqual({
@@ -153,12 +219,19 @@ describe('what the server says', () => {
       hasPassword: true,
       state: 'draft',
       blockedSince: new Date(LAST),
+      blockEtag: '"b1"',
+      appealedAt: new Date(LATER),
     });
     expect(caseOf(summary() as Entry)).toEqual(CASE);
     expect(caseOf(summary({ site: null, handling: HANDLING }) as Entry)).toEqual({
       ...CASE,
       site: undefined,
       handling: { at: new Date(LATER), takenDown: true, note: 'a copy of a bank' },
+    });
+    expect(caseOf(summary({ ban: BANNED, appeal: APPEAL }) as Entry)).toEqual({
+      ...CASE,
+      ban: { at: new Date(LATER), reason: 'the third one' },
+      appeal: { at: new Date(LATER), text: 'It is <b>mine</b>.' },
     });
     expect(wholeCaseOf(whole())).toEqual({
       ...CASE,
@@ -176,9 +249,11 @@ describe('what the server says', () => {
     { visibility: 'secret' },
     { has_password: null },
     { state: 'lost' },
-    { etag: undefined },
-    { blocked_since: 'yesterday' },
+    { blocked_since: 'yesterday', block_etag: '"b1"' },
     { blocked_since: 5 },
+    { blocked_since: LAST },
+    { block_etag: '"b1"' },
+    { appealed_at: 'yesterday' },
   ])('is no site with %j', (more) => {
     expect(siteOf(site(more) as Entry)).toBeUndefined();
   });
@@ -197,6 +272,10 @@ describe('what the server says', () => {
     { handling: { ...HANDLING, taken_down: 1 } },
     { handling: { ...HANDLING, note: null } },
     { handling: { ...HANDLING, handled_at: 'x' } },
+    { ban: { ...BANNED, reason: 1 } },
+    { ban: { ...BANNED, banned_at: 'x' } },
+    { appeal: { ...APPEAL, text: null } },
+    { appeal: { ...APPEAL, sent_at: 'x' } },
     { etag: 1 },
   ])('is no case with %j', (more) => {
     expect(caseOf(summary(more) as Entry)).toBeUndefined();
@@ -211,6 +290,50 @@ describe('what the server says', () => {
     { not_kept: null },
   ])('is no whole case with %j', (more) => {
     expect(wholeCaseOf(whole(more))).toBeUndefined();
+  });
+
+  it('is what is said about a block', () => {
+    expect(blockOf(blockDocument())).toEqual(BLOCKED);
+    expect(
+      blockOf(blockDocument({ appeal_note: 'no', block_content: false }, { appeal: APPEAL })),
+    ).toEqual({
+      ...BLOCKED,
+      appealNote: 'no',
+      blockContent: false,
+      appeal: { at: new Date(LATER), text: 'It is <b>mine</b>.' },
+    });
+    for (const wrong of [
+      undefined,
+      {},
+      { ...blockDocument(), meta: undefined },
+      blockDocument({ note: 1 }),
+      blockDocument({ message: null }),
+      blockDocument({ appeal_note: undefined }),
+      blockDocument({ block_content: 'yes' }),
+      blockDocument({}, { etag: 1 }),
+      blockDocument({}, { site: null }),
+      blockDocument({}, { site: {} }),
+      blockDocument({}, { appeal: {} }),
+    ]) {
+      expect(blockOf(wrong)).toBeUndefined();
+    }
+  });
+
+  it('is an entry of the blocklist', () => {
+    const entry: BlockedEntry = {
+      entry: 'path:*/a.html',
+      reason: 'a kit',
+      site: undefined,
+      etag: '"e1"',
+    };
+    expect(entryOf(listedEntry('path:*/a.html') as Entry)).toEqual(entry);
+    expect(entryOf(listedEntry('path:*/a.html', { site: 7 }) as Entry)).toEqual({
+      ...entry,
+      site: 7,
+    });
+    for (const wrong of [{ entry: 1 }, { reason: null }, { meta: undefined }, { meta: {} }]) {
+      expect(entryOf(listedEntry('x', wrong) as Entry)).toBeUndefined();
+    }
   });
 
   it('is nothing without a document', () => {
@@ -264,8 +387,8 @@ describe('the requests', () => {
       server.on(RELEASE, 'lost');
     });
     await expect(readCase(session, 12)).resolves.toEqual({ kind: 'unreachable' });
-    await expect(readBlocked(session, undefined)).resolves.toEqual({ kind: 'unreachable' });
-    await expect(releaseSite(session, SITE)).resolves.toEqual({ kind: 'unreachable' });
+    await expect(readBlocked(session, undefined, false)).resolves.toEqual({ kind: 'unreachable' });
+    await expect(releaseSite(session, DOWN)).resolves.toEqual({ kind: 'unreachable' });
   });
 
   it('read one case', async () => {
@@ -284,13 +407,22 @@ describe('the requests', () => {
     const [session, server] = store((fake) => {
       fake.on(HANDLE, handled());
     });
-    await expect(handleCase(session, CASE, false, 'fine')).resolves.toEqual({ kind: 'done' });
-    await expect(handleCase(session, CASE, true, '')).resolves.toEqual({ kind: 'done' });
+    await expect(handleCase(session, CASE, { ...CLOSE, note: 'fine' })).resolves.toEqual({
+      kind: 'done',
+    });
+    const measure = { ...CLOSE, takeDown: true, message: 'why', blockContent: false };
+    await expect(handleCase(session, CASE, measure)).resolves.toEqual({ kind: 'done' });
     const calls = server.seen.filter(({ operation }) => operation === HANDLE);
     expect(calls.map(({ based }) => based)).toEqual(['"c1"', undefined]);
     expect(calls.map(({ body }) => JSON.parse(body) as unknown)).toEqual([
       { take_down: false, note: 'fine' },
-      { take_down: true, note: '' },
+      {
+        take_down: true,
+        note: '',
+        block_content: false,
+        owner_message: 'why',
+        delete_site: false,
+      },
     ]);
   });
 
@@ -305,7 +437,9 @@ describe('the requests', () => {
     const [session] = store((server) => {
       server.on(HANDLE, answer);
     });
-    await expect(handleCase(session, CASE, true, '')).resolves.toMatchObject({ kind });
+    await expect(handleCase(session, CASE, { ...CLOSE, takeDown: true })).resolves.toMatchObject({
+      kind,
+    });
   });
 
   it('read the blocked sites and release one', async () => {
@@ -320,28 +454,125 @@ describe('the requests', () => {
       );
       fake.on(RELEASE, json({ dry_run: false, site: site() }), problem(404, 'not-found'));
     });
-    await expect(readBlocked(session, undefined)).resolves.toEqual({
+    await expect(readBlocked(session, undefined, false)).resolves.toEqual({
       kind: 'read',
       items: [SITE],
       next: 7,
       unreadable: 2,
     });
-    await expect(readBlocked(session, 7)).resolves.toEqual({
+    await expect(readBlocked(session, 7, true)).resolves.toEqual({
       kind: 'read',
       items: [],
       next: undefined,
       unreadable: 0,
     });
-    await expect(readBlocked(session, 7)).resolves.toEqual({ kind: 'unreachable' });
-    await expect(readBlocked(session, 7)).resolves.toEqual({ kind: 'unreachable' });
-    await expect(readBlocked(session, 7)).resolves.toEqual({ kind: 'forbidden' });
+    await expect(readBlocked(session, 7, false)).resolves.toEqual({ kind: 'unreachable' });
+    await expect(readBlocked(session, 7, false)).resolves.toEqual({ kind: 'unreachable' });
+    await expect(readBlocked(session, 7, false)).resolves.toEqual({ kind: 'forbidden' });
     const searches = server.seen
       .filter(({ operation }) => operation === BLOCKS)
       .map(({ url }) => new URL(url).search);
-    expect(searches.slice(0, 2)).toEqual(['', '?after=7']);
-    await expect(releaseSite(session, SITE)).resolves.toEqual({ kind: 'done' });
+    expect(searches.slice(0, 2)).toEqual(['', '?after=7&appealed=true']);
+    await expect(releaseSite(session, DOWN)).resolves.toEqual({ kind: 'done' });
     await expect(releaseSite(session, SITE)).resolves.toEqual({ kind: 'gone' });
-    expect(server.seen.find(({ operation }) => operation === RELEASE)?.based).toBe('"s1"');
+    expect(server.seen.find(({ operation }) => operation === RELEASE)?.based).toBe('"b1"');
+  });
+
+  it('read and write what is said about a block', async () => {
+    const [session, server] = store((fake) => {
+      fake.on(BLOCK, json(blockDocument()), problem(404, 'not-found'), json({}));
+      fake.on(CHANGE, json({}), problem(503, 'still-served'), problem(412, 'precondition-failed'));
+      fake.on('PUT /admin/site-blocks/garden.example.org', json({}));
+    });
+    await expect(readBlock(session, 7)).resolves.toEqual({ kind: 'read', block: BLOCKED });
+    await expect(readBlock(session, 7)).resolves.toEqual({ kind: 'gone' });
+    await expect(readBlock(session, 7)).resolves.toEqual({ kind: 'unreachable' });
+    const text = { note: 'a', message: 'b', appealNote: 'c', blockContent: false };
+    await expect(writeBlock(session, '7', '"b1"', text)).resolves.toEqual({ kind: 'done' });
+    await expect(writeBlock(session, '7', '"b1"', text)).resolves.toEqual({ kind: 'still-served' });
+    await expect(writeBlock(session, '7', '"b1"', text)).resolves.toEqual({ kind: 'changed' });
+    const address = 'garden.example.org';
+    await expect(writeBlock(session, address, undefined, text)).resolves.toEqual({ kind: 'done' });
+    const writes = server.seen.filter(({ operation }) => operation.startsWith('PUT'));
+    expect(writes.map(({ based }) => based)).toEqual(['"b1"', '"b1"', '"b1"', 'new']);
+    expect(JSON.parse(must(writes[0]).body)).toEqual({
+      note: 'a',
+      message: 'b',
+      appeal_note: 'c',
+      block_content: false,
+    });
+  });
+
+  it.each([
+    ['done', json({ dry_run: false })],
+    ['not-banned', problem(403, 'forbidden')],
+    ['not-banned', problem(409, 'own-account')],
+    ['not-banned', problem(409, 'last-admin')],
+    ['not-banned', problem(409, 'conflict')],
+    ['still-served', problem(503, 'still-served')],
+    ['step-up-needed', problem(403, 'step-up-required')],
+    ['gone', problem(404, 'not-found')],
+    ['unreachable', 'lost' as const],
+  ])('disable the account of the owner: %s', async (kind, answer) => {
+    const [session, server] = store((fake) => {
+      fake.on(BAN, answer);
+    });
+    await expect(banOwner(session, CASE, 'why')).resolves.toEqual({ kind });
+    const sent = must(server.seen.find(({ operation }) => operation === BAN));
+    expect(JSON.parse(sent.body)).toEqual({ reason: 'why' });
+  });
+
+  it('read and change the blocklist', async () => {
+    const item = listedEntry('text:evil.example');
+    const entry = must(entryOf(item as Entry));
+    const [session, server] = store((fake) => {
+      fake.on(
+        LISTED,
+        listed([item], { next: 3 }),
+        listed([]),
+        listed([{}]),
+        listed([], { counts: [{ kind: 'other', count: 1, most: 1 }] }),
+        listed([], { counts: [{ kind: 'path', count: '1', most: 1 }] }),
+        listed([], { counts: [{ kind: 'path', count: 1 }] }),
+        problem(403, 'forbidden'),
+      );
+      fake.on('PUT /admin/blocklist/text%3Aevil.example', json({}), problem(400, 'bad-request'));
+      fake.on('PUT /admin/blocklist/x', problem(409, 'limit-reached'));
+      fake.on('DELETE /admin/blocklist/text%3Aevil.example', json({}), problem(404, 'not-found'));
+    });
+    await expect(readBlocklist(session, undefined, undefined)).resolves.toEqual({
+      kind: 'read',
+      items: [entry],
+      counts: COUNTS,
+      next: 3,
+    });
+    await expect(readBlocklist(session, 3, 'text')).resolves.toEqual({
+      kind: 'read',
+      items: [],
+      counts: COUNTS,
+      next: undefined,
+    });
+    for (const kind of [
+      'unreachable',
+      'unreachable',
+      'unreachable',
+      'unreachable',
+      'forbidden',
+    ] as const) {
+      await expect(readBlocklist(session, undefined, undefined)).resolves.toEqual({ kind });
+    }
+    const searches = server.seen
+      .filter(({ operation }) => operation === LISTED)
+      .map(({ url }) => new URL(url).search);
+    expect(searches.slice(0, 2)).toEqual(['', '?after=3&kind=text']);
+    await expect(addEntry(session, entry.entry, 'why')).resolves.toEqual({ kind: 'done' });
+    await expect(addEntry(session, entry.entry, 'why')).resolves.toEqual({ kind: 'no-entry' });
+    await expect(addEntry(session, 'x', 'why')).resolves.toEqual({ kind: 'limit' });
+    const put = must(server.seen.find(({ operation }) => operation.startsWith('PUT')));
+    expect(JSON.parse(put.body)).toEqual({ reason: 'why', site: null });
+    await expect(removeEntry(session, entry)).resolves.toEqual({ kind: 'done' });
+    await expect(removeEntry(session, entry)).resolves.toEqual({ kind: 'gone' });
+    expect(server.seen.at(-1)?.based).toBe('"e1"');
   });
 });
 
@@ -481,10 +712,10 @@ describe('the page', () => {
     expect(screen.queryByText(/at the moment/)).toBeNull();
     expect(button('Next page')).toBeNull();
     expect(
-      ['Open reports', 'Handled reports', 'Blocked sites'].map((name) =>
+      ['Open reports', 'Handled reports', 'Blocked sites', 'Blocked content'].map((name) =>
         button(name)?.getAttribute('aria-pressed'),
       ),
-    ).toEqual(['true', 'false', 'false']);
+    ).toEqual(['true', 'false', 'false', 'false']);
     expect(screen.getByRole('group', { name: 'What to show' })).toBeTruthy();
   });
 
@@ -573,7 +804,15 @@ describe('the page', () => {
     await arrived('Open reports');
     expect(status()).toBe('garden.example.org is taken down.');
     expect(screen.getByText('No report waits.')).toBeTruthy();
-    expect(bodies(server)).toEqual([{ take_down: true, note: 'copy' }]);
+    expect(bodies(server)).toEqual([
+      {
+        take_down: true,
+        note: 'copy',
+        block_content: true,
+        owner_message: '',
+        delete_site: false,
+      },
+    ]);
   });
 
   it('closes a case without a measure', async () => {
@@ -588,11 +827,7 @@ describe('the page', () => {
 
   it.each([
     ['deleted', whole({ site: null }), (): string => 'The site is deleted.'],
-    [
-      'blocked already',
-      whole({ site: site({ blocked_since: LAST }) }),
-      (): string => `Blocked since ${when(LAST)}`,
-    ],
+    ['blocked already', whole({ site: down() }), (): string => `Blocked since ${when(LAST)}`],
   ])('offers no block for a site that is %s', async (_name, found, text) => {
     await opened(undefined, found);
     expect(screen.getByText(text())).toBeTruthy();
@@ -767,7 +1002,7 @@ describe('the page', () => {
       fake.on(
         BLOCKS,
         blocked(
-          [site({ blocked_since: LAST }), site({ id: 8, address: 'b.example.org', owner: null })],
+          [down({ appealed_at: LATER }), down({ id: 8, address: 'b.example.org', owner: null })],
           {
             unreadable: [9],
           },
@@ -780,7 +1015,7 @@ describe('the page', () => {
     await press(user, 'Blocked sites');
     await heading('Blocked sites');
     await screen.findByRole('row', { name: /garden/ });
-    expect(cells()).toEqual(['bob', 'Online', when(LAST), 'Release']);
+    expect(cells()).toEqual(['bob', 'Online', when(LAST), when(LATER), 'Details   Release']);
     expect(rowOf('b.example.org').textContent).toContain('Nobody');
     expect(screen.getByText(/^A moderator took these sites down/)).toBeTruthy();
     expect(screen.getByText('The server cannot read 1 more site of this page.')).toBeTruthy();
@@ -804,7 +1039,7 @@ describe('the page', () => {
   ])('says why a site was not released: %#', async (answer, where, text) => {
     const { user } = start((server) => {
       server.on(LIST, list([]));
-      server.on(BLOCKS, blocked([site()]));
+      server.on(BLOCKS, blocked([down()]));
       server.on(RELEASE, answer);
     });
     await heading('Open reports');
@@ -821,7 +1056,7 @@ describe('the page', () => {
   it('turns the pages of the blocked sites', async () => {
     const { user, server } = start((fake) => {
       fake.on(LIST, list([]));
-      fake.on(BLOCKS, blocked([site()], { next: 7 }), blocked([]));
+      fake.on(BLOCKS, blocked([down()], { next: 7 }), blocked([]));
     });
     await heading('Open reports');
     await press(user, 'Blocked sites');
@@ -837,5 +1072,375 @@ describe('the page', () => {
     });
     await press(user, 'Close without a measure');
     await screen.findByText(/^Only an admin of this server can use this area\./);
+  });
+
+  const wrote = (server: FakeServer, operation: string): unknown[] =>
+    server.seen
+      .filter((one) => one.operation === operation)
+      .map(({ body }) => JSON.parse(body) as unknown);
+  const box = (name: string): HTMLTextAreaElement => screen.getByRole('textbox', { name });
+  /** One of the other lists. */
+  async function view(name: string, prepare: (server: FakeServer) => void): Promise<Opened> {
+    const page = start((server) => {
+      server.on(LIST, list([]));
+      prepare(server);
+    });
+    await heading('Open reports');
+    await press(page.user, name);
+    await heading(name);
+    return page;
+  }
+
+  it('says something to the owner and leaves the content alone', async () => {
+    const { user, server } = await opened((fake) => {
+      fake.on(HANDLE, handled());
+    });
+    await fireEvent.input(box('Message to the owner'), { target: { value: 'x'.repeat(501) } });
+    await press(user, 'Take the site down');
+    expect(await screen.findByText('This is too long: at most 500 characters.')).toBeTruthy();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(box('Message to the owner'));
+    });
+    await user.clear(box('Message to the owner'));
+    await waitFor(() => {
+      expect(screen.queryByText(/^This is too long/)).toBeNull();
+    });
+    await user.type(box('Message to the owner'), 'write to us');
+    await user.click(screen.getByRole('checkbox', { name: /^Nobody can publish/ }));
+    await press(user, 'Take the site down');
+    await press(user, 'Take the site down');
+    await arrived('Open reports');
+    expect(bodies(server)).toEqual([
+      {
+        take_down: true,
+        note: '',
+        block_content: false,
+        owner_message: 'write to us',
+        delete_site: false,
+      },
+    ]);
+  });
+
+  it('deletes a site only with a note, and sends no message then', async () => {
+    const { user, server } = await opened((fake) => {
+      fake.on(HANDLE, handled());
+    });
+    await fireEvent.input(box('Message to the owner'), { target: { value: 'x'.repeat(501) } });
+    await user.type(note(), ' ');
+    await press(user, 'Delete the site');
+    expect(await screen.findByText('Say why: a deletion needs a note.')).toBeTruthy();
+    await user.type(note(), 'a kit');
+    await press(user, 'Delete the site');
+    await arrived('Delete garden.example.org?');
+    expect(screen.getByText(/^All its files are gone at once/)).toBeTruthy();
+    await press(user, 'Delete the site');
+    await arrived('Open reports');
+    expect(status()).toBe('garden.example.org is deleted.');
+    expect(bodies(server)).toEqual([
+      {
+        take_down: true,
+        note: ' a kit',
+        block_content: true,
+        owner_message: '',
+        delete_site: true,
+      },
+    ]);
+  });
+
+  it('shows an appeal and a ban, as text', async () => {
+    await opened(undefined, whole({ site: down(), appeal: APPEAL, ban: BANNED }));
+    expect(screen.getByRole('heading', { level: 3, name: 'Appeal of the owner' })).toBeTruthy();
+    expect(screen.getByText(`Sent on ${when(LATER)}`)).toBeTruthy();
+    const quote = [...document.querySelectorAll('main blockquote')].at(-1);
+    expect(quote?.textContent).toBe('It is <b>mine</b>.');
+    expect(quote?.children.length).toBe(0);
+    expect(
+      screen.getByText(`The account of the owner was disabled on ${when(LATER)}: the third one`),
+    ).toBeTruthy();
+    expect(button('Disable the account')).toBeNull();
+    // A blocked site can still be deleted.
+    expect(button('Delete the site')).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'Message to the owner' })).toBeNull();
+  });
+
+  it('disables the account of the owner after a new proof', async () => {
+    const { user, server } = await opened((fake) => {
+      fake.on(BAN, problem(403, 'step-up-required'), json({ dry_run: false }));
+      fake.on('POST /auth/step-up', json({ stepped_up_at: LATER }));
+    });
+    await press(user, 'Disable the account');
+    await arrived('Disable the account of bob?');
+    await press(user, 'Disable the account');
+    expect(await screen.findByText('Enter a reason.')).toBeTruthy();
+    await user.type(box('Reason'), 'the third one');
+    expect(screen.queryByText('Enter a reason.')).toBeNull();
+    await press(user, 'Disable the account');
+    await heading('Enter your password again');
+    expect(wrote(server, BAN)).toEqual([{ reason: 'the third one' }]);
+    await press(user, 'Cancel');
+    await arrived('Disable the account of bob?');
+    expect(box('Reason').value).toBe('the third one');
+    await press(user, 'Disable the account');
+    await arrived('Open reports');
+    expect(status()).toBe('The account of bob is disabled.');
+  });
+
+  it('goes back from the question about the account', async () => {
+    const { user } = await opened();
+    await press(user, 'Disable the account');
+    await arrived('Disable the account of bob?');
+    await press(user, 'Cancel');
+    await arrived('Reports about garden.example.org');
+  });
+
+  it.each([
+    [problem(409, 'own-account'), 'Disable the account of bob?', /^This account cannot be/],
+    [problem(503, 'still-served'), 'Open reports', /^The change is saved, but/],
+    [problem(404, 'not-found'), 'Open reports', /^It is not there any more/],
+    ['lost' as const, 'Disable the account of bob?', /^The server did not answer, so/],
+  ])('says why the account is not disabled: %#', async (answer, where, text) => {
+    const { user } = await opened((server) => {
+      server.on(BAN, answer);
+    });
+    await press(user, 'Disable the account');
+    await arrived('Disable the account of bob?');
+    await user.type(box('Reason'), 'x');
+    await press(user, 'Disable the account');
+    await waitFor(() => {
+      expect(alertText()).toMatch(text);
+    });
+    await heading(where);
+  });
+
+  it('names a reason that the server or the page does not take', async () => {
+    const { user } = await opened((server) => {
+      server.on(BAN, wrongFields({ reason: 'invalid-value' }));
+    });
+    await press(user, 'Disable the account');
+    await arrived('Disable the account of bob?');
+    await fireEvent.input(box('Reason'), { target: { value: 'x'.repeat(1001) } });
+    await press(user, 'Disable the account');
+    expect(await screen.findByText('This is too long: at most 1,000 characters.')).toBeTruthy();
+    await fireEvent.input(box('Reason'), { target: { value: 'x'.repeat(1000) } });
+    await press(user, 'Disable the account');
+    expect(await screen.findByText(/^This has characters that do not show/)).toBeTruthy();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(box('Reason'));
+    });
+  });
+
+  it('changes what is said about a block', async () => {
+    const { user, server } = await view('Blocked sites', (fake) => {
+      fake.on(BLOCKS, blocked([down()]), blocked([down()]));
+      fake.on(BLOCK, json(blockDocument({}, { appeal: APPEAL })));
+      fake.on(CHANGE, wrongFields({ message: 'invalid-value' }), json({}));
+    });
+    await press(user, 'Details of the block of garden.example.org');
+    await arrived('Block of garden.example.org');
+    expect(document.querySelector('main blockquote')?.textContent).toBe('It is <b>mine</b>.');
+    expect(note().value).toBe('a copy of a bank');
+    expect(box('Message to the owner').value).toBe('It asks for passwords.');
+    await user.type(box('Note on an appeal'), 'it stays');
+    await press(user, 'Save');
+    expect(await screen.findByText(/^This has characters that do not show/)).toBeTruthy();
+    await user.type(box('Message to the owner'), '!');
+    await press(user, 'Save');
+    await arrived('Blocked sites');
+    expect(status()).toBe('The block of garden.example.org is changed.');
+    expect(wrote(server, CHANGE).at(-1)).toEqual({
+      note: 'a copy of a bank',
+      message: 'It asks for passwords.!',
+      appeal_note: 'it stays',
+      block_content: true,
+    });
+  });
+
+  it.each([
+    [problem(412, 'precondition-failed'), 'Blocked sites', /changed/],
+    [problem(404, 'not-found'), 'Blocked sites', /^It is not there any more/],
+    [problem(503, 'still-served'), 'Blocked sites', /^The change is saved, but/],
+    ['lost' as const, 'Block of garden.example.org', /^The server did not answer, so/],
+  ])('says what became of a change of a block: %#', async (answer, where, text) => {
+    const { user } = await view('Blocked sites', (server) => {
+      server.on(BLOCKS, blocked([down()]));
+      server.on(BLOCK, json(blockDocument()));
+      server.on(CHANGE, answer);
+    });
+    await press(user, 'Details of the block of garden.example.org');
+    await arrived('Block of garden.example.org');
+    await press(user, 'Save');
+    await waitFor(() => {
+      expect(alertText()).toMatch(text);
+    });
+    await heading(where);
+  });
+
+  it('says that a block has gone, and goes back from one', async () => {
+    const { user } = await view('Blocked sites', (server) => {
+      server.on(BLOCKS, blocked([down()]));
+      server.on(BLOCK, problem(404, 'not-found'), json(blockDocument()));
+    });
+    await press(user, 'Details of the block of garden.example.org');
+    await waitFor(() => {
+      expect(alertText()).toMatch(/^It is not there any more/);
+    });
+    await press(user, 'Details of the block of garden.example.org');
+    await arrived('Block of garden.example.org');
+    expect(screen.queryByText('Appeal of the owner')).toBeNull();
+    await press(user, 'Back to the list');
+    await arrived('Blocked sites');
+  });
+
+  it('blocks a site by its address', async () => {
+    const PUT = 'PUT /admin/site-blocks/shed.example.org';
+    const { user, server } = await view('Blocked sites', (fake) => {
+      fake.on(BLOCKS, blocked([]), blocked([down({ address: 'shed.example.org' })]));
+      fake.on(PUT, problem(404, 'not-found'), problem(412, 'precondition-failed'), json({}));
+    });
+    await press(user, 'Block a site');
+    await arrived('Block a site');
+    expect(screen.queryByRole('textbox', { name: 'Note on an appeal' })).toBeNull();
+    await press(user, 'Take the site down');
+    expect(await screen.findByText('Enter the address of the site.')).toBeTruthy();
+    await user.type(box('Address of the site'), '7');
+    await press(user, 'Take the site down');
+    expect(await screen.findByText('There is no site with this address.')).toBeTruthy();
+    expect(wrote(server, PUT)).toEqual([]);
+    await user.clear(box('Address of the site'));
+    await user.type(box('Address of the site'), ' shed.example.org ');
+    expect(screen.queryByText('There is no site with this address.')).toBeNull();
+    await press(user, 'Take the site down');
+    expect(await screen.findByText('There is no site with this address.')).toBeTruthy();
+    await press(user, 'Take the site down');
+    expect(await screen.findByText('This site is blocked already.')).toBeTruthy();
+    await user.type(note(), 'seen it');
+    await press(user, 'Take the site down');
+    await arrived('Blocked sites');
+    expect(status()).toBe('shed.example.org is blocked.');
+    expect(wrote(server, PUT).at(-1)).toEqual({
+      note: 'seen it',
+      message: '',
+      appeal_note: '',
+      block_content: true,
+    });
+  });
+
+  it('shows only the sites with an appeal', async () => {
+    const { user, server } = await view('Blocked sites', (fake) => {
+      fake.on(BLOCKS, blocked([down()]), blocked([]));
+    });
+    await user.click(screen.getByRole('checkbox', { name: 'Only sites with an appeal' }));
+    expect(await screen.findByText('There is no appeal.')).toBeTruthy();
+    expect(server.seen.at(-1)?.url).toMatch(/\?appealed=true$/);
+  });
+
+  it('shows the blocklist, one kind at a time', async () => {
+    const { user, server } = await view('Blocked content', (fake) => {
+      fake.on(
+        LISTED,
+        listed(
+          [
+            listedEntry(`sha256:${HASH}`, { site: 7 }),
+            listedEntry('path:*/a.html'),
+            listedEntry('odd'),
+          ],
+          { next: 3 },
+        ),
+        listed([]),
+        listed([listedEntry('text:evil.example')]),
+      );
+    });
+    await screen.findByRole('rowheader', { name: HASH });
+    expect(
+      screen.getByText('1,200 of 10,000 files, 1 of 100 file names, 0 of 50 texts.'),
+    ).toBeTruthy();
+    const said = (name: string): string[] =>
+      within(rowOf(name))
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent.trim());
+    expect(said(HASH)).toEqual(['File (SHA-256)', 'a kit', 'Block of site 7', 'Remove']);
+    expect(said('*/a.html')).toEqual(['File name', 'a kit', 'A moderator', 'Remove']);
+    expect(said('odd')[0]).toBe('');
+    await press(user, 'Next page');
+    await arrived('Blocked content, page 2');
+    expect(screen.getByText('Nothing is on the list.')).toBeTruthy();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Show' }), 'text');
+    await screen.findByRole('rowheader', { name: 'evil.example' });
+    await heading('Blocked content');
+    expect(
+      server.seen
+        .filter(({ operation }) => operation === LISTED)
+        .map(({ url }) => new URL(url).search),
+    ).toEqual(['', '?after=3', '?kind=text']);
+  });
+
+  it('puts something on the blocklist', async () => {
+    const PUT = 'PUT /admin/blocklist/path%3A*%2Fa.html';
+    const { user, server } = await view('Blocked content', (fake) => {
+      fake.on(LISTED, listed([]), listed([listedEntry('path:*/a.html')]));
+      fake.on(
+        PUT,
+        problem(400, 'bad-request'),
+        problem(412, 'precondition-failed'),
+        wrongFields({ reason: 'invalid-value' }),
+        problem(409, 'limit-reached'),
+        'lost',
+        json({}),
+      );
+    });
+    await press(user, 'Block');
+    expect(await screen.findByText('Enter what is blocked.')).toBeTruthy();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Kind' }), 'path');
+    await user.type(box('What is blocked'), ' */a.html ');
+    expect(screen.queryByText('Enter what is blocked.')).toBeNull();
+    const reason = /^Enter a reason of at most 1,000 characters/;
+    await press(user, 'Block');
+    expect(await screen.findByText(reason)).toBeTruthy();
+    await fireEvent.input(box('Reason'), { target: { value: 'x'.repeat(1001) } });
+    expect(screen.queryByText(reason)).toBeNull();
+    await press(user, 'Block');
+    expect(await screen.findByText(reason)).toBeTruthy();
+    expect(wrote(server, PUT)).toEqual([]);
+    await fireEvent.input(box('Reason'), { target: { value: 'x'.repeat(1000) } });
+    await press(user, 'Block');
+    expect(await screen.findByText(/^The server cannot use this\./)).toBeTruthy();
+    await press(user, 'Block');
+    expect(await screen.findByText('This is on the list already.')).toBeTruthy();
+    await press(user, 'Block');
+    expect(await screen.findByText(reason)).toBeTruthy();
+    await press(user, 'Block');
+    await waitFor(() => {
+      expect(alertText()).toMatch(/^The list has as many entries of this kind/);
+    });
+    await press(user, 'Block');
+    await waitFor(() => {
+      expect(alertText()).toMatch(/^The server did not answer, so/);
+    });
+    await press(user, 'Block');
+    await screen.findByRole('rowheader', { name: '*/a.html' });
+    expect(status()).toBe('path:*/a.html is on the list.');
+    expect(box('What is blocked').value).toBe('');
+    expect(box('Reason').value).toBe('');
+  });
+
+  it.each([
+    [json({}), '', 'text:evil.example is off the list.'],
+    [problem(412, 'precondition-failed'), 'changed', ''],
+    ['lost' as const, 'The server did not answer, so', ''],
+  ])('takes something off the blocklist: %#', async (answer, alert, done) => {
+    const { user } = await view('Blocked content', (server) => {
+      server.on(LISTED, listed([listedEntry('text:evil.example')]));
+      server.on('DELETE /admin/blocklist/text%3Aevil.example', answer);
+    });
+    await screen.findByRole('rowheader', { name: 'evil.example' });
+    await press(user, 'Remove text:evil.example');
+    await arrived('Take text:evil.example off the list?');
+    await press(user, 'Cancel');
+    await arrived('Blocked content');
+    await press(user, 'Remove text:evil.example');
+    await press(user, 'Remove');
+    await arrived('Blocked content');
+    expect(status()).toBe(done);
+    expect(alertText()).toContain(alert);
   });
 });

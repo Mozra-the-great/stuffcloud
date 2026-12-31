@@ -35,6 +35,8 @@ export type Stop =
   | { readonly kind: 'conflict' }
   /** There are as many as there may be. */
   | { readonly kind: 'limit' }
+  /** Something of it is on the blocklist of the server (ADR 0084). It does not say what. */
+  | { readonly kind: 'content-blocked' }
   /** The session has not confirmed its password lately. */
   | { readonly kind: 'step-up-needed' }
   | Refusal;
@@ -52,6 +54,9 @@ export function stopOf(reply: Reply | undefined): Stop {
   }
   if (isProblem(error, 'limit-reached')) {
     return { kind: 'limit' };
+  }
+  if (isProblem(error, 'content-blocked')) {
+    return { kind: 'content-blocked' };
   }
   return isProblem(error, 'step-up-required') ? { kind: 'step-up-needed' } : refusalOf(reply);
 }

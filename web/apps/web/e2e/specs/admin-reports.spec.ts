@@ -4,7 +4,7 @@ import { expectKeyboardOnly } from '../support/keyboard.ts';
 import type { MockCase } from '../support/mock-reports.ts';
 import { expectNoHorizontalScroll } from '../support/reflow.ts';
 
-// The reports about sites and the sites that a moderator took down (#55, ADR 0082), against the mocked API.
+// The reports about sites and the sites that a moderator took down (#55, ADR 0082 and 0084), against the mocked API.
 
 const alert = (page: Page): Locator => page.locator('main .k-status-message[role="alert"]');
 const status = (page: Page): Locator => page.locator('main .k-status-message[role="status"]');
@@ -40,7 +40,6 @@ const GARDEN: MockCase = {
     visibility: 'public',
     has_password: false,
     state: 'published',
-    etag: '"s1"',
   },
   reports: [
     { reason: 'phishing', note: HOSTILE, reported_at: '2026-12-20T08:00:00Z' },
@@ -90,7 +89,18 @@ test('a moderator takes a site down and releases it, with the keyboard alone', a
   await page.keyboard.press('Tab');
   await expect(page.getByRole('textbox', { name: 'Note' })).toBeFocused();
   await page.keyboard.type('a copy of a bank');
-  for (const name of ['Take the site down', 'Close without a measure', 'Back to the list']) {
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('textbox', { name: 'Message to the owner' })).toBeFocused();
+  await page.keyboard.type('Please write to us.');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('checkbox', { name: /^Nobody can publish/ })).toBeFocused();
+  for (const name of [
+    'Take the site down',
+    'Delete the site',
+    'Close without a measure',
+    'Disable the account',
+    'Back to the list',
+  ]) {
     await page.keyboard.press('Tab');
     await expect(button(page, name)).toBeFocused();
   }
@@ -113,6 +123,24 @@ test('a moderator takes a site down and releases it, with the keyboard alone', a
   await hit(page, 'Blocked sites');
   await expect(row).toContainText('bob');
   await a11y.check(page, 'blocked sites');
+  await hit(page, 'Details of the block of garden.example.org');
+  await expect(step(page, 'Block of garden.example.org')).toBeFocused();
+  await expect(page.getByRole('textbox', { name: 'Message to the owner' })).toHaveValue(
+    'Please write to us.',
+  );
+  await a11y.check(page, 'what is said about a block');
+  await attachScreenshot(page, testInfo, 'admin-block');
+  await expectNoHorizontalScroll(page);
+  await page.getByRole('textbox', { name: 'Note on an appeal' }).focus();
+  await page.keyboard.type('asked by mail');
+  await hit(page, 'Save');
+  await expect(status(page)).toHaveText('The block of garden.example.org is changed.');
+  expect(api.reports.blocks.get(7)).toEqual({
+    note: 'a copy of a bank',
+    message: 'Please write to us.',
+    appeal_note: 'asked by mail',
+    block_content: true,
+  });
   await hit(page, 'Release garden.example.org');
   await expect(step(page, 'Release garden.example.org?')).toBeFocused();
   await a11y.check(page, 'question before a site is released');
@@ -154,4 +182,122 @@ test('the area is not for a user', async ({ page, api }) => {
   api.role = 'user';
   await page.goto('/admin/reports');
   await expect(page.getByText(/^Only an admin of this server can use this area/)).toBeVisible();
+});
+
+test('a moderator reads an appeal and blocks a site without a report', async ({
+  page,
+  api,
+  a11y,
+}) => {
+  const down = { blocked_since: '2026-12-22T09:00:00Z', block_etag: '"b1"' };
+  const { site } = GARDEN;
+  if (!site) {
+    throw new Error('the case has a site');
+  }
+  api.reports.cases = [];
+  api.reports.blocked = [
+    { ...site, ...down, appealed_at: '2026-12-23T09:00:00Z' },
+    { ...site, ...down, id: 8, address: 'shed.example.org' },
+  ];
+  api.reports.appeals.set(7, { sent_at: '2026-12-23T09:00:00Z', text: HOSTILE });
+  api.reports.sites = [{ ...site, id: 9, address: 'pond.example.org' }];
+  await page.goto('/admin/reports');
+  await hit(page, 'Blocked sites');
+  const names = page.getByRole('rowheader');
+  await expect(names).toHaveText(['garden.example.org', 'shed.example.org']);
+  await page.getByRole('checkbox', { name: 'Only sites with an appeal' }).focus();
+  await page.keyboard.press('Space');
+  await expect(names).toHaveText(['garden.example.org']);
+  await a11y.check(page, 'sites with an appeal');
+  await hit(page, 'Details of the block of garden.example.org');
+  await expect(page.getByRole('heading', { name: 'Appeal of the owner' })).toBeVisible();
+  await expect(page.locator('main blockquote')).toHaveText(HOSTILE, { useInnerText: true });
+  await expect(page.locator('main blockquote *')).toHaveCount(0);
+  await a11y.check(page, 'an appeal');
+  await hit(page, 'Back to the list');
+  await hit(page, 'Block a site');
+  await expect(step(page, 'Block a site')).toBeFocused();
+  await a11y.check(page, 'a block by hand');
+  await page.keyboard.press('Tab');
+  const address = page.getByRole('textbox', { name: 'Address of the site' });
+  await expect(address).toBeFocused();
+  await page.keyboard.type('lake.example.org');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('There is no site with this address.')).toBeVisible();
+  await expect(address).toBeFocused();
+  await a11y.check(page, 'a block by hand, unknown address');
+  await address.fill('pond.example.org');
+  await page.keyboard.press('Enter');
+  await expect(status(page)).toHaveText('pond.example.org is blocked.');
+  expect(api.unknown).toEqual([]);
+});
+
+test('a moderator disables the account of an owner after a new proof', async ({
+  page,
+  api,
+  a11y,
+}) => {
+  await page.goto('/admin/reports');
+  await hit(page, 'View the reports about garden.example.org');
+  await hit(page, 'Disable the account');
+  await expect(step(page, 'Disable the account of bob?')).toBeFocused();
+  await a11y.check(page, 'question before an account is disabled');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('the third one');
+  await hit(page, 'Disable the account');
+  await expect(step(page, 'Enter your password again')).toBeVisible();
+  await a11y.check(page, 'proof before an account is disabled');
+  api.reports.fresh = true;
+  await hit(page, 'Cancel');
+  await expect(page.getByRole('textbox', { name: 'Reason' })).toHaveValue('the third one');
+  await hit(page, 'Disable the account');
+  await expect(status(page)).toHaveText('The account of bob is disabled.');
+  await hit(page, 'View the reports about garden.example.org');
+  await expect(page.getByText(/^The account of the owner was disabled on/)).toBeVisible();
+  await a11y.check(page, 'reports with a disabled account');
+  await page.getByRole('textbox', { name: 'Note' }).fill('nothing of it is wanted');
+  await hit(page, 'Delete the site');
+  await expect(step(page, 'Delete garden.example.org?')).toBeFocused();
+  await a11y.check(page, 'question before a site is deleted');
+  await hit(page, 'Delete the site');
+  await expect(status(page)).toHaveText('garden.example.org is deleted.');
+  expect(api.unknown).toEqual([]);
+});
+
+test('the list of blocked content, with the keyboard alone', async ({
+  page,
+  api,
+  a11y,
+}, testInfo) => {
+  api.reports.entries.set(`sha256:${'ab'.repeat(32)}`, 'a kit');
+  await page.goto('/admin/reports');
+  await hit(page, 'Blocked content');
+  await expect(
+    page.getByText('1 of 10,000 files, 0 of 100 file names, 0 of 50 texts.'),
+  ).toBeVisible();
+  await a11y.check(page, 'blocked content');
+  await attachScreenshot(page, testInfo, 'admin-blocklist');
+  await expectNoHorizontalScroll(page);
+  const value = page.getByRole('textbox', { name: 'What is blocked' });
+  await value.focus();
+  await page.keyboard.type('EVIL.example');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('a phishing kit');
+  await hit(page, 'Block');
+  await expect(page.getByText('The server cannot use this.')).toBeVisible();
+  await expect(value).toBeFocused();
+  await a11y.check(page, 'blocked content, wrong entry');
+  await value.fill('evil.example');
+  await page.keyboard.press('Enter');
+  await expect(status(page)).toHaveText('text:evil.example is on the list.');
+  await a11y.check(page, 'blocked content, new entry');
+  await page.getByRole('combobox', { name: 'Show' }).selectOption('text');
+  await expect(page.getByRole('rowheader')).toHaveText(['evil.example']);
+  await hit(page, 'Remove text:evil.example');
+  await expect(step(page, 'Take text:evil.example off the list?')).toBeFocused();
+  await a11y.check(page, 'question before an entry is removed');
+  await hit(page, 'Remove');
+  await expect(status(page)).toHaveText('text:evil.example is off the list.');
+  expect([...api.reports.entries.keys()]).toHaveLength(1);
+  expect(api.unknown).toEqual([]);
 });

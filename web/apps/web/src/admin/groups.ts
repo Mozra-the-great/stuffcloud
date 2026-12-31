@@ -54,6 +54,7 @@ type Lifetimes = components['schemas']['Lifetimes'];
 type TextSettings = components['schemas']['TextSettings'];
 type ArchiveSettings = components['schemas']['ArchiveSettings'];
 type AnonymousSites = components['schemas']['AnonymousSites'];
+type BlocklistLimits = components['schemas']['BlocklistLimits'];
 type Appearance = components['schemas']['Appearance'];
 
 export const SIGNUP_MODES = [
@@ -601,17 +602,59 @@ export const archives: SettingsGroup<ArchiveSettings, Record<ArchiveNumber, stri
   invalid: archivesInvalid,
 };
 
-type AnonymousLimit = keyof AnonymousSites;
-
-/** One limit of the sites without an account: 1 at least, `max` at most, `start` when nobody set one (ADR 0083). */
-export interface AnonymousField {
-  readonly name: AnonymousLimit;
+/** One limit of a group that has only such numbers: 1 at least, `max` at most, `start` when nobody set one. */
+export interface LimitField<Name extends string> {
+  readonly name: Name;
   readonly start: number;
   readonly max: number;
   readonly label: AdminKey;
   readonly hint: AdminKey;
   readonly text: AdminKey;
 }
+
+/** A settings group that has only such numbers. */
+function limitsGroup<Name extends string>(
+  limits: readonly LimitField<Name>[],
+  requests: Omit<SettingsGroup<Record<Name, number>, Record<Name, string>>['api'], 'parse'>,
+): SettingsGroup<Record<Name, number>, Record<Name, string>> {
+  /** What `of` gives for each limit. */
+  const each = <Value>(of: (field: LimitField<Name>) => Value): Record<Name, Value> =>
+    Object.fromEntries(limits.map((field) => [field.name, of(field)])) as Record<Name, Value>;
+  const invalid = each(
+    ({ max }) =>
+      () =>
+        t('admin.quotas.invalid', { max }),
+  );
+  return {
+    api: {
+      ...requests,
+      parse: (document) =>
+        limits.every(({ name }) => typeof document[name] === 'number')
+          ? each(({ name }) => document[name] as number)
+          : undefined,
+    },
+    defaults: each(({ start }) => start),
+    toDraft: (value) => each(({ name, start }) => String(value?.[name] ?? start)),
+    check: (draft) =>
+      Object.fromEntries(
+        limits
+          .filter(({ name, max }) => {
+            const number = wholeNumber(draft[name]);
+            return !(number >= 1 && number <= max);
+          })
+          .map(({ name }) => [name, invalid[name]]),
+      ),
+    toValue: (draft) => each(({ name }) => wholeNumber(draft[name])),
+    describe: (value) =>
+      value === undefined
+        ? []
+        : limits.map(({ name, label, text }) => ({ label, text: t(text, { count: value[name] }) })),
+    invalid,
+  };
+}
+
+/** One limit of the sites without an account (ADR 0083). */
+export type AnonymousField = LimitField<keyof AnonymousSites>;
 
 export const ANONYMOUS_LIMITS: readonly AnonymousField[] = [
   {
@@ -664,49 +707,47 @@ export const ANONYMOUS_LIMITS: readonly AnonymousField[] = [
   },
 ];
 
-/** What `of` gives for each limit. */
-function eachAnonymous<Value>(of: (field: AnonymousField) => Value): Record<AnonymousLimit, Value> {
-  return Object.fromEntries(ANONYMOUS_LIMITS.map((field) => [field.name, of(field)])) as Record<
-    AnonymousLimit,
-    Value
-  >;
-}
+export const anonymousSites = limitsGroup<keyof AnonymousSites>(ANONYMOUS_LIMITS, {
+  get: (client) => client.GET('/api/v1/settings/anonymous-sites'),
+  put: (client, body, params) => client.PUT('/api/v1/settings/anonymous-sites', { body, params }),
+  remove: (client, params) => client.DELETE('/api/v1/settings/anonymous-sites', { params }),
+});
 
-const anonymousInvalid = eachAnonymous(
-  ({ max }) =>
-    () =>
-      t('admin.quotas.invalid', { max }),
-);
+/** The most entries of one kind on the blocklist (ADR 0084). */
+export type BlocklistField = LimitField<keyof BlocklistLimits>;
 
-export const anonymousSites: SettingsGroup<AnonymousSites, Record<AnonymousLimit, string>> = {
-  api: {
-    get: (client) => client.GET('/api/v1/settings/anonymous-sites'),
-    put: (client, body, params) => client.PUT('/api/v1/settings/anonymous-sites', { body, params }),
-    remove: (client, params) => client.DELETE('/api/v1/settings/anonymous-sites', { params }),
-    parse: (document) =>
-      ANONYMOUS_LIMITS.every(({ name }) => typeof document[name] === 'number')
-        ? eachAnonymous(({ name }) => document[name] as number)
-        : undefined,
+export const BLOCKLIST_LIMITS: readonly BlocklistField[] = [
+  {
+    name: 'hashes',
+    start: 10_000,
+    max: 100_000,
+    label: 'admin.blocklist.hashes',
+    hint: 'admin.blocklist.hashesHint',
+    text: 'admin.quotas.filesText',
   },
-  defaults: eachAnonymous(({ start }) => start),
-  toDraft: (value) => eachAnonymous(({ name, start }) => String(value?.[name] ?? start)),
-  check: (draft) =>
-    Object.fromEntries(
-      ANONYMOUS_LIMITS.filter(({ name, max }) => {
-        const number = wholeNumber(draft[name]);
-        return !(number >= 1 && number <= max);
-      }).map(({ name }) => [name, anonymousInvalid[name]]),
-    ),
-  toValue: (draft) => eachAnonymous(({ name }) => wholeNumber(draft[name])),
-  describe: (value) =>
-    value === undefined
-      ? []
-      : ANONYMOUS_LIMITS.map(({ name, label, text }) => ({
-          label,
-          text: t(text, { count: value[name] }),
-        })),
-  invalid: anonymousInvalid,
-};
+  {
+    name: 'paths',
+    start: 100,
+    max: 1000,
+    label: 'admin.blocklist.paths',
+    hint: 'admin.blocklist.pathsHint',
+    text: 'admin.blocklist.pathsText',
+  },
+  {
+    name: 'texts',
+    start: 50,
+    max: 200,
+    label: 'admin.blocklist.texts',
+    hint: 'admin.blocklist.textsHint',
+    text: 'admin.blocklist.textsText',
+  },
+];
+
+export const blocklistLimits = limitsGroup<keyof BlocklistLimits>(BLOCKLIST_LIMITS, {
+  get: (client) => client.GET('/api/v1/settings/blocklist'),
+  put: (client, body, params) => client.PUT('/api/v1/settings/blocklist', { body, params }),
+  remove: (client, params) => client.DELETE('/api/v1/settings/blocklist', { params }),
+});
 
 /** A number typed into a field; `NaN` for anything but digits. */
 export function wholeNumber(text: string): number {

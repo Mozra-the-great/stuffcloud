@@ -57,6 +57,54 @@ test('the owner sees what the sites use, with the keyboard alone', async ({
   expect(api.unknown).toEqual([]);
 });
 
+test('the owner of a blocked site sends an appeal, with the keyboard alone', async ({
+  page,
+  api,
+  a11y,
+}, testInfo) => {
+  api.signedIn = true;
+  api.role = 'user';
+  api.ownSites = [
+    {
+      address: 'garden.example.org',
+      state: 'published',
+      usage: { bytes: 2_000_000, files: 12, folders: 3 },
+      blocked_since: '2026-12-22T09:00:00Z',
+      blocked_message: 'It asks for <b>passwords</b>.',
+    },
+  ];
+  await page.goto('/account/usage');
+  await expect(row(page, 'garden.example.org')).toContainText('Blocked');
+  await a11y.check(page, 'own usage with a blocked site');
+  await tabTo(page, button(page, 'Details of the block of garden.example.org'));
+  await page.keyboard.press('Enter');
+  await expect(step(page, 'garden.example.org is blocked')).toBeFocused();
+  await expect(page.locator('main blockquote')).toHaveText('It asks for <b>passwords</b>.');
+  await a11y.check(page, 'an own site that is blocked');
+  await attachScreenshot(page, testInfo, 'account-blocked-site');
+  await expectNoHorizontalScroll(page);
+  await page.keyboard.press('Tab');
+  const text = page.getByRole('textbox', { name: 'Why the block is wrong' });
+  await expect(text).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Enter why the block is wrong.')).toBeVisible();
+  await expect(text).toBeFocused();
+  await a11y.check(page, 'an appeal without a word');
+  await page.keyboard.type('It is the login page of my own club.');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(
+    page.getByText('The moderators have your appeal about garden.example.org.'),
+  ).toBeVisible();
+  expect(api.appeals).toEqual(['It is the login page of my own club.']);
+  await tabTo(page, button(page, 'Details of the block of garden.example.org'));
+  await page.keyboard.press('Enter');
+  await expect(page.getByText(/^You sent an appeal on/)).toBeVisible();
+  await a11y.check(page, 'an own site with an appeal');
+  expect(api.unknown).toEqual([]);
+});
+
 test('an account without sites', async ({ page, api, a11y }) => {
   api.signedIn = true;
   await page.goto('/account/usage');

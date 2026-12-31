@@ -68,7 +68,7 @@ export const en = {
   'reports.close': 'Close without a measure',
   'reports.askTakeDown': 'Take {address} down?',
   'reports.whatTakeDown':
-    'It goes offline and stays offline, whatever its owner does, until a moderator releases it. If it is deleted, nobody can take its address for 90 days, its owner neither; an admin can free it earlier. Nothing is deleted now. The reports are closed.',
+    'It goes offline and stays offline, whatever its owner does, until a moderator releases it. If it is deleted, nobody can take its address for 90 days, its owner neither; an admin can free it earlier. Nothing is deleted. The reports are closed.',
   'reports.handledAt': '{result} on {date}.',
   'reports.itsNote': 'Note: {note}',
   'reports.back': 'Back to the list',
@@ -93,6 +93,93 @@ export const en = {
   'reports.whatRelease':
     'The owner decides again whether it is online. If it was online when it was taken down, it is again at once.',
   'reports.released': '{address} is released.',
+  'reports.blocklist': 'Blocked content',
+  'reports.message': 'Message to the owner',
+  'reports.messageHint':
+    'The owner reads it next to the site, at most {max} characters. Leave it empty and they see only that the site is blocked.',
+  'reports.blockContent': 'Nobody can publish the content again',
+  'reports.blockContentHint':
+    'Up to 200 files of the site go on the list of blocked content, its pages, scripts, documents and programs first.',
+  'reports.delete': 'Delete the site',
+  'reports.askDelete': 'Delete {address}?',
+  'reports.whatDelete':
+    'All its files are gone at once, and nobody can bring them back. Nobody can take its address for 90 days. The reports are closed.',
+  'reports.noteMissing': 'Say why: a deletion needs a note.',
+  'reports.doneDeleted': '{address} is deleted.',
+  'reports.ban': 'Disable the account',
+  'reports.askBan': 'Disable the account of {login}?',
+  'reports.whatBan':
+    '{login} is signed out everywhere and cannot sign in any more, and all their sites go offline. Nothing is deleted. Only an admin can enable the account again.',
+  'reports.banReason': 'Reason',
+  'reports.banReasonHint': 'For the other moderators, at most {max} characters.',
+  'reports.banReasonMissing': 'Enter a reason.',
+  'reports.doneBanned': 'The account of {login} is disabled.',
+  'reports.notBanned':
+    'This account cannot be disabled here: it is your own, or it belongs to a moderator, an admin or a service account, or to nobody. An admin can look at it under People.',
+  'reports.banned': 'The account of the owner was disabled on {date}: {reason}',
+  'reports.appeal': 'Appeal of the owner',
+  'reports.appealAt': 'Sent on {date}',
+  'reports.appealed': 'Appeal',
+  'reports.onlyAppealed': 'Only sites with an appeal',
+  'reports.appealedEmpty': 'There is no appeal.',
+  'reports.details': 'Details',
+  'reports.detailsOne': 'Details of the block of {address}',
+  'reports.block': 'Block of {address}',
+  'reports.appealNote': 'Note on an appeal',
+  'reports.appealNoteHint':
+    'How it was decided, or what came by mail, at most {max} characters. The owner of the site does not see it.',
+  'reports.save': 'Save',
+  'reports.saved': 'The block of {address} is changed.',
+  'reports.blockNew': 'Block a site',
+  'reports.blockNewWhat':
+    'It goes offline and stays offline, whatever its owner does, until a moderator releases it.',
+  'reports.address': 'Address of the site',
+  'reports.addressHint': 'Such as garden.example.org',
+  'reports.addressMissing': 'Enter the address of the site.',
+  'reports.addressUnknown': 'There is no site with this address.',
+  'reports.alreadyBlocked': 'This site is blocked already.',
+  'reports.doneBlocked': '{address} is blocked.',
+  'blocklist.what':
+    'Nobody can publish a file that is on this list, whatever the site is called. Sites that are online stay as they are.',
+  'blocklist.counts': '{hashes}, {paths}, {texts}.',
+  'blocklist.hashes': '{count} of {most} files',
+  'blocklist.paths': '{count} of {most} file names',
+  'blocklist.texts': '{count} of {most} texts',
+  'blocklist.show': 'Show',
+  'blocklist.all': 'Everything',
+  'blocklist.kind.sha256': 'File (SHA-256)',
+  'blocklist.kind.path': 'File name',
+  'blocklist.kind.text': 'Text in a file',
+  'blocklist.entry': 'Entry',
+  'blocklist.kind': 'Kind',
+  'blocklist.reason': 'Reason',
+  'blocklist.from': 'From',
+  'blocklist.byHand': 'A moderator',
+  'blocklist.fromSite': 'Block of site {id}',
+  'blocklist.empty': 'Nothing is on the list.',
+  'blocklist.page': 'Blocked content, page {page}',
+  'blocklist.new': 'New entry',
+  'blocklist.newWhat':
+    'A text or a name that harmless files have too blocks them as well. Choose something that only the unwanted files have.',
+  'blocklist.value': 'What is blocked',
+  'blocklist.valueHint':
+    'In lower case. File: the 64 characters of its SHA-256 hash. File name: the whole path, * stands for anything, such as */wp-login.html. Text: at least 8 characters.',
+  'blocklist.valueMissing': 'Enter what is blocked.',
+  'blocklist.valueWrong':
+    'The server cannot use this. Check the kind, the length and that it is in lower case.',
+  'blocklist.reasonWrong':
+    'Enter a reason of at most {max} characters, without characters that do not show.',
+  'blocklist.add': 'Block',
+  'blocklist.added': '{entry} is on the list.',
+  'blocklist.there': 'This is on the list already.',
+  'blocklist.full':
+    'The list has as many entries of this kind as an admin allows. Remove one first.',
+  'blocklist.remove': 'Remove',
+  'blocklist.removeOne': 'Remove {entry}',
+  'blocklist.askRemove': 'Take {entry} off the list?',
+  'blocklist.whatRemove':
+    'Then it can be published again. Nothing that was refused comes back by itself.',
+  'blocklist.removed': '{entry} is off the list.',
 } as const satisfies Readonly<Record<string, Message>>;
 
 export const de: Readonly<Record<keyof typeof en, Message>> = {
@@ -160,7 +247,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'reports.close': 'Ohne Maßnahme schließen',
   'reports.askTakeDown': '{address} sperren?',
   'reports.whatTakeDown':
-    'Sie geht offline und bleibt es, egal was ihr Besitzer tut, bis ein Moderator sie freigibt. Wird sie gelöscht, bekommt 90 Tage lang niemand ihre Adresse, auch ihr Besitzer nicht; ein Admin kann sie früher freigeben. Jetzt wird nichts gelöscht. Die Meldungen werden geschlossen.',
+    'Sie geht offline und bleibt es, egal was ihr Besitzer tut, bis ein Moderator sie freigibt. Wird sie gelöscht, bekommt 90 Tage lang niemand ihre Adresse, auch ihr Besitzer nicht; ein Admin kann sie früher freigeben. Nichts wird gelöscht. Die Meldungen werden geschlossen.',
   'reports.handledAt': '{result} am {date}.',
   'reports.itsNote': 'Notiz: {note}',
   'reports.back': 'Zurück zur Liste',
@@ -186,6 +273,93 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'reports.whatRelease':
     'Der Besitzer entscheidet wieder, ob sie online ist. War sie bei der Sperre online, ist sie es sofort wieder.',
   'reports.released': '{address} ist freigegeben.',
+  'reports.blocklist': 'Gesperrte Inhalte',
+  'reports.message': 'Nachricht an den Besitzer',
+  'reports.messageHint':
+    'Der Besitzer liest sie bei der Seite, höchstens {max} Zeichen. Bleibt sie leer, sieht er nur, dass die Seite gesperrt ist.',
+  'reports.blockContent': 'Niemand kann den Inhalt wieder veröffentlichen',
+  'reports.blockContentHint':
+    'Bis zu 200 Dateien der Seite kommen auf die Liste der gesperrten Inhalte, zuerst ihre HTML-Seiten, Skripte, Dokumente und Programme.',
+  'reports.delete': 'Seite löschen',
+  'reports.askDelete': '{address} löschen?',
+  'reports.whatDelete':
+    'Alle Dateien sind sofort weg, und niemand kann sie zurückholen. 90 Tage lang bekommt niemand die Adresse. Die Meldungen werden geschlossen.',
+  'reports.noteMissing': 'Schreib, warum: Zum Löschen gehört eine Notiz.',
+  'reports.doneDeleted': '{address} ist gelöscht.',
+  'reports.ban': 'Konto sperren',
+  'reports.askBan': 'Das Konto von {login} sperren?',
+  'reports.whatBan':
+    '{login} wird überall abgemeldet und kann sich nicht mehr anmelden, und alle Seiten des Kontos gehen offline. Nichts wird gelöscht. Nur ein Admin kann das Konto wieder freigeben.',
+  'reports.banReason': 'Grund',
+  'reports.banReasonHint': 'Für die anderen Moderatoren, höchstens {max} Zeichen.',
+  'reports.banReasonMissing': 'Gib einen Grund ein.',
+  'reports.doneBanned': 'Das Konto von {login} ist gesperrt.',
+  'reports.notBanned':
+    'Dieses Konto kann hier nicht gesperrt werden: Es ist dein eigenes, oder es gehört einem Moderator, einem Admin, einem Dienst oder niemandem. Ein Admin kann es sich unter Personen ansehen.',
+  'reports.banned': 'Das Konto des Besitzers wurde am {date} gesperrt: {reason}',
+  'reports.appeal': 'Einspruch des Besitzers',
+  'reports.appealAt': 'Gesendet am {date}',
+  'reports.appealed': 'Einspruch',
+  'reports.onlyAppealed': 'Nur Seiten mit Einspruch',
+  'reports.appealedEmpty': 'Es gibt keinen Einspruch.',
+  'reports.details': 'Einzelheiten',
+  'reports.detailsOne': 'Einzelheiten zur Sperre von {address}',
+  'reports.block': 'Sperre von {address}',
+  'reports.appealNote': 'Notiz zum Einspruch',
+  'reports.appealNoteHint':
+    'Wie er entschieden wurde, oder was per Mail kam, höchstens {max} Zeichen. Der Besitzer der Seite sieht sie nicht.',
+  'reports.save': 'Speichern',
+  'reports.saved': 'Die Sperre von {address} ist geändert.',
+  'reports.blockNew': 'Eine Seite sperren',
+  'reports.blockNewWhat':
+    'Sie geht offline und bleibt es, egal was ihr Besitzer tut, bis ein Moderator sie freigibt.',
+  'reports.address': 'Adresse der Seite',
+  'reports.addressHint': 'Zum Beispiel garden.example.org',
+  'reports.addressMissing': 'Gib die Adresse der Seite ein.',
+  'reports.addressUnknown': 'Es gibt keine Seite mit dieser Adresse.',
+  'reports.alreadyBlocked': 'Diese Seite ist schon gesperrt.',
+  'reports.doneBlocked': '{address} ist gesperrt.',
+  'blocklist.what':
+    'Niemand kann eine Datei veröffentlichen, die auf dieser Liste steht, egal wie die Seite heißt. Seiten, die online sind, bleiben, wie sie sind.',
+  'blocklist.counts': '{hashes}, {paths}, {texts}.',
+  'blocklist.hashes': '{count} von {most} Dateien',
+  'blocklist.paths': '{count} von {most} Dateinamen',
+  'blocklist.texts': '{count} von {most} Texten',
+  'blocklist.show': 'Anzeigen',
+  'blocklist.all': 'Alles',
+  'blocklist.kind.sha256': 'Datei (SHA-256)',
+  'blocklist.kind.path': 'Dateiname',
+  'blocklist.kind.text': 'Text in einer Datei',
+  'blocklist.entry': 'Eintrag',
+  'blocklist.kind': 'Art',
+  'blocklist.reason': 'Grund',
+  'blocklist.from': 'Von',
+  'blocklist.byHand': 'Einem Moderator',
+  'blocklist.fromSite': 'Sperre der Seite {id}',
+  'blocklist.empty': 'Auf der Liste steht nichts.',
+  'blocklist.page': 'Gesperrte Inhalte, Seite {page}',
+  'blocklist.new': 'Neuer Eintrag',
+  'blocklist.newWhat':
+    'Ein Text oder ein Name, den auch harmlose Dateien haben, sperrt sie ebenso. Nimm etwas, das nur die unerwünschten Dateien haben.',
+  'blocklist.value': 'Was gesperrt ist',
+  'blocklist.valueHint':
+    'In Kleinbuchstaben. Datei: die 64 Zeichen ihres SHA-256-Hashes. Dateiname: der ganze Pfad, * steht für alles, zum Beispiel */wp-login.html. Text: mindestens 8 Zeichen.',
+  'blocklist.valueMissing': 'Gib ein, was gesperrt ist.',
+  'blocklist.valueWrong':
+    'Damit kann der Server nichts anfangen. Prüfe die Art, die Länge und dass alles klein geschrieben ist.',
+  'blocklist.reasonWrong':
+    'Gib einen Grund mit höchstens {max} Zeichen ein, ohne Zeichen, die man nicht sieht.',
+  'blocklist.add': 'Sperren',
+  'blocklist.added': '{entry} steht auf der Liste.',
+  'blocklist.there': 'Das steht schon auf der Liste.',
+  'blocklist.full':
+    'Auf der Liste stehen so viele Einträge dieser Art, wie ein Admin erlaubt. Entferne zuerst einen.',
+  'blocklist.remove': 'Entfernen',
+  'blocklist.removeOne': '{entry} entfernen',
+  'blocklist.askRemove': '{entry} von der Liste nehmen?',
+  'blocklist.whatRemove':
+    'Dann kann es wieder veröffentlicht werden. Was abgelehnt wurde, kommt nicht von selbst zurück.',
+  'blocklist.removed': '{entry} steht nicht mehr auf der Liste.',
 };
 
 export const messages = defineMessages(en, de, [admin]);

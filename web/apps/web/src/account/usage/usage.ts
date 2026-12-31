@@ -1,6 +1,6 @@
 import type { components } from '@stuffcloud/api-client';
 import { isRecord } from '../answers.ts';
-import { every, refusalOf, type Refusal } from '../desk/lists.ts';
+import { every, refusalOf, stopOf, timeOf, type Refusal, type Stop } from '../desk/lists.ts';
 import type { SessionStore } from '../session.ts';
 
 /** What the own sites use of the limits of the account (#50, ADR 0062): the whole, and each site. */
@@ -15,13 +15,23 @@ export const SITE_STATES = [
   'unpublished',
 ] as const satisfies readonly SiteState[];
 
+/** The longest appeal, in characters. */
+export const MAX_APPEAL = 1000;
+
 export interface OwnSite {
   /** The number that a page of the list goes on after. */
   readonly id: number;
   readonly address: string;
+  /** The zone and the name in it: how the API calls the site. */
+  readonly zone: string;
+  readonly name: string;
   readonly state: SiteState;
   /** A moderator took it down (#55): it is offline, whatever its state is. */
   readonly blocked: boolean;
+  /** What a moderator wrote about that; `undefined`: nothing. */
+  readonly message: string | undefined;
+  /** When the owner sent an appeal against it. */
+  readonly appealedAt: Date | undefined;
   /** The published version. */
   readonly files: Files;
   /** The one that is not published yet. */
@@ -102,17 +112,30 @@ function siteOf({ meta }: Readonly<Record<string, unknown>>): OwnSite | undefine
   if (!isRecord(meta)) {
     return undefined;
   }
-  const { id, address, version } = meta;
+  const { id, address, zone, name, version, blocked_message: message } = meta;
   const state = SITE_STATES.find((one) => one === meta['state']);
   const files = filesOf(meta['usage']);
   // Missing (or null) when there is none.
   const coming = isRecord(version) ? filesOf(version['usage']) : undefined;
   return isCount(id) &&
     typeof address === 'string' &&
+    typeof zone === 'string' &&
+    typeof name === 'string' &&
     state !== undefined &&
     files !== undefined &&
     isRecord(version) === (coming !== undefined)
-    ? { id, address, state, blocked: isBlocked(meta), files, version: coming }
+    ? {
+        id,
+        address,
+        zone,
+        name,
+        state,
+        blocked: isBlocked(meta),
+        message: typeof message === 'string' ? message : undefined,
+        appealedAt: timeOf(meta['appealed_at'] ?? ''),
+        files,
+        version: coming,
+      }
     : undefined;
 }
 
@@ -146,4 +169,19 @@ export async function readSites(session: SessionStore, after?: number): Promise<
     }
   }
   return refusalOf(reply);
+}
+
+/** Says something against the block of an own site. The moderators read it; the server takes one for each block. */
+export async function sendAppeal(
+  session: SessionStore,
+  { zone, name }: OwnSite,
+  text: string,
+): Promise<{ readonly kind: 'done' } | Stop> {
+  const reply = await session.write((client) =>
+    client.POST('/api/v1/sites/{domain}/{name}/appeal', {
+      params: { path: { domain: zone, name } },
+      body: { text },
+    }),
+  );
+  return isRecord(reply?.data) ? { kind: 'done' } : stopOf(reply);
 }

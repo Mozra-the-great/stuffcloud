@@ -83,6 +83,8 @@ export const en = {
   'edit.notNow':
     'Not saved: the text cannot be changed at the moment. Ask whoever gave you the link.',
   'edit.busy': 'Not saved: the text is just being published. Try again in a moment.',
+  'edit.contentBlocked':
+    'Not saved: a moderator of this server has blocked something in this text.',
 } as const satisfies Readonly<Record<string, Message>>;
 
 export const de: Readonly<Record<keyof typeof en, Message>> = {
@@ -164,6 +166,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Nicht gespeichert: Der Text lässt sich gerade nicht ändern. Frag, wer dir den Link gegeben hat.',
   'edit.busy':
     'Nicht gespeichert: Der Text wird gerade veröffentlicht. Versuch es gleich noch einmal.',
+  'edit.contentBlocked':
+    'Nicht gespeichert: Ein Moderator dieses Servers hat etwas in diesem Text gesperrt.',
 };
 
 export const messages = defineMessages(en, de, [tokens]);

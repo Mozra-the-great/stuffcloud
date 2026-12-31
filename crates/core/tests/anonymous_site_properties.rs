@@ -1,10 +1,13 @@
 //! Property tests for sites without an account (#54, ADR 0083): their end, and who counts as somebody in the local network.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use proptest::prelude::*;
 use stuffcloud_core::anonymous_sites::AnonymousSites;
-use stuffcloud_core::client_ip::{ProxyList, client_address, is_internal, on_local_network};
+use stuffcloud_core::client_ip::{
+    ProxyList, client_address, forwarded_names_local_only, is_internal, names_local_only,
+    on_local_network,
+};
 use stuffcloud_core::lifetime::{End, Lifetime, LifetimeError, Lifetimes, Preset};
 
 const DAY: i64 = 86_400_000;
@@ -85,6 +88,23 @@ proptest! {
                 prop_assert!(end.millis().is_some_and(|at| at <= after(NOW, max_days)));
             }
         }
+    }
+
+    /// A header names local clients only when each one is, however it is written, and nothing in front of a stranger makes one local.
+    #[test]
+    fn every_name_has_to_be_local(names in prop::collection::vec((address(), any::<bool>()), 1..5), junk in ".{0,20}") {
+        let shared = ProxyList::parse("100.64.0.0/10").unwrap();
+        let local = names.iter().all(|(name, _)| is_internal(*name) && !shared.contains(*name));
+        let texts: Vec<String> = names
+            .iter()
+            .map(|(name, port)| if *port { SocketAddr::new(*name, 4711).to_string() } else { name.to_string() })
+            .collect();
+        let pairs = texts.iter().map(|text| format!("for=\"{text}\";proto=https")).collect::<Vec<_>>().join(", ");
+        prop_assert_eq!(names_local_only(texts.join(", ").as_bytes()), local);
+        prop_assert_eq!(forwarded_names_local_only(pairs.as_bytes()), local);
+        let (behind, forwarded) = (format!("{junk}, 203.0.113.9"), format!("{junk}, for=203.0.113.9"));
+        prop_assert!(!names_local_only(behind.as_bytes()));
+        prop_assert!(!forwarded_names_local_only(forwarded.as_bytes()));
     }
 
     /// Nobody from the internet counts as local, and a header only ever takes the right away.

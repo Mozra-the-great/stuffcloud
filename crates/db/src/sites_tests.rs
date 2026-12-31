@@ -597,8 +597,7 @@ fn the_owner_changes_the_visibility_within_the_policy() {
     );
 }
 
-/// #54: nobody can prove yet that an anonymous site is theirs, so an anonymous caller cannot even be passed. An account
-/// does not own it either.
+/// The owner path of an anonymous site has no holder: only the key changes it (ADR 0083, `site_keys.rs`), and an account does not own it either.
 #[test]
 fn nobody_changes_an_anonymous_site() {
     let (_dir, db) = db();

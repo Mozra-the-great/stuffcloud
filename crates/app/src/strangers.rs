@@ -14,7 +14,8 @@ use std::sync::Arc;
 use axum::http::HeaderName;
 use axum::http::request::Parts;
 use stuffcloud_core::client_ip::{
-    FORWARDING_HEADERS, UNKNOWN_PROXY_MARK, client_address, line_of, network_of, on_local_network,
+    CLIENT_HEADERS, FORWARDING_HEADERS, UNKNOWN_PROXY_MARK, client_address,
+    forwarded_names_local_only, line_of, names_local_only, network_of, on_local_network,
 };
 use stuffcloud_core::throttle::Pace;
 
@@ -229,7 +230,8 @@ fn take(
 /// none either.
 ///
 /// Every header of [`FORWARDING_HEADERS`] is a doubt about a peer that is not a listed proxy. A listed one writes some of them itself and passes
-/// others on; what they mean there our Caddy says.
+/// others on; what they mean there our Caddy says. But whoever is named in one of them has to be local too: a listed proxy that sets `X-Real-IP` and
+/// passes on the `X-Forwarded-For` of the client would otherwise let everybody choose their address.
 pub(crate) fn stranger_of(state: &AppState, parts: &Parts) -> Option<Stranger> {
     let Route {
         peer,
@@ -238,9 +240,18 @@ pub(crate) fn stranger_of(state: &AppState, parts: &Parts) -> Option<Stranger> {
     } = route_of(parts);
     let has = |name: &str| parts.headers.contains_key(name);
     let forwarding = FORWARDING_HEADERS.into_iter().any(has);
+    let every = |name: &str, local: fn(&[u8]) -> bool| {
+        let mut values = parts.headers.get_all(name).iter();
+        values.all(|value| local(value.as_bytes()))
+    };
+    let named_local = CLIENT_HEADERS
+        .into_iter()
+        .all(|name| every(name, names_local_only))
+        && every("forwarded", forwarded_names_local_only);
     let (peer, trusted) = (peer?, &state.accounts().trusted_proxies);
     let local = !parts.headers.contains_key(CLOUDFLARE_CLIENT)
         && !parts.headers.contains_key(UNKNOWN_PROXY)
+        && named_local
         && on_local_network(peer, &forwarded, trusted, forwarding);
     local.then(|| {
         let address = client_address(peer, &forwarded, trusted);

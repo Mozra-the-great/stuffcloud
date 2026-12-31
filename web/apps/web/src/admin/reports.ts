@@ -359,8 +359,8 @@ export async function readBlocked(
   /** Only those whose owner has sent an appeal. */
   onlyAppealed: boolean,
 ): Promise<BlockedResult> {
-  // Stryker disable next-line ConditionalExpression: the client leaves a parameter that is undefined out of the address, so `{ after: undefined }` asks for the same
   const query = {
+    // Stryker disable next-line ConditionalExpression: the client leaves a parameter that is undefined out of the address, so `{ after: undefined }` asks for the same
     ...(after === undefined ? {} : { after }),
     ...(onlyAppealed ? { appealed: true } : {}),
   };
@@ -457,7 +457,7 @@ export async function releaseSite(
     client.DELETE('/api/v1/admin/site-blocks/{site}', {
       params: {
         path: { site: String(id) },
-        ...(blockEtag === undefined ? {} : { header: { 'If-Match': blockEtag } }),
+        header: { 'If-Match': blockEtag ?? null },
       },
     }),
   );

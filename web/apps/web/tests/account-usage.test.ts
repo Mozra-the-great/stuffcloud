@@ -214,10 +214,14 @@ describe('an appeal', () => {
   it('is known with the message of the moderator', async () => {
     const [session] = store((server) => {
       const meta = { blocked_since: SINCE, blocked_message: 'Why?', appealed_at: SINCE };
-      server.on(SITES, sites([site(1, meta)]));
+      const none = { blocked_since: SINCE, blocked_message: null, appealed_at: null };
+      server.on(SITES, sites([site(1, meta)]), sites([site(1, none)]));
     });
     await expect(readSites(session)).resolves.toMatchObject({
       items: [{ ...SITE, blocked: true, message: 'Why?', appealedAt: new Date(SINCE) }],
+    });
+    await expect(readSites(session)).resolves.toMatchObject({
+      items: [{ ...SITE, blocked: true, message: undefined, appealedAt: undefined }],
     });
   });
 

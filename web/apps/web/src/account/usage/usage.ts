@@ -132,7 +132,7 @@ function siteOf({ meta }: Readonly<Record<string, unknown>>): OwnSite | undefine
         state,
         blocked: isBlocked(meta),
         message: typeof message === 'string' ? message : undefined,
-        appealedAt: timeOf(meta['appealed_at'] ?? ''),
+        appealedAt: timeOf(meta['appealed_at']),
         files,
         version: coming,
       }

@@ -45,11 +45,11 @@ proptest! {
 
     #[test]
     fn a_pattern_matches_what_its_definition_says(
-        pattern in "[ab/*]{4,14}",
+        // At least four bytes besides `*`, at most eight `*`, and no two in a row: always an entry.
+        pattern in r"(\*?[ab/]){4,7}\*?",
         path in "[abAB]{1,6}(/[abAB]{1,6}){0,2}",
     ) {
         let key = format!("path:{pattern}");
-        prop_assume!(EntryKey::parse(&key).is_ok());
         let path = SafeRelPath::parse(&path).unwrap();
         let expected = matches(pattern.as_bytes(), path.as_ref().to_ascii_lowercase().as_bytes());
         prop_assert_eq!(only(&key).blocks_path(&path), expected);

@@ -58,7 +58,9 @@ export async function readBlocklist(
   kind: EntryKind | undefined,
 ): Promise<BlocklistResult> {
   const query = {
+    // Stryker disable next-line ConditionalExpression: the client leaves a parameter that is undefined out of the address, so `{ after: undefined }` asks for the same
     ...(after === undefined ? {} : { after }),
+    // Stryker disable next-line ConditionalExpression: the client leaves a parameter that is undefined out of the address, so `{ kind: undefined }` asks for the same
     ...(kind === undefined ? {} : { kind }),
   };
   const reply = await session.ask((client) =>

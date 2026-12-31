@@ -6,8 +6,8 @@ Domain types and validation, API building blocks. No I/O.
 
 - `anonymous_sites.rs`: what sites without an account may have and how long they last, the settings group `anonymous-sites`; ADR 0083
 - `archive_settings.rs`: what archives that become sites may take of the server, the settings group `archives`; ADR 0065
-- `blocklist.rs`: the entries of the blocklist and how paths and texts are compared, in time that is linear; the settings group
-  `blocklist`; ADR 0084
+- `blocklist.rs`: the entries of the blocklist and how paths and texts are compared, in time that is linear; ADR 0084
+- `blocklist_limits.rs`: how many entries the blocklist can have, the settings group `blocklist`; ADR 0084
 - `caddy.rs`: the text of `docker/caddy/serving.caddy`; ADR 0049
 - `content_type.rs`: which files a site may hold and as what they are served, a table of `docs/security/hosting.md`
 - `headers.rs`: the response headers of the app and of sites, a table of `docs/security/hosting.md`

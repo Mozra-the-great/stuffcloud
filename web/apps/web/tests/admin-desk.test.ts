@@ -122,6 +122,7 @@ describe('a write that did not work', () => {
     [{ kind: 'conflict' }, REFUSED, [], 0],
     [{ kind: 'limit' }, REFUSED, [], 0],
     [{ kind: 'step-up-needed' }, REFUSED, [], 0],
+    [{ kind: 'content-blocked' }, REFUSED, [], 0],
     [{ kind: 'fields', fields: new Map() }, REFUSED, [], 0],
     [{ kind: 'refused' }, REFUSED, [], 0],
     [{ kind: 'unreachable' }, /./, [], 0],

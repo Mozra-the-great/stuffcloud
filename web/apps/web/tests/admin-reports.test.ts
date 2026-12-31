@@ -28,6 +28,7 @@ import {
   removeEntry,
   type Entry as BlockedEntry,
 } from '../src/admin/reports/blocklist.ts';
+import { firstOf, refusedTexts, tooLong } from '../src/admin/reports/fields.ts';
 import {
   outcomeText,
   reasonsText,
@@ -200,6 +201,7 @@ type Entry = Readonly<Record<string, unknown>>;
 describe('what the server says', () => {
   it('is taken as it is', () => {
     expect(siteOf(site() as Entry)).toEqual(SITE);
+    expect(siteOf(site({ blocked_since: null, block_etag: null }) as Entry)).toEqual(SITE);
     expect(
       siteOf(
         site({
@@ -254,6 +256,7 @@ describe('what the server says', () => {
     { blocked_since: LAST },
     { block_etag: '"b1"' },
     { appealed_at: 'yesterday' },
+    { blocked_since: 'yesterday' },
   ])('is no site with %j', (more) => {
     expect(siteOf(site(more) as Entry)).toBeUndefined();
   });
@@ -480,12 +483,13 @@ describe('the requests', () => {
 
   it('read and write what is said about a block', async () => {
     const [session, server] = store((fake) => {
-      fake.on(BLOCK, json(blockDocument()), problem(404, 'not-found'), json({}));
+      fake.on(BLOCK, json(blockDocument()), problem(404, 'not-found'), json({}), 'lost');
       fake.on(CHANGE, json({}), problem(503, 'still-served'), problem(412, 'precondition-failed'));
       fake.on('PUT /admin/site-blocks/garden.example.org', json({}));
     });
     await expect(readBlock(session, 7)).resolves.toEqual({ kind: 'read', block: BLOCKED });
     await expect(readBlock(session, 7)).resolves.toEqual({ kind: 'gone' });
+    await expect(readBlock(session, 7)).resolves.toEqual({ kind: 'unreachable' });
     await expect(readBlock(session, 7)).resolves.toEqual({ kind: 'unreachable' });
     const text = { note: 'a', message: 'b', appealNote: 'c', blockContent: false };
     await expect(writeBlock(session, '7', '"b1"', text)).resolves.toEqual({ kind: 'done' });
@@ -529,11 +533,12 @@ describe('the requests', () => {
       fake.on(
         LISTED,
         listed([item], { next: 3 }),
-        listed([]),
+        listed([], { next: null }),
         listed([{}]),
         listed([], { counts: [{ kind: 'other', count: 1, most: 1 }] }),
         listed([], { counts: [{ kind: 'path', count: '1', most: 1 }] }),
         listed([], { counts: [{ kind: 'path', count: 1 }] }),
+        'lost',
         problem(403, 'forbidden'),
       );
       fake.on('PUT /admin/blocklist/text%3Aevil.example', json({}), problem(400, 'bad-request'));
@@ -557,6 +562,7 @@ describe('the requests', () => {
       'unreachable',
       'unreachable',
       'unreachable',
+      'unreachable',
       'forbidden',
     ] as const) {
       await expect(readBlocklist(session, undefined, undefined)).resolves.toEqual({ kind });
@@ -570,9 +576,50 @@ describe('the requests', () => {
     await expect(addEntry(session, 'x', 'why')).resolves.toEqual({ kind: 'limit' });
     const put = must(server.seen.find(({ operation }) => operation.startsWith('PUT')));
     expect(JSON.parse(put.body)).toEqual({ reason: 'why', site: null });
+    expect(put.based).toBe('new');
     await expect(removeEntry(session, entry)).resolves.toEqual({ kind: 'done' });
     await expect(removeEntry(session, entry)).resolves.toEqual({ kind: 'gone' });
     expect(server.seen.at(-1)?.based).toBe('"e1"');
+  });
+});
+
+describe('the free texts of a moderator', () => {
+  it('have a length each', () => {
+    expect(tooLong({})).toEqual({});
+    const longest = {
+      note: 'x'.repeat(1000),
+      owner_message: 'x'.repeat(500),
+      message: '\u{1f600}'.repeat(500),
+      appeal_note: 'x'.repeat(1000),
+      reason: 'x'.repeat(1000),
+    };
+    expect(tooLong(longest)).toEqual({});
+    const longer = Object.fromEntries(
+      Object.entries(longest).map(([name, text]) => [name, `${text}x`]),
+    );
+    const errors = Object.entries(tooLong(longer)).map(([name, say]) => [name, say?.()]);
+    const say = (most: string): string => `This is too long: at most ${most} characters.`;
+    expect(errors).toEqual([
+      ['note', say('1,000')],
+      ['owner_message', say('500')],
+      ['message', say('500')],
+      ['appeal_note', say('1,000')],
+      ['reason', say('1,000')],
+    ]);
+  });
+
+  it('are named when the server refuses one', () => {
+    const names = ['note', 'owner_message', 'message', 'appeal_note', 'reason'];
+    for (const name of names) {
+      const errors = must(refusedTexts(new Map([[name, 'invalid-value']])));
+      expect(Object.keys(errors)).toEqual([name]);
+      expect(errors[name]?.()).toBe(t('reports.noteWrong'));
+      expect(firstOf(errors)).toBe(name);
+    }
+    expect(refusedTexts(new Map([['take_down', 'invalid-value']]))).toBeUndefined();
+    const last = { reason: () => 'b', message: () => 'a' };
+    expect(firstOf(last)).toBe('message');
+    expect(firstOf({})).toBeUndefined();
   });
 });
 

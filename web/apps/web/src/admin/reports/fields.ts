@@ -19,7 +19,10 @@ export type TextField = keyof typeof LONGEST;
 export function tooLong(texts: Readonly<Partial<Record<TextField, string>>>): FieldErrors {
   return Object.fromEntries(
     Object.entries(LONGEST)
-      .filter(([name, max]) => [...(texts[name as TextField] ?? '')].length > max)
+      .filter(([name, max]) => {
+        const text = texts[name as TextField];
+        return text !== undefined && Array.from(text).length > max;
+      })
       .map(([name, max]) => [name, (): string => t('reports.noteLong', { max })]),
   );
 }

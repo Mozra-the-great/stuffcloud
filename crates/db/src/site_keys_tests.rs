@@ -437,6 +437,17 @@ fn a_reported_site_keeps_its_place_after_its_deletion() {
         "{released:?}"
     );
     taken(0, NOW);
+
+    // One that is deleted while a report waits, and taken down after that (ADR 0084): one place, as long as the name is held.
+    let four = scene.site(4, NOW);
+    let fourth = scene.get(four).unwrap().name;
+    report(&scene, 4, &fourth);
+    delete(four);
+    taken(1, NOW);
+    handle(5, true);
+    taken(1, NOW);
+    taken(1, NOW + held - 1);
+    taken(0, NOW + held);
 }
 
 /// The place is taken in the transaction that counts.

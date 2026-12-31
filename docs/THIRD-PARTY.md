@@ -375,14 +375,14 @@ come from neither package manager are in
 | @types/estree | 1.0.10 | MIT | [npm](https://www.npmjs.com/package/@types/estree/v/1.0.10) |
 | @types/node | 24.19.5 | MIT | [npm](https://www.npmjs.com/package/@types/node/v/24.19.5) |
 | @types/trusted-types | 2.0.7 | MIT | [npm](https://www.npmjs.com/package/@types/trusted-types/v/2.0.7) |
-| @typescript-eslint/types | 8.76.0 | MIT | [npm](https://www.npmjs.com/package/@typescript-eslint/types/v/8.76.0) |
+| @typescript-eslint/types | 8.77.0 | MIT | [npm](https://www.npmjs.com/package/@typescript-eslint/types/v/8.77.0) |
 | acorn | 8.19.0 | MIT | [npm](https://www.npmjs.com/package/acorn/v/8.19.0) |
 | aria-query | 5.3.1 | Apache-2.0 | [npm](https://www.npmjs.com/package/aria-query/v/5.3.1) |
 | axobject-query | 4.1.0 | Apache-2.0 | [npm](https://www.npmjs.com/package/axobject-query/v/4.1.0) |
 | clsx | 2.1.1 | MIT | [npm](https://www.npmjs.com/package/clsx/v/2.1.1) |
 | devalue | 6.0.4 | MIT | [npm](https://www.npmjs.com/package/devalue/v/6.0.4) |
 | diff | 9.0.0 | BSD-3-Clause | [npm](https://www.npmjs.com/package/diff/v/9.0.0) |
-| dompurify | 3.5.1 | (MPL-2.0 OR Apache-2.0) | [npm](https://www.npmjs.com/package/dompurify/v/3.5.1) |
+| dompurify | 3.5.2 | (MPL-2.0 OR Apache-2.0) | [npm](https://www.npmjs.com/package/dompurify/v/3.5.2) |
 | esm-env | 1.2.2 | MIT | [npm](https://www.npmjs.com/package/esm-env/v/1.2.2) |
 | esrap | 2.4.2 | MIT | [npm](https://www.npmjs.com/package/esrap/v/2.4.2) |
 | flatbuffers | 25.9.23 | Apache-2.0 | [npm](https://www.npmjs.com/package/flatbuffers/v/25.9.23) |
@@ -392,7 +392,7 @@ come from neither package manager are in
 | locate-character | 3.0.0 | MIT | [npm](https://www.npmjs.com/package/locate-character/v/3.0.0) |
 | long | 5.3.2 | Apache-2.0 | [npm](https://www.npmjs.com/package/long/v/5.3.2) |
 | magic-string | 0.30.21 | MIT | [npm](https://www.npmjs.com/package/magic-string/v/0.30.21) |
-| marked | 18.4.2 | MIT | [npm](https://www.npmjs.com/package/marked/v/18.4.2) |
+| marked | 18.4.4 | MIT | [npm](https://www.npmjs.com/package/marked/v/18.4.4) |
 | onnxruntime-common | 1.31.1 | MIT | [npm](https://www.npmjs.com/package/onnxruntime-common/v/1.31.1) |
 | onnxruntime-web | 1.31.1 | MIT | [npm](https://www.npmjs.com/package/onnxruntime-web/v/1.31.1) |
 | openapi-fetch | 0.17.0 | MIT | [npm](https://www.npmjs.com/package/openapi-fetch/v/0.17.0) |

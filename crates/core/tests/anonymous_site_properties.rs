@@ -97,10 +97,11 @@ proptest! {
         let field = hops.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
         let fields: Vec<&[u8]> = if hops.is_empty() { Vec::new() } else { vec![field.as_bytes()] };
         let trusted = ProxyList::parse("192.0.2.10").unwrap();
+        let shared = ProxyList::parse("100.64.0.0/10").unwrap();
         for list in [ProxyList::default(), trusted.clone()] {
             if on_local_network(peer, &fields, &list, !hops.is_empty()) {
                 prop_assert!(hops.is_empty(), "nobody on the list forwarded this");
-                prop_assert!(is_internal(peer));
+                prop_assert!(is_internal(peer) && !shared.contains(peer));
             }
         }
         let proxy: IpAddr = "192.0.2.10".parse().unwrap();
@@ -108,7 +109,8 @@ proptest! {
         if on_local_network(from, &fields, &trusted, true) {
             prop_assert_eq!(from, proxy);
             prop_assert_eq!(hops.len(), 1);
-            prop_assert!(is_internal(client_address(from, &fields, &trusted)));
+            let client = client_address(from, &fields, &trusted);
+            prop_assert!(is_internal(client) && !shared.contains(client));
         }
     }
 }

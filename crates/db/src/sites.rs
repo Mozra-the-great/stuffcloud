@@ -47,7 +47,7 @@ use crate::app_addresses::former_hosts;
 use crate::auth::read_user;
 use crate::hosting_periods::{HostingLoss, loss_of};
 use crate::routes::answers_for_routes;
-use crate::site_life::{SiteStep, hosting_usage};
+use crate::site_life::SiteStep;
 use crate::site_reports::has_open_case;
 use crate::site_texts::pictures_allowed;
 use crate::store::{self, Change, Preconditions, WriteContext, audit, etag_for, finish};
@@ -82,7 +82,8 @@ pub struct Site {
     /// Its last change.
     pub updated_at: i64,
     /// When it was published for the first time; `None`: never. It never changes again, whatever happens to
-    /// the content, the visibility, the zone or the account.
+    /// the content, the visibility, the zone or the account. For a site without an account it is there as soon as the site is no draft any
+    /// more, also when somebody took it offline before it was online: its time counts from here (ADR 0083).
     pub first_published_at: Option<i64>,
     /// Until when the name was held for the owner when the site was made; `None`: it was not.
     pub name_held_until: Option<i64>,
@@ -887,6 +888,25 @@ pub(crate) fn names_of(
     )?)
 }
 
+/// How many places the sites without an account take up at `now`: the sites, the names that are held after one of them, as with
+/// [`names_of`], and the deleted ones that an open case is about. Otherwise somebody could make a site, report it, delete it and begin again,
+/// and fill the list of the moderators. A name with a case counts once.
+fn anonymous_names(conn: &Connection, now: i64) -> Result<u32, DbError> {
+    Ok(conn.query_row(
+        "SELECT (SELECT count(*) FROM sites WHERE owner_id IS NULL)
+              + (SELECT count(*) FROM (
+                     SELECT name || '.' || site_base FROM site_name_holds
+                     WHERE anonymous = 1 AND held_until > ?1
+                       AND EXISTS (SELECT 1 FROM zones WHERE zones.site_base = site_name_holds.site_base)
+                     UNION
+                     SELECT address FROM report_cases
+                     WHERE owner_id IS NULL AND handled_at IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM sites WHERE sites.id = report_cases.site_id)))",
+        [now],
+        |row| row.get(0),
+    )?)
+}
+
 /// How long sites live.
 pub(crate) fn lifetimes(conn: &Connection) -> Result<Lifetimes, DbError> {
     group(
@@ -1094,7 +1114,7 @@ pub(crate) fn create_in(
         }
     } else {
         let most = anonymous_sites(tx)?.sites;
-        if hosting_usage(tx, None)?.sites >= u64::from(most) {
+        if anonymous_names(tx, ctx.now)? >= most {
             return Ok(SiteCreation::TooManyAnonymous(most));
         }
     }
@@ -1162,11 +1182,11 @@ pub(crate) fn delete_in(
 ) -> Result<(), DbError> {
     if let Some((until, owner_id)) = hold_after(tx, site, ctx.now)? {
         let _rows = tx.execute(
-            "INSERT INTO site_name_holds (site_base, name, owner_id, held_until)
-             SELECT z.site_base, s.name, ?3, ?2
+            "INSERT INTO site_name_holds (site_base, name, owner_id, held_until, anonymous)
+             SELECT z.site_base, s.name, ?3, ?2, s.owner_id IS NULL
              FROM sites s JOIN zones z ON z.id = s.zone_id WHERE s.id = ?1
              ON CONFLICT (site_base, name) DO UPDATE
-             SET owner_id = excluded.owner_id, held_until = excluded.held_until",
+             SET owner_id = excluded.owner_id, held_until = excluded.held_until, anonymous = excluded.anonymous",
             params![site.id, until, owner_id],
         )?;
     }

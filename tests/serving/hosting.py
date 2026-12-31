@@ -17,7 +17,7 @@ from collections.abc import Callable
 from typing import Any
 
 from edge import GROUP, Edge
-from harness import APP_HOST, APP_ORIGIN, BASE, REPO, Answer, Stack, ask, free_ports
+from harness import APP_HOST, APP_ORIGIN, BASE, OUTER_PROXY, REPO, Answer, Stack, ask, free_ports
 
 ZONE: dict[str, object] = {
     "sub_level": None, "enabled": True, "hosting_roles": ["user", "moderator", "admin"], "hosting_accounts": None,
@@ -52,7 +52,7 @@ class App:
             "STUFFCLOUD_DATA_DIR": str(self.data),
             "STUFFCLOUD_SITES_DIR": str(self.stack.files),
             "STUFFCLOUD_ROUTES_DIR": str(self.stack.routes),
-            "STUFFCLOUD_TRUSTED_PROXIES": "127.0.0.1",
+            "STUFFCLOUD_TRUSTED_PROXIES": f"127.0.0.1,{OUTER_PROXY}",
         }
         self.directories = [self.data, self.stack.files, self.stack.routes]
         if edge:

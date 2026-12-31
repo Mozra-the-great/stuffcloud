@@ -206,18 +206,15 @@ pub(crate) fn grant(
 /// The end that somebody with the key of a site gives it at `now` (ADR 0083). Without a `lifetime` it is the default of the server, cut to
 /// what is left of the time of the site.
 ///
-/// The time counts from when the site was first online. One that was taken offline before that has only the time since it was made, so
-/// that it is not kept for good either.
+/// The time counts from [`Site::first_published_at`], which such a site also gets when it is taken offline while it is published for the first
+/// time. Otherwise it would begin when the site is put up, up to a whole time later.
 fn keyed_end(
     conn: &Connection,
     site: &Site,
     lifetime: Option<Lifetime>,
     now: i64,
 ) -> Result<Result<End, LifetimeError>, DbError> {
-    let since = site
-        .first_published_at
-        .or_else(|| (site.state != SiteState::Draft).then_some(site.created_at));
-    Ok(anonymous_sites(conn)?.end(&lifetimes(conn)?, lifetime, since, now))
+    Ok(anonymous_sites(conn)?.end(&lifetimes(conn)?, lifetime, site.first_published_at, now))
 }
 
 /// The audit action of a transition; `None` for a start or an attempt, which only the version on its way in takes part in. An
@@ -278,7 +275,9 @@ pub(crate) fn step(
         Event::FinishPublish | Event::DropVersion | Event::FailFilling
     );
     if noted || of_site(before) != of_site(after) {
-        // The first time it is online counts for its name (ADR 0055).
+        // The first time it is online counts for its name (ADR 0055). Without an account its time begins, also when it is offline (ADR 0083).
+        let begun =
+            after.is_served() || (site.owner_id.is_none() && after.state != SiteState::Draft);
         let _rows = tx.execute(
             "UPDATE sites SET state = ?2, expires_at = ?3, grace_from = ?4, updated_at = ?5,
                     first_published_at = coalesce(first_published_at, CASE WHEN ?6 THEN ?5 END)
@@ -289,7 +288,7 @@ pub(crate) fn step(
                 after.expires_at,
                 after.grace_from,
                 ctx.now,
-                after.is_served()
+                begun
             ],
         )?;
     }

@@ -550,8 +550,8 @@ Authentication
   of the clock is over (ADR 0005, addendum of 2026-12-25).
   The client gets the CSRF token from `GET /api/v1/auth/session` and sends
   it as `X-CSRF-Token`; requests with a well-formed `Authorization: Bearer` header (tokens) are
-  not cookie authenticated and skip these checks; `Authorization: EditLink` (the edit link of a text, ADR 0069) is not
-  cookie authenticated either, but keeps them; any other `Authorization` scheme is ignored
+  not cookie authenticated and skip these checks; `Authorization: EditLink` (the edit link of a text, ADR 0069) and
+  `Authorization: SiteKey` (the key of a site without an account, ADR 0083) are not cookie authenticated either, but keep them; any other `Authorization` scheme is ignored
   (the request is handled as if it had none), and a malformed `Bearer` one is refused with 401 (ADR 0005,
   addenda A-02 and #134). API tokens for the CLI and automation (hashed at
   rest, scoped incl. admin scopes, revocable; A-08, ADR 0023) and service accounts without
@@ -701,7 +701,7 @@ Rules
 The limits of accounts are the settings group `quotas`; 1 MB is 1 000 000 bytes. An admin can give one account more or less of each
 (`/admin/users/{login}/limits`, ADR 0053 and 0061). A change holds at once and deletes nothing: an account above a limit keeps what it has and adds nothing. New versions count until they are published or dropped. In the total
 storage every file and every directory counts 4 096 bytes on top of its content, so empty files are not free. The
-limits of sites without an account are the settings group `anonymous-sites`, and those of accounts do not count for them. One that is never published is deleted after a day, and one that is over a day after its end ([ADR 0083](adr/0083-sites-without-an-account.md)).
+limits of sites without an account are the settings group `anonymous-sites`, and those of accounts do not count for them. A deleted one that an open report is about still counts in their number. One that is never published is deleted after a day, and one that is over a day after its end ([ADR 0083](adr/0083-sites-without-an-account.md)).
 
 Rate limits per IP (in memory, not persisted) and per account. An account makes 20 sites at once, then one a minute. Its other changes
 of sites have a pace too (300 at once, then 2 a minute), and so have its files and directories (90 000 at once, then 10 a second). An archive begins when one file could be sent and is not stopped

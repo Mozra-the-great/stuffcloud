@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 from harness import (
-    APP_HOST, APP_ORIGIN, BASE, CONNECTOR, REPO, TUNNEL_NAME, Answer, Listener, Row, Stack, Stub, adapted, ask, content_types, header_set,
+    APP_HOST, APP_ORIGIN, BASE, CONNECTOR, OUTER_PROXY, REPO, TUNNEL_NAME, Answer, Listener, Row, Stack, Stub, adapted, ask, content_types, header_set,
     tags,
 )
 
@@ -316,6 +316,54 @@ class ConversionTest(ServingTest):
                 self.assertEqual(script.status, 200)
                 self.assertEqual(script.get("Content-Type"), f"text/{'plain' if text else 'javascript'}; charset=utf-8")
                 self.assertEqual(script.get("X-Content-Type-Options"), "nosniff")
+
+
+class ProxyInFrontTest(ServingTest):
+    """What `app` is told about another proxy in front of the LAN listener. By the address alone everybody behind it would look like a client
+    in the local network (ADR 0083)."""
+    MARK = "X-Stuffcloud-Unknown-Proxy"
+    CLIENT = "192.0.2.66"
+    HEADERS = (
+        "X-Forwarded-For", "Forwarded", "X-Real-Ip", "True-Client-Ip", "X-Client-Ip", "X-Original-Forwarded-For", "X-Forwarded-Host",
+        "X-Forwarded-Port", "X-Forwarded-Proto", "X-Forwarded-Server", "Via",
+    )
+
+    def told(self, headers: dict[str, str], source: str = "127.0.0.1") -> tuple[str | None, str | None]:
+        """The mark, and who the client is."""
+        before = len(self.stack.app.received)
+        self.assertEqual(ask(self.stack.lan, APP_HOST, "/api/v1/any", headers=headers, source=source).status, 200)
+        self.assertEqual(len(self.stack.app.received), before + 1)
+        received = self.stack.app.received[-1]
+        return received.get(self.MARK), received.get("X-Forwarded-For")
+
+    def test_a_client_that_comes_by_itself_has_no_mark(self) -> None:
+        for headers in ({}, {self.MARK: "1"}, {self.MARK: ""}, {"User-Agent": "any", "X-Any": "1"}):
+            with self.subTest(headers=headers):
+                self.assertEqual(self.told(headers), (None, "127.0.0.1"))
+
+    def test_a_proxy_that_caddy_does_not_know_has_the_mark(self) -> None:
+        for name in self.HEADERS:
+            for value in (self.CLIENT, ""):
+                # A header that is named in `Connection` does not reach `app`. The mark does.
+                for more in ({}, {self.MARK: "0"}, {"Connection": f"{self.MARK}, {name}"}):
+                    with self.subTest(name=name, value=value, more=more):
+                        # Caddy drops the name of the client: this is why there is a mark.
+                        self.assertEqual(self.told({name: value, **more}), ("1", "127.0.0.1"))
+
+    def test_a_trusted_proxy_that_names_its_client_has_no_mark(self) -> None:
+        for more in ({}, {self.MARK: "1"}, {name: "any" for name in self.HEADERS[1:]}):
+            with self.subTest(more=more):
+                told = self.told({"X-Forwarded-For": self.CLIENT, **more}, OUTER_PROXY)
+                self.assertEqual(told, (None, f"{self.CLIENT}, {OUTER_PROXY}"))
+
+    def test_a_trusted_proxy_that_names_nobody_has_the_mark(self) -> None:
+        for name in self.HEADERS[1:]:
+            with self.subTest(name=name):
+                self.assertEqual(self.told({name: self.CLIENT}, OUTER_PROXY), ("1", OUTER_PROXY))
+
+    def test_without_a_header_an_entered_address_is_a_client_like_any_other(self) -> None:
+        """Whoever enters the whole local network in `trusted_proxies` has its clients there. A proxy is in the list of `app` too, which refuses it."""
+        self.assertEqual(self.told({}, OUTER_PROXY), (None, OUTER_PROXY))
 
 
 class ListenerTest(ServingTest):

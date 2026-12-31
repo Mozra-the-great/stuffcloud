@@ -29,6 +29,27 @@
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+/// What a proxy writes on a request that it passes on. No browser and no program sends one of them by itself, so whoever does is a proxy, or
+/// says so. The names are in lower case.
+pub const FORWARDING_HEADERS: [&str; 11] = [
+    "x-forwarded-for",
+    "forwarded",
+    "x-real-ip",
+    "true-client-ip",
+    "x-client-ip",
+    "x-original-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-port",
+    "x-forwarded-proto",
+    "x-forwarded-server",
+    "via",
+];
+
+/// What our Caddy writes on a request for the app when another proxy that it does not know, or that does not say whom it speaks for, stands in
+/// front of it (`crate::caddy`). Caddy drops the `X-Forwarded-For` of such a proxy and names the proxy itself, so nothing else tells the app.
+/// One that a client sends is removed there. It only ever takes a right away. In lower case.
+pub const UNKNOWN_PROXY_MARK: &str = "x-stuffcloud-unknown-proxy";
+
 /// An address block: an address and a prefix length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Block {
@@ -237,6 +258,14 @@ pub fn network_of(address: IpAddr) -> IpAddr {
     }
 }
 
+/// Whether an address is in the shared space of RFC 6598 (`100.64.0.0/10`), which providers put their customers in. Overlay networks use it too.
+fn is_shared(address: IpAddr) -> bool {
+    matches!(canonical(address), IpAddr::V4(v4) if {
+        let [first, second, ..] = v4.octets();
+        first == 100 && (second & 0b1100_0000) == 0b0100_0000
+    })
+}
+
 /// Whether an address belongs to a local network rather than to the internet: loopback,
 /// private (RFC 1918), shared (RFC 6598, `100.64.0.0/10`), link-local, and for IPv6 unique local
 /// (`fc00::/7`) and link-local (`fe80::/10`) addresses. An IPv4-mapped address counts as its
@@ -245,11 +274,7 @@ pub fn network_of(address: IpAddr) -> IpAddr {
 pub fn is_internal(address: IpAddr) -> bool {
     match canonical(address) {
         IpAddr::V4(v4) => {
-            let [first, second, ..] = v4.octets();
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || (first == 100 && (second & 0b1100_0000) == 0b0100_0000)
+            v4.is_loopback() || v4.is_private() || v4.is_link_local() || is_shared(address)
         }
         IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
     }
@@ -281,11 +306,12 @@ pub fn unlisted_proxy(
 }
 
 /// Whether a request surely comes from a local network, without a proxy in between that the operator did not name. The arguments are
-/// those of [`unlisted_proxy`].
+/// those of [`unlisted_proxy`]; `forwarding` may count more headers than those two ([`FORWARDING_HEADERS`]).
 ///
 /// It is for what is open to everybody in the local network and to nobody else (ADR 0083), so every doubt means no: a client with an
 /// address of the internet, a proxy that is not on the list, a header that names further hops, and no list although something was
-/// forwarded. A peer in the local network that forwards nothing is a client there, also without a list.
+/// forwarded. So does an address that providers share among their customers (`100.64.0.0/10`), although [`is_internal`] counts it.
+/// A peer in the local network that forwards nothing is a client there, also without a list.
 #[must_use]
 pub fn on_local_network(
     peer: IpAddr,
@@ -298,7 +324,8 @@ pub fn on_local_network(
     } else {
         unlisted_proxy(peer, forwarded_for, trusted, forwarding)
     };
-    !doubtful && is_internal(client_address(peer, forwarded_for, trusted))
+    let client = client_address(peer, forwarded_for, trusted);
+    !doubtful && is_internal(client) && !is_shared(client)
 }
 
 /// The throttle key of a client address: IPv4 as it is, IPv6 by its /64.
@@ -361,7 +388,16 @@ mod tests {
             assert!(!local(peer, &[b"192.168.1.9"], &nobody, true), "{peer}");
             assert!(!local(peer, &[], &nobody, true), "{peer}");
         }
-        for peer in ["203.0.113.5", "2001:db8::1", "0.0.0.0", "::"] {
+        for peer in [
+            "203.0.113.5",
+            "2001:db8::1",
+            "0.0.0.0",
+            "::",
+            // Providers share these among their customers.
+            "100.64.0.0",
+            "100.127.255.255",
+            "::ffff:100.64.0.1",
+        ] {
             assert!(!local(peer, &[], &nobody, false), "{peer}");
         }
 
@@ -371,6 +407,7 @@ mod tests {
         assert!(through(&[b"fd00::9"]));
         assert!(!through(&[b"203.0.113.5"]));
         assert!(!through(&[b"2001:db8::1"]));
+        assert!(!through(&[b"100.64.0.1"]));
         // The proxy names nobody, garbage, itself, or somebody who forwarded too.
         assert!(!through(&[]));
         assert!(!through(&[b"unknown"]));

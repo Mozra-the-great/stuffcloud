@@ -13,7 +13,9 @@ use std::sync::Arc;
 
 use axum::http::HeaderName;
 use axum::http::request::Parts;
-use stuffcloud_core::client_ip::{client_address, line_of, network_of, on_local_network};
+use stuffcloud_core::client_ip::{
+    FORWARDING_HEADERS, UNKNOWN_PROXY_MARK, client_address, line_of, network_of, on_local_network,
+};
 use stuffcloud_core::throttle::Pace;
 
 use crate::accounts::{REASON_NOT_LOCAL, Route, route_of};
@@ -27,6 +29,9 @@ use crate::tokens::TokenPaces;
 /// What Cloudflare puts on every request that comes through it, also through a tunnel. Its connector stands in the local network, so without this
 /// a visitor from the internet would look like a client there when a trusted proxy names the connector.
 const CLOUDFLARE_CLIENT: HeaderName = HeaderName::from_static("cf-connecting-ip");
+
+/// What our Caddy says of a request that another proxy sent it ([`UNKNOWN_PROXY_MARK`]).
+const UNKNOWN_PROXY: HeaderName = HeaderName::from_static(UNKNOWN_PROXY_MARK);
 
 const fn pace(interval_ms: i64, burst: i64) -> Pace {
     Pace {
@@ -222,14 +227,20 @@ fn take(
 
 /// Whoever sends the request, when they are in the local network for sure; `None`: they are not, or nobody can say. A request without a peer has
 /// none either.
+///
+/// Every header of [`FORWARDING_HEADERS`] is a doubt about a peer that is not a listed proxy. A listed one writes some of them itself and passes
+/// others on; what they mean there our Caddy says.
 pub(crate) fn stranger_of(state: &AppState, parts: &Parts) -> Option<Stranger> {
     let Route {
         peer,
         forwarded,
-        forwarding,
+        forwarding: _of_two_headers,
     } = route_of(parts);
+    let has = |name: &str| parts.headers.contains_key(name);
+    let forwarding = FORWARDING_HEADERS.into_iter().any(has);
     let (peer, trusted) = (peer?, &state.accounts().trusted_proxies);
     let local = !parts.headers.contains_key(CLOUDFLARE_CLIENT)
+        && !parts.headers.contains_key(UNKNOWN_PROXY)
         && on_local_network(peer, &forwarded, trusted, forwarding);
     local.then(|| {
         let address = client_address(peer, &forwarded, trusted);

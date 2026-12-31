@@ -7,6 +7,7 @@ use stuffcloud_core::body::canonical;
 use stuffcloud_core::hosting::HostingDenial;
 use stuffcloud_core::lifetime::{Lifetime, LifetimeError, Preset};
 use stuffcloud_core::session::{Role, UserKind};
+use stuffcloud_core::site_report::{Reason, Report, ReportId};
 use stuffcloud_core::site_request::SiteQuery;
 use stuffcloud_core::site_state::{Refusal, SiteState};
 use stuffcloud_core::subdomain::Subdomain;
@@ -15,8 +16,9 @@ use stuffcloud_core::zone::Zone;
 use super::*;
 use crate::tests::database_proptest;
 use crate::{
-    Change, Credential, CredentialKind, Preconditions, Site, SiteHolder, SiteOwner, SiteStep,
-    SiteUsage, UploadRequest, UploadRoom, Whose, edit_links::edit_link_actor,
+    CaseStep, Change, Credential, CredentialKind, NameRelease, NameReleased, Preconditions, Site,
+    SiteHolder, SiteOwner, SiteStep, SiteUsage, UploadRequest, UploadRoom, Whose,
+    edit_links::edit_link_actor,
 };
 
 const NOW: i64 = 1_800_000_000_000;
@@ -35,6 +37,13 @@ fn ctx(now: i64) -> WriteContext {
         now,
         actor: Some(ANONYMOUS_ACTOR.to_owned()),
         dry_run: false,
+    }
+}
+
+fn dry(now: i64) -> WriteContext {
+    WriteContext {
+        dry_run: true,
+        ..ctx(now)
     }
 }
 
@@ -318,6 +327,111 @@ fn all_of_them_share_a_number_that_accounts_have_nothing_to_do_with() {
     let _third = scene.site(3, NOW);
 }
 
+/// One report about the site `name` of the zone `example.org`.
+fn report(scene: &Scene, number: i64, name: &str) {
+    let about = Report {
+        host: format!("{name}.example.org"),
+        reason: Reason::Phishing,
+        note: String::new(),
+        at: NOW,
+    };
+    let id = ReportId::from_bytes(i128::from(number).to_be_bytes());
+    let _taken = scene.db.take_report(id, &about, NOW).unwrap();
+}
+
+/// To make a site, report it, delete it and begin again fills the list of the moderators no further than the limit.
+#[test]
+fn a_reported_site_keeps_its_place_after_its_deletion() {
+    let scene = Scene::new();
+    let db = &scene.db;
+    let at_most = |sites| {
+        scene.settings(&AnonymousSites {
+            sites,
+            ..AnonymousSites::default()
+        });
+    };
+    // Whether there is room for one more, at a time.
+    let taken = |taken: u32, now: i64| {
+        at_most(taken.max(1));
+        let full = SiteCreation::TooManyAnonymous(taken);
+        assert_eq!(scene.create(31, &dry(now)) == full, taken > 0, "{taken}");
+        at_most(taken + 1);
+        let room = scene.create(31, &dry(now));
+        assert!(matches!(room, SiteCreation::Created { .. }), "{room:?}");
+        at_most(10);
+    };
+    let none = Preconditions::default();
+    at_most(10);
+    let handle = |case, block| {
+        let handled = db.handle_case(case, &none, (block, ""), &ctx(NOW)).unwrap();
+        assert!(matches!(handled, CaseStep::Done(_)), "{handled:?}");
+    };
+    let delete = |id| {
+        let step = db.delete_site(id, Whose::Everybody, &ctx(NOW)).unwrap();
+        assert!(
+            matches!(step, SiteStep::Done(Change::Deleted, _)),
+            "{step:?}"
+        );
+    };
+
+    // Sites of accounts are none of these, blocked and reported or not.
+    for (number, name, case) in [(101, "blocked", 1), (102, "reported", 2)] {
+        let id = scene.of_alice(name, NOW);
+        report(&scene, number, name);
+        if name == "blocked" {
+            handle(case, true);
+        }
+        delete(id);
+    }
+    taken(0, NOW);
+
+    // While it is there it counts once, reported or not.
+    let one = scene.site(1, NOW);
+    let first = scene.get(one).unwrap().name;
+    report(&scene, 1, &first);
+    report(&scene, 2, &first);
+    taken(1, NOW);
+    // Its name and its case are one place.
+    delete(one);
+    taken(1, NOW);
+    // The name can be had again, and the case is still open.
+    let held = 90 * DAY;
+    taken(1, NOW + held);
+    // The case is dealt with, and the name is still held.
+    handle(3, false);
+    taken(1, NOW + held - 1);
+    taken(0, NOW + held);
+
+    // One that was blocked.
+    let two = scene.site(2, NOW);
+    let second = scene.get(two).unwrap().name;
+    report(&scene, 3, &second);
+    handle(4, true);
+    taken(2, NOW);
+    delete(two);
+    taken(2, NOW);
+    // One without a report is gone at once.
+    let three = scene.site(3, NOW);
+    taken(3, NOW);
+    delete(three);
+    taken(2, NOW);
+    // An admin gives the names back.
+    for name in [&first, &second] {
+        let release = NameRelease {
+            zone: &org(),
+            name,
+            app_host: APP,
+            former_app: false,
+        };
+        let released = db.release_name(&release, &ctx(NOW)).unwrap();
+        assert!(
+            matches!(released, NameReleased::Released(_)),
+            "{released:?}"
+        );
+    }
+    taken(0, NOW);
+}
+
 /// The place is taken in the transaction that counts.
 #[test]
 fn two_at_once_do_not_both_get_the_last_place() {
@@ -521,6 +635,75 @@ fn no_end_is_later_than_the_time_of_the_site() {
     assert_eq!(scene.begin(id, 4, None, most), late);
 }
 
+/// Nobody gets a second period by taking the site offline while it is published for the first time, and putting it up at the end of it.
+#[test]
+fn a_site_that_was_put_up_late_has_no_second_period() {
+    let begun = NOW + HOUR;
+    let most = begun + 30 * DAY;
+    let scene = Scene::new();
+    let db = &scene.db;
+    let id = scene.site(1, NOW);
+    let key = SiteHolder::Key(id);
+    let _begun = done(Ok(scene.begin(id, 1, None, begun)));
+    let _stopped = done(db.take_site_down(id, key.whose(), &ctx(begun)));
+    let _stored = done(db.finish_publish(id, &draft(1), &USAGE, &ctx(begun)));
+    let end = most - HOUR;
+    let up = done(db.put_site_up(id, key, &ctx(end)));
+    assert_eq!(
+        (up.state, up.first_published_at),
+        (SiteState::Published, Some(begun))
+    );
+    let until = |at| db.set_lifetime(id, Lifetime::Until(at), key, &ctx(end));
+    let late = SiteStep::Lifetime(LifetimeError::TooLateWithoutAccount(30));
+    assert_eq!(until(most + 1).unwrap(), late);
+    assert_eq!(done(until(most - 1)).expires_at, Some(most - 1));
+    assert_eq!(done(until(most)).expires_at, Some(most));
+    // Nor by a new version.
+    assert_eq!(
+        scene.begin(id, 2, Some(Lifetime::Preset(Preset::Month)), end),
+        late
+    );
+}
+
+/// For an account it goes on meaning what it says: the site was online (ADR 0055). And a draft has not begun.
+#[test]
+fn the_time_begins_early_without_an_account_only() {
+    let scene = Scene::new();
+    let db = &scene.db;
+    let garden = scene.of_alice("garden", NOW);
+    let alice = SiteHolder::from(&scene.alice);
+    let _started = done(db.start_version(garden, &draft(1), alice, &ctx(NOW)));
+    let _begun = done(db.begin_publish(
+        garden,
+        &draft(1),
+        Some(Lifetime::Preset(Preset::Week)),
+        alice,
+        &ctx(NOW),
+    ));
+    let _stopped = done(db.take_site_down(garden, alice.whose(), &ctx(NOW)));
+    let stored = done(db.finish_publish(garden, &draft(1), &USAGE, &ctx(NOW)));
+    assert_eq!(
+        (stored.state, stored.first_published_at),
+        (SiteState::Unpublished, None)
+    );
+
+    let id = scene.site(1, NOW);
+    let key = SiteHolder::Key(id);
+    let _started = done(db.start_version(id, &draft(2), key, &ctx(NOW)));
+    let dropped = done(db.drop_version(id, &draft(2), key.whose(), &ctx(NOW)));
+    // Neither has one whose first version failed, taken offline or not. It goes after a day like every other draft.
+    let _begun = done(Ok(scene.begin(id, 3, None, NOW)));
+    let _stopped = done(db.take_site_down(id, key.whose(), &ctx(NOW)));
+    let failed = done(db.fail_publish(id, &draft(3), &ctx(NOW)));
+    for site in [dropped, failed] {
+        assert_eq!(
+            (site.state, site.first_published_at),
+            (SiteState::Draft, None)
+        );
+    }
+    assert_eq!(scene.drafts_deleted(NOW + DAY), 1);
+}
+
 /// A new version of a site that is online leaves its end alone, unless it brings one of its own.
 #[test]
 fn a_new_version_keeps_the_end_of_a_site_that_is_online() {
@@ -548,14 +731,15 @@ fn a_site_that_was_never_online_has_its_time_too() {
     let site = done(db.finish_publish(id, &draft(1), &USAGE, &ctx(NOW + HOUR)));
     assert_eq!(
         (site.state, site.first_published_at),
-        (SiteState::Unpublished, None)
+        (SiteState::Unpublished, Some(NOW + HOUR))
     );
-    let most = NOW + 30 * DAY;
+    let most = NOW + HOUR + 30 * DAY;
     let until = |at| db.set_lifetime(id, Lifetime::Until(at), key, &ctx(NOW + 9 * DAY));
     assert_eq!(
         until(most + 1).unwrap(),
         SiteStep::Lifetime(LifetimeError::TooLateWithoutAccount(30))
     );
+    assert_eq!(done(until(most - 1)).expires_at, Some(most - 1));
     assert_eq!(done(until(most)).expires_at, Some(most));
 }
 

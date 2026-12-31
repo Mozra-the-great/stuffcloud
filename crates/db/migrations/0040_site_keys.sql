@@ -10,3 +10,7 @@ CREATE TABLE site_keys (
     created_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX sites_without_owner ON sites (created_at) WHERE owner_id IS NULL;
+
+-- Whether the site that had the name was one without an account. A held name without an owner can also be that of a blocked site of an
+-- account, which has nothing to do with the limit of these sites.
+ALTER TABLE site_name_holds ADD COLUMN anonymous INTEGER NOT NULL DEFAULT 0 CHECK (anonymous IN (0, 1));

@@ -437,6 +437,7 @@ pub const TABLES: &[StoredTable] = &[
             ("name", Shown),
             ("owner_id", Internal),
             ("held_until", Shown),
+            ("anonymous", Internal),
         ],
         rows: Some("owner_id = ?1"),
     },

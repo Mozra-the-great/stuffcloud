@@ -248,9 +248,21 @@ container is still checked while the host is throttled.
 
 **Sites without an account.** A zone can allow them (`anonymous_hosting`, off by default; [ADR 0083](docs/adr/0083-sites-without-an-account.md)),
 and then only for clients with an address of the local network. Behind a proxy that needs `STUFFCLOUD_TRUSTED_PROXIES`: without it, or
-with a proxy that is missing from it, nobody hosts without an account. Never lead a tunnel to the address of the app: the app
-recognises Cloudflare's by its header, but any other proxy in the local network that does not say whom it speaks for looks like a
-client there.
+with a proxy that is missing from it, nobody hosts without an account. A second proxy in front of Caddy that is not in Caddy's `trusted_proxies`
+has the same effect: the snippet `stuffcloud_app` marks every request that has forwarding headers and comes from a proxy Caddy does not know, or
+from a known one that sends others but no `X-Forwarded-For`. Enter the proxy as above, in Caddy and in `STUFFCLOUD_TRUSTED_PROXIES`, and local clients behind it host again. With another
+web server than Caddy, let it append to the `X-Forwarded-For` it receives instead of replacing it, or the app cannot see the proxy in front.
+Clients with an address of `100.64.0.0/10`, which providers share among their customers, do not count as local, and neither do
+those with a global IPv6 address, so they log in to host. A setting for the networks of the operator follows.
+
+The app cannot see everything. Never lead a tunnel to its address, and mind two cases in which strangers look like clients in the local network:
+
+- A tunnel or proxy that sends no forwarding header at all, for example one that passes TCP connections on. Cloudflare's says who asks, and is refused.
+- Docker's userland proxy, which replaces the address of the client by the gateway of the container network. That happens when a port is published on an
+  IPv6 address and the network of the container has IPv4 only: then everybody who reaches the machine over IPv6 looks local. Give the network IPv6
+  (`enable_ipv6: true`), or publish the port on the IPv4 address of the local network only (`192.0.2.5:443:443` instead of `443:443`), and close it for
+  the internet in the firewall. Rootless Docker and Podman can do the same with every client. To check, open `/api/v1/anonymous-hosting` from outside
+  the local network: it must not answer, or say `"available": false`.
 
 **The first admin.** `STUFFCLOUD_BOOTSTRAP_ADMIN_LOGIN` and `STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD_FILE`
 (a file, for example a Docker secret, rather than `_PASSWORD` in the environment) create it on the

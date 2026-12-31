@@ -33,6 +33,8 @@ APP_HOST = "stuff.example.org"
 APP_ORIGIN = f"https://{APP_HOST}"
 # The address of the tunnel connector in these tests: the one peer whose word about the client counts.
 CONNECTOR = "127.0.0.2"
+# Another proxy in front of the LAN listener, which the operator entered in `trusted_proxies`.
+OUTER_PROXY = "127.0.0.3"
 # The name in the certificate of the tunnel listener (ADR 0051).
 TUNNEL_NAME = "tunnel.stuffcloud.internal"
 
@@ -348,6 +350,9 @@ class Stack:
 		timeouts {{
 			read_body 10s
 		}}
+	}}
+	servers 127.0.0.1:{self.lan.port} {{
+		trusted_proxies static {OUTER_PROXY}/32
 	}}
 }}
 import {SERVING}

@@ -726,18 +726,31 @@ async fn it_works_in_the_local_network_only() {
     let app = &hosted.app;
     let (holder, version) = with_two_versions(app, &visitor).await;
     let before = rows(&hosted);
+    let marks = [
+        "cf-connecting-ip",
+        "x-stuffcloud-unknown-proxy",
+        "x-forwarded-for",
+        "forwarded",
+        "x-real-ip",
+        "true-client-ip",
+        "x-client-ip",
+        "x-original-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-port",
+        "x-forwarded-proto",
+        "x-forwarded-server",
+        "via",
+    ];
     let elsewhere = |visitor: &Visitor, from: &str| Visitor {
         from: from.parse().unwrap(),
         ..visitor.clone()
     };
     let ways = |visitor: &Visitor| {
-        [
-            elsewhere(visitor, "203.0.113.9"),
-            elsewhere(visitor, "2001:db8::9"),
-            visitor.with("x-forwarded-for", "192.168.1.21"),
-            visitor.with("forwarded", "for=192.168.1.21"),
-            visitor.with("cf-connecting-ip", "192.168.1.21"),
-        ]
+        let mut ways = ["203.0.113.9", "2001:db8::9", "100.64.0.9"]
+            .map(|from| elsewhere(visitor, from))
+            .to_vec();
+        ways.extend(marks.map(|name| visitor.with(name, "192.168.1.21")));
+        ways
     };
     for outside in ways(&holder) {
         for (method, path, body) in key_routes(&version) {
@@ -768,6 +781,45 @@ async fn it_works_in_the_local_network_only() {
     let count = ways(&visitor).len() * (key_routes("").len() + 1) + 2;
     let line = format!("stuffcloud_auth_rejections_total{{reason=\"not_local\"}} {count}\n");
     assert!(metrics.contains(&line), "{line}");
+}
+
+/// A listed proxy writes some of these headers itself and passes others on. What it does not know our Caddy says in a header of its own.
+#[tokio::test]
+async fn a_listed_proxy_says_who_is_local() {
+    let app = TestApp::frozen_behind(Policy::Production, "192.0.2.10, 192.0.2.11").hosting_on();
+    put_zone(&app, "example.org", &zone_for_all());
+    let proxy = Visitor::at("192.0.2.10");
+    for (headers, available) in [
+        (vec![("x-forwarded-for", "192.168.1.21")], true),
+        // Another listed one in front of it.
+        (vec![("x-forwarded-for", "192.168.1.21, 192.0.2.11")], true),
+        (
+            vec![
+                ("x-forwarded-for", "192.168.1.21"),
+                ("x-forwarded-proto", "https"),
+                ("x-real-ip", "192.168.1.21"),
+                ("via", "1.1 proxy"),
+            ],
+            true,
+        ),
+        (vec![("x-forwarded-for", "203.0.113.9")], false),
+        (vec![("x-forwarded-for", "100.64.0.9")], false),
+        (vec![("x-real-ip", "192.168.1.21")], false),
+        (
+            vec![
+                ("x-forwarded-for", "192.168.1.21"),
+                ("x-stuffcloud-unknown-proxy", "1"),
+            ],
+            false,
+        ),
+    ] {
+        let sender = headers.iter().fold(proxy.clone(), |sender, (name, value)| {
+            sender.with(name, value)
+        });
+        let options = sender.ask(&app, Method::GET, HOSTING, None).await;
+        assert_eq!(options.status, 200);
+        assert_eq!(options.json()["available"], available, "{headers:?}");
+    }
 }
 
 /// Another page in the browser of somebody in the network can neither make a site nor use a key, also when it knows one.

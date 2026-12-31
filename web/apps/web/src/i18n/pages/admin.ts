@@ -225,7 +225,7 @@ export const en = {
     'From 1 to {max}, counted from the first time the site is published. No later than the latest end of other sites. A site that has an end keeps it.',
   'admin.anonymous.sites': 'Sites of all together',
   'admin.anonymous.sitesHint':
-    'From 1 to {max}. Nobody knows who made which, so the number is for all people without an account together. Each zone has a switch that allows such sites or not.',
+    'From 1 to {max}. Nobody knows who made which, so the number is for all people without an account together. A deleted one counts while its name is held or a report about it is open. Each zone has a switch that allows such sites or not.',
   'admin.anonymous.storage': 'Storage of all together in megabytes',
   'admin.anonymous.storageHint':
     'From 1 to {max}. Every file and every folder counts 4,096 bytes on top of its content. The sites of accounts do not count here.',
@@ -1009,7 +1009,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Von 1 bis {max}, gezählt ab dem ersten Veröffentlichen der Seite. Nie später als das späteste Ende anderer Seiten. Eine Seite, die schon ein Ende hat, behält es.',
   'admin.anonymous.sites': 'Seiten von allen zusammen',
   'admin.anonymous.sitesHint':
-    'Von 1 bis {max}. Niemand weiß, wer welche gemacht hat, darum gilt die Zahl für alle Leute ohne Konto zusammen. Jede Zone hat einen Schalter, der solche Seiten erlaubt oder nicht.',
+    'Von 1 bis {max}. Niemand weiß, wer welche gemacht hat, darum gilt die Zahl für alle Leute ohne Konto zusammen. Eine gelöschte zählt mit, solange ihr Name gehalten wird oder eine Meldung über sie offen ist. Jede Zone hat einen Schalter, der solche Seiten erlaubt oder nicht.',
   'admin.anonymous.storage': 'Speicher von allen zusammen in Megabyte',
   'admin.anonymous.storageHint':
     'Von 1 bis {max}. Jede Datei und jeder Ordner zählt 4.096 Byte zusätzlich zum Inhalt. Die Seiten von Konten zählen hier nicht mit.',

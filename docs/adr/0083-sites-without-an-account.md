@@ -27,11 +27,15 @@
    So a page elsewhere can neither make a site through a visitor nor use a key that it knows. A program can, with the two requests that every anonymous write needs.
 8. **Only from the local network, also with a key.** The app has no way in from the internet (ADR 0009); this is for the day on which a proxy or a tunnel is pointed at it by mistake. The client has to have an internal address, and every doubt means no: a proxy that is not in `STUFFCLOUD_TRUSTED_PROXIES`, a forwarding header without such a list, no peer.
    `CF-Connecting-IP` means no as well: a connector in the local network would otherwise make its visitors look local. ADR 0009 refused to *tell* the internet from the LAN by such headers, and that stays: here a header only takes a right away, it never gives one. The answer is 403; `GET /api/v1/anonymous-hosting` says `available: false`.
+   - **Another proxy in front of Caddy.** Caddy drops the `X-Forwarded-For` of a proxy that is not in its `trusted_proxies` and names that proxy, which has an internal address. So the snippet `stuffcloud_app` says it in a header of its own, `X-Stuffcloud-Unknown-Proxy`, and removes one that came in: when a peer that Caddy does not trust sends any forwarding header, and when one that it trusts sends others but no `X-Forwarded-For`. The app treats it like `CF-Connecting-IP`. A proxy that is entered in Caddy and in the app goes on working for local clients.
+   - **Without Caddy in between**, every forwarding header (the list `FORWARDING_HEADERS` in `crates/core/src/client_ip.rs`, with `X-Real-IP`, `X-Forwarded-Proto` and `Via`) is a doubt when the peer is not a listed proxy.
+   - `100.64.0.0/10` is not local here: providers share it among their customers. For the throttles it stays internal.
 9. **A session changes nothing.** `POST /api/v1/anonymous-sites` makes the site as a stranger, also for somebody who is logged in: it belongs to nobody and counts for no account. Whoever wants a site of their own uses `/sites`.
-10. **How long.** At most 30 days (settings group `anonymous-sites`, `max_days`, 1 to 365), and never longer than an account can choose. **They count from the first publish**, or a new end every month would keep a site for good. Without a choice it is the default of the server, cut to that. A choice that is too late is refused rather than cut.
+10. **How long.** At most 30 days (settings group `anonymous-sites`, `max_days`, 1 to 365), and never longer than an account can choose. **They count from the first publish**, or a new end every month would keep a site for good. A site that is taken offline during its first publish has begun too, or it would get a second period when it is put up later. Without a choice it is the default of the server, cut to that. A choice that is too late is refused rather than cut.
     A site that is over is kept for one day (an account has 14: it gets a chance to notice), and one that was never published goes a day after it was made, whatever was uploaded meanwhile.
 11. **One limit for all of them together**, compared inside the write: 100 sites and 1000 MB, both settings. Without it many clients, or one with many addresses, fill the disk. So strangers can keep other strangers out for a while, and never an account.
     Every file and directory counts 4 096 bytes on top, as for accounts, and the reserve of the disk holds too.
+    In the 100 are also the names that are held after such a site, and deleted sites that an open case is about. Otherwise somebody could make a site, report it, delete it and begin again, and fill the list of the moderators.
 12. **Names are drawn, never chosen**, so nobody without an account takes a name that somebody else wants or that says something false. Nothing is held after a deletion, unless the site was blocked or reported (ADR 0082).
 13. **Paces, in memory and without addresses:** the keys are hashes with a random number of the process. A line (IPv4 address, /56 of IPv6) makes 5 sites and then one in ten minutes, sends 60 changes and then two a minute, and 1000 files and then one a second. A network (/24, /48) has 30 and one a minute, 300 and twelve, 10 000 and ten.
     Taking a site offline, deleting it and dropping a version have none. All of them together have 8 of the 32 places for uploads and 4 of the 16 for other calls of the store, a line 2 of each.
@@ -46,15 +50,21 @@
 - Positive: another answer to most of the numbers is a setting, or one constant in `crates/app/src/strangers.rs`.
 - Negative: whoever loses the key can only wait. The page has to say so before it is too late.
 - Negative: strangers can use up the 100 sites for each other. An admin sees and deletes them.
-- Negative: a client in the local network with a global IPv6 address is refused, as no address says whose network it belongs to. Such a network needs an IPv4 or a unique local address for the app.
-- Negative: a proxy or tunnel in the local network that leads to the app, does not say for whom it asks and is not Cloudflare's looks like a client there. Nothing in a request shows that. What it can make is still internal, without scripts, ends, and counts in the limits.
+- Negative: a client in the local network with a global IPv6 address is refused, as no address says whose network it belongs to. Until there is a setting for the networks of the operator (open points), such a network needs an IPv4 or a unique local address for the app.
+- Negative: a held name takes its place for 90 days, so strangers who report and delete their own sites can use up the 100 for longer than with sites. An admin releases the names, handles the cases or raises the limit; accounts never notice.
+- Negative: **whoever has a blocked site can delete it and make another with the same content under another name.** There is no account to disable. The remedy is the blocklist of contents (part 2 of #55, [ADR 0082](0082-reports-about-sites.md)); until then an admin can close the zone for these sites.
+- Negative: a proxy or tunnel in the local network that leads to the app and sends no forwarding header at all looks like a client there. Nothing in a request shows that. What it can make is still internal, without scripts, ends, and counts in the limits.
+- Negative: neither does anything show that Docker's userland proxy has replaced the address of a client by the gateway of the container network. It does that when a port is published on IPv6 and the container network has IPv4 only, and then everybody who reaches the machine over IPv6 looks local. The operator gives the network IPv6, or publishes the port on the IPv4 address of the local network only (README, "Sites without an account").
+- Negative: clients of an overlay network in `100.64.0.0/10` have to log in, also until there is that setting.
 - Negative: without `STUFFCLOUD_TRUSTED_PROXIES` nobody behind a reverse proxy hosts without an account.
 
 ## Open points
 
-- A list of networks of the operator that count as local, for those with global IPv6 addresses. Left out until somebody needs it.
-- Texts without an account (SPEC 8.1): they need a key and an editor of their own, and are left to an issue.
-- The page in the web app for an upload without an account comes with the second pull request of #54.
+The owner has decided that all three come with the second pull request of #54:
+
+- A setting in which admins enter their own networks that count as local, for clients with a global IPv6 address or one of `100.64.0.0/10`.
+- Texts without an account (SPEC 8.1), with a key and an editor of their own.
+- The page in the web app for an upload without an account.
 
 ## Alternatives considered
 

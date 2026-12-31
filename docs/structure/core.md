@@ -57,7 +57,7 @@ Domain types and validation, API building blocks. No I/O.
 ## Requests, sessions and authorisation (`src/`)
 
 - `authorization.rs`: the `Authorization` header (only a well-formed Bearer skips CSRF; EditLink is the edit link of a text, ADR 0069)
-- `client_ip.rs`: trusted proxies + X-Forwarded-For + unlisted-proxy detection
+- `client_ip.rs`: trusted proxies + X-Forwarded-For + unlisted-proxy detection + who is in the local network
 - `cookie.rs`: `__Host-` cookies + `SetCookie` + Cookie lookup
 - `csrf.rs`: Origin + CSRF check
 - `policy.rs`: the permission matrix + `decide`

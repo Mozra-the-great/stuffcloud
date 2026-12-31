@@ -77,7 +77,7 @@ pub struct AnonymousSites {
     #[cfg_attr(feature = "openapi", schema(example = 30, minimum = 1, maximum = 365))]
     pub max_days: u32,
     /// How many such sites there may be on the whole server (1 to 10000, default 100), with those that are not published yet and those
-    /// that are over and not deleted yet.
+    /// that are over and not deleted yet. A deleted one counts as long as its name is held or a report about it is open.
     #[cfg_attr(
         feature = "openapi",
         schema(example = 100, minimum = 1, maximum = 10_000)

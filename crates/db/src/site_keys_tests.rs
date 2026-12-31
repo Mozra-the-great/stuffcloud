@@ -10,15 +10,16 @@ use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_core::site_report::{Reason, Report, ReportId};
 use stuffcloud_core::site_request::SiteQuery;
 use stuffcloud_core::site_state::{Refusal, SiteState};
+use stuffcloud_core::site_text::{PageForm, TextFileRecord, TextRecord};
 use stuffcloud_core::subdomain::Subdomain;
 use stuffcloud_core::zone::Zone;
 
 use super::*;
 use crate::tests::database_proptest;
 use crate::{
-    CaseStep, Change, Credential, CredentialKind, NameRelease, NameReleased, Preconditions, Site,
-    SiteHolder, SiteOwner, SiteStep, SiteUsage, UploadRequest, UploadRoom, Whose,
-    edit_links::edit_link_actor,
+    CaseStep, Change, Credential, CredentialKind, NameRelease, NameReleased, NewText,
+    Preconditions, Site, SiteHolder, SiteOwner, SiteStep, SiteUsage, TextStart, UploadRequest,
+    UploadRoom, Whose, edit_links::edit_link_actor,
 };
 
 const NOW: i64 = 1_800_000_000_000;
@@ -985,14 +986,222 @@ fn broken_settings_let_nobody_in() {
     let _garden = scene.of_alice("garden", NOW);
 }
 
+fn record(etag: &str) -> TextRecord {
+    TextRecord {
+        title: String::new(),
+        files: vec![TextFileRecord {
+            name: "notes.md".to_owned(),
+            language: None,
+        }],
+        pictures: false,
+        size: None,
+        once: None,
+        etag: etag.to_owned(),
+    }
+}
+
+impl Scene {
+    fn start_text<'o>(
+        &self,
+        (id, version, etag): (i64, i64, &str),
+        lifetime: Option<Lifetime>,
+        holder: impl Into<SiteHolder<'o>>,
+        now: i64,
+    ) -> TextStart {
+        let new = NewText {
+            site: id,
+            preconditions: &Preconditions::default(),
+            draft: &draft(version),
+            record: &record(etag),
+            page: PageForm {
+                renderer: 1,
+                pictures: false,
+            },
+            usage: USAGE,
+            lifetime,
+            replaces_files: false,
+        };
+        self.db.start_text(&new, holder, &ctx(now)).unwrap()
+    }
+
+    fn begin_text(&self, id: i64, version: i64, lifetime: Option<Lifetime>, now: i64) -> SiteStep {
+        let key = SiteHolder::Key(id);
+        self.db
+            .begin_text(id, &draft(version), lifetime, key, &ctx(now))
+            .unwrap()
+    }
+
+    fn text(&self, id: i64, version: i64, lifetime: Option<Lifetime>, now: i64) -> Site {
+        let etag = version.to_string();
+        let start = self.start_text((id, version, &etag), lifetime, SiteHolder::Key(id), now);
+        assert!(matches!(start, TextStart::Started(..)), "{start:?}");
+        let _begun = done(Ok(self.begin_text(id, version, lifetime, now)));
+        done(
+            self.db
+                .finish_publish(id, &draft(version), &USAGE, &ctx(now)),
+        )
+    }
+}
+
+/// A text ends like every other site without an account, whoever asks for more.
 #[test]
-fn texts_cannot_come_to_a_site_of_a_key() {
+fn a_text_with_a_key_ends_in_time() {
+    let scene = Scene::new();
+    scene.settings(&AnonymousSites {
+        max_days: 7,
+        ..AnonymousSites::default()
+    });
+    let id = scene.site(1, NOW);
+    let key = SiteHolder::Key(id);
+    for (lifetime, error) in [
+        (Preset::Permanent, LifetimeError::NeedsAccount),
+        (Preset::Month, LifetimeError::TooLateWithoutAccount(7)),
+    ] {
+        let lifetime = Some(Lifetime::Preset(lifetime));
+        assert_eq!(
+            scene.start_text((id, 1, "1"), lifetime, key, NOW),
+            TextStart::Stopped(SiteStep::Lifetime(error))
+        );
+    }
+    // The default of the server is longer, so it is cut.
+    let site = scene.text(id, 1, None, NOW);
+    assert_eq!(site.state, SiteState::Published);
+    assert_eq!(site.expires_at, Some(NOW + 7 * DAY));
+    assert_eq!(site.text.unwrap().record, record("1"));
+    // Another version keeps the end, and a new one counts from the first publish.
+    let site = scene.text(id, 2, None, NOW + DAY);
+    assert_eq!(site.expires_at, Some(NOW + 7 * DAY));
+    let day = Some(Lifetime::Preset(Preset::Day));
+    let site = scene.text(id, 3, day, NOW + DAY);
+    assert_eq!(site.expires_at, Some(NOW + 2 * DAY));
+    let week = Some(Lifetime::Preset(Preset::Week));
+    let late = SiteStep::Lifetime(LifetimeError::TooLateWithoutAccount(7));
+    assert_eq!(
+        scene.start_text((id, 4, "4"), week, key, NOW + DAY),
+        TextStart::Stopped(late.clone())
+    );
+    // The transaction that publishes looks again.
+    let start = scene.start_text((id, 4, "4"), None, key, NOW + DAY);
+    assert!(matches!(start, TextStart::Started(..)));
+    assert_eq!(scene.begin_text(id, 4, week, NOW + DAY), late);
+}
+
+/// Whoever has a key writes the text of that one site, and nobody else does.
+#[test]
+fn a_text_with_a_key_is_written_with_that_key() {
+    let scene = Scene::new();
+    let (one, two) = (scene.site(1, NOW), scene.site(2, NOW));
+    let garden = scene.of_alice("garden", NOW);
+    let gone = TextStart::Stopped(SiteStep::NotFound);
+    for (site, holder) in [
+        (one, SiteHolder::Key(two)),
+        (one, (&scene.alice).into()),
+        (garden, SiteHolder::Key(garden)),
+        (garden, SiteHolder::Key(one)),
+    ] {
+        assert_eq!(scene.start_text((site, 1, "1"), None, holder, NOW), gone);
+    }
+    let start = scene.start_text((one, 1, "1"), None, SiteHolder::Key(one), NOW);
+    assert!(matches!(start, TextStart::Started(..)));
+    for holder in [SiteHolder::Key(two), (&scene.alice).into()] {
+        let step = scene.db.begin_text(one, &draft(1), None, holder, &ctx(NOW));
+        assert_eq!(step.unwrap(), SiteStep::NotFound);
+    }
+    // Not where the zone allows it no more.
+    scene.zone(true, false);
+    let denied = SiteStep::Denied(HostingDenial::AnonymousNotAllowed);
+    assert_eq!(scene.begin_text(one, 1, None, NOW), denied);
+    assert_eq!(
+        scene.start_text((two, 2, "2"), None, SiteHolder::Key(two), NOW),
+        TextStart::Stopped(denied)
+    );
+}
+
+/// All sites without an account share their room, whatever they are, and an account has its own.
+#[test]
+fn texts_with_a_key_share_the_room() {
+    let scene = Scene::new();
+    scene.settings(&AnonymousSites {
+        storage_megabytes: 1,
+        ..AnonymousSites::default()
+    });
+    let files = scene.site(1, NOW);
+    let _site = done(
+        scene
+            .db
+            .start_version(files, &draft(9), SiteHolder::Key(files), &ctx(NOW)),
+    );
+    let room = MB - USAGE.storage();
+    let one_too_many = room + 1;
+    assert!(matches!(
+        scene.reserve(files, 9, SiteHolder::Key(files), one_too_many),
+        UploadRoom::Reserved(_)
+    ));
+    let text = scene.site(2, NOW);
+    let full = scene.start_text((text, 1, "1"), None, SiteHolder::Key(text), NOW);
+    assert_eq!(
+        full,
+        TextStart::StorageFull {
+            most: MB,
+            used: one_too_many
+        }
+    );
+    let garden = scene.of_alice("garden", NOW);
+    let own = scene.start_text((garden, 2, "2"), None, &scene.alice, NOW);
+    assert!(matches!(own, TextStart::Started(..)), "{own:?}");
+    scene.settings(&AnonymousSites {
+        storage_megabytes: 2,
+        ..AnonymousSites::default()
+    });
+    let fits = scene.start_text((text, 1, "1"), None, SiteHolder::Key(text), NOW);
+    assert!(matches!(fits, TextStart::Started(..)), "{fits:?}");
+}
+
+/// The key is the one secret of such a text: it has no edit link, also not from the host.
+#[test]
+fn a_text_with_a_key_has_no_edit_link_and_no_files() {
     let scene = Scene::new();
     let id = scene.site(1, NOW);
-    let step = scene
+    let _site = scene.text(id, 1, None, NOW);
+    for whose in [Whose::Keyed(id), Whose::Everybody] {
+        let step = scene.db.set_edit_link(id, &hash(8), whose, &ctx(NOW));
+        assert_eq!(step.unwrap(), SiteStep::Refused(Refusal::HasKey));
+    }
+    let key = SiteHolder::Key(id);
+    let step = scene.db.start_version(id, &draft(2), key, &ctx(NOW));
+    assert_eq!(step.unwrap(), SiteStep::Refused(Refusal::Text));
+    let files = scene.site(2, NOW);
+    let _site = scene.publish(files, 3, None, NOW);
+    assert_eq!(
+        scene.start_text((files, 4, "4"), None, SiteHolder::Key(files), NOW),
+        TextStart::Stopped(SiteStep::Refused(Refusal::Files))
+    );
+}
+
+/// The networks of the operator come from the group, and none while it cannot be read.
+#[test]
+fn the_local_addresses_are_those_of_the_settings() {
+    let scene = Scene::new();
+    let local = || scene.db.local_addresses().unwrap();
+    assert_eq!(local(), LocalAddresses::default());
+    let settings = AnonymousSites {
+        networks: vec!["2001:db8:12::/48".to_owned()],
+        ..AnonymousSites::default()
+    };
+    scene.settings(&settings);
+    assert_eq!(local(), settings.local_addresses());
+    assert_ne!(local(), LocalAddresses::default());
+    let broken = "UPDATE resources SET body = '{}' WHERE kind = 'settings'";
+    let _rows = scene.db.lock().unwrap().execute(broken, []).unwrap();
+    assert!(scene.db.anonymous_sites().is_err());
+    assert_eq!(local(), LocalAddresses::default());
+    let _rows = scene
         .db
-        .set_edit_link(id, &hash(8), Whose::Keyed(id), &ctx(NOW));
-    assert_eq!(step.unwrap(), SiteStep::Refused(Refusal::NoText));
+        .lock()
+        .unwrap()
+        .execute("DROP TABLE resources", [])
+        .unwrap();
+    assert!(scene.db.local_addresses().is_err());
 }
 
 database_proptest! {

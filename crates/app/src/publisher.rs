@@ -1,15 +1,17 @@
 //! Who puts files into a site (#54, ADR 0083): an account into one of its own, or whoever has the key of a site that was made without one.
-//! What [`crate::site_files`] does is the same for both. What differs is here: how the site is found, whose limits and places count, and what
+//! What [`crate::site_files`] and [`crate::site_texts`] do is the same for both. What differs is here: how the site is found, whose limits and places count, and what
 //! an answer says when there is no such site.
 
 use axum::http::request::Parts;
 use stuffcloud_core::hosting::SiteClass;
-use stuffcloud_db::{Database, Site, SiteHolder, Whose};
+use stuffcloud_core::site_state::Refusal;
+use stuffcloud_db::{Change, Database, Site, SiteHolder, SiteStep, Whose};
 
 use crate::auth::{Authentication, KeyCaller, site_key_refused};
+use crate::held_time::Holder;
 use crate::hosting::{Hosting, Place};
-use crate::problem::Problem;
-use crate::sites::{Host, SiteKeyPath, failed, find};
+use crate::problem::{Problem, ProblemKind};
+use crate::sites::{Host, SiteKeyPath, failed, find, stepped};
 use crate::state::AppState;
 use crate::strangers::StrangerPlace;
 
@@ -86,6 +88,29 @@ impl Publisher {
         match self {
             Self::Account(host, _) => host.whose(),
             Self::Key(key) => Whose::Keyed(key.site),
+        }
+    }
+
+    /// Whose time and places count for a text.
+    pub(crate) const fn times(&self) -> Holder {
+        match self {
+            Self::Account(host, _) => Holder::Account(host.user_id()),
+            Self::Key(key) => key.client.holder(),
+        }
+    }
+
+    /// The site after a step, or why there was none. What an account can do to turn a text into files and back has no route for a key, so whoever has one
+    /// hears what they can do instead.
+    pub(crate) fn stepped(&self, step: SiteStep) -> Result<(Change, Site), Problem> {
+        let kept = |detail| Err(Problem::with_detail(ProblemKind::Conflict, detail));
+        match (self, step) {
+            (Self::Key(_), SiteStep::Refused(Refusal::Text)) => kept(
+                "the site is a text and stays one: replace it as a whole at /api/v1/anonymous-site/text, or make another site for the files",
+            ),
+            (Self::Key(_), SiteStep::Refused(Refusal::Files)) => {
+                kept("the site has files and takes no text: make another site for the text")
+            }
+            (_, step) => stepped(step, || self.unknown()),
         }
     }
 

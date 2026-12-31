@@ -268,6 +268,7 @@ describe('the requests of the groups', () => {
         site_folders: 4,
         sites: 5,
         storage_megabytes: 6,
+        networks: ['100.64.0.0/10'],
       },
     ],
     ['archives', archives, { ratio: 50, at_once: 4, at_once_per_account: 2 }],

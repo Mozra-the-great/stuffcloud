@@ -3,7 +3,7 @@
 //!
 //! - **The key is shown once**, in the answer that makes the site. The database has its hash, and nobody can get another one. It goes into the
 //!   header `Authorization` (`SiteKey <key>`), never into an address, so it is in no log, no history and no `Referer`.
-//! - **What there is no route for cannot be done**: such a site is always internal, always has a drawn name and an end, and has no text, archive,
+//! - **What there is no route for cannot be done**: such a site is always internal, always has a drawn name and an end, and has no archive,
 //!   password or edit link, and nobody can take it over. The database refuses the same once more.
 //! - **Only from the local network** ([`crate::strangers`]), also with a key.
 //! - **Whoever makes one counts as a stranger**, also with a session: the limits of accounts and those of strangers do not mix, and the site belongs
@@ -104,8 +104,24 @@ pub struct AnonymousHostingDocument {
     pub max_days: u32,
     /// What one version of a site can have at most.
     pub site_limits: UsageDocument,
+    /// What a text can be (`PUT /api/v1/anonymous-site/text`), within `site_limits`.
+    pub texts: AnonymousTextLimits,
     /// What a file or a directory counts on top of its content, also an empty one, for the limit of all these sites together.
     pub entry_bytes: u64,
+}
+
+/// What a text without an account can be. It never shows pictures from elsewhere, and everybody can read it as often as they like.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct AnonymousTextLimits {
+    /// How many files it can have.
+    #[schema(example = 50)]
+    pub files: u32,
+    /// The bytes of one file.
+    #[schema(example = 1_000_000)]
+    pub file_bytes: u64,
+    /// The bytes of all its files together.
+    #[schema(example = 2_000_000)]
+    pub bytes: u64,
 }
 
 /// A zone in which sites without an account can be made. They are always internal.
@@ -141,7 +157,7 @@ impl fmt::Debug for AnonymousSiteWritten {
 }
 
 async fn hosting_inner(state: &AppState, parts: &Parts) -> Result<Response, Problem> {
-    let possible = state.hosting().is_configured() && stranger_of(state, parts).is_some();
+    let possible = state.hosting().is_configured() && stranger_of(state, parts).await?.is_some();
     let options = state.db(Database::anonymous_options).await?;
     state
         .hosting()
@@ -165,6 +181,11 @@ async fn hosting_inner(state: &AppState, parts: &Parts) -> Result<Response, Prob
             bytes: limits.bytes,
             files: limits.files,
             folders: limits.folders,
+        },
+        texts: AnonymousTextLimits {
+            files: options.texts.max_files,
+            file_bytes: options.texts.file_bytes(),
+            bytes: options.texts.text_bytes(),
         },
         entry_bytes: BYTES_PER_ENTRY,
     })
@@ -229,7 +250,7 @@ async fn create_inner(state: &AppState, request: Request<Body>) -> Result<Respon
     let dry_run = write_query(&parts)?.dry_run;
     let request: NewAnonymousSiteRequest = parse_body(&parts, body).await?;
     let zone = Domain::parse(&request.zone).map_err(|error| Problem::internal(&error))?;
-    let stranger = admit_stranger(state, &parts)?;
+    let stranger = admit_stranger(state, &parts).await?;
     let _files = state.hosting().files()?;
     let ctx = WriteContext {
         now: state.now_millis(),

@@ -29,7 +29,7 @@ pub struct AnswerLimits {
     pub wait: Duration,
     /// How many requests of one account wait at once. Each has a connection and what belongs to it.
     pub waiting: usize,
-    /// How many requests with an edit link wait at once, those of all accounts together. They have places among those of strangers (ADR 0069,
+    /// How many requests with an edit link or the key of a site without an account wait at once, those of all accounts together. They have places among those of strangers (ADR 0069,
     /// ADR 0070), and without this bound accounts that work together could take them all.
     pub waiting_links: usize,
     /// How long an account may hold a place after a quiet time. Whoever has held one for longer gets no other for a while.
@@ -70,7 +70,7 @@ pub(crate) struct TextAnswers {
     pub(crate) limits: AnswerLimits,
     places: Arc<Places>,
     waiting: Arc<Places>,
-    /// Those with an edit link, so that they never take the places of accounts.
+    /// Those without a login, so that they never take the places of accounts.
     waiting_links: Arc<Places>,
     held: Arc<HeldTime>,
 }
@@ -117,7 +117,7 @@ impl TextAnswers {
             }
             // As many for one account as this one takes, so it has no other.
             let taken = self.places.take_shares(
-                (holder, shares),
+                (holder.pooled(), shares),
                 (room.answers(self.limits.total), shares.count()),
                 "answers with a text",
             );
@@ -139,12 +139,11 @@ impl TextAnswers {
                         let own = self.limits.waiting;
                         let (line, all) = match holder {
                             Holder::Account(_) => (&self.waiting, usize::MAX),
-                            // No answer with a text goes to the last two.
                             Holder::Links(_) | Holder::Stranger(_) | Holder::Strangers => {
                                 (&self.waiting_links, self.limits.waiting_links)
                             }
                         };
-                        let place = line.take(holder, (all, own), "waiting requests");
+                        let place = line.take(holder.pooled(), (all, own), "waiting requests");
                         waits = Some(place.map_err(|_enough| problem)?);
                     }
                     tokio::time::sleep(BETWEEN_LOOKS).await;

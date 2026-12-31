@@ -575,6 +575,7 @@ fn two_documents(group: &str) -> (Value, Value) {
             let sites = |sites: u32| {
                 json!({
                     "site_megabytes": 5, "site_files": 50, "site_folders": 20, "max_days": 7, "sites": sites, "storage_megabytes": 40,
+                    "networks": ["198.51.100.0/24"],
                 })
             };
             (sites(10), sites(11))

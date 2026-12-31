@@ -103,8 +103,8 @@ use crate::site_passwords::{
     set_site_password,
 };
 use crate::site_texts::{
-    LINKED_TEXT_PATH, SITE_TEXT_PATH, get_linked_text, get_site_text, put_linked_text,
-    put_site_text,
+    ANONYMOUS_TEXT_PATH, LINKED_TEXT_PATH, SITE_TEXT_PATH, get_anonymous_site_text,
+    get_linked_text, get_site_text, put_anonymous_site_text, put_linked_text, put_site_text,
 };
 use crate::sites::{
     ADMIN_SITE_PATH, ADMIN_SITE_TAKE_DOWN_PATH, ADMIN_SITES_PATH, HOSTING_PATH, SITE_LIFETIME_PATH,
@@ -570,7 +570,7 @@ fn edit_link_table(endpoints: Endpoints) -> Endpoints {
 }
 
 /// Sites without an account (#54, ADR 0083). The matrix lets everyone have `sites:write` for the first two; whatever the rest does needs the key
-/// of the one site it is done to. What such a site cannot have (a chosen name, a public address, a text, a password) has no route here.
+/// of the one site it is done to. What such a site cannot have (a chosen name, a public address, a password, an edit link) has no route here.
 fn anonymous_site_table(endpoints: Endpoints) -> Endpoints {
     let everybody = Requirement::Permit(Permission::new(Area::Sites, Level::Write));
     let key = Requirement::SiteKey;
@@ -631,6 +631,13 @@ fn anonymous_site_table(endpoints: Endpoints) -> Endpoints {
             put_anonymous_site_file,
         )
         .delete(&v1(ANONYMOUS_FILE_PATH), key, delete_anonymous_site_file)
+        .get(&v1(ANONYMOUS_TEXT_PATH), key, get_anonymous_site_text)
+        .put(
+            &v1(ANONYMOUS_TEXT_PATH),
+            key,
+            Takes::Pieces,
+            put_anonymous_site_text,
+        )
 }
 
 /// The routes of hosted sites (H-05, ADR 0057). The matrix lets everyone have `sites:write`, for the sites without an account

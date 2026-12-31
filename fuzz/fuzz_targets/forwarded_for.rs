@@ -13,9 +13,10 @@ use std::net::IpAddr;
 
 use libfuzzer_sys::fuzz_target;
 use stuffcloud_core::client_ip::{
-    Block, Bucket, ProxyList, canonical, client_address, forwarded_names_local_only, is_internal,
-    named_client, names_local_only, unlisted_proxy,
+    Block, Bucket, LocalAddresses, ProxyList, canonical, client_address,
+    forwarded_names_local_only, is_internal, named_client, names_local_only, unlisted_proxy,
 };
+use stuffcloud_core::local_networks::local_addresses;
 
 fuzz_target!(|data: &[u8]| {
     let mut lines = data.split(|byte| *byte == b'\n');
@@ -32,15 +33,38 @@ fuzz_target!(|data: &[u8]| {
             .map(canonical)
             .filter(|_address| fields.len() == 1)
     );
+    // The first line as a network of the operator (ADR 0085): it is never most of the internet, and widens nothing but itself.
+    let network = std::str::from_utf8(first).ok().unwrap_or_default();
+    let networks = local_addresses(&[network.to_owned()]);
+    let named = (networks != LocalAddresses::default()).then(|| {
+        let block = Block::parse(network).expect("a network is a block");
+        let (address, length) = network.split_once('/').expect("a network has a length");
+        let address: IpAddr = address.parse().expect("a network has an address");
+        let length: u8 = length.parse().expect("the length is a number");
+        let narrow = length >= if address.is_ipv4() { 16 } else { 48 };
+        assert!(narrow || is_internal(address));
+        block
+    });
+    for field in &fields {
+        if names_local_only(field, &networks)
+            && let Some(address) = whole(field)
+        {
+            assert!(is_internal(address) || named.is_some_and(|block| block.contains(address)));
+        }
+    }
+    let networks = LocalAddresses::default();
     for field in &fields {
         // A proxy adds the address behind what the client wrote.
         for (local, outside) in [
-            (names_local_only as fn(&[u8]) -> bool, &b",203.0.113.9"[..]),
+            (
+                names_local_only as fn(&[u8], &LocalAddresses) -> bool,
+                &b",203.0.113.9"[..],
+            ),
             (forwarded_names_local_only, b",for=203.0.113.9"),
         ] {
-            assert!(!local(&[field, outside].concat()));
+            assert!(!local(&[field, outside].concat(), &networks));
         }
-        if names_local_only(field)
+        if names_local_only(field, &networks)
             && let Some(address) = whole(field)
         {
             assert!(is_internal(address));

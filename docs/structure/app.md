@@ -95,7 +95,7 @@ Operator guide: `docs/OIDC.md`.
 - `hosting.rs`: the open store, places for uploads and for other calls, paces, free room, what a store error means; ADR 0057
 - `hosting_loss.rs`: what the API says about sites whose owners lost the right to host; ADR 0078
 - `incoming.rs`: the body of an upload: exactly as long as announced, never endless or crawling
-- `publisher.rs`: who puts files into a site, an account or whoever has its key, and whose limits count; ADR 0083
+- `publisher.rs`: who puts files or a text into a site, an account or whoever has its key, and whose limits count; ADR 0083, ADR 0085
 - `report_files.rs`: takes the reports about sites over that `edge` left, and trusts nothing in that directory; ADR 0082
 - `reports.rs`: what moderators see and do about reported sites, the blocked sites; shared with `cli_reports.rs`; ADR 0082
 - `site_archive.rs`: a new version from one archive; ADR 0065
@@ -158,6 +158,7 @@ One test binary, `tests/integration/`:
 - `account_files.rs`: what becomes of the files of the sites when an account is deleted
 - `accounts.rs`: enumeration, sign-up modes, throttles, reset
 - `anonymous_sites.rs`: sites without an account: what a key opens and what not, from where, how much and for how long; ADR 0083
+- `anonymous_texts.rs`: texts without an account: what a key can do with one, and that they have the limits and places of strangers; ADR 0085
 - `appearance.rs`: the settings group `appearance`
 - `audit.rs`: the audit log
 - `auth.rs`: cookies/CSRF of every route

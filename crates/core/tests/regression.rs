@@ -1812,17 +1812,25 @@ fn a_return_under_a_clock_that_is_ahead_uses_nothing_up() {
 /// (review of #574). How Caddy lost the name of the client is in `tests/serving/test_serving.py` (`ProxyInFrontTest`).
 #[test]
 fn a_client_that_another_header_names_is_not_local() {
-    use stuffcloud_core::client_ip::{forwarded_names_local_only, names_local_only};
+    use stuffcloud_core::client_ip::{
+        LocalAddresses, forwarded_names_local_only, names_local_only,
+    };
 
+    let networks = LocalAddresses::default();
     for (value, local) in [
         ("203.0.113.9", false),
         ("192.168.1.9, 203.0.113.9", false),
         ("", false),
         ("192.168.1.9", true),
     ] {
-        assert_eq!(names_local_only(value.as_bytes()), local, "{value}");
+        assert_eq!(
+            names_local_only(value.as_bytes(), &networks),
+            local,
+            "{value}"
+        );
     }
     assert!(!forwarded_names_local_only(
-        b"for=\"192.168.1.9, for=203.0.113.9"
+        b"for=\"192.168.1.9, for=203.0.113.9",
+        &networks
     ));
 }

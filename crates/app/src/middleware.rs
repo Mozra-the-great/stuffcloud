@@ -28,7 +28,7 @@ use crate::problem::{Problem, ProblemKind};
 use crate::server::API_V1;
 use crate::site_archive::ARCHIVE_PATH;
 use crate::site_files::VERSION_FILE_PATH;
-use crate::site_texts::{LINKED_TEXT_PATH, SITE_TEXT_PATH};
+use crate::site_texts::{ANONYMOUS_TEXT_PATH, LINKED_TEXT_PATH, SITE_TEXT_PATH};
 use crate::state::AppState;
 
 /// Headers set on every response unless the handler set them itself. The API answers JSON
@@ -98,6 +98,7 @@ pub async fn timeout(State(state): State<AppState>, request: Request, next: Next
             ANONYMOUS_FILE_PATH,
             SITE_TEXT_PATH,
             LINKED_TEXT_PATH,
+            ANONYMOUS_TEXT_PATH,
         ]
         .map(Some)
         .contains(&path),

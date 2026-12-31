@@ -5,10 +5,11 @@ use std::net::{IpAddr, SocketAddr};
 use proptest::prelude::*;
 use stuffcloud_core::anonymous_sites::AnonymousSites;
 use stuffcloud_core::client_ip::{
-    ProxyList, client_address, forwarded_names_local_only, is_internal, names_local_only,
-    on_local_network,
+    Block, LocalAddresses, ProxyList, canonical, client_address, forwarded_names_local_only,
+    is_internal, names_local_only, on_local_network,
 };
 use stuffcloud_core::lifetime::{End, Lifetime, LifetimeError, Lifetimes, Preset};
+use stuffcloud_core::local_networks::local_addresses;
 
 const DAY: i64 = 86_400_000;
 const NOW: i64 = 1_800_000_000_000;
@@ -16,6 +17,31 @@ const NOW: i64 = 1_800_000_000_000;
 /// So many days after `start`.
 fn after(start: i64, days: u32) -> i64 {
     start.saturating_add(i64::from(days).saturating_mul(DAY))
+}
+
+/// What an admin named, as the app reads it, and the same as blocks.
+fn networks() -> impl Strategy<Value = (LocalAddresses, Vec<Block>)> {
+    let known = vec![
+        "198.51.0.0/16",
+        "198.51.100.0/24",
+        "100.64.0.0/10",
+        "2001:db8:12::/48",
+    ];
+    prop::sample::subsequence(known, 0..4).prop_map(|texts| {
+        let texts: Vec<String> = texts.into_iter().map(str::to_owned).collect();
+        let blocks = texts
+            .iter()
+            .filter_map(|text| Block::parse(text).ok())
+            .collect();
+        (local_addresses(&texts), blocks)
+    })
+}
+
+/// Whether an address is local with these networks, said a second time.
+fn is_local(address: IpAddr, blocks: &[Block]) -> bool {
+    let shared = Block::parse("100.64.0.0/10").is_ok_and(|shared| shared.contains(address));
+    let private = is_internal(address) && !shared;
+    private || blocks.iter().any(|block| block.contains(address))
 }
 
 fn preset() -> impl Strategy<Value = Preset> {
@@ -92,19 +118,37 @@ proptest! {
 
     /// A header names local clients only when each one is, however it is written, and nothing in front of a stranger makes one local.
     #[test]
-    fn every_name_has_to_be_local(names in prop::collection::vec((address(), any::<bool>()), 1..5), junk in ".{0,20}") {
-        let shared = ProxyList::parse("100.64.0.0/10").unwrap();
-        let local = names.iter().all(|(name, _)| is_internal(*name) && !shared.contains(*name));
+    fn every_name_has_to_be_local(
+        names in prop::collection::vec((address(), any::<bool>()), 1..5),
+        junk in ".{0,20}",
+        (networks, blocks) in networks(),
+    ) {
+        let local = names.iter().all(|(name, _)| is_local(*name, &blocks));
         let texts: Vec<String> = names
             .iter()
             .map(|(name, port)| if *port { SocketAddr::new(*name, 4711).to_string() } else { name.to_string() })
             .collect();
         let pairs = texts.iter().map(|text| format!("for=\"{text}\";proto=https")).collect::<Vec<_>>().join(", ");
-        prop_assert_eq!(names_local_only(texts.join(", ").as_bytes()), local);
-        prop_assert_eq!(forwarded_names_local_only(pairs.as_bytes()), local);
+        prop_assert_eq!(names_local_only(texts.join(", ").as_bytes(), &networks), local);
+        prop_assert_eq!(forwarded_names_local_only(pairs.as_bytes(), &networks), local);
         let (behind, forwarded) = (format!("{junk}, 203.0.113.9"), format!("{junk}, for=203.0.113.9"));
-        prop_assert!(!names_local_only(behind.as_bytes()));
-        prop_assert!(!forwarded_names_local_only(forwarded.as_bytes()));
+        prop_assert!(!names_local_only(behind.as_bytes(), &networks));
+        prop_assert!(!forwarded_names_local_only(forwarded.as_bytes(), &networks));
+    }
+
+    /// Whatever text is taken as a network has no more addresses than one site, unless none of them is on the internet.
+    #[test]
+    fn no_network_is_the_internet(first in address(), prefix in 0_u8..=128) {
+        let text = format!("{first}/{prefix}");
+        let named = local_addresses(std::slice::from_ref(&text));
+        if named == LocalAddresses::default() {
+            return Ok(());
+        }
+        let narrow = if first.is_ipv4() { prefix >= 16 } else { prefix >= 48 };
+        prop_assert!(narrow || is_internal(first), "{}", text);
+        // It is written as the whole network, and has its own address.
+        prop_assert!(on_local_network(first, &[], &ProxyList::default(), false, &named));
+        prop_assert_eq!(canonical(first), first);
     }
 
     /// Nobody from the internet counts as local, and a header only ever takes the right away.
@@ -113,24 +157,24 @@ proptest! {
         peer in address(),
         hops in prop::collection::vec(address(), 0..4),
         listed in any::<bool>(),
+        (networks, blocks) in networks(),
     ) {
         let field = hops.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
         let fields: Vec<&[u8]> = if hops.is_empty() { Vec::new() } else { vec![field.as_bytes()] };
         let trusted = ProxyList::parse("192.0.2.10").unwrap();
-        let shared = ProxyList::parse("100.64.0.0/10").unwrap();
         for list in [ProxyList::default(), trusted.clone()] {
-            if on_local_network(peer, &fields, &list, !hops.is_empty()) {
+            if on_local_network(peer, &fields, &list, !hops.is_empty(), &networks) {
                 prop_assert!(hops.is_empty(), "nobody on the list forwarded this");
-                prop_assert!(is_internal(peer) && !shared.contains(peer));
+                prop_assert!(is_local(peer, &blocks));
             }
         }
         let proxy: IpAddr = "192.0.2.10".parse().unwrap();
         let from = if listed { proxy } else { peer };
-        if on_local_network(from, &fields, &trusted, true) {
+        if on_local_network(from, &fields, &trusted, true, &networks) {
             prop_assert_eq!(from, proxy);
             prop_assert_eq!(hops.len(), 1);
             let client = client_address(from, &fields, &trusted);
-            prop_assert!(is_internal(client) && !shared.contains(client));
+            prop_assert!(is_local(client, &blocks));
         }
     }
 }

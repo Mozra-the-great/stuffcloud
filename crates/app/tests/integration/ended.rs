@@ -317,7 +317,7 @@ fn settings_document(path: &str) -> Value {
             json!({"ratio": 200, "at_once": 4, "at_once_per_account": 2})
         }
         "/api/v1/settings/anonymous-sites" => json!({
-            "site_megabytes": 5, "site_files": 50, "site_folders": 20, "max_days": 7, "sites": 10, "storage_megabytes": 40
+            "site_megabytes": 5, "site_files": 50, "site_folders": 20, "max_days": 7, "sites": 10, "storage_megabytes": 40, "networks": ["198.51.100.0/24"]
         }),
         "/api/v1/settings/quotas" => json!({
             "sites_per_account": 5,

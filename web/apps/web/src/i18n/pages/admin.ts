@@ -229,8 +229,14 @@ export const en = {
   'admin.anonymous.storage': 'Storage of all together in megabytes',
   'admin.anonymous.storageHint':
     'From 1 to {max}. Every file and every folder counts 4,096 bytes on top of its content. The sites of accounts do not count here.',
+  'admin.anonymous.networks': 'More local networks',
+  'admin.anonymous.networksHint':
+    'One network per line, such as 2001:db8:12::/48, 16 at most. Whoever has an address in one of them can host without an account, like everybody with a private address. You need this only for devices with a global IPv6 address or one of 100.64.0.0/10. Enter only networks of your own.',
+  'admin.anonymous.networksInvalid':
+    'Not possible: network number {places}. Write the first address of the network, a slash and its length, each network once. Networks on the internet are at least /16 (IPv4) or /48 (IPv6), so that strangers do not count as local.',
+  'admin.anonymous.networksTooMany': 'These are too many networks. At most 16 are possible.',
   'admin.anonymous.reset':
-    'Then there can be 100 sites without an account with 1,000 MB together, each with 10 MB, 100 files and 100 folders, for 30 days at most.',
+    'Then there can be 100 sites without an account with 1,000 MB together, each with 10 MB, 100 files and 100 folders, for 30 days at most. Only private addresses count as local.',
   'admin.limits.open': 'Limits',
   'admin.limits.of': 'Limits of {login}',
   'admin.limits.now': {
@@ -1013,8 +1019,14 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.anonymous.storage': 'Speicher von allen zusammen in Megabyte',
   'admin.anonymous.storageHint':
     'Von 1 bis {max}. Jede Datei und jeder Ordner zählt 4.096 Byte zusätzlich zum Inhalt. Die Seiten von Konten zählen hier nicht mit.',
+  'admin.anonymous.networks': 'Weitere lokale Netze',
+  'admin.anonymous.networksHint':
+    'Ein Netz pro Zeile, zum Beispiel 2001:db8:12::/48, höchstens 16. Wer eine Adresse darin hat, kann ohne Konto etwas veröffentlichen, wie alle mit einer privaten Adresse. Das brauchst du nur für Geräte mit einer globalen IPv6-Adresse oder einer aus 100.64.0.0/10. Trag nur eigene Netze ein.',
+  'admin.anonymous.networksInvalid':
+    'Nicht möglich: Netz Nummer {places}. Schreib die erste Adresse des Netzes, einen Schrägstrich und seine Länge, jedes Netz einmal. Netze im Internet haben mindestens /16 (IPv4) oder /48 (IPv6), damit Fremde nicht als lokal gelten.',
+  'admin.anonymous.networksTooMany': 'Das sind zu viele Netze. Höchstens 16 sind möglich.',
   'admin.anonymous.reset':
-    'Dann kann es 100 Seiten ohne Konto mit zusammen 1.000 MB geben, jede mit 10 MB, 100 Dateien und 100 Ordnern, für höchstens 30 Tage.',
+    'Dann kann es 100 Seiten ohne Konto mit zusammen 1.000 MB geben, jede mit 10 MB, 100 Dateien und 100 Ordnern, für höchstens 30 Tage. Als lokal gelten nur private Adressen.',
   'admin.limits.open': 'Grenzen',
   'admin.limits.of': 'Grenzen von {login}',
   'admin.limits.now': {

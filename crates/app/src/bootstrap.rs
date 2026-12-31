@@ -884,7 +884,7 @@ mod tests {
                 "lifetimes":{"default_lifetime":"7d","max_days":90,"grace_days":3},
                 "texts":{"max_files":5,"file_kilobytes":10,"text_kilobytes":20,"pictures":false},
                 "archives":{"ratio":50,"at_once":4,"at_once_per_account":2},
-                "anonymous-sites":{"site_megabytes":5,"site_files":50,"site_folders":20,"max_days":7,"sites":10,"storage_megabytes":40},
+                "anonymous-sites":{"site_megabytes":5,"site_files":50,"site_folders":20,"max_days":7,"sites":10,"storage_megabytes":40,"networks":["2001:db8:12::/48"]},
                 "quotas":{"sites_per_account":5,"site_megabytes":6,"site_files":7,"site_folders":8,"storage_megabytes":9}}}"#,
         )
         .unwrap();

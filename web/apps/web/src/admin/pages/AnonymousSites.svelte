@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { Input } from '@mozra-the-great/kern';
+  import { Input, Textarea } from '@mozra-the-great/kern';
   import { t } from '../../i18n/pages/admin.ts';
   import {
     ANONYMOUS_LIMITS,
     anonymousSites,
-    type AnonymousField,
+    type AnonymousDraft,
     type FieldErrors,
   } from '../groups.ts';
   import type { AdminPageProps } from '../pages.ts';
@@ -14,11 +14,7 @@
 </script>
 
 <SettingsForm {...props} group={anonymousSites} resetWhat="admin.anonymous.reset">
-  {#snippet fields(
-    draft: Record<AnonymousField['name'], string>,
-    errors: FieldErrors,
-    edited: (name: string) => void,
-  )}
+  {#snippet fields(draft: AnonymousDraft, errors: FieldErrors, edited: (name: string) => void)}
     {#each ANONYMOUS_LIMITS as { name, label, hint, max } (name)}
       <Input
         keepHint
@@ -34,5 +30,19 @@
         bind:value={draft[name]}
       />
     {/each}
+    <Textarea
+      keepHint
+      label={t('admin.anonymous.networks')}
+      hint={t('admin.anonymous.networksHint')}
+      name="networks"
+      rows={4}
+      spellcheck={false}
+      autocapitalize="off"
+      error={errors['networks']?.() ?? ''}
+      oninput={() => {
+        edited('networks');
+      }}
+      bind:value={draft.networks}
+    />
   {/snippet}
 </SettingsForm>

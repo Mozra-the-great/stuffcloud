@@ -225,6 +225,32 @@ fn a_large_body_takes_more_places() {
     assert_eq!(lock(&hosting.text_bodies.running).len(), 0);
 }
 
+/// However many lines they come from, clients without an account have the places of one account, and what one of them does is not held against the next.
+#[test]
+fn all_strangers_send_texts_in_the_places_of_one_account() {
+    let hosting = Hosting::new(None);
+    let room = text_room(2000);
+    let line = |number: i64| hosting.begin_text_body(Holder::Stranger(number), room, Shares::ONE);
+    let two = (line(1).unwrap(), line(2).unwrap());
+    let said = line(3).unwrap_err().body().detail.unwrap();
+    assert_eq!(
+        said,
+        "2 requests with a text of clients without an account are running, and no more can at once; try again in 5 seconds"
+    );
+    assert!(hosting.begin_text_body(1, room, Shares::ONE).is_ok());
+    assert!(
+        hosting
+            .begin_text_body(Holder::Links(1), room, Shares::ONE)
+            .is_ok()
+    );
+    drop(two);
+    let mut sending = hosting.begin_sending(Holder::Stranger(1), room, Shares::ONE);
+    sending.since = sending.since.checked_sub(Duration::from_mins(10)).unwrap();
+    drop(sending);
+    assert!(line(1).is_err());
+    assert!(line(2).is_ok());
+}
+
 /// The finding: four accounts that send their texts as slowly as they may kept everybody else from sending one.
 #[test]
 fn whoever_is_long_at_sending_texts_has_to_pause() {

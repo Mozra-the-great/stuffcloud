@@ -178,6 +178,8 @@ pub enum Refusal {
     NoText,
     /// The text can be read once, and what was asked for would show it a second time.
     ReadOnce,
+    /// The site was made without an account, so its key is the only thing that changes it.
+    HasKey,
 }
 
 impl fmt::Display for Refusal {
@@ -202,6 +204,9 @@ impl fmt::Display for Refusal {
             Self::NoText => f.write_str("the site is not a text"),
             Self::ReadOnce => f.write_str(
                 "the text can be read once: it has no edit link and does not become files, because that would show it again; send it with once=false first",
+            ),
+            Self::HasKey => f.write_str(
+                "the site was made without an account: whoever has its key changes it, and it has no edit link",
             ),
         }
     }

@@ -497,6 +497,7 @@ describe('the settings of sites without an account', () => {
     site_folders: 100,
     sites: 100,
     storage_megabytes: 1000,
+    networks: [],
   };
   const TYPED = {
     max_days: '30',
@@ -505,6 +506,7 @@ describe('the settings of sites without an account', () => {
     site_folders: '100',
     sites: '100',
     storage_megabytes: '1000',
+    networks: '',
   };
 
   it.each([
@@ -535,14 +537,18 @@ describe('the settings of sites without an account', () => {
     const document = JSON.parse(readFileSync(resolve(root, 'docs/api/openapi.json'), 'utf8')) as {
       components: {
         schemas: {
-          AnonymousSites: { properties: Record<string, { minimum: number; maximum: number }> };
+          AnonymousSites: {
+            properties: Record<string, { minimum: number; maximum: number; maxItems?: number }>;
+          };
         };
       };
     };
     const { properties } = document.components.schemas.AnonymousSites;
+    const { networks, ...numbers } = properties;
+    expect(networks?.maxItems).toBe(16);
     expect(
       Object.fromEntries(
-        Object.entries(properties).map(([name, { minimum: min, maximum: max }]) => [
+        Object.entries(numbers).map(([name, { minimum: min, maximum: max }]) => [
           name,
           { min, max },
         ]),
@@ -558,6 +564,7 @@ describe('the settings of sites without an account', () => {
       site_folders: 4,
       sites: 5,
       storage_megabytes: 6,
+      networks: ['2001:db8:12::/48', '100.64.0.0/10'],
     };
     expect(anonymousSites.defaults).toEqual(START);
     expect(anonymousSites.toDraft(undefined)).toEqual(TYPED);
@@ -568,11 +575,27 @@ describe('the settings of sites without an account', () => {
       site_folders: '4',
       sites: '5',
       storage_megabytes: '6',
+      networks: '2001:db8:12::/48\n100.64.0.0/10',
     });
     expect(anonymousSites.toValue({ ...anonymousSites.toDraft(other), sites: ' 5 ' })).toEqual(
       other,
     );
     expect(anonymousSites.api.parse({ ...other, meta: {} })).toEqual(other);
+  });
+
+  it('take networks as somebody types them and leave the rules to the server', () => {
+    const typed = { ...TYPED, networks: ' 2001:DB8:12::/48,\n\n100.64.0.0/10 ' };
+    expect(anonymousSites.check(typed)).toEqual({});
+    expect(anonymousSites.toValue(typed).networks).toEqual(['2001:db8:12::/48', '100.64.0.0/10']);
+    for (const networks of [undefined, 'x']) {
+      expect(anonymousSites.api.parse({ ...START, networks })).toBeUndefined();
+    }
+    expect(anonymousSites.invalid['networks']?.([])).toBe(
+      'These are too many networks. At most 16 are possible.',
+    );
+    expect(anonymousSites.invalid['networks']?.([1, 3])).toMatch(
+      /^Not possible: network number 1, 3\. /,
+    );
   });
 
   it('read as words', () => {
@@ -583,7 +606,13 @@ describe('the settings of sites without an account', () => {
       { label: 'admin.quotas.folders', text: '100 folders' },
       { label: 'admin.anonymous.sites', text: '100 sites' },
       { label: 'admin.anonymous.storage', text: '1,000 MB' },
+      { label: 'admin.anonymous.networks', text: 'Nothing' },
     ]);
+    const networks = ['2001:db8:12::/48', '100.64.0.0/10'];
+    expect(anonymousSites.describe({ ...START, networks }).at(-1)).toEqual({
+      label: 'admin.anonymous.networks',
+      text: '2001:db8:12::/48, 100.64.0.0/10',
+    });
     expect(anonymousSites.describe(undefined)).toEqual([]);
   });
 

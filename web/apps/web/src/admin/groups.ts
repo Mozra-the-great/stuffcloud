@@ -206,7 +206,7 @@ export const providerOnly: SettingsGroup<
   invalid: { access_days: accessDaysInvalid },
 };
 
-/** The names of a text: one per line, or separated by commas or spaces; small letters, as the server wants them. */
+/** The names or networks of a text: one per line, or separated by commas or spaces; small letters, as the server wants them. */
 export function namesOf(text: string): string[] {
   return text
     .toLowerCase()
@@ -601,7 +601,9 @@ export const archives: SettingsGroup<ArchiveSettings, Record<ArchiveNumber, stri
   invalid: archivesInvalid,
 };
 
-type AnonymousLimit = keyof AnonymousSites;
+type AnonymousLimit = Exclude<keyof AnonymousSites, 'networks'>;
+
+export type AnonymousDraft = Record<AnonymousLimit | 'networks', string>;
 
 /** One limit of the sites without an account: 1 at least, `max` at most, `start` when nobody set one (ADR 0083). */
 export interface AnonymousField {
@@ -678,18 +680,28 @@ const anonymousInvalid = eachAnonymous(
       t('admin.quotas.invalid', { max }),
 );
 
-export const anonymousSites: SettingsGroup<AnonymousSites, Record<AnonymousLimit, string>> = {
+export const anonymousSites: SettingsGroup<AnonymousSites, AnonymousDraft> = {
   api: {
     get: (client) => client.GET('/api/v1/settings/anonymous-sites'),
     put: (client, body, params) => client.PUT('/api/v1/settings/anonymous-sites', { body, params }),
     remove: (client, params) => client.DELETE('/api/v1/settings/anonymous-sites', { params }),
-    parse: (document) =>
-      ANONYMOUS_LIMITS.every(({ name }) => typeof document[name] === 'number')
-        ? eachAnonymous(({ name }) => document[name] as number)
-        : undefined,
+    parse: (document) => {
+      const { networks } = document;
+      return Array.isArray(networks) &&
+        ANONYMOUS_LIMITS.every(({ name }) => typeof document[name] === 'number')
+        ? {
+            ...eachAnonymous(({ name }) => document[name] as number),
+            networks: networks.map(String),
+          }
+        : undefined;
+    },
   },
-  defaults: eachAnonymous(({ start }) => start),
-  toDraft: (value) => eachAnonymous(({ name, start }) => String(value?.[name] ?? start)),
+  defaults: { ...eachAnonymous(({ start }) => start), networks: [] },
+  toDraft: (value) => ({
+    ...eachAnonymous(({ name, start }) => String(value?.[name] ?? start)),
+    networks: (value?.networks ?? []).join('\n'),
+  }),
+  // What a network can be only the server says: its rules are about addresses.
   check: (draft) =>
     Object.fromEntries(
       ANONYMOUS_LIMITS.filter(({ name, max }) => {
@@ -697,15 +709,30 @@ export const anonymousSites: SettingsGroup<AnonymousSites, Record<AnonymousLimit
         return !(number >= 1 && number <= max);
       }).map(({ name }) => [name, anonymousInvalid[name]]),
     ),
-  toValue: (draft) => eachAnonymous(({ name }) => wholeNumber(draft[name])),
+  toValue: (draft) => ({
+    ...eachAnonymous(({ name }) => wholeNumber(draft[name])),
+    networks: namesOf(draft.networks),
+  }),
   describe: (value) =>
     value === undefined
       ? []
-      : ANONYMOUS_LIMITS.map(({ name, label, text }) => ({
-          label,
-          text: t(text, { count: value[name] }),
-        })),
-  invalid: anonymousInvalid,
+      : [
+          ...ANONYMOUS_LIMITS.map(({ name, label, text }) => ({
+            label,
+            text: t(text, { count: value[name] }),
+          })),
+          {
+            label: 'admin.anonymous.networks',
+            text: value.networks.length === 0 ? t('admin.none') : value.networks.join(', '),
+          },
+        ],
+  invalid: {
+    ...anonymousInvalid,
+    networks: (places) =>
+      places.length === 0
+        ? t('admin.anonymous.networksTooMany')
+        : t('admin.anonymous.networksInvalid', { places: places.join(', ') }),
+  },
 };
 
 /** A number typed into a field; `NaN` for anything but digits. */

@@ -189,7 +189,8 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
   (section 6; owner answer SF10, ADR 0009 addendum "visibility").
 - **Sites without an account** (#54, [ADR 0083](adr/0083-sites-without-an-account.md)): where the zone allows them, `POST /api/v1/anonymous-sites` with a zone makes one and shows its key once.
   Whoever sends the key (`Authorization: SiteKey <key>`) fills, publishes, takes down and deletes the site at `/api/v1/anonymous-site`, and nothing else: the name is drawn, and there is no way to a public
-  address, a text, an archive, a password, an edit link or an account. Both work from the local network only. A lost key is lost. When the zone closes, its sites are offline at once.
+  address, an archive, a password, an edit link or an account. The site can be a text instead (`GET`/`PUT /api/v1/anonymous-site/text`), without pictures from elsewhere and never one that can be read once ([ADR 0085](adr/0085-local-networks-and-texts-without-an-account.md)).
+  All of it works from the local network only: from a private address, or from a network that an admin entered in the group `anonymous-sites` (`networks`). A lost key is lost. When the zone closes, its sites are offline at once.
 - Subdomain: randomly generated (10 symbols from a 32-symbol lowercase alphabet
   without `l`, `o`, `0`, `1`: 50 bits of entropy, above the 40-bit minimum) or, for
   accounts, a chosen name subject to the reserved names. Rules, implemented in
@@ -627,7 +628,7 @@ Rules
 1. **Text upload**: plain text with syntax highlighting; Markdown rendered through
    a sanitiser (no raw HTML); **multiple files per paste**; raw link per file.
    Editing is selectable per paste: *anyone with the edit link* or *only the
-   logged-in creator*. Anonymous pastes use a secret edit token shown once.
+   logged-in creator*. A paste without an account is edited with the key of its site, which is shown once (ADR 0085).
    Only the creator can, until they make an edit link: `POST`/`DELETE .../{name}/text/edit-link`, page `/account/texts`. It is shown once, stored hashed, and can be replaced and
    withdrawn. Whoever has it reads and saves title and files at `/edit` (`GET`/`PUT /api/v1/edit-link/text`) while the text is online, and nothing else ([ADR 0069](adr/0069-edit-links-of-texts.md)).
    The server writes the page when the text is saved: one page with everything, without scripts and without
@@ -708,7 +709,7 @@ of sites have a pace too (300 at once, then 2 a minute), and so have its files a
 by this pace; what it takes beyond it has to be made up for before the next file or archive (ADR 0057). What comes through the edit links of its texts does not count for it. Taking a site offline, deleting it and dropping a version never wait. 32 uploads run at once, 4 for
 one account; one that sends nothing for 30 seconds, less than 8 KiB a second after the first minute, or for longer than an hour ends. 16 other requests that use the store (list files, remove one, start or publish a version)
 run at once, 4 for one account; lists of files come in pages (ADR 0057). Without an account a line (IPv4 address, /56 of IPv6) makes 5 sites and then one in ten minutes, 60 changes and then 2 a minute, and sends 1 000 files and then one a second; a network has 30, 300 and
-10 000. All of these clients together have 8 of the places for uploads and 4 of the others (ADR 0083).
+10 000. All of these clients together have 8 of the places for uploads and 4 of the others (ADR 0083), and for texts those of one account (ADR 0085).
 
 ### 8.5 Sandbox and isolation (static-only)
 - No server-side execution of user content. Files are served as static by Caddy.

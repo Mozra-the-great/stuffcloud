@@ -6,6 +6,7 @@
 //!   comes and goes with its version, and becomes that of the site in the transaction that finishes the publish.
 //! - **A page can be written again** by a newer renderer, from the raw files. Nobody has changed the text then: neither its entity tag
 //!   nor the audit log says anything, and a site that is offline stays offline.
+//! - **A site without an account can be a text too** (ADR 0085): whoever has its key replaces it. Its end and its room are those of such a site.
 
 use std::num::NonZeroU32;
 
@@ -17,14 +18,14 @@ use stuffcloud_core::site_state::{Event, Moment, Refusal, SiteState};
 use stuffcloud_core::site_text::{NextRead, NextText, PageForm, ReadOnce, TextRecord};
 use stuffcloud_core::text_settings::TextSettings;
 
-use crate::account_limits::quotas_of;
+use crate::account_limits::quotas_of_owner;
 use crate::edit_links::end_link;
 use crate::site_conversions::replace_content;
 use crate::site_life::{
-    SiteBatch, SiteStep, close, grace_clock, grant, hosting_usage, site_of, step, stored,
+    SiteBatch, SiteStep, close, grace_clock, grant, hosting_usage, keyed_end, site_of, step, stored,
 };
 use crate::site_reads::WIPE_AFTER_MS;
-use crate::sites::{Site, SiteOwner, SiteUsage, Whose, lifetimes, select_readable, text_settings};
+use crate::sites::{Site, SiteHolder, SiteUsage, lifetimes, select_readable, text_settings};
 use crate::store::{Change, Preconditions, WriteContext, finish};
 use crate::{Database, DbError};
 
@@ -70,9 +71,9 @@ pub enum TextStart {
     Unchanged(Box<Site>),
     /// There is no new version, for this reason; never [`SiteStep::Done`].
     Stopped(SiteStep),
-    /// The account has no room for it.
+    /// The account has no room for it, or all sites without one together.
     StorageFull {
-        /// The bytes all its sites can take together.
+        /// The bytes these sites can take together.
         most: u64,
         /// What they take now.
         used: u64,
@@ -176,11 +177,11 @@ pub(crate) fn insert_version(
 fn end_of(
     conn: &Connection,
     site: &Site,
-    owner: &SiteOwner<'_>,
+    owner: &SiteHolder<'_>,
     (lifetime, begun): (Option<Lifetime>, bool),
     now: i64,
 ) -> Result<Result<Option<End>, SiteStep>, DbError> {
-    let permanent = match grant(conn, site, &owner.into())? {
+    let permanent = match grant(conn, site, owner)? {
         Ok(permanent) => permanent,
         Err(denial) => return Ok(Err(SiteStep::Denied(denial))),
     };
@@ -197,17 +198,23 @@ fn end_of(
         Ok(life) => life,
         Err(refusal) => return Ok(Err(SiteStep::Refused(refusal))),
     };
-    let settings = lifetimes(conn)?;
-    let mut chosen = lifetime;
-    if chosen.is_none()
-        && life.after(Event::BeginReplace { end: None }, at) == Err(Refusal::NeedsEnd)
-    {
-        chosen = Some(Lifetime::Preset(settings.default_lifetime));
-    }
-    let end = match chosen.map(|chosen| settings.end(chosen, permanent, now)) {
-        None => None,
-        Some(Ok(end)) => Some(end),
-        Some(Err(error)) => return Ok(Err(SiteStep::Lifetime(error))),
+    let needs_end = lifetime.is_none()
+        && life.after(Event::BeginReplace { end: None }, at) == Err(Refusal::NeedsEnd);
+    let end = if lifetime.is_none() && !needs_end {
+        None
+    } else {
+        let end = match owner {
+            SiteHolder::Key(_) => keyed_end(conn, site, lifetime, now)?,
+            SiteHolder::Account(_) => {
+                let settings = lifetimes(conn)?;
+                let usual = Lifetime::Preset(settings.default_lifetime);
+                settings.end(lifetime.unwrap_or(usual), permanent, now)
+            }
+        };
+        match end {
+            Ok(end) => Some(end),
+            Err(error) => return Ok(Err(SiteStep::Lifetime(error))),
+        }
     };
     Ok(match life.after(Event::BeginReplace { end }, at) {
         Ok(_begun) => Ok(end),
@@ -222,23 +229,24 @@ fn has_draft(site: &Site, draft: &str) -> bool {
 }
 
 impl Database {
-    /// Notes a text as the new version of a site of `owner`, before the store makes the draft, with all that its files will use. Whatever
-    /// could refuse it later is looked at now: whether the caller may host there, the end of the site, the room of the account.
+    /// Notes a text as the new version of a site of `owner`, or of whoever has its key, before the store makes the draft, with all that its files will use. Whatever
+    /// could refuse it later is looked at now: whether the caller may host there, the end of the site, the room of the account or of all sites
+    /// without one.
     ///
     /// # Errors
     ///
     /// As [`Database::begin_publish`]. Every refusal is an outcome.
-    pub fn start_text(
+    pub fn start_text<'o>(
         &self,
         new: &NewText<'_>,
-        owner: &SiteOwner<'_>,
+        owner: impl Into<SiteHolder<'o>>,
         ctx: &WriteContext,
     ) -> Result<TextStart, DbError> {
         let stopped = |step| Ok(TextStart::Stopped(step));
+        let owner = owner.into();
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let user_id = owner.user_id();
-        let site = site_of(&tx, new.site)?.filter(|site| Whose::Account(user_id).has(site));
+        let site = site_of(&tx, new.site)?.filter(|site| owner.whose().has(site));
         let Some(site) = site else {
             return stopped(SiteStep::NotFound);
         };
@@ -274,12 +282,12 @@ impl Database {
         {
             return Ok(TextStart::Unchanged(Box::new(site)));
         }
-        let end = match end_of(&tx, &site, owner, (new.lifetime, false), ctx.now)? {
+        let end = match end_of(&tx, &site, &owner, (new.lifetime, false), ctx.now)? {
             Ok(end) => end,
             Err(refused) => return stopped(refused),
         };
-        let most = quotas_of(&tx, user_id)?.storage_bytes();
-        let used = hosting_usage(&tx, Some(user_id))?.usage.storage();
+        let most = quotas_of_owner(&tx, owner.user_id())?.storage_bytes();
+        let used = hosting_usage(&tx, owner.user_id())?.usage.storage();
         if used.saturating_add(new.usage.storage()) > most {
             return Ok(TextStart::StorageFull { most, used });
         }
@@ -316,24 +324,25 @@ impl Database {
     /// # Errors
     ///
     /// As [`Database::begin_publish`]. Every refusal is an outcome.
-    pub fn begin_text(
+    pub fn begin_text<'o>(
         &self,
         id: i64,
         draft: &str,
         lifetime: Option<Lifetime>,
-        owner: &SiteOwner<'_>,
+        owner: impl Into<SiteHolder<'o>>,
         ctx: &WriteContext,
     ) -> Result<SiteStep, DbError> {
+        let owner = owner.into();
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let site = site_of(&tx, id)?.filter(|site| Whose::Account(owner.user_id()).has(site));
+        let site = site_of(&tx, id)?.filter(|site| owner.whose().has(site));
         let Some(site) = site else {
             return Ok(SiteStep::NotFound);
         };
         if !has_draft(&site, draft) {
             return Ok(SiteStep::Refused(Refusal::NoVersion));
         }
-        let end = match end_of(&tx, &site, owner, (lifetime, true), ctx.now)? {
+        let end = match end_of(&tx, &site, &owner, (lifetime, true), ctx.now)? {
             Ok(end) => end,
             Err(refused) => return Ok(refused),
         };

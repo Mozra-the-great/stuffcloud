@@ -14,10 +14,11 @@ use std::sync::Arc;
 use axum::http::HeaderName;
 use axum::http::request::Parts;
 use stuffcloud_core::client_ip::{
-    CLIENT_HEADERS, FORWARDING_HEADERS, UNKNOWN_PROXY_MARK, client_address,
+    CLIENT_HEADERS, FORWARDING_HEADERS, LocalAddresses, UNKNOWN_PROXY_MARK, client_address,
     forwarded_names_local_only, line_of, names_local_only, network_of, on_local_network,
 };
 use stuffcloud_core::throttle::Pace;
+use stuffcloud_db::Database;
 
 use crate::accounts::{REASON_NOT_LOCAL, Route, route_of};
 use crate::auth::note_rejection;
@@ -130,6 +131,13 @@ pub(crate) struct StrangerPlace {
     _shared: Place,
 }
 
+impl Stranger {
+    /// Whose time counts.
+    pub(crate) const fn holder(self) -> Holder {
+        Holder::Stranger(self.line)
+    }
+}
+
 impl Strangers {
     fn key(&self, address: IpAddr) -> i64 {
         i64::from_ne_bytes(self.random.hash_one(address).to_ne_bytes())
@@ -217,7 +225,7 @@ fn take(
     most: usize,
     what: &str,
 ) -> Result<StrangerPlace, Problem> {
-    let holder = Holder::Stranger(stranger.line);
+    let holder = stranger.holder();
     // How many there are in all is a matter of the shared places.
     let own = own.take(holder, (usize::MAX, PLACES_PER_LINE), what)?;
     Ok(StrangerPlace {
@@ -232,7 +240,23 @@ fn take(
 /// Every header of [`FORWARDING_HEADERS`] is a doubt about a peer that is not a listed proxy. A listed one writes some of them itself and passes
 /// others on; what they mean there our Caddy says. But whoever is named in one of them has to be local too: a listed proxy that sets `X-Real-IP` and
 /// passes on the `X-Forwarded-For` of the client would otherwise let everybody choose their address.
-pub(crate) fn stranger_of(state: &AppState, parts: &Parts) -> Option<Stranger> {
+///
+/// The networks that an admin named ([`stuffcloud_core::local_networks`]) are read for every request, so one that is taken out of the list counts no more
+/// at once. While they cannot be read there are none.
+///
+/// # Errors
+///
+/// 500 when the database fails.
+pub(crate) async fn stranger_of(
+    state: &AppState,
+    parts: &Parts,
+) -> Result<Option<Stranger>, Problem> {
+    let local = state.db(Database::local_addresses).await?;
+    Ok(local_stranger(state, parts, &local))
+}
+
+/// [`stranger_of`] with the addresses that are local.
+fn local_stranger(state: &AppState, parts: &Parts, networks: &LocalAddresses) -> Option<Stranger> {
     let Route {
         peer,
         forwarded,
@@ -240,9 +264,9 @@ pub(crate) fn stranger_of(state: &AppState, parts: &Parts) -> Option<Stranger> {
     } = route_of(parts);
     let has = |name: &str| parts.headers.contains_key(name);
     let forwarding = FORWARDING_HEADERS.into_iter().any(has);
-    let every = |name: &str, local: fn(&[u8]) -> bool| {
+    let every = |name: &str, local: fn(&[u8], &LocalAddresses) -> bool| {
         let mut values = parts.headers.get_all(name).iter();
-        values.all(|value| local(value.as_bytes()))
+        values.all(|value| local(value.as_bytes(), networks))
     };
     let named_local = CLIENT_HEADERS
         .into_iter()
@@ -252,7 +276,7 @@ pub(crate) fn stranger_of(state: &AppState, parts: &Parts) -> Option<Stranger> {
     let local = !parts.headers.contains_key(CLOUDFLARE_CLIENT)
         && !parts.headers.contains_key(UNKNOWN_PROXY)
         && named_local
-        && on_local_network(peer, &forwarded, trusted, forwarding);
+        && on_local_network(peer, &forwarded, trusted, forwarding, networks);
     local.then(|| {
         let address = client_address(peer, &forwarded, trusted);
         state.hosting().stranger(address)
@@ -263,9 +287,9 @@ pub(crate) fn stranger_of(state: &AppState, parts: &Parts) -> Option<Stranger> {
 ///
 /// # Errors
 ///
-/// 403.
-pub(crate) fn admit_stranger(state: &AppState, parts: &Parts) -> Result<Stranger, Problem> {
-    stranger_of(state, parts).ok_or_else(|| {
+/// 403, or that of [`stranger_of`].
+pub(crate) async fn admit_stranger(state: &AppState, parts: &Parts) -> Result<Stranger, Problem> {
+    stranger_of(state, parts).await?.ok_or_else(|| {
         note_rejection(state, REASON_NOT_LOCAL, parts.method.as_str());
         Problem::with_detail(
             ProblemKind::Forbidden,

@@ -218,7 +218,8 @@ test('the settings of sites without an account, with the keyboard alone', async 
   await a11y.check(page, 'sites without an account, wrong number');
   await days.fill('7');
   await all.fill('20');
-  await page.keyboard.press('Enter');
+  await page.getByRole('textbox', { name: 'More local networks' }).fill('2001:db8:12::/48');
+  await all.press('Enter');
   await expect(status(page)).toHaveText('Saved.');
   await a11y.check(page, 'sites without an account, saved');
   expect(api.setting('anonymous-sites')).toEqual({
@@ -228,6 +229,7 @@ test('the settings of sites without an account, with the keyboard alone', async 
     site_folders: 100,
     sites: 20,
     storage_megabytes: 1000,
+    networks: ['2001:db8:12::/48'],
   });
   expect(api.unknown).toEqual([]);
   await page.reload();

@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-30
 - Decided in: issue [#54](https://github.com/Mozra-the-great/stuffcloud/issues/54). The owner decided what such a site can be (decision 1); everything else is a proposal of the pull request
+- Extended by [ADR 0085](0085-local-networks-and-texts-without-an-account.md): networks of the operator count as local, and a key can write a text
 - Closes the open points about anonymous sites of [ADR 0053](0053-limits-of-one-account.md) and [ADR 0057](0057-hosting-in-the-running-app.md), and answers for them what [ADR 0078](0078-sites-without-the-right-to-host.md) left out
 
 ## Context
@@ -62,10 +63,10 @@
 
 ## Open points
 
-The owner has decided that all three come with the second pull request of #54:
+The owner has decided that all three come. The first two are there ([ADR 0085](0085-local-networks-and-texts-without-an-account.md)):
 
 - A setting in which admins enter their own networks that count as local, for clients with a global IPv6 address or one of `100.64.0.0/10`.
-- Texts without an account (SPEC 8.1), with a key and an editor of their own.
+- Texts without an account (SPEC 8.1), written with the key of the site.
 - The page in the web app for an upload without an account.
 
 ## Alternatives considered

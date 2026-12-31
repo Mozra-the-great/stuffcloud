@@ -12,15 +12,17 @@ use std::num::NonZeroU32;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use stuffcloud_core::anonymous_sites::{AnonymousSites, DRAFT_MS};
+use stuffcloud_core::client_ip::LocalAddresses;
 use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::settings::Quotas;
 use stuffcloud_core::subdomain::RANDOM_LEN;
+use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_core::zone::Domain;
 
 use crate::sites::{
     NewSite, SITE_KIND, SiteCreation, SiteHost, SiteName, anonymous_sites, create_in, decide,
-    delete_in, lifetimes, select_readable,
+    delete_in, lifetimes, select_readable, text_settings,
 };
 use crate::store::{WriteContext, finish};
 use crate::zones::read_readable_zones;
@@ -66,6 +68,8 @@ pub struct AnonymousOptions {
     pub settings: AnonymousSites,
     /// How long sites live.
     pub lifetimes: Lifetimes,
+    /// What a new text can be.
+    pub texts: TextSettings,
     /// The ids of the zones that cannot be read. Nobody can host there.
     pub unreadable_zones: Vec<i64>,
 }
@@ -149,8 +153,23 @@ impl Database {
             zones,
             settings: anonymous_sites(&conn)?,
             lifetimes: lifetimes(&conn)?,
+            texts: text_settings(&conn)?,
             unreadable_zones,
         })
+    }
+
+    /// Which addresses are in the local network for hosting without an account. While the settings group `anonymous-sites` cannot be read, no network
+    /// is named: whoever has a private address can still take a site down and delete it.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn local_addresses(&self) -> Result<LocalAddresses, DbError> {
+        match self.anonymous_sites() {
+            Ok(settings) => Ok(settings.local_addresses()),
+            Err(DbError::Corrupt(_)) => Ok(LocalAddresses::default()),
+            Err(error) => Err(error),
+        }
     }
 
     /// The settings group `anonymous-sites`.

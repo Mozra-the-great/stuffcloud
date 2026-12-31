@@ -198,7 +198,7 @@ runs under the policy of its own script response, not under that of the page. Up
 
 ### 6.1 Anonymous sites
 
-LAN only, no scripts, nothing loaded from elsewhere. Who may make and change one, and for how long it stays: [ADR 0083](../adr/0083-sites-without-an-account.md).
+LAN only, no scripts, nothing loaded from elsewhere. Who may make and change one, and for how long it stays: [ADR 0083](../adr/0083-sites-without-an-account.md). Which networks count as local besides the private ones, and texts: [ADR 0085](../adr/0085-local-networks-and-texts-without-an-account.md).
 
 ```http headers:site-anonymous
 Content-Security-Policy: default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self'; frame-src 'self'; connect-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors {frame_ancestors}

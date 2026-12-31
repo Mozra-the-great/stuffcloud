@@ -257,7 +257,11 @@ stays unseen. **Every listed proxy has to set `X-Forwarded-For` itself or append
 their address. The app refuses when `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `X-Original-Forwarded-For` or `Forwarded` name somebody who is not local, but a proxy
 that writes no header of its own cannot be detected.
 Clients with an address of `100.64.0.0/10`, which providers share among their customers, do not count as local, and neither do
-those with a global IPv6 address, so they log in to host. A setting for the networks of the operator follows.
+those with a global IPv6 address. When they are yours, enter their networks: `networks` in the settings group `anonymous-sites`, also in the admin area
+under "Sites without an account" ([ADR 0085](docs/adr/0085-local-networks-and-texts-without-an-account.md)), for example `["2001:db8:12::/48", "100.64.0.0/10"]`.
+**Enter only networks of your own**, and take a prefix out again when your provider gives you another one. Leave `100.64.0.0/10` out when your
+provider uses it for its customers and they can reach the server. A network on the internet that is wider than /16 (IPv4) or /48 (IPv6) is refused.
+The list changes nothing about proxies: each one still has to be entered as above.
 
 The app cannot see everything. Never lead a tunnel to its address, and mind two cases in which strangers look like clients in the local network:
 

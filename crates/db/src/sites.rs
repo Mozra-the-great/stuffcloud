@@ -357,8 +357,8 @@ impl SiteHost<'_> {
     }
 }
 
-/// An account that changes a site of its own. Whoever has the key of a site without an account is none ([`SiteHolder`]): texts, archives,
-/// passwords and the visibility take this type, so no key can come to them (ADR 0083).
+/// An account that changes a site of its own. Whoever has the key of a site without an account is none ([`SiteHolder`]): archives, passwords,
+/// texts as files and the visibility take this type, so no key can come to them (ADR 0083).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SiteOwner<'a> {
     /// The browser session of an account.

@@ -852,8 +852,11 @@ impl Hosting {
                 i64::try_from(pause.as_millis()).unwrap_or(i64::MAX),
             ));
         }
-        self.text_bodies
-            .take_shares((holder, shares), room.bodies(), "requests with a text")
+        self.text_bodies.take_shares(
+            (holder.pooled(), shares),
+            room.bodies(),
+            "requests with a text",
+        )
     }
 
     /// Counts the time until it is dropped for the account that sends a text, once for each of its `shares`. What the server

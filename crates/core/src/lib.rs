@@ -99,6 +99,7 @@ pub mod lean;
 pub mod legal;
 pub mod lifetime;
 pub mod list_query;
+pub mod local_networks;
 pub mod mail;
 pub mod moderation;
 pub mod oidc;

@@ -1,6 +1,8 @@
 //! What moderators do about sites (H-11, #55, ADR 0084): the blocklist at every way to publish, the block of a site and what its owner reads, the ban of
 //! an owner, and the name of a site that is deleted while it is reported.
 
+use std::time::Duration;
+
 use axum::http::Method;
 use serde_json::{Value, json};
 use stuffcloud_core::session::Role;
@@ -10,7 +12,7 @@ use crate::anonymous_sites::{Visitor, zone_for_all};
 use crate::common::{EPOCH, Reply, bearer};
 use crate::crafted::{self, Entry};
 use crate::edit_links::linked;
-use crate::hosted::{Fault, GARDEN, HOUR, MEADOW, When, put_zone};
+use crate::hosted::{Fault, GARDEN, HOUR, MEADOW, When, eventually, put_zone};
 use crate::reports::{BLOCKS, REPORTS, Scene, scene};
 use crate::site_archive;
 use crate::site_texts::notes;
@@ -792,4 +794,80 @@ async fn an_admin_sets_how_long_the_list_can_get() {
     // Moderators use the list, and an admin decides how long it is.
     let reply = scene.ask(Method::GET, settings, None).await;
     reply.assert_problem(403, "forbidden");
+}
+
+/// The store keeper comes once an hour here, unless somebody wakes it.
+#[tokio::test]
+async fn a_block_wakes_the_store_keeper_and_a_dry_run_does_not() {
+    let scene = scene().await;
+    let hosted = &scene.hosted;
+    hosted.publish(MEADOW, b"meadow").await;
+    let meadow = hosted.number("SELECT id FROM sites WHERE name = 'meadow'");
+    let keeper = stuffcloud_app::site_work::spawn_store_keeper(
+        hosted.app.state.clone(),
+        Duration::from_hours(1),
+    )
+    .unwrap();
+    eventually(|| hosted.store.calls().contains(&"sweep")).await;
+    scene.report(1, Reason::Phishing, "").await;
+    let listed = || hosted.number("SELECT count(*) FROM resources WHERE kind = 'blocklist-entry'");
+    let handle = format!("{REPORTS}/1/handle");
+    let block = format!("{BLOCKS}/{meadow}");
+    let said = json!({"note": "a", "message": "", "appeal_note": "", "block_content": true});
+    for (count, method, path, form) in [
+        (1, Method::POST, handle, json!({"take_down": true})),
+        (2, Method::PUT, block, said),
+    ] {
+        let trial = format!("{path}?dry_run=true");
+        let _before = hosted.store.calls();
+        let reply = scene.ask(method.clone(), &trial, Some(form.clone())).await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(hosted.store.calls(), Vec::<&str>::new(), "{path}");
+        let reply = scene.ask(method, &path, Some(form)).await;
+        assert!(reply.status.is_success(), "{}", reply.text());
+        eventually(|| listed() == count).await;
+    }
+    keeper.abort();
+}
+
+#[tokio::test]
+async fn the_log_says_what_the_blocklist_does_not_do() {
+    let scene = scene().await;
+    let hosted = &scene.hosted;
+    let form = json!({"hashes": 1, "paths": 100, "texts": 50});
+    let reply = hosted
+        .ask(
+            &hosted.root,
+            Method::PUT,
+            "/api/v1/settings/blocklist",
+            Some(form),
+        )
+        .await;
+    assert!(reply.status.is_success(), "{}", reply.text());
+    let full = "the blocklist is full";
+    let unreadable = "entries of the blocklist cannot be read";
+
+    // The only file of the garden has the only place.
+    scene.take_down(&json!({})).await;
+    let other = "/api/v1/sites/example.org/other";
+    let fine = scene.try_to_publish(other, "index.html", b"other").await;
+    assert_eq!(fine.status, 200, "{}", fine.text());
+    assert_eq!(scene.entries().await, [HELLO]);
+    assert_eq!((hosted.logged(full), hosted.logged(unreadable)), (0, 0));
+    // The next site finds none.
+    let id = hosted.number("SELECT id FROM sites WHERE name = 'other'");
+    let said = json!({"note": "a", "message": "", "appeal_note": "", "block_content": true});
+    let reply = scene
+        .ask(Method::PUT, &format!("{BLOCKS}/{id}"), Some(said))
+        .await;
+    assert_eq!(reply.status, 201, "{}", reply.text());
+    let fine = scene.try_to_publish(MEADOW, "index.html", b"meadow").await;
+    assert_eq!(fine.status, 200, "{}", fine.text());
+    assert_eq!((hosted.logged(full), hosted.logged(unreadable)), (1, 0));
+    // An entry that somebody wrote past the app blocks nothing, and that is no secret.
+    hosted.tamper("UPDATE resources SET key = 'other:x' WHERE kind = 'blocklist-entry'");
+    let fine = scene.try_to_publish(MEADOW, "index.html", b"hello").await;
+    assert_eq!(fine.status, 200, "{}", fine.text());
+    assert!(hosted.logged(unreadable) > 0);
 }

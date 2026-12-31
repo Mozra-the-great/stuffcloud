@@ -165,7 +165,7 @@ fn digest(text: &str) -> Option<Digest> {
         return None;
     }
     for (byte, [high, low]) in bytes.iter_mut().zip(pairs) {
-        *byte = nibble(*high)?.wrapping_shl(4) | nibble(*low)?;
+        *byte = nibble(*high)?.wrapping_shl(4).wrapping_add(nibble(*low)?);
     }
     Some(bytes)
 }

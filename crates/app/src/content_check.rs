@@ -19,7 +19,7 @@ use crate::site_work::{BATCH, by_itself};
 use crate::state::AppState;
 
 /// How much of a file is read at once.
-const PIECE: usize = 64 * 1024;
+const PIECE: usize = 65_536;
 
 /// The entries of the blocklist, ready to compare with.
 pub(crate) async fn blocklist(state: &AppState) -> Result<Blocklist, Problem> {

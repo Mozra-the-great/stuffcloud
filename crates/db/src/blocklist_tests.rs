@@ -114,17 +114,25 @@ impl Scene {
     }
 
     fn report(&self, host: &str) {
+        self.report_again(7, host);
+    }
+
+    fn report_again(&self, number: u8, host: &str) {
         let report = Report {
             host: host.to_owned(),
             reason: Reason::Phishing,
             note: String::new(),
             at: NOW,
         };
-        let id = ReportId::from_bytes([7; 16]);
+        let id = ReportId::from_bytes([number; 16]);
         let _kept = self.db.take_report(id, &report, NOW).unwrap();
     }
 
     fn handle(&self, take_down: bool, block_content: bool) {
+        self.handle_case(1, take_down, block_content);
+    }
+
+    fn handle_case(&self, case: i64, take_down: bool, block_content: bool) {
         let request = HandleReportRequest {
             take_down,
             note: "a bank".to_owned(),
@@ -134,7 +142,7 @@ impl Scene {
         };
         let _step = self
             .db
-            .handle_case(1, &Preconditions::default(), &request, &ctx(false))
+            .handle_case(case, &Preconditions::default(), &request, &ctx(false))
             .unwrap();
     }
 
@@ -384,6 +392,37 @@ fn the_content_of_a_blocked_site_goes_on_the_list_and_off_again() {
     );
 }
 
+/// Another note about a block leaves its content on the list, and does not read the files again.
+#[test]
+fn a_changed_note_leaves_the_content_blocked() {
+    let scene = Scene::new();
+    let garden = scene.site("garden");
+    scene.block(garden, true);
+    assert_eq!(scene.note(garden, &[ONE]), listed(1));
+    let block = SiteBlock {
+        note: "another bank".to_owned(),
+        message: String::new(),
+        appeal_note: String::new(),
+        block_content: true,
+    };
+    let written = scene
+        .db
+        .put_site_block(garden, &block, &Preconditions::default(), &ctx(false))
+        .unwrap();
+    assert!(
+        matches!(
+            written,
+            crate::BlockWrite::Written {
+                change: Change::Updated,
+                ..
+            }
+        ),
+        "{written:?}"
+    );
+    assert_eq!(scene.keys(), [hash(ONE)]);
+    assert_eq!(scene.waiting(), Vec::<i64>::new());
+}
+
 #[test]
 fn the_end_of_a_block_also_ends_what_waits() {
     let scene = Scene::new();
@@ -404,6 +443,44 @@ fn the_end_of_a_block_also_ends_what_waits() {
         .remove_site_block(garden, &none, &ctx(false))
         .unwrap();
     assert_eq!(scene.keys(), []);
+}
+
+#[test]
+fn a_refusal_is_in_the_audit_log() {
+    let scene = Scene::new();
+    let garden = scene.site("garden");
+    scene.db.note_refused_content(garden, &ctx(true)).unwrap();
+    assert_eq!(scene.log(), []);
+    scene.db.note_refused_content(garden, &ctx(false)).unwrap();
+    assert_eq!(
+        scene.log(),
+        [("site.content_refused".to_owned(), garden.to_string())]
+    );
+}
+
+/// A second report about a blocked site puts its content on the list if that has not been done, and does not read it twice.
+#[test]
+fn a_second_decision_reads_the_content_once() {
+    let scene = Scene::new();
+    let garden = scene.site("garden");
+    scene.block(garden, false);
+    scene.report("garden.example.org");
+    scene.handle(true, false);
+    let listed_since = || {
+        let (site, _owner) = scene.db.site_for_moderators(garden).unwrap().unwrap();
+        site.blocked.unwrap().block.block_content
+    };
+    assert_eq!((scene.waiting(), listed_since()), (vec![], false));
+    scene.report_again(8, "garden.example.org");
+    scene.handle_case(2, true, true);
+    assert_eq!((scene.waiting(), listed_since()), (vec![garden], true));
+    assert_eq!(scene.note(garden, &[ONE]), listed(1));
+    assert_eq!(scene.waiting(), Vec::<i64>::new());
+    for (case, block_content) in [(3, true), (4, false)] {
+        scene.report_again(u8::try_from(case).unwrap() + 6, "garden.example.org");
+        scene.handle_case(case, true, block_content);
+        assert_eq!((scene.waiting(), listed_since()), (vec![], true));
+    }
 }
 
 #[test]

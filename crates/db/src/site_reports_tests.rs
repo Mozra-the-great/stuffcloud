@@ -584,8 +584,14 @@ fn a_site_that_cannot_be_read_can_be_blocked() {
     assert_eq!(scene.take(1, GARDEN), Taken::Kept);
     scene.sql("PRAGMA ignore_check_constraints = 1; UPDATE sites SET visibility = 'x'");
     assert_eq!(scene.cases()[0].site, None);
-    let _done = done(scene.handle(1, true, NOW));
-    assert_eq!(scene.number("SELECT count(*) FROM site_blocks"), 1);
+    let wanted = HandleReportRequest {
+        block_content: true,
+        ..request(true, "seen")
+    };
+    let _done = done(scene.decide(1, &wanted, NOW));
+    // Nobody finds its files, so nobody says that they are on the blocklist.
+    let blocks = "SELECT count(*) FROM site_blocks WHERE block_content = 0";
+    assert_eq!(scene.number(blocks), 1);
     let page = scene.db.blocked_sites(&BlockQuery::default()).unwrap();
     assert_eq!((page.sites.len(), page.unreadable.len()), (0, 1));
 }
@@ -1020,6 +1026,26 @@ fn block(note: &str, message: &str, block_content: bool) -> SiteBlock {
     }
 }
 
+#[test]
+fn a_site_is_found_by_its_address_and_the_message_with_it() {
+    let scene = Scene::new();
+    let garden = scene.number("SELECT id FROM sites WHERE name = 'garden'");
+    let shed = scene.site("shed");
+    let at = |host| scene.db.site_by_address(host).unwrap();
+    assert_eq!(at(GARDEN), Some(garden));
+    assert_eq!(at("shed.example.org"), Some(shed));
+    assert_eq!(at("other.example.org"), None);
+    let message = || {
+        let (site, _owner) = scene.db.site_for_moderators(garden).unwrap().unwrap();
+        site.blocked_message().map(str::to_owned)
+    };
+    assert_eq!(message(), None);
+    let _blocked = scene.put_block(garden, &block("a note", "", false), NOW);
+    assert_eq!(message(), None);
+    let _blocked = scene.put_block(garden, &block("a note", "Write to us.", false), NOW);
+    assert_eq!(message().as_deref(), Some("Write to us."));
+}
+
 /// `garden` was online long enough for its owner to keep the name, `shed` was not.
 #[test]
 fn a_name_that_only_a_report_held_goes_back_when_nothing_was_wrong() {
@@ -1068,8 +1094,17 @@ fn a_late_decision_gives_nothing_back() {
         let garden = scene.number("SELECT id FROM sites WHERE name = 'garden'");
         assert_eq!(scene.take(1, GARDEN), Taken::Kept);
         scene.end(garden);
+        let traces = || {
+            scene.number(
+                "SELECT coalesce(max(CAST(value AS INTEGER)), 0) FROM instance_state
+                 WHERE name = 'deletions_written'",
+            )
+        };
+        let before = traces();
         let _closed = done(scene.handle(1, false, NOW + late));
         assert_eq!(scene.hold("garden").is_some(), expected);
+        // What is left of a name that nobody holds any more leaves the file with the next cleaning.
+        assert_eq!(traces() - before, i64::from(!expected));
     }
 }
 

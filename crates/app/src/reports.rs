@@ -642,3 +642,19 @@ pub async fn ban_reported_owner(
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_account_that_stays_says_why() {
+        for (why, kind) in [
+            (PersonWrite::LastAdmin, ProblemKind::LastAdmin),
+            (PersonWrite::OwnAccount, ProblemKind::OwnAccount),
+            (PersonWrite::ServiceAccount, ProblemKind::Conflict),
+        ] {
+            assert_eq!(not_disabled(&why).kind(), kind);
+        }
+    }
+}

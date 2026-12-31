@@ -1807,3 +1807,22 @@ fn a_return_under_a_clock_that_is_ahead_uses_nothing_up() {
         assert_eq!(late.until(), Some(START + 90 * DAY + STAYS_ONLINE_MS));
     }
 }
+
+/// A listed proxy named the client in `X-Real-IP` and passed on the `X-Forwarded-For` that the client had written, so everybody could be local
+/// (review of #574). How Caddy lost the name of the client is in `tests/serving/test_serving.py` (`ProxyInFrontTest`).
+#[test]
+fn a_client_that_another_header_names_is_not_local() {
+    use stuffcloud_core::client_ip::{forwarded_names_local_only, names_local_only};
+
+    for (value, local) in [
+        ("203.0.113.9", false),
+        ("192.168.1.9, 203.0.113.9", false),
+        ("", false),
+        ("192.168.1.9", true),
+    ] {
+        assert_eq!(names_local_only(value.as_bytes()), local, "{value}");
+    }
+    assert!(!forwarded_names_local_only(
+        b"for=\"192.168.1.9, for=203.0.113.9"
+    ));
+}

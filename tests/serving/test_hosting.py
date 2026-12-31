@@ -15,7 +15,7 @@ import unittest
 import zipfile
 import zlib
 
-from harness import APP_HOST, BASE, OUTER_PROXY, Answer, ask
+from harness import APP_HOST, BASE, HALF_ENTERED_PROXY, OUTER_PROXY, Answer, ask
 from hosting import GONE, SLACK, TICK, ZONE, App, Person, until
 
 PAGE = b"<!doctype html><title>the page of a person</title>"
@@ -134,6 +134,16 @@ class HostingTest(unittest.TestCase):
             (OUTER_PROXY, {"X-Forwarded-For": outside}, False),
             (OUTER_PROXY, {"X-Real-Ip": local}, False),
             (OUTER_PROXY, {}, False),
+            # One that is entered in Caddy only, and a stranger who hides what it says.
+            (HALF_ENTERED_PROXY, {"X-Forwarded-For": outside}, False),
+            (HALF_ENTERED_PROXY, {"X-Forwarded-For": outside, "Connection": "X-Forwarded-For"}, False),
+            (HALF_ENTERED_PROXY, {"X-Forwarded-For": "", "X-Real-Ip": outside}, False),
+            (HALF_ENTERED_PROXY, {"X-Forwarded-For": ""}, False),
+            # One that names the client in another header and passes on what the client wrote.
+            (OUTER_PROXY, {"X-Forwarded-For": local, "X-Real-Ip": outside}, False),
+            (OUTER_PROXY, {"X-Forwarded-For": local, "X-Real-Ip": outside, "Connection": "X-Real-Ip"}, False),
+            (OUTER_PROXY, {"X-Forwarded-For": local, "Forwarded": f"for={outside}"}, False),
+            (OUTER_PROXY, {"X-Forwarded-For": local, "Forwarded": f"for={local};proto=https"}, True),
         ]
         for source, headers, available in cases:
             with self.subTest(source=source, headers=headers):

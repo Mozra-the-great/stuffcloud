@@ -27,11 +27,11 @@
 //! by its /64, which one subscriber usually holds entirely); it is never stored or logged.
 
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 /// What a proxy writes on a request that it passes on. No browser and no program sends one of them by itself, so whoever does is a proxy, or
 /// says so. The names are in lower case.
-pub const FORWARDING_HEADERS: [&str; 11] = [
+pub const FORWARDING_HEADERS: [&str; 12] = [
     "x-forwarded-for",
     "forwarded",
     "x-real-ip",
@@ -43,6 +43,15 @@ pub const FORWARDING_HEADERS: [&str; 11] = [
     "x-forwarded-proto",
     "x-forwarded-server",
     "via",
+    "cf-connecting-ip",
+];
+
+/// The headers besides `X-Forwarded-For` and `Forwarded` in which a proxy names the client ([`names_local_only`]). In lower case.
+pub const CLIENT_HEADERS: [&str; 4] = [
+    "x-real-ip",
+    "true-client-ip",
+    "x-client-ip",
+    "x-original-forwarded-for",
 ];
 
 /// What our Caddy writes on a request for the app when another proxy that it does not know, or that does not say whom it speaks for, stands in
@@ -280,6 +289,47 @@ pub fn is_internal(address: IpAddr) -> bool {
     }
 }
 
+/// Whether an address is in a local network for sure: [`is_internal`], and not shared among the customers of a provider.
+fn is_local(address: IpAddr) -> bool {
+    is_internal(address) && !is_shared(address)
+}
+
+/// An address as proxies write it: alone, in brackets, or with a port.
+fn written_address(text: &str) -> Option<IpAddr> {
+    let bare = text
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(text);
+    bare.parse()
+        .or_else(|_with_a_port| text.parse::<SocketAddr>().map(|socket| socket.ip()))
+        .ok()
+}
+
+/// Whether the value of one of the [`CLIENT_HEADERS`] names addresses of the local network and nothing else. What cannot be read could be anybody,
+/// and so could nothing.
+///
+/// A listed proxy can set such a header and pass on the `X-Forwarded-For` that the client wrote. Then this one says who it is (ADR 0083).
+#[must_use]
+pub fn names_local_only(value: &[u8]) -> bool {
+    std::str::from_utf8(value).is_ok_and(|text| {
+        text.split(',')
+            .all(|entry| written_address(entry.trim()).is_some_and(is_local))
+    })
+}
+
+/// The same for a value of `Forwarded` (RFC 7239): every `for` in it has to be an address of the local network. Without one it names nobody.
+///
+/// It is cut at every comma and semicolon, also at one in quotation marks: what a client leaves open there hides nothing that a proxy adds behind it.
+#[must_use]
+pub fn forwarded_names_local_only(value: &[u8]) -> bool {
+    std::str::from_utf8(value).is_ok_and(|text| {
+        text.split([',', ';'])
+            .filter_map(|pair| pair.split_once('='))
+            .filter(|(name, _)| name.trim().eq_ignore_ascii_case("for"))
+            .all(|(_, node)| written_address(node.trim().trim_matches('"')).is_some_and(is_local))
+    })
+}
+
 /// Whether the client address of a request ([`client_address`]) probably stands for every client
 /// behind a reverse proxy that is missing from the list; the rules are in the module documentation.
 /// `forwarding` says whether the request carries forwarding headers at all (`X-Forwarded-For` or
@@ -324,8 +374,7 @@ pub fn on_local_network(
     } else {
         unlisted_proxy(peer, forwarded_for, trusted, forwarding)
     };
-    let client = client_address(peer, forwarded_for, trusted);
-    !doubtful && is_internal(client) && !is_shared(client)
+    !doubtful && is_local(client_address(peer, forwarded_for, trusted))
 }
 
 /// The throttle key of a client address: IPv4 as it is, IPv6 by its /64.
@@ -419,6 +468,69 @@ mod tests {
         assert!(!local("192.168.1.9", &[b"192.168.1.9"], &listed, true));
         assert!(!local("203.0.113.5", &[b"192.168.1.9"], &listed, true));
         assert!(!local("203.0.113.5", &[], &listed, false));
+    }
+
+    #[test]
+    fn another_header_names_local_clients_only() {
+        for local in [
+            "192.168.1.9",
+            " 10.0.0.1 , fd00::9",
+            "192.168.1.9:4711",
+            "[fd00::9]",
+            "[fd00::9]:4711",
+            "::ffff:192.168.1.9",
+        ] {
+            assert!(names_local_only(local.as_bytes()), "{local}");
+            let forwarded = local
+                .split(',')
+                .map(|entry| format!("proto=https; For=\"{}\"", entry.trim()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            assert!(
+                forwarded_names_local_only(forwarded.as_bytes()),
+                "{forwarded}"
+            );
+        }
+        for other in [
+            "203.0.113.9",
+            "2001:db8::9",
+            "100.64.0.9",
+            "192.168.1.9, 203.0.113.9",
+            "203.0.113.9, 192.168.1.9",
+            "[2001:db8::9]:4711",
+            "203.0.113.9:4711",
+            "",
+            "192.168.1.9,",
+            "unknown",
+            "_hidden",
+            "[192.168.1.9",
+            "192.168.1.9]",
+        ] {
+            assert!(!names_local_only(other.as_bytes()), "{other}");
+            let forwarded = format!("for={}", other.replace(',', ",for="));
+            assert!(
+                !forwarded_names_local_only(forwarded.as_bytes()),
+                "{forwarded}"
+            );
+        }
+        assert!(!names_local_only(b"\xff"));
+        assert!(!forwarded_names_local_only(b"\xff"));
+        // Nobody is named, or it is about something else.
+        for nobody in [
+            "",
+            "proto=https;by=203.0.113.9",
+            "for",
+            "before=203.0.113.9",
+        ] {
+            assert!(forwarded_names_local_only(nobody.as_bytes()), "{nobody}");
+        }
+        // The client has left a quotation mark open.
+        for hidden in [
+            "for=\"192.168.1.9, for=203.0.113.9",
+            "for=192.168.1.9;by=\"a, FOR = 203.0.113.9",
+        ] {
+            assert!(!forwarded_names_local_only(hidden.as_bytes()), "{hidden}");
+        }
     }
 
     #[test]

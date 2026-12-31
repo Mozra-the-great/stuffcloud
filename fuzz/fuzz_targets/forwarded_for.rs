@@ -5,14 +5,16 @@
 //! address; an address is internal exactly when its canonical form is; and a request is taken for
 //! one through an unlisted proxy exactly by the rules restated here: without a list a local peer,
 //! with one a peer off it that forwards (#307), or a listed peer whose header names no client or
-//! names hops beyond it (#327). `edge` takes one field with one address for the client, and nothing else.
+//! names hops beyond it (#327). A header that names a client from the internet is never local, whatever a client writes in front
+//! of it (#54). `edge` takes one field with one address for the client, and nothing else.
 #![no_main]
 
 use std::net::IpAddr;
 
 use libfuzzer_sys::fuzz_target;
 use stuffcloud_core::client_ip::{
-    Block, Bucket, ProxyList, canonical, client_address, is_internal, named_client, unlisted_proxy,
+    Block, Bucket, ProxyList, canonical, client_address, forwarded_names_local_only, is_internal,
+    named_client, names_local_only, unlisted_proxy,
 };
 
 fuzz_target!(|data: &[u8]| {
@@ -30,6 +32,20 @@ fuzz_target!(|data: &[u8]| {
             .map(canonical)
             .filter(|_address| fields.len() == 1)
     );
+    for field in &fields {
+        // A proxy adds the address behind what the client wrote.
+        for (local, outside) in [
+            (names_local_only as fn(&[u8]) -> bool, &b",203.0.113.9"[..]),
+            (forwarded_names_local_only, b",for=203.0.113.9"),
+        ] {
+            assert!(!local(&[field, outside].concat()));
+        }
+        if names_local_only(field)
+            && let Some(address) = whole(field)
+        {
+            assert!(is_internal(address));
+        }
+    }
     let Ok(list_text) = std::str::from_utf8(first) else {
         return;
     };

@@ -250,8 +250,12 @@ container is still checked while the host is throttled.
 and then only for clients with an address of the local network. Behind a proxy that needs `STUFFCLOUD_TRUSTED_PROXIES`: without it, or
 with a proxy that is missing from it, nobody hosts without an account. A second proxy in front of Caddy that is not in Caddy's `trusted_proxies`
 has the same effect: the snippet `stuffcloud_app` marks every request that has forwarding headers and comes from a proxy Caddy does not know, or
-from a known one that sends others but no `X-Forwarded-For`. Enter the proxy as above, in Caddy and in `STUFFCLOUD_TRUSTED_PROXIES`, and local clients behind it host again. With another
+from a known one that sends others but no usable `X-Forwarded-For`. Enter the proxy as above, in Caddy and in `STUFFCLOUD_TRUSTED_PROXIES`, and local clients behind it host again. With another
 web server than Caddy, let it append to the `X-Forwarded-For` it receives instead of replacing it, or the app cannot see the proxy in front.
+The mark comes from the snippet only: whoever writes a `reverse_proxy` to the app of their own instead of importing `stuffcloud_app` has none, and a second proxy
+stays unseen. **Every listed proxy has to set `X-Forwarded-For` itself or append to it.** One that passes on what the client wrote lets everybody choose
+their address. The app refuses when `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `X-Original-Forwarded-For` or `Forwarded` name somebody who is not local, but a proxy
+that writes no header of its own cannot be detected.
 Clients with an address of `100.64.0.0/10`, which providers share among their customers, do not count as local, and neither do
 those with a global IPv6 address, so they log in to host. A setting for the networks of the operator follows.
 

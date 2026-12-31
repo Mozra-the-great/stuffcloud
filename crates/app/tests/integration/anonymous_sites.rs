@@ -805,6 +805,68 @@ async fn a_listed_proxy_says_who_is_local() {
         (vec![("x-forwarded-for", "203.0.113.9")], false),
         (vec![("x-forwarded-for", "100.64.0.9")], false),
         (vec![("x-real-ip", "192.168.1.21")], false),
+        // It names the client elsewhere, and what the client wrote itself comes along.
+        (
+            vec![
+                ("x-forwarded-for", "192.168.1.21"),
+                ("forwarded", "for=192.168.1.21;proto=https"),
+                ("true-client-ip", "192.168.1.21"),
+                ("x-client-ip", "192.168.1.21"),
+                ("x-original-forwarded-for", "192.168.1.21"),
+            ],
+            true,
+        ),
+        (
+            vec![
+                ("x-forwarded-for", "192.168.1.21"),
+                ("x-real-ip", "203.0.113.9"),
+            ],
+            false,
+        ),
+        (
+            vec![
+                ("x-forwarded-for", "192.168.1.21"),
+                ("true-client-ip", "203.0.113.9"),
+            ],
+            false,
+        ),
+        (
+            vec![
+                ("x-forwarded-for", "192.168.1.21"),
+                ("x-client-ip", "203.0.113.9"),
+            ],
+            false,
+        ),
+        (
+            vec![
+                ("x-forwarded-for", "192.168.1.21"),
+                ("x-original-forwarded-for", "203.0.113.9"),
+            ],
+            false,
+        ),
+        (
+            vec![
+                ("x-forwarded-for", "192.168.1.21"),
+                ("forwarded", "for=203.0.113.9"),
+            ],
+            false,
+        ),
+        // The second line counts too, and so does what nobody can read.
+        (
+            vec![
+                ("x-forwarded-for", "192.168.1.21"),
+                ("x-real-ip", "192.168.1.21"),
+                ("x-real-ip", "203.0.113.9"),
+            ],
+            false,
+        ),
+        (
+            vec![
+                ("x-forwarded-for", "192.168.1.21"),
+                ("x-real-ip", "unknown"),
+            ],
+            false,
+        ),
         (
             vec![
                 ("x-forwarded-for", "192.168.1.21"),

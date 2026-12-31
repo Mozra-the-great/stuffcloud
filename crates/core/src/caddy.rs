@@ -110,6 +110,7 @@ fn app() -> String {
         // Writing to a `String` cannot fail.
         let _ = writeln!(unforwarded, "\t\t\theader !{name}");
     }
+    let names = FORWARDING_HEADERS.join("|");
     format!(
         "
 # The app address: `import stuffcloud_app <directory of the web build> <address of app>`. LAN listener only.
@@ -127,10 +128,12 @@ fn app() -> String {
 		# Whether `app` can believe the address that it gets (ADR 0083). Caddy names the peer in X-Forwarded-For, and keeps what the peer
 		# wrote there only when it is one of the `trusted_proxies`. So of another proxy in front of this one `app` would see nothing but
 		# its address, and take everybody behind it for a client in the local network. Whatever is neither of these two gets the mark:
-		# a trusted proxy that names its client, and a request that no proxy says anything about.
+		# a trusted proxy that names its client, and a request that no proxy says anything about. A name counts only when it reaches `app`:
+		# an empty one says nothing, and Caddy drops every header that `Connection` lists before it sends the request on.
 		@named {{
 			vars trusted_proxy true
-			header X-Forwarded-For *
+			header_regexp X-Forwarded-For [0-9A-Fa-f:]
+			not header_regexp Connection (?i)({names})
 		}}
 		@direct {{
 {unforwarded}		}}

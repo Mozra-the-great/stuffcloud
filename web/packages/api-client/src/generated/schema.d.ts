@@ -2598,7 +2598,7 @@ export interface components {
             /**
              * Format: int32
              * @description How many such sites there may be on the whole server (1 to 10000, default 100), with those that are not published yet and those
-             *     that are over and not deleted yet.
+             *     that are over and not deleted yet. A deleted one counts as long as its name is held or a report about it is open.
              * @example 100
              */
             readonly sites: number;
@@ -3009,7 +3009,7 @@ export interface components {
             /**
              * Format: int32
              * @description How many such sites there may be on the whole server (1 to 10000, default 100), with those that are not published yet and those
-             *     that are over and not deleted yet.
+             *     that are over and not deleted yet. A deleted one counts as long as its name is held or a report about it is open.
              * @example 100
              */
             readonly sites: number;

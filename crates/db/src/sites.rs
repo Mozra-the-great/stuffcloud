@@ -23,10 +23,12 @@
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params};
 use stuffcloud_core::anonymous_sites::AnonymousSites;
 use stuffcloud_core::archive_settings::ArchiveSettings;
+use stuffcloud_core::blocklist_limits::BlocklistLimits;
 use stuffcloud_core::body::{Writable, canonical, parse_stored, parse_writable};
 use stuffcloud_core::etag::EntityTag;
 use stuffcloud_core::hosting::{HostingDenial, HostingGrant, Visibility, may_host};
 use stuffcloud_core::lifetime::{End, Lifetimes};
+use stuffcloud_core::moderation::SiteBlock;
 use stuffcloud_core::policy::{Account, Subject};
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::settings::{Quotas, ReservedNames, storage_of};
@@ -45,10 +47,11 @@ use crate::account_limits::quotas_of;
 use crate::admin_accounts::is_disabled;
 use crate::app_addresses::former_hosts;
 use crate::auth::read_user;
+use crate::blocklist::judge;
 use crate::hosting_periods::{HostingLoss, loss_of};
 use crate::routes::answers_for_routes;
 use crate::site_life::SiteStep;
-use crate::site_reports::has_open_case;
+use crate::site_reports::open_case_of;
 use crate::site_texts::pictures_allowed;
 use crate::store::{self, Change, Preconditions, WriteContext, audit, etag_for, finish};
 use crate::zones::{StoredZone, read_zone, site_bases};
@@ -105,8 +108,28 @@ pub struct Site {
     pub edit_link_at: Option<i64>,
     /// Its owner may not host it where it is any more; `None`: the owner may, or it has none ([`crate::hosting_periods`]).
     pub hosting_lost: Option<HostingLoss>,
-    /// Since when a moderator keeps it offline (Unix milliseconds); `None`: nobody does ([`crate::site_reports`]).
-    pub blocked_at: Option<i64>,
+    /// A moderator keeps it offline; `None`: nobody does ([`crate::site_reports`]).
+    pub blocked: Option<Box<Blocked>>,
+}
+
+/// The block of a site.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blocked {
+    /// Since when (Unix milliseconds).
+    pub at: i64,
+    /// What a moderator says about it. Only its message is for the owner of the site.
+    pub block: SiteBlock,
+    /// What the owner of the site says against it.
+    pub appeal: Option<Appeal>,
+}
+
+/// What the owner of a blocked site says against the block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Appeal {
+    /// When (Unix milliseconds).
+    pub at: i64,
+    /// The text, as it was written.
+    pub text: String,
 }
 
 /// What the files of a site or of a draft use, as the store counts it.
@@ -186,9 +209,13 @@ impl Site {
         let hosting = self
             .hosting_lost
             .map_or_else(String::new, |loss| format!(" {loss:?}"));
-        let block = self
-            .blocked_at
-            .map_or_else(String::new, |at| format!(" blocked {at}"));
+        let block = self.blocked.as_ref().map_or_else(String::new, |blocked| {
+            let appealed = blocked.appeal.as_ref().map(|appeal| appeal.at);
+            format!(
+                " blocked {} {:?} {appealed:?}",
+                blocked.at, blocked.block.message
+            )
+        });
         etag_for(
             SITE_KIND,
             &self.id.to_string(),
@@ -212,6 +239,19 @@ impl Site {
             .is_some_and(|version| version.text.is_some() || self.text.is_some())
     }
 
+    /// What the owner says against the block; `None`: nothing, or it is not blocked.
+    #[must_use]
+    pub fn appeal(&self) -> Option<&Appeal> {
+        self.blocked.as_ref()?.appeal.as_ref()
+    }
+
+    /// What a moderator wrote to the owner about the block; `None`: nothing, or it is not blocked.
+    #[must_use]
+    pub fn blocked_message(&self) -> Option<&str> {
+        let blocked = self.blocked.as_ref()?;
+        Some(blocked.block.message.as_str()).filter(|message| !message.is_empty())
+    }
+
     /// Until when others cannot have the name when the site is deleted at `now`; `None`: everybody can
     /// have it at once.
     ///
@@ -220,7 +260,7 @@ impl Site {
     /// while reports about the site wait, which this does not say, because its owner would read here that there are some (ADR 0082).
     #[must_use]
     pub fn name_hold(&self, now: i64) -> Option<i64> {
-        let earned = if self.blocked_at.is_some() {
+        let earned = if self.blocked.is_some() {
             Some(held_until(now))
         } else if self.chosen {
             name_hold(self.first_published_at, now)
@@ -549,7 +589,8 @@ const SELECT_SITE: &str = "SELECT s.id, z.dns_name, z.site_base, s.name, s.chose
             EXISTS (SELECT 1 FROM instance_state i WHERE i.name = 'site_archive:' || d.draft),
             d.text, t.record, t.renderer, t.pictures, t.rewrite_failed_at, l.created_at,
             t.read_at, t.read_presumed, t.read_unknown,
-            h.cause, h.lost_at, h.ends_at, h.over_after IS NOT NULL, b.blocked_at
+            h.cause, h.lost_at, h.ends_at, h.over_after IS NOT NULL, b.blocked_at,
+            b.note, b.message, b.appeal_note, b.block_content, b.appealed_at, b.appeal
      FROM sites s JOIN zones z ON z.id = s.zone_id LEFT JOIN site_drafts d ON d.site_id = s.id
           LEFT JOIN site_texts t ON t.site_id = s.id LEFT JOIN site_edit_links l ON l.site_id = s.id
           LEFT JOIN hosting_periods h ON h.site_id = s.id LEFT JOIN site_blocks b ON b.site_id = s.id";
@@ -578,7 +619,7 @@ struct RawSite {
     text: Option<RawText>,
     edit_link_at: Option<i64>,
     hosting_lost: Option<HostingLoss>,
-    blocked_at: Option<i64>,
+    blocked: Option<Box<Blocked>>,
 }
 
 struct RawText {
@@ -674,7 +715,25 @@ fn raw(row: &Row<'_>) -> rusqlite::Result<RawSite> {
             row.get(40)?,
             row.get(41)?,
         ),
-        blocked_at: row.get(42)?,
+        blocked: match row.get(42)? {
+            Some(at) => Some(Box::new(Blocked {
+                at,
+                block: SiteBlock {
+                    note: row.get(43)?,
+                    message: row.get(44)?,
+                    appeal_note: row.get(45)?,
+                    block_content: row.get(46)?,
+                },
+                appeal: match row.get(47)? {
+                    Some(at) => Some(Appeal {
+                        at,
+                        text: row.get(48)?,
+                    }),
+                    None => None,
+                },
+            })),
+            None => None,
+        },
     })
 }
 
@@ -749,7 +808,7 @@ impl RawSite {
             text,
             edit_link_at: self.edit_link_at,
             hosting_lost: self.hosting_lost,
-            blocked_at: self.blocked_at,
+            blocked: self.blocked,
         })
     }
 }
@@ -864,7 +923,8 @@ pub(crate) fn quotas(conn: &Connection) -> Result<Quotas, DbError> {
 }
 
 /// How many names an account takes up at `now`: its sites, and the held names, besides `except`, the
-/// site base and the name it is about to take. A held name whose site base no zone has any more does not
+/// site base and the name it is about to take. A name counts too that is held for nobody because reports about its site wait: otherwise somebody
+/// could report sites of their own and delete them, to keep as many names from others as they like (ADR 0084). A held name whose site base no zone has any more does not
 /// count: nobody could see it on a list or release it (#477).
 pub(crate) fn names_of(
     conn: &Connection,
@@ -875,7 +935,9 @@ pub(crate) fn names_of(
     Ok(conn.query_row(
         "SELECT (SELECT count(*) FROM sites WHERE owner_id = ?1)
               + (SELECT count(*) FROM site_name_holds
-                 WHERE owner_id = ?1 AND held_until > ?2
+                 WHERE (owner_id = ?1 OR case_id IN (
+                           SELECT id FROM report_cases WHERE owner_id = ?1 AND handled_at IS NULL))
+                   AND held_until > ?2
                    AND EXISTS (SELECT 1 FROM zones WHERE zones.site_base = site_name_holds.site_base)
                    AND (?3 IS NULL OR NOT (site_base = ?3 AND name = ?4)))",
         params![
@@ -931,6 +993,15 @@ pub(crate) fn anonymous_sites(conn: &Connection) -> Result<AnonymousSites, DbErr
         conn,
         AnonymousSites::GROUP,
         "the settings group anonymous-sites cannot be read",
+    )
+}
+
+/// How many entries the blocklist can have.
+pub(crate) fn blocklist_limits(conn: &Connection) -> Result<BlocklistLimits, DbError> {
+    group(
+        conn,
+        BlocklistLimits::GROUP,
+        "the settings group blocklist cannot be read",
     )
 }
 
@@ -1157,20 +1228,71 @@ pub(crate) fn create_in(
     })
 }
 
-/// Until when a name is held, and for whom, when its site is deleted at `now`.
+/// How a name is held when its site is deleted.
+struct Hold {
+    until: i64,
+    /// For whom; `None`: for nobody.
+    owner_id: Option<i64>,
+    /// Only because this case waits for a moderator.
+    case: Option<i64>,
+    /// Until when it would be held for the owner without that case.
+    else_until: Option<i64>,
+}
+
+/// How the name of a site is held that is deleted at `now`.
 ///
 /// Nobody gets the name of a site that is blocked or that open reports are about, whatever its age: whoever deletes such a site and makes it
-/// again would get rid of the block, or of the decision (ADR 0082).
-fn hold_after(
-    conn: &Connection,
-    site: &Site,
-    now: i64,
-) -> Result<Option<(i64, Option<i64>)>, DbError> {
-    if site.blocked_at.is_some() || has_open_case(conn, site.id)? {
-        let until = site.name_hold(now).unwrap_or(i64::MIN).max(held_until(now));
-        return Ok(Some((until, None)));
+/// again would get rid of the block, or of the decision (ADR 0082). What open reports hold ends with them ([`settle_hold`]).
+fn hold_after(site: &Site, case: Option<i64>, now: i64) -> Option<Hold> {
+    let own = site.name_hold(now);
+    if site.blocked.is_some() || case.is_some() {
+        let waits = case.filter(|_case| site.blocked.is_none());
+        return Some(Hold {
+            until: own.unwrap_or(i64::MIN).max(held_until(now)),
+            owner_id: None,
+            case: waits,
+            else_until: own.filter(|_until| waits.is_some()),
+        });
     }
-    Ok(site.name_hold(now).map(|until| (until, site.owner_id)))
+    own.map(|until| Hold {
+        until,
+        owner_id: site.owner_id,
+        case: None,
+        else_until: None,
+    })
+}
+
+/// A moderator has decided about reports whose site was deleted meanwhile. Was it `judged`, its name stays held for nobody, as long from now as that of
+/// a site that is taken down and deleted now. Otherwise the owner gets it back as if there had been no reports, or everybody.
+pub(crate) fn settle_hold(
+    tx: &Transaction<'_>,
+    case: i64,
+    judged: bool,
+    now: i64,
+) -> Result<(), DbError> {
+    if judged {
+        let _rows = tx.execute(
+            "UPDATE site_name_holds SET case_id = NULL, else_until = NULL, held_until = max(held_until, ?2)
+             WHERE case_id = ?1",
+            [case, held_until(now)],
+        )?;
+        return Ok(());
+    }
+    let freed = tx.execute(
+        "DELETE FROM site_name_holds WHERE case_id = ?1 AND (else_until IS NULL OR else_until <= ?2)",
+        [case, now],
+    )?;
+    if freed > 0 {
+        count_traces(tx)?;
+    }
+    let _rows = tx.execute(
+        "UPDATE site_name_holds
+         SET owner_id = (SELECT owner_id FROM report_cases WHERE id = ?1), held_until = else_until,
+             case_id = NULL, else_until = NULL
+         WHERE case_id = ?1",
+        [case],
+    )?;
+    Ok(())
 }
 
 /// Deletes a site; its name is held as [`hold_after`] says. The files it may have are
@@ -1180,15 +1302,27 @@ pub(crate) fn delete_in(
     site: &Site,
     ctx: &WriteContext,
 ) -> Result<(), DbError> {
-    if let Some((until, owner_id)) = hold_after(tx, site, ctx.now)? {
+    let case = open_case_of(tx, site.id)?;
+    if let Some(hold) = hold_after(site, case, ctx.now) {
         let _rows = tx.execute(
-            "INSERT INTO site_name_holds (site_base, name, owner_id, held_until, anonymous)
-             SELECT z.site_base, s.name, ?3, ?2, s.owner_id IS NULL
+            "INSERT INTO site_name_holds (site_base, name, owner_id, held_until, case_id, else_until, anonymous)
+             SELECT z.site_base, s.name, ?3, ?2, ?4, ?5, s.owner_id IS NULL
              FROM sites s JOIN zones z ON z.id = s.zone_id WHERE s.id = ?1
              ON CONFLICT (site_base, name) DO UPDATE
-             SET owner_id = excluded.owner_id, held_until = excluded.held_until, anonymous = excluded.anonymous",
-            params![site.id, until, owner_id],
+             SET owner_id = excluded.owner_id, held_until = excluded.held_until,
+                 case_id = excluded.case_id, else_until = excluded.else_until, anonymous = excluded.anonymous",
+            params![
+                site.id,
+                hold.until,
+                hold.owner_id,
+                hold.case,
+                hold.else_until
+            ],
         )?;
+    }
+    if case.is_some() && site.life().leaves().site {
+        // Its files go. What is needed of them to keep them from coming back is read before.
+        judge(tx, site, case, "")?;
     }
     remove_files(tx, site, site.life().leaves().site, ctx.now)?;
     let _rows = tx.execute("DELETE FROM sites WHERE id = ?1", [site.id])?;
@@ -1550,6 +1684,7 @@ impl Database {
             text_settings(&conn).map(|_settings| ()),
             archive_settings(&conn).map(|_settings| ()),
             anonymous_sites(&conn).map(|_settings| ()),
+            blocklist_limits(&conn).map(|_limits| ()),
         ];
         let mut broken = Vec::new();
         for group in groups {

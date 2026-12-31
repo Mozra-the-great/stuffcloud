@@ -19,7 +19,8 @@ fn call(args: &[&str], input: &str, env: &MapEnvironment) -> (u8, String, String
         env,
         |open| match command.as_str() {
             "report" => report(open, Intake::On, rest, &mut input.as_bytes()),
-            _ => site_block(open, rest),
+            "blocklist" => crate::cli_blocklist::work(open, rest, &mut input.as_bytes()),
+            _ => site_block(open, rest, &mut input.as_bytes()),
         },
         &mut out,
         &mut err,
@@ -102,6 +103,12 @@ fn the_operator_takes_a_site_down_and_ends_that() {
         json!(site.meta.blocked_since),
         blocked["sites"][0]["blocked_since"]
     );
+    // A moderator who has seen the site knows its address and not its number.
+    let read = ok(&["site-block", "get", "Garden.example.org"], "", &env);
+    assert_eq!(read, ok(&["site-block", "get", "1"], "", &env));
+    let form = json!({"note": "a", "message": "b", "appeal_note": "", "block_content": false});
+    let put = ["site-block", "put", "garden.example.org", "--dry-run"];
+    assert_eq!(ok(&put, &form.to_string(), &env)["result"], "updated");
     let trial = ok(&["site-block", "remove", "1", "--dry-run"], "", &env);
     assert_eq!(trial["dry_run"], true);
     assert_eq!(trial["site"]["blocked_since"], Value::Null);
@@ -160,6 +167,11 @@ fn what_is_refused() {
             "",
             "site \"x\" does not exist",
         ),
+        (
+            &["site-block", "remove", "shed.example.org"],
+            "",
+            "site \"shed.example.org\" does not exist",
+        ),
     ] {
         let said = refused(args, form, &env);
         assert!(said.contains(message), "{args:?}: {said}");
@@ -168,7 +180,12 @@ fn what_is_refused() {
     let _closed = ok(&["report", "handle", "1"], close, &env);
     let said = refused(&["report", "handle", "1"], close, &env);
     assert!(said.contains("somebody has dealt with these reports already"));
-    let wrong: [&[&str]; 14] = [
+    let wrong: [&[&str]; 19] = [
+        &["report", "ban-owner"],
+        &["report", "ban-owner", "1", "--limit", "5"],
+        &["site-block", "get", "1", "--dry-run"],
+        &["site-block", "put"],
+        &["site-block", "put", "1", "--limit", "5"],
         &["report"],
         &["report", "list", "1"],
         &["report", "list", "--dry-run"],
@@ -202,6 +219,55 @@ fn the_pages_of_the_lists() {
     assert_eq!(next["sites"], json!([]));
 }
 
+#[test]
+fn the_operator_blocks_by_hand_and_says_why() {
+    let (_dir, env, db) = instance();
+    let form = r#"{"note":"a bank","message":"Please write to us.","appeal_note":"","block_content":false}"#;
+    let trial = ok(&["site-block", "put", "1", "--dry-run"], form, &env);
+    assert_eq!(
+        (&trial["dry_run"], &trial["result"]),
+        (&json!(true), &json!("created"))
+    );
+    assert_eq!(ok(&["site-block", "list"], "", &env), json!({"sites": []}));
+    let written = ok(&["site-block", "put", "1"], form, &env);
+    let read = ok(&["site-block", "get", "1"], "", &env);
+    assert_eq!(written["resource"], read);
+    assert_eq!(read["note"], "a bank");
+    assert_eq!(read["meta"]["site"]["owner"], "alice");
+    let site = crate::sites::admin_read(&db, 1).unwrap();
+    assert_eq!(
+        site.meta.blocked_message.as_deref(),
+        Some("Please write to us.")
+    );
+    let said = refused(&["site-block", "put", "1"], r#"{"note":""}"#, &env);
+    assert!(said.contains("block_content"), "{said}");
+    let said = refused(&["site-block", "put", "9"], form, &env);
+    assert!(said.contains("site \"9\" does not exist"), "{said}");
+    let said = refused(&["site-block", "get", "9"], "", &env);
+    assert!(said.contains("there is no blocked site 9"), "{said}");
+}
+
+#[test]
+fn the_operator_bans_the_owner_of_a_reported_site() {
+    let (_dir, env, db) = instance();
+    report_garden(&db, 1);
+    let form = r#"{"reason":"the third one"}"#;
+    let trial = ok(&["report", "ban-owner", "1", "--dry-run"], form, &env);
+    assert_eq!(
+        (&trial["result"], &trial["dry_run"]),
+        (&json!("updated"), &json!(true))
+    );
+    let banned = ok(&["report", "ban-owner", "1"], form, &env);
+    assert_eq!(banned["case"]["ban"]["reason"], "the third one");
+    assert_eq!(banned["sites_offline"], 1);
+    let again = ok(&["report", "ban-owner", "1"], form, &env);
+    assert_eq!(again["result"], "unchanged");
+    let said = refused(&["report", "ban-owner", "1"], r#"{"reason":" "}"#, &env);
+    assert!(said.contains("say why"), "{said}");
+    let said = refused(&["report", "ban-owner", "7"], form, &env);
+    assert!(said.contains("report \"7\" does not exist"), "{said}");
+}
+
 /// SPEC 10.5: every operation of the API has its command.
 #[test]
 fn every_operation_of_moderators_has_a_command() {
@@ -217,9 +283,32 @@ fn every_operation_of_moderators_has_a_command() {
         ),
         (
             "listSiteBlocks",
-            "site-block list [--after <id>] [--limit <n>]",
+            "site-block list [--appealed <true|false>] [--after <id>] [--limit <n>]",
         ),
-        ("endSiteBlock", "site-block remove <id> [--dry-run]"),
+        ("getSiteBlock", "site-block get <id|address>"),
+        (
+            "putSiteBlock",
+            "site-block put <id|address> [--dry-run] < <document>",
+        ),
+        ("endSiteBlock", "site-block remove <id|address> [--dry-run]"),
+        (
+            "banReportedOwner",
+            "report ban-owner <id> [--dry-run] < <document>",
+        ),
+        (
+            "listBlocklist",
+            "blocklist list [--kind <kind>] [--after <id>] [--limit <n>]",
+        ),
+        ("getBlocklistEntry", "blocklist get <entry>"),
+        (
+            "putBlocklistEntry",
+            "blocklist put <entry> [--managed <true|false>] [--dry-run] < <document>",
+        ),
+        (
+            "deleteBlocklistEntry",
+            "blocklist remove <entry> [--dry-run]",
+        ),
+        ("allowSiteContent", "blocklist remove-site <id> [--dry-run]"),
     ];
     let document = serde_json::to_value(crate::openapi::document()).unwrap();
     let documented: BTreeSet<&str> = document["paths"]
@@ -248,6 +337,7 @@ fn every_operation_of_moderators_has_a_command() {
     // Only the list of all sites has the one that is not blocked.
     assert!(whole(&["site", "list"], &env).contains("garden"));
     assert!(whole(&["site-block", "list"], &env).contains("\"sites\": []"));
+    assert!(whole(&["blocklist", "list"], &env).contains("\"entries\": []"));
     assert!(whole(&["report", "list"], &env).contains("\"intake\": \"off\""));
     let reports = dir.path().join("reports");
     let with = env.with("STUFFCLOUD_EDGE_REPORTS_DIR", reports.to_str().unwrap());

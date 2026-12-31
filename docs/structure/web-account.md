@@ -70,7 +70,7 @@ checks it), and a tool never imports anything from here. The `.ts` files are mut
 - `upload/SiteUpload.svelte`: the part for one site, for #58 too
 - `upload/texts.ts`: what it says about files that the server does not take
 - `upload/Upload.svelte`: the page
-- `usage/`: the page `/account/usage`, what the own sites use, #50
+- `usage/`: the page `/account/usage`, what the own sites use, #50, and the appeal against a block, ADR 0084
 
 ## `web/apps/web/src/admin`
 
@@ -92,7 +92,8 @@ added to `ACCOUNT_PAGES` of the e2e privacy check. Mutated like `src/tools`, nev
 - `oidc.ts`: describes the group `oidc`
 - `pages.ts`, `pages/`: the pages, each a lazy chunk
 - `people.ts`: the accounts of persons
-- `reports.ts`, `reports/`: what visitors reported about sites, and the blocked ones, for moderators too, #55, ADR 0082
+- `reports.ts`, `reports/`: what visitors reported about sites, the blocked ones with their appeals, the blocklist, for
+  moderators too, #55, ADR 0082, ADR 0084
 - `resources.ts`: the roles and login names of accounts
 - `secret-field.ts`: where a secret comes from
 - `secrets.ts`: the state of the stored secrets

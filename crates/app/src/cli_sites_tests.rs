@@ -590,6 +590,10 @@ fn every_operation_on_sites_has_a_command_or_a_reason() {
             "removeSitePassword",
             "site remove-password <id> [--dry-run]",
         ),
+        (
+            "appealSiteBlock",
+            "site appeal <id> [--dry-run] < <document>",
+        ),
         ("setEditLink", "site set-edit-link <id> [--dry-run]"),
         ("removeEditLink", "site remove-edit-link <id> [--dry-run]"),
         ("replacePassKeys", "site replace-keys [--dry-run]"),
@@ -672,4 +676,56 @@ fn every_operation_on_sites_has_a_command_or_a_reason() {
         &mut err,
     );
     assert_eq!(code, EXIT_OK, "{}", String::from_utf8_lossy(&err));
+}
+
+/// The owner wrote to the operator instead.
+#[test]
+fn the_operator_notes_an_appeal_for_an_owner() {
+    let (_dir, env, db) = instance();
+    let form = r#"{"text":"It is my own page."}"#;
+    let call = |args: &[&str], input: &str| {
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let none = || Err("no passwords here".to_owned());
+        let code = opened_command(
+            &env,
+            |open| work(open, &none, &args, &mut input.as_bytes()),
+            &mut out,
+            &mut err,
+        );
+        let said = if code == EXIT_OK { out } else { err };
+        (code, String::from_utf8(said).unwrap())
+    };
+    let (code, said) = call(&["appeal", "1"], form);
+    assert_eq!(code, EXIT_FAILURE);
+    assert!(said.contains("no moderator has blocked the site"), "{said}");
+    let block = stuffcloud_core::moderation::SiteBlock {
+        note: "a".to_owned(),
+        message: String::new(),
+        appeal_note: String::new(),
+        block_content: false,
+    };
+    let ctx = operator_context(false);
+    let _blocked = db
+        .put_site_block(1, &block, &Preconditions::default(), &ctx)
+        .unwrap();
+    assert_eq!(call(&["appeal", "1", "--dry-run"], form).0, EXIT_OK);
+    let (code, said) = call(&["appeal", "1"], form);
+    assert_eq!(code, EXIT_OK, "{said}");
+    let said: Value = serde_json::from_str(&said).unwrap();
+    assert!(said["resource"]["meta"]["appealed_at"].is_string());
+    let (code, said) = call(&["appeal", "1"], form);
+    assert_eq!(code, EXIT_FAILURE);
+    assert!(
+        said.contains("there is an appeal against this block already"),
+        "{said}"
+    );
+    for (args, input) in [
+        (&["appeal", "x"][..], form),
+        (&["appeal", "9"], form),
+        (&["appeal", "1"], "{}"),
+    ] {
+        assert_eq!(call(args, input).0, EXIT_FAILURE, "{args:?}");
+    }
+    assert_eq!(call(&["appeal"], form).0, EXIT_USAGE);
 }

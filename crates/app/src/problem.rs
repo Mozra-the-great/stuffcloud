@@ -63,6 +63,8 @@ pub enum ProblemKind {
     /// 409: the request does not fit the state of the resource (for example a second
     /// authenticator while one is active).
     Conflict,
+    /// 409: a site has something that is on the blocklist, so it does not go online (#55).
+    ContentBlocked,
     /// 409: a limit of the instance is reached (for example pending invitations).
     LimitReached,
     /// 409: the change would leave the instance without an admin who can log in (A-09).
@@ -164,6 +166,7 @@ impl ProblemKind {
             | Self::SecondFactorLocked => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Conflict
+            | Self::ContentBlocked
             | Self::LimitReached
             | Self::LastAdmin
             | Self::OwnAccount
@@ -218,6 +221,7 @@ impl ProblemKind {
             Self::SecondFactorLocked => Some("second-factor-locked"),
             Self::SecondFactorUnavailable => Some("second-factor-unavailable"),
             Self::Conflict => Some("conflict"),
+            Self::ContentBlocked => Some("content-blocked"),
             Self::LimitReached => Some("limit-reached"),
             Self::LastAdmin => Some("last-admin"),
             Self::OwnAccount => Some("own-account"),
@@ -288,6 +292,7 @@ impl ProblemKind {
             Self::SecondFactorLocked => "Second factor locked",
             Self::SecondFactorUnavailable => "Second factor unavailable",
             Self::Conflict => "Conflict",
+            Self::ContentBlocked => "Content blocked",
             Self::LimitReached => "Limit reached",
             Self::LastAdmin => "Last admin",
             Self::OwnAccount => "Own account",
@@ -838,7 +843,7 @@ mod tests {
 
     use super::*;
 
-    const ALL: [ProblemKind; 54] = [
+    const ALL: [ProblemKind; 55] = [
         ProblemKind::BadRequest,
         ProblemKind::MalformedBody,
         ProblemKind::Unauthenticated,
@@ -856,6 +861,7 @@ mod tests {
         ProblemKind::SecondFactorUnavailable,
         ProblemKind::NotFound,
         ProblemKind::Conflict,
+        ProblemKind::ContentBlocked,
         ProblemKind::LimitReached,
         ProblemKind::LastAdmin,
         ProblemKind::OwnAccount,
@@ -976,6 +982,7 @@ mod tests {
                 ),
                 (404, "Not found", t("not-found")),
                 (409, "Conflict", t("conflict")),
+                (409, "Content blocked", t("content-blocked")),
                 (409, "Limit reached", t("limit-reached")),
                 (409, "Last admin", t("last-admin")),
                 (409, "Own account", t("own-account")),

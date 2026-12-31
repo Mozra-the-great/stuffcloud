@@ -20,11 +20,14 @@
   import Turn from './Turn.svelte';
 
   /** The reported sites that wait, or those that somebody has dealt with (#55, ADR 0082). */
-  interface Props extends Pick<AdminPageProps, 'session' | 'onsignedout' | 'onforbidden'> {
+  interface Props extends Pick<
+    AdminPageProps,
+    'session' | 'login' | 'onsignedout' | 'onforbidden'
+  > {
     state: CaseState;
   }
 
-  let { session, onsignedout, onforbidden, state: which }: Props = $props();
+  let { session, login, onsignedout, onforbidden, state: which }: Props = $props();
 
   let open = $state.raw<WholeCase | undefined>();
   let intake = $state<Intake>('on');
@@ -77,7 +80,7 @@
 <DeskFrame {desk}>
   {#snippet children(items: readonly Case[])}
     {#if open !== undefined}
-      <CaseStep {session} {desk} first={open} onback={back} />
+      <CaseStep {session} {login} {desk} first={open} {onsignedout} onback={back} />
     {:else}
       <Step
         {desk}

@@ -12,6 +12,7 @@
   import { failureText } from '../failure.ts';
   import { ACCOUNT_PATH, loginPath, USAGE_PATH } from '../paths.ts';
   import { sharedSession, type SessionStore } from '../session.ts';
+  import Blocked from './Blocked.svelte';
   import {
     readSites,
     readWhole,
@@ -73,6 +74,17 @@
     },
   }));
 
+  /** The blocked site that is looked at. */
+  let open = $state.raw<OwnSite | undefined>();
+
+  async function back(changed: boolean): Promise<void> {
+    if (changed) {
+      await desk.load();
+    }
+    open = undefined;
+    await desk.arrive();
+  }
+
   async function turn(to: readonly number[]): Promise<void> {
     desk.clear();
     starts = to;
@@ -91,7 +103,9 @@
   {:else}
     <DeskFrame {desk}>
       {#snippet children(items: readonly OwnSite[])}
-        {#if whole !== undefined}
+        {#if open !== undefined}
+          <Blocked {session} {desk} site={open} onback={back} />
+        {:else if whole !== undefined}
           {@const { site, entryBytes } = whole}
           <dl>
             <dt>{t('usage.storage')}</dt>
@@ -141,6 +155,9 @@
                 { key: 'online', label: t('usage.version') },
                 { key: 'coming', label: t('usage.newVersion') },
                 { key: 'counts', label: t('usage.counts') },
+                ...(items.some((one) => one.blocked)
+                  ? [{ key: 'site' as const, label: t('list.actions'), labelHidden: true }]
+                  : []),
               ]}
               rows={items.map((one) => ({
                 address: one.address,
@@ -148,8 +165,28 @@
                 online: one.state === 'draft' ? t('usage.noVersion') : filesText(one.files),
                 coming: one.version === undefined ? t('usage.noVersion') : filesText(one.version),
                 counts: amountText(storageOfSite(one, entryBytes)),
+                site: one,
               }))}
-            />
+            >
+              {#snippet cell({ row, column, value })}
+                {#if column.key !== 'site'}
+                  {value}
+                {:else if row.site.blocked}
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    aria-label={t('usage.viewBlock', { address: row.address })}
+                    onclick={() => {
+                      desk.clear();
+                      open = row.site;
+                      void desk.arrive();
+                    }}
+                  >
+                    {t('usage.view')}
+                  </Button>
+                {/if}
+              {/snippet}
+            </Table>
             {#if starts.length > 0 || next !== undefined}
               <div class="actions">
                 <Button

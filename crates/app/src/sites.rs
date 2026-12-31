@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use stuffcloud_core::field::{FieldError, FieldErrorCode, JsonPointer};
 use stuffcloud_core::hosting::{HostingDenial, Visibility};
 use stuffcloud_core::lifetime::{LifetimeError, Preset};
+use stuffcloud_core::moderation::AppealRequest;
 use stuffcloud_core::scope::Scopes;
 use stuffcloud_core::settings::BYTES_PER_ENTRY;
 use stuffcloud_core::site_request::{
@@ -37,6 +38,7 @@ use utoipa::ToSchema;
 
 use crate::accounts::parse_body;
 use crate::auth::Authentication;
+use crate::content_check::admit_stored;
 use crate::hosting::site_limits;
 use crate::hosting_loss::HostingLostDocument;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
@@ -55,6 +57,8 @@ pub const SITES_PATH: &str = "/sites";
 pub const SITE_PATH: &str = "/sites/{domain}/{name}";
 /// Its end below `/api/v1`.
 pub const SITE_LIFETIME_PATH: &str = "/sites/{domain}/{name}/lifetime";
+/// Takes it offline; below `/api/v1`.
+pub const SITE_APPEAL_PATH: &str = "/sites/{domain}/{name}/appeal";
 /// Takes it offline; below `/api/v1`.
 pub const SITE_TAKE_DOWN_PATH: &str = "/sites/{domain}/{name}/take-down";
 /// Puts it online again; below `/api/v1`.
@@ -286,6 +290,14 @@ pub struct SiteMeta {
     /// A moderator took the site down at this time (RFC 3339, UTC): it is offline, whatever its state is, until a moderator ends that. Absent: nobody did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked_since: Option<String>,
+    /// What a moderator wrote to the owner about that. Absent: nothing, or it is not blocked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "This page asks for passwords of another service.")]
+    pub blocked_message: Option<String>,
+    /// When its owner sent an appeal against the block (`POST /api/v1/sites/{domain}/{name}/appeal`). Absent: not yet, or it is not blocked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub appealed_at: Option<String>,
     /// What the published version uses.
     pub usage: UsageDocument,
     /// Whether visitors have to give a password. Nobody is shown which.
@@ -332,7 +344,13 @@ impl SiteDocument {
                     .hosting_lost
                     .map(HostingLostDocument::new)
                     .transpose()?,
-                blocked_since: site.blocked_at.map(rfc3339).transpose()?,
+                blocked_since: site
+                    .blocked
+                    .as_ref()
+                    .map(|blocked| rfc3339(blocked.at))
+                    .transpose()?,
+                blocked_message: site.blocked_message().map(str::to_owned),
+                appealed_at: site.appeal().map(|appeal| rfc3339(appeal.at)).transpose()?,
                 usage: site.usage.into(),
                 has_password: site.password.is_some(),
                 text: site
@@ -381,7 +399,8 @@ pub struct SiteWritten {
     /// What changed (or would change) of the visibility, the state, the end, the new version, whether there is a password, and the text.
     pub diff: Vec<FieldChange>,
     /// After a deletion: until when only its owner can take the name again (RFC 3339, UTC), or nobody when the site was blocked. Absent
-    /// when everybody can as soon as the files are gone. The name of a site that somebody reported can be held for nobody without a word of it here.
+    /// when everybody can as soon as the files are gone. After every deletion a moderator can decide that nobody gets the name for a while,
+    /// and the answer does not say so.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name_held_until: Option<String>,
     /// The site after the write; absent after a deletion.
@@ -1173,6 +1192,14 @@ pub(crate) fn admit_change(state: &AppState, parts: &Parts) -> Result<(), Proble
         .admit_write(Host::of(parts)?.user_id(), state.now_millis())
 }
 
+/// Asks the blocklist about a site of the caller that may come back online ([`admit_stored`]).
+async fn admit_own(state: &AppState, key: &SiteKeyPath, parts: &Parts) -> Result<(), Problem> {
+    let whose = Host::of(parts)?.whose();
+    let key = key.clone();
+    let site = run(state, move |db| find(db, &key, whose)).await?;
+    admit_stored(state, &site).await
+}
+
 /// Lets `step` happen to a site of the caller. It has no pace here, because deleting a site and taking it offline must work at any
 /// time. Repeated, they change nothing and leave no trace in the audit log; what they undo has a pace.
 pub(crate) async fn act(
@@ -1225,7 +1252,7 @@ pub(crate) async fn change(
     operation_id = "deleteSite",
     params(
         SiteKeyPath,
-        ("dry_run" = Option<bool>, Query, description = "Report what would be deleted and until when the name would be held, change nothing"),
+        ("dry_run" = Option<bool>, Query, description = "Report what would be deleted and until when the name would be held, change nothing. Like the deletion it does not say whether a moderator keeps the name from everybody"),
         ("If-Match" = Option<String>, Header, description = "Delete only if the current ETag matches"),
         ("If-None-Match" = Option<String>, Header, description = "Delete only if the current ETag does not match"),
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
@@ -1268,6 +1295,7 @@ async fn lifetime_inner(
     let lifetime = request
         .chosen()
         .ok_or_else(|| Problem::internal(&"a checked lifetime is none"))?;
+    admit_own(state, &key, &parts).await?;
     act(state, key, &parts, ctx, move |db, target, host, ctx| {
         db.set_lifetime(target, lifetime, &host.owner(), ctx)
     })
@@ -1294,7 +1322,7 @@ async fn lifetime_inner(
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the permission sites:write, the caller may not host there any more, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The site was never published (conflict)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The site was never published (conflict), or it is offline and has something that is blocked (content-blocked)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
@@ -1352,6 +1380,59 @@ pub async fn take_site_down(
     .unwrap_or_else(IntoResponse::into_response)
 }
 
+async fn appeal_inner(
+    state: &AppState,
+    key: SiteKeyPath,
+    request: Request<Body>,
+) -> Result<Response, Problem> {
+    let (parts, body) = request.into_parts();
+    admit_change(state, &parts)?;
+    let ctx = write_context(state, &parts)?;
+    let request: AppealRequest = parse_body(&parts, body).await?;
+    act(state, key, &parts, ctx, move |db, target, host, ctx| {
+        db.appeal_block(target, host.whose(), &request.text, ctx)
+    })
+    .await
+}
+
+/// `POST /api/v1/sites/{domain}/{name}/appeal`.
+#[utoipa::path(
+    post,
+    path = "/api/v1/sites/{domain}/{name}/appeal",
+    tag = "sites",
+    operation_id = "appealSiteBlock",
+    params(
+        SiteKeyPath,
+        ("dry_run" = Option<bool>, Query, description = "Check only, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
+        ("If-None-Match" = Option<String>, Header, description = "Write only if the current ETag does not match"),
+        ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),
+    ),
+    request_body(content = AppealRequest, description = "What the moderators read. It cannot be changed afterwards"),
+    responses(
+        (status = 200, description = "The moderators can read it (or a dry run). The site stays blocked until one of them ends that", body = SiteWritten),
+        (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The token lacks the permission sites:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "The caller has no such site", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "No moderator has blocked the site, or there is an appeal against this block already (conflict)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "No text, one that is too long, or one with characters that do not show", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 429, description = "Too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn appeal_site_block(
+    State(state): State<AppState>,
+    Path(key): Path<SiteKeyPath>,
+    request: Request<Body>,
+) -> Response {
+    appeal_inner(&state, key, request)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
 /// `POST /api/v1/sites/{domain}/{name}/put-up`.
 #[utoipa::path(
     post,
@@ -1371,7 +1452,7 @@ pub async fn take_site_down(
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The token lacks the permission sites:write, the caller may not host there any more, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "The caller has no such site", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The site was never published, or its time is over and it needs a new end (conflict)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The site was never published, or its time is over and it needs a new end (conflict), or it is offline and has something that is blocked (content-blocked)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many changes to the sites of the account in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
     ),
@@ -1387,6 +1468,9 @@ pub async fn put_site_up(
         Ok(ctx) => ctx,
         Err(problem) => return problem.into_response(),
     };
+    if let Err(problem) = admit_own(&state, &key, &parts).await {
+        return problem.into_response();
+    }
     act(&state, key, &parts, ctx, |db, target, host, ctx| {
         db.put_site_up(target, &host.owner(), ctx)
     })
@@ -1480,7 +1564,7 @@ async fn admin_inner(
     operation_id = "deleteAnySite",
     params(
         ("id" = String, Path, description = "The id of the site"),
-        ("dry_run" = Option<bool>, Query, description = "Report what would be deleted and until when the name would be held, change nothing"),
+        ("dry_run" = Option<bool>, Query, description = "Report what would be deleted and until when the name would be held, change nothing. Like the deletion it does not say whether a moderator keeps the name from everybody"),
         ("If-Match" = Option<String>, Header, description = "Delete only if the current ETag matches"),
         ("If-None-Match" = Option<String>, Header, description = "Delete only if the current ETag does not match"),
         ("X-CSRF-Token" = Option<String>, Header, description = "The CSRF token from GET /api/v1/auth/session (required for browser sessions)"),

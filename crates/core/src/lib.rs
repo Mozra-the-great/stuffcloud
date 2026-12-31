@@ -79,6 +79,8 @@ pub mod archive_settings;
 pub mod audit;
 pub mod authorization;
 pub mod base32;
+pub mod blocklist;
+pub mod blocklist_limits;
 pub mod body;
 pub mod caddy;
 pub mod client_ip;

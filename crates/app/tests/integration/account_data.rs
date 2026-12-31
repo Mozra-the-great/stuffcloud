@@ -181,17 +181,20 @@ fn fill(app: &TestApp, name: &str, n: i64) {
     .unwrap();
     app.sql(&sql);
     fill_admin_side(app, &id, at(29), at(36));
-    fill_moderation(app, name, &id, (at(37), at(38)));
+    fill_moderation(app, name, &id, [at(37), at(38), at(39)]);
 }
 
 /// A site of the account that was reported and blocked.
-fn fill_moderation(app: &TestApp, name: &str, id: &str, (blocked, reported): (i64, i64)) {
+fn fill_moderation(app: &TestApp, name: &str, id: &str, [blocked, reported, appealed]: [i64; 3]) {
     app.sql(&format!(
         "INSERT INTO report_cases (site_id, owner_id, address, opened_at, last_at)
          SELECT id, {id}, name || '.sites.example.org', {reported}, {reported} FROM sites WHERE owner_id = {id};
          INSERT INTO site_reports (case_id, file_id, reason, note, reported_at)
          SELECT id, randomblob(16), 'other', '{name}-accusation', {reported} FROM report_cases WHERE owner_id = {id};
-         INSERT INTO site_blocks (site_id, blocked_at) SELECT id, {blocked} FROM sites WHERE owner_id = {id};",
+         INSERT INTO judged_sites (site_id, case_id, site_base, name, is_text, reason, digests)
+         SELECT site_id, id, 'sites.example.org', '{name}-judged', 0, '{name}-accusation', '{name}-hashes' FROM report_cases WHERE owner_id = {id};
+         INSERT INTO site_blocks (site_id, blocked_at, note, message, appeal_note, appeal, appealed_at)
+         SELECT id, {blocked}, '{name}-accusation', '{name}-message', '{name}-accusation', '{name}-appeal', {appealed} FROM sites WHERE owner_id = {id};",
     ));
 }
 

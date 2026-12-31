@@ -361,6 +361,157 @@ fn change_state(
     )
 }
 
+/// What the web server has to hear after a change of an account, once it is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Signal {
+    /// Nothing.
+    Nothing,
+    /// The answer says whether its sites are served.
+    Answers,
+    /// Sites may have gone offline or come back.
+    Moved,
+}
+
+impl Signal {
+    pub(crate) fn send(self, ctx: &WriteContext) {
+        match self {
+            Self::Nothing => {}
+            Self::Answers => answers_for_routes(ctx),
+            Self::Moved => moved_sites(ctx),
+        }
+    }
+}
+
+const fn refused(why: PersonWrite) -> (PersonWrite, Signal) {
+    (why, Signal::Nothing)
+}
+
+/// Disables an account because of what it hosted, by the rules of [`Database::put_person`]. The caller ends the transaction.
+pub(crate) fn ban_person(
+    tx: &Transaction<'_>,
+    user_id: i64,
+    own_id: Option<i64>,
+    ctx: &WriteContext,
+) -> Result<(PersonWrite, Signal), DbError> {
+    let disabled = |before| AdminAccountSpec {
+        state: AccountState::Disabled,
+        ..before
+    };
+    write_person(
+        tx,
+        user_id,
+        disabled,
+        own_id,
+        &Preconditions::default(),
+        ctx,
+    )
+}
+
+/// The change behind [`Database::put_person`], in a transaction that the caller ends when it is [`PersonWrite::Written`].
+fn write_person(
+    tx: &Transaction<'_>,
+    user_id: i64,
+    spec: impl FnOnce(AdminAccountSpec) -> AdminAccountSpec,
+    own_id: Option<i64>,
+    preconditions: &Preconditions,
+    ctx: &WriteContext,
+) -> Result<(PersonWrite, Signal), DbError> {
+    let previous = read_details(tx, user_id)?;
+    if previous.user.kind != UserKind::Person {
+        return Ok(refused(PersonWrite::ServiceAccount));
+    }
+    let tag = EntityTag::strong(&previous.etag()).ok();
+    if !preconditions.allow(tag.as_ref()) {
+        return Ok(refused(PersonWrite::PreconditionFailed));
+    }
+    let before = previous.spec();
+    let spec = spec(before);
+    // The answer says whether its sites are served, so it is none while one of them may be, also when nothing
+    // changes (ADR 0050). A new role of an active account only says so when it takes sites offline or brings them back at once.
+    let about_sites =
+        (before == spec || spec.state != before.state || spec.state == AccountState::Disabled)
+            && owns_sites(tx, user_id)?;
+    if before == spec {
+        let signal = if about_sites {
+            Signal::Answers
+        } else {
+            Signal::Nothing
+        };
+        let written = PersonWrite::Written {
+            change: Change::Unchanged,
+            current: Box::new(previous.clone()),
+            previous: Box::new(previous),
+            ended: Ended::default(),
+            revoked: Vec::new(),
+            sites: MovedSites::default(),
+            hosting: HostingMoves::default(),
+            service_accounts_to_check: Vec::new(),
+        };
+        return Ok((written, signal));
+    }
+    if takes_the_last_admin(
+        previous.is_usable_admin(),
+        spec.is_usable_admin(previous.has_password),
+        another_usable_admin(tx, user_id)?,
+    ) {
+        return Ok(refused(PersonWrite::LastAdmin));
+    }
+    if own_id == Some(user_id) {
+        return Ok(refused(PersonWrite::OwnAccount));
+    }
+    let actor = ctx.actor.as_deref();
+    let (invitations, reset_links) = live_links(tx, ctx.now)?;
+    let mut ended = Ended::default();
+    let mut revoked = Vec::new();
+    let mut hosting = HostingMoves::default();
+    let served_before = served_sites(tx, user_id)?;
+    if before.role != spec.role {
+        let (sessions, tokens, moves) = change_role(tx, &previous.user, spec.role, actor, ctx.now)?;
+        hosting = moves;
+        ended.sessions = sessions;
+        revoked = tokens;
+    }
+    if before.state != spec.state {
+        change_state(tx, user_id, before.state, spec.state, actor, ctx.now)?;
+    }
+    let served_after = served_sites(tx, user_id)?;
+    if spec.state == AccountState::Disabled {
+        let (sessions, tokens) = close(tx, user_id, actor, "session.ended_by_disabling", ctx.now)?;
+        ended.sessions = ended.sessions.saturating_add(sessions);
+        revoked.extend(tokens);
+    }
+    ended.tokens = revoked.len();
+    let (invitations_left, reset_links_left) = live_links(tx, ctx.now)?;
+    ended.invitations = invitations.saturating_sub(invitations_left);
+    ended.reset_links = reset_links.saturating_sub(reset_links_left);
+    // In this transaction, so that none that is made at the same moment is missed (#414).
+    let service_accounts_to_check = if ends_an_admin(before, spec) {
+        service_accounts_to_check(tx, ctx.now)?
+    } else {
+        Vec::new()
+    };
+    let current = read_details(tx, user_id)?;
+    let signal = if about_sites || served_before != served_after {
+        Signal::Moved
+    } else {
+        Signal::Nothing
+    };
+    let written = PersonWrite::Written {
+        change: Change::Updated,
+        previous: Box::new(previous),
+        current: Box::new(current),
+        ended,
+        revoked,
+        sites: MovedSites {
+            offline: served_before.saturating_sub(served_after),
+            online: served_after.saturating_sub(served_before),
+        },
+        hosting,
+        service_accounts_to_check,
+    };
+    Ok((written, signal))
+}
+
 impl Database {
     /// The account of a person by login name; `None` for a service account too.
     ///
@@ -485,97 +636,14 @@ impl Database {
         let Some(record) = read_record(&tx, &Identifier::Login(login.clone()))? else {
             return Ok(PersonWrite::NotFound);
         };
-        if record.user.kind != UserKind::Person {
-            return Ok(PersonWrite::ServiceAccount);
-        }
         let user_id = record.user.id;
-        let previous = read_details(&tx, user_id)?;
-        let tag = EntityTag::strong(&previous.etag()).ok();
-        if !preconditions.allow(tag.as_ref()) {
-            return Ok(PersonWrite::PreconditionFailed);
+        let (written, signal) =
+            write_person(&tx, user_id, |_before| spec, own_id, preconditions, ctx)?;
+        if matches!(written, PersonWrite::Written { .. }) {
+            finish(tx, ctx.dry_run)?;
+            signal.send(ctx);
         }
-        let before = previous.spec();
-        // The answer says whether its sites are served, so it is none while one of them may be, also when nothing
-        // changes (ADR 0050). A new role of an active account only says so when it takes sites offline or brings them back at once.
-        let about_sites =
-            (before == spec || spec.state != before.state || spec.state == AccountState::Disabled)
-                && owns_sites(&tx, user_id)?;
-        if before == spec {
-            if about_sites {
-                answers_for_routes(ctx);
-            }
-            return Ok(PersonWrite::Written {
-                change: Change::Unchanged,
-                current: Box::new(previous.clone()),
-                previous: Box::new(previous),
-                ended: Ended::default(),
-                revoked: Vec::new(),
-                sites: MovedSites::default(),
-                hosting: HostingMoves::default(),
-                service_accounts_to_check: Vec::new(),
-            });
-        }
-        if takes_the_last_admin(
-            previous.is_usable_admin(),
-            spec.is_usable_admin(previous.has_password),
-            another_usable_admin(&tx, user_id)?,
-        ) {
-            return Ok(PersonWrite::LastAdmin);
-        }
-        if own_id == Some(user_id) {
-            return Ok(PersonWrite::OwnAccount);
-        }
-        let actor = ctx.actor.as_deref();
-        let (invitations, reset_links) = live_links(&tx, ctx.now)?;
-        let mut ended = Ended::default();
-        let mut revoked = Vec::new();
-        let mut hosting = HostingMoves::default();
-        let served_before = served_sites(&tx, user_id)?;
-        if before.role != spec.role {
-            let (sessions, tokens, moves) =
-                change_role(&tx, &previous.user, spec.role, actor, ctx.now)?;
-            hosting = moves;
-            ended.sessions = sessions;
-            revoked = tokens;
-        }
-        if before.state != spec.state {
-            change_state(&tx, user_id, before.state, spec.state, actor, ctx.now)?;
-        }
-        let served_after = served_sites(&tx, user_id)?;
-        if spec.state == AccountState::Disabled {
-            let (sessions, tokens) =
-                close(&tx, user_id, actor, "session.ended_by_disabling", ctx.now)?;
-            ended.sessions = ended.sessions.saturating_add(sessions);
-            revoked.extend(tokens);
-        }
-        ended.tokens = revoked.len();
-        let (invitations_left, reset_links_left) = live_links(&tx, ctx.now)?;
-        ended.invitations = invitations.saturating_sub(invitations_left);
-        ended.reset_links = reset_links.saturating_sub(reset_links_left);
-        // In this transaction, so that none that is made at the same moment is missed (#414).
-        let service_accounts_to_check = if ends_an_admin(before, spec) {
-            service_accounts_to_check(&tx, ctx.now)?
-        } else {
-            Vec::new()
-        };
-        let current = read_details(&tx, user_id)?;
-        finish(tx, ctx.dry_run)?;
-        if about_sites || served_before != served_after {
-            moved_sites(ctx);
-        }
-        Ok(PersonWrite::Written {
-            change: Change::Updated,
-            previous: Box::new(previous),
-            current: Box::new(current),
-            ended,
-            revoked,
-            sites: MovedSites {
-                offline: served_before.saturating_sub(served_after),
-                online: served_after.saturating_sub(served_before),
-            },
-            hosting,
-            service_accounts_to_check,
-        })
+        Ok(written)
     }
 }
 

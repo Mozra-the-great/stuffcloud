@@ -16,13 +16,13 @@ use crate::anonymous_sites::{Visitor, zone_for_all};
 use crate::common::{Browser, EPOCH, Reply, TestApp};
 use crate::hosted::{DAY, GARDEN, Hosted, MEADOW, eventually, put_zone};
 
-const REPORTS: &str = "/api/v1/admin/reports";
-const BLOCKS: &str = "/api/v1/admin/site-blocks";
+pub(crate) const REPORTS: &str = "/api/v1/admin/reports";
+pub(crate) const BLOCKS: &str = "/api/v1/admin/site-blocks";
 const NOTE: &str = "It is <script>alert(1)</script> & asks\nfor my card.";
 
-struct Scene {
-    hosted: Hosted,
-    mia: Browser,
+pub(crate) struct Scene {
+    pub(crate) hosted: Hosted,
+    pub(crate) mia: Browser,
 }
 
 fn directory(app: &TestApp) -> std::path::PathBuf {
@@ -30,7 +30,7 @@ fn directory(app: &TestApp) -> std::path::PathBuf {
 }
 
 /// The site `garden` is online, reports arrive, and `mia` is a moderator.
-async fn scene() -> Scene {
+pub(crate) async fn scene() -> Scene {
     let mut hosted = Hosted::new().await;
     std::fs::create_dir(directory(&hosted.app)).unwrap();
     let files = ReportFiles::new(Some(directory(&hosted.app)));
@@ -59,7 +59,7 @@ impl Scene {
         std::fs::write(directory(&self.hosted.app).join(name), report.to_file()).unwrap();
     }
 
-    async fn report(&self, number: u128, reason: Reason, note: &str) {
+    pub(crate) async fn report(&self, number: u128, reason: Reason, note: &str) {
         self.leave(number, reason, note);
         let pass = take_over_once(&self.hosted.app.state).await.unwrap();
         assert_eq!(
@@ -71,22 +71,22 @@ impl Scene {
         );
     }
 
-    async fn ask(&self, method: Method, path: &str, body: Option<Value>) -> Reply {
+    pub(crate) async fn ask(&self, method: Method, path: &str, body: Option<Value>) -> Reply {
         self.hosted.ask(&self.mia, method, path, body).await
     }
 
-    async fn read(&self, path: &str) -> Value {
+    pub(crate) async fn read(&self, path: &str) -> Value {
         let reply = self.ask(Method::GET, path, None).await;
         assert_eq!(reply.status, 200, "{}", reply.text());
         reply.json()
     }
 
-    async fn handle(&self, id: i64, body: Value) -> Reply {
+    pub(crate) async fn handle(&self, id: i64, body: Value) -> Reply {
         let path = format!("{REPORTS}/{id}/handle");
         self.ask(Method::POST, &path, Some(body)).await
     }
 
-    fn is_online(&self) -> bool {
+    pub(crate) fn is_online(&self) -> bool {
         self.hosted
             .routes()
             .iter()
@@ -118,7 +118,6 @@ async fn a_report_reaches_the_moderators_as_it_was_written() {
             "visibility": "internal",
             "has_password": false,
             "state": "published",
-            "etag": case["site"]["etag"],
         },
         "etag": case["etag"],
     });
@@ -318,29 +317,6 @@ async fn reports_that_nobody_read_are_not_closed_by_accident() {
     let app = &scene.hosted.app;
     let reply = app.call(Method::DELETE, &blocks, &headers, None).await;
     reply.assert_problem(412, "precondition-failed");
-}
-
-#[tokio::test]
-async fn a_site_that_is_gone_cannot_be_taken_down() {
-    let scene = scene().await;
-    scene.report(1, Reason::Illegal, "").await;
-    let gone = scene
-        .hosted
-        .ask(&scene.hosted.alice, Method::DELETE, GARDEN, None)
-        .await;
-    assert_eq!(gone.status, 200, "{}", gone.text());
-    let case = scene.read(&format!("{REPORTS}/1")).await;
-    assert_eq!(
-        (&case["address"], case.get("site")),
-        (&json!("garden.example.org"), None)
-    );
-    let refused = scene.handle(1, json!({"take_down": true})).await;
-    let detail = refused.problem(409, "conflict")["detail"].clone();
-    assert!(detail.as_str().unwrap().contains("the site is deleted"));
-    assert_eq!(
-        scene.handle(1, json!({"take_down": false})).await.status,
-        200
-    );
 }
 
 #[tokio::test]

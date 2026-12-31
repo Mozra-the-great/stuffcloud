@@ -745,6 +745,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/admin/quotas',
       '/admin/usage',
       '/admin/reports',
+      '/admin/blocklist',
       '/admin/lifetimes',
       '/admin/texts',
       '/admin/archives',
@@ -1056,12 +1057,26 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
     const page = `${ORIGIN}/admin/reports`;
     const reports = `${ORIGIN}/api/v1/admin/reports`;
     const blocks = `${ORIGIN}/api/v1/admin/site-blocks`;
+    const list = `${ORIGIN}/api/v1/admin/blocklist`;
     const turn = (url: string, from = page, method = 'GET'): Rule[] =>
       check(call({ page: from, url, method, body: null }));
     for (const query of ['?state=open', '?state=handled', '?state=open&after=12']) {
       expect(turn(`${reports}${query}`), query).toEqual([]);
     }
-    expect(turn(`${blocks}?after=12`)).toEqual([]);
+    for (const query of ['?after=12', '?appealed=true', '?appealed=true&after=12']) {
+      expect(turn(`${blocks}${query}`), query).toEqual([]);
+    }
+    for (const query of ['?kind=sha256', '?kind=path', '?kind=text&after=12', '?after=12']) {
+      expect(turn(`${list}${query}`), query).toEqual([]);
+    }
+    for (const query of ['?kind=', '?kind=texts', '?kind=xtext', '?after=x', '?entry=a']) {
+      expect(turn(`${list}${query}`), query).toEqual(['path']);
+    }
+    for (const query of ['?appealed=', '?appealed=true1', '?appealed=xtrue', '?after=x']) {
+      expect(turn(`${blocks}${query}`), query).toEqual(['path']);
+    }
+    expect(turn(`${list}/text:a?kind=text`)).toEqual(['path']);
+    expect(turn(`${list}?kind=text`, `${ORIGIN}/admin/blocklist`)).toEqual(['path']);
     for (const query of [
       '?state=',
       '?state=opened',

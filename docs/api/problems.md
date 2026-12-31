@@ -249,6 +249,14 @@ The change of a role or a state (`PUT /api/v1/admin/users/{login}`) is one of th
 Another admin does it, or the operator on the host with `stuffcloud-app user put`. The same holds for how the account
 logs in (`PUT /api/v1/admin/users/{login}/sign-in`, `stuffcloud-app user sign-in`).
 
+<a id="content-blocked"></a>
+## content-blocked (409)
+
+The site does not go online, because one of its files is on the blocklist of the moderators (ADR 0084): the same content as in a site that was taken
+down, or a name or a text that they do not allow. The answer does not say which file it is. What was online before stays as it was, and a new version
+of a site with files is still there. If it is a mistake, write to the operator; the legal notice of the instance says how. A moderator removes the entry
+(`DELETE /api/v1/admin/blocklist/{entry}`, `stuffcloud-app blocklist remove`), and then it can be published.
+
 <a id="limit-reached"></a>
 ## limit-reached (409)
 

@@ -135,6 +135,7 @@ export type Group =
   | 'texts'
   | 'archives'
   | 'anonymous-sites'
+  | 'blocklist'
   | 'appearance'
   | 'tools'
   | 'legal';
@@ -146,7 +147,7 @@ const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>([
   'provider-only',
 ]);
 const SETTINGS =
-  /^(GET|PUT|DELETE) \/settings\/(signup|second-factor|smtp|oidc|provider-only|reserved-names|tokens|quotas|lifetimes|texts|archives|anonymous-sites|appearance|tools|legal)$/;
+  /^(GET|PUT|DELETE) \/settings\/(signup|second-factor|smtp|oidc|provider-only|reserved-names|tokens|quotas|lifetimes|texts|archives|anonymous-sites|blocklist|appearance|tools|legal)$/;
 
 /** What works for an account that has to set up a second factor first (docs/api/permissions.md), and what is public. */
 const OPEN_WHILE_LOCKED =
@@ -295,11 +296,14 @@ interface NewPasskey {
 }
 
 /** A site of the own account, as the page of its storage reads it. */
-export type MockOwnSite = Pick<Body<'SiteMeta'>, 'address' | 'state' | 'usage' | 'version'>;
+export type MockOwnSite = Pick<
+  Body<'SiteMeta'>,
+  'address' | 'state' | 'usage' | 'version' | 'blocked_since' | 'blocked_message' | 'appealed_at'
+>;
 
 /** One own site in the API, its archive, and its version with what is done with it (#52). */
 const OWN_SITE =
-  /^([A-Z]+) \/sites\/([a-z0-9.-]+)\/([a-z0-9-]+)(?:\/(archive|versions\/([0-9a-f]+)(\/publish)?))?$/;
+  /^([A-Z]+) \/sites\/([a-z0-9.-]+)\/([a-z0-9-]+)(?:\/(archive|appeal|versions\/([0-9a-f]+)(\/publish)?))?$/;
 /** What an archive becomes in the mock, which cannot look into it. */
 const UPLOADED: Body<'UsageDocument'> = { bytes: 24_500, files: 3, folders: 1 };
 
@@ -363,6 +367,8 @@ export class AccountApi {
   readonly texts: MockTexts;
   /** What was reported about sites, and the blocked ones. */
   readonly reports = new MockReports();
+  /** What the owner said against the blocks of their sites. */
+  readonly appeals: string[] = [];
   disk: Partial<Body<'DiskUsage'>> = {};
   usagePerPage = 50;
   /** The accounts of people, and how many of them the server puts on a page. */
@@ -860,6 +866,18 @@ export class AccountApi {
       return problem(412, 'precondition-failed');
     }
     const now = '2026-12-25T10:00:00Z';
+    if (operation.endsWith('/appeal')) {
+      if (typeof site.blocked_since !== 'string' || typeof site.appealed_at === 'string') {
+        return problem(409, 'conflict');
+      }
+      const appealed: MockOwnSite = { ...site, appealed_at: now };
+      this.ownSites = this.ownSites.with(at, appealed);
+      this.appeals.push((request.postDataJSON() as Body<'AppealRequest'>).text);
+      return {
+        status: 200,
+        body: { result: 'updated', dry_run: false, diff: [], resource: document(appealed) },
+      };
+    }
     let next: MockOwnSite = { address: site.address, state: site.state, usage: site.usage };
     if (operation.endsWith('/archive')) {
       if (site.version) {

@@ -8,29 +8,46 @@
 //! - **Handled cases take no place of open ones.** They have an end of their own ([`HANDLED_KEPT`]), and the oldest go first.
 //! - **The name of a site that is blocked or in an open case is held for nobody** when it is deleted ([`crate::sites`]).
 //! - **A block is a condition next to the state of a site** ([`crate::routes`]). The state goes on without it, and nothing that the owner does ends it.
-//!   Only [`Database::release_site`] does, or the end of the site.
+//!   Only [`Database::remove_site_block`] does, or the end of the site.
 //! - **A case goes** some time after it was handled ([`CASES_KEPT_MS`]) at the latest, or with the account of the owner. An open one waits as long as it takes.
+//! - **A site that is deleted while reports wait is decided about like any other** (ADR 0084): its name is held for nobody until then
+//!   ([`crate::sites`]), and its content can go on the blocklist ([`crate::blocklist`]).
 //! - Who handled a case is in the audit log only, and what was reported is not in there.
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use stuffcloud_core::api_token::DAY_MS;
+use stuffcloud_core::body::canonical;
 use stuffcloud_core::etag::EntityTag;
-use stuffcloud_core::moderation::{BlockQuery, CaseQuery, CaseState};
+use stuffcloud_core::moderation::{
+    BlockQuery, CaseQuery, CaseState, HandleReportRequest, SiteBlock, may_ban,
+};
+use stuffcloud_core::session::Role;
 use stuffcloud_core::site_report::{Reason, Report, ReportId};
 use stuffcloud_core::site_request::SiteQuery;
+use stuffcloud_core::site_state::Refusal;
 
+use crate::admin_accounts::{PersonWrite, ban_person};
+use crate::blocklist::{allow_content, decide_content, judge};
 use crate::routes::answers_for_routes;
-use crate::site_life::SiteStep;
-use crate::sites::{SITE_KIND, SiteTarget, find, select_readable};
+use crate::sites::{
+    Appeal, SITE_KIND, Site, delete_in, find, select, select_readable, settle_hold,
+};
 use crate::store::{Preconditions, WriteContext, audit, etag_for, finish};
-use crate::{Database, DbError, Site, SitePage, Whose};
+use crate::{Change, Database, DbError, SitePage, SiteStep, SiteTarget, Whose};
 
 /// Audit kind of a case; the key is its id.
 pub const REPORT_KIND: &str = "report";
+/// Audit action: the owner of a blocked site has sent an appeal.
+pub const SITE_BLOCK_APPEALED: &str = "site.block_appealed";
+
 /// Audit action: a moderator has dealt with a case.
 pub const REPORT_HANDLED: &str = "report.handled";
 /// Audit action: a moderator blocked a site.
 pub const SITE_BLOCKED: &str = "site.blocked";
+/// Audit action: a moderator changed what is said about the block of a site.
+pub const SITE_BLOCK_CHANGED: &str = "site.block_changed";
+/// Audit kind of a case; the action: a moderator disabled the account of the owner because of it.
+pub const REPORT_OWNER_BANNED: &str = "report.owner_banned";
 /// Audit action: a moderator released a blocked site.
 pub const SITE_RELEASED: &str = "site.released";
 
@@ -106,6 +123,8 @@ pub struct ReportCase {
     pub reports: Vec<KeptReport>,
     /// What came of it; `None`: it is open.
     pub handling: Option<Handling>,
+    /// When the account of the owner was disabled because of it, and why.
+    pub ban: Option<(i64, String)>,
     /// The site as it is now with the login name of its owner; `None`: it is gone, or cannot be read.
     pub site: Option<(Site, Option<String>)>,
     /// Which report was the last one that is kept.
@@ -113,11 +132,12 @@ pub struct ReportCase {
 }
 
 impl ReportCase {
-    /// The opaque value of its strong entity tag. It changes with a new report that is kept and when the case is handled.
+    /// The opaque value of its strong entity tag. It changes with a new report that is kept, when the case is handled and with a ban.
     #[must_use]
     pub fn etag(&self) -> String {
         let handled = self.handling.as_ref().map(|handling| handling.at);
-        let body = format!("{} {handled:?}", self.last_report);
+        let banned = self.ban.as_ref().map(|(at, _reason)| at);
+        let body = format!("{} {handled:?} {banned:?}", self.last_report);
         etag_for(REPORT_KIND, &self.id.to_string(), &body)
     }
 }
@@ -142,17 +162,78 @@ pub enum CaseStep {
     PreconditionFailed,
     /// Somebody was here before.
     AlreadyHandled,
-    /// The site to block is gone.
-    SiteGone,
+}
+
+/// Result of [`Database::put_site_block`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlockWrite {
+    /// The site is blocked and has this block (or would have, in a dry run).
+    Written {
+        /// What happened to the block.
+        change: Change,
+        /// What it said before.
+        previous: Option<SiteBlock>,
+        /// The site with it.
+        site: Box<Site>,
+    },
+    /// There is no such site.
+    NotFound,
+    /// The block is not what the caller saw.
+    PreconditionFailed,
+}
+
+/// Result of [`Database::remove_site_block`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlockEnd {
+    /// The block is ended; the site without it.
+    Ended(Box<Site>),
+    /// There is no such site, or nobody has blocked it.
+    NotFound,
+    /// The block is not what the caller saw.
+    PreconditionFailed,
+}
+
+/// Result of [`Database::ban_owner`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BanStep {
+    /// The account is disabled (or would be, in a dry run): the case, and what happened to the account ([`PersonWrite::Written`]).
+    Done(Box<ReportCase>, Box<PersonWrite>),
+    /// There is no such case.
+    NotFound,
+    /// It is not what the caller saw.
+    PreconditionFailed,
+    /// The site belongs to nobody.
+    NoOwner,
+    /// The one who asks may not ban an account with this role.
+    NotAllowed(Role),
+    /// The account cannot be disabled: it is the last admin, a service account or the own one.
+    Refused(Box<PersonWrite>),
+}
+
+/// The opaque value of the strong entity tag of the block of a site; `None`: it is not blocked.
+#[must_use]
+pub fn block_etag(site: &Site) -> Option<String> {
+    site.blocked.as_ref().map(|blocked| {
+        // Also when somebody objected, so that nobody decides without having read that.
+        let appealed = blocked.appeal.as_ref().map(|appeal| appeal.at);
+        let body = format!("{} {appealed:?} {}", blocked.at, canonical(&blocked.block));
+        etag_for("site-block", &site.id.to_string(), &body)
+    })
+}
+
+fn block_tag(site: &Site) -> Option<EntityTag> {
+    block_etag(site).and_then(|tag| EntityTag::strong(&tag).ok())
 }
 
 struct RawCase {
     case: ReportCase,
     site_id: i64,
+    owner_id: Option<i64>,
 }
 
 const SELECT_CASE: &str =
-    "SELECT id, address, opened_at, last_at, handled_at, taken_down, note, site_id
+    "SELECT id, address, opened_at, last_at, handled_at, taken_down, note, site_id,
+            owner_id, banned_at, ban_reason
      FROM report_cases";
 
 fn raw_case(row: &Row<'_>) -> rusqlite::Result<RawCase> {
@@ -164,6 +245,10 @@ fn raw_case(row: &Row<'_>) -> rusqlite::Result<RawCase> {
         }),
         None => None,
     };
+    let ban = match row.get(9)? {
+        Some(at) => Some((at, row.get(10)?)),
+        None => None,
+    };
     Ok(RawCase {
         case: ReportCase {
             id: row.get(0)?,
@@ -172,10 +257,12 @@ fn raw_case(row: &Row<'_>) -> rusqlite::Result<RawCase> {
             last_at: row.get(3)?,
             reports: Vec::new(),
             handling,
+            ban,
             site: None,
             last_report: 0,
         },
         site_id: row.get(7)?,
+        owner_id: row.get(8)?,
     })
 }
 
@@ -247,14 +334,7 @@ fn open_case(
     (site_id, owner_id): (i64, Option<i64>),
     at: i64,
 ) -> Result<i64, DbError> {
-    let open = tx
-        .query_row(
-            "SELECT id FROM report_cases WHERE site_id = ?1 AND handled_at IS NULL",
-            [site_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if let Some(id) = open {
+    if let Some(id) = open_case_of(tx, site_id)? {
         return Ok(id);
     }
     Ok(tx.query_row(
@@ -265,13 +345,15 @@ fn open_case(
     )?)
 }
 
-/// Whether reports about the site wait for a moderator.
-pub(crate) fn has_open_case(conn: &Connection, site_id: i64) -> Result<bool, DbError> {
-    Ok(conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM report_cases WHERE site_id = ?1 AND handled_at IS NULL)",
-        [site_id],
-        |row| row.get(0),
-    )?)
+/// The case of the reports about the site that wait for a moderator.
+pub(crate) fn open_case_of(conn: &Connection, site_id: i64) -> Result<Option<i64>, DbError> {
+    Ok(conn
+        .query_row(
+            "SELECT id FROM report_cases WHERE site_id = ?1 AND handled_at IS NULL",
+            [site_id],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 /// The first report of a case with this reason.
@@ -414,16 +496,17 @@ impl Database {
         Ok(u64::try_from(open).unwrap_or_default())
     }
 
-    /// Notes what came of a case, and blocks its site when `take_down`. The oldest handled cases go when there are too many.
+    /// Notes what came of a case. Is the site taken down, it is blocked, and deleted if that is wanted; of one that is deleted already the
+    /// name stays held for nobody. The oldest handled cases go when there are too many.
     ///
     /// # Errors
     ///
-    /// [`DbError::Sqlite`] or [`DbError::Poisoned`]. Every refusal is an outcome.
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] for a site to delete that cannot be read, or [`DbError::Poisoned`]. Every refusal is an outcome.
     pub fn handle_case(
         &self,
         id: i64,
         preconditions: &Preconditions,
-        (take_down, note): (bool, &str),
+        request: &HandleReportRequest,
         ctx: &WriteContext,
     ) -> Result<CaseStep, DbError> {
         let mut conn = self.lock()?;
@@ -439,12 +522,22 @@ impl Database {
         if !preconditions.allow(EntityTag::strong(&case.etag()).ok().as_ref()) {
             return Ok(CaseStep::PreconditionFailed);
         }
-        if take_down && !block(&tx, site_id, ctx)? {
-            return Ok(CaseStep::SiteGone);
+        let take_down = request.take_down;
+        // Two clicks give no reason; the reports are one.
+        let note = if request.note.trim().is_empty() {
+            format!("{REPORT_KIND} {id}")
+        } else {
+            request.note.clone()
+        };
+        if take_down {
+            take_site_down(&tx, site_id, &note, request, ctx)?;
         }
+        let listed = (take_down && request.block_content).then_some(note.as_str());
+        decide_content(&tx, id, listed, ctx)?;
+        settle_hold(&tx, id, take_down, ctx.now)?;
         let _rows = tx.execute(
             "UPDATE report_cases SET handled_at = ?2, taken_down = ?3, note = ?4 WHERE id = ?1",
-            params![id, ctx.now, take_down, note],
+            params![id, ctx.now, take_down, request.note],
         )?;
         audit(&tx, ctx, REPORT_HANDLED, REPORT_KIND, &id.to_string())?;
         trim_handled(&tx, id)?;
@@ -459,49 +552,224 @@ impl Database {
         Ok(CaseStep::Done(Box::new(after)))
     }
 
+    /// Disables the account of the owner of a reported site, for somebody with the role `actor` and the account `own_id` (`None`: the operator).
+    /// It is what [`Database::put_person`] does with the state, and the reason is kept with the case.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`]. Every refusal is an outcome.
+    pub fn ban_owner(
+        &self,
+        id: i64,
+        (actor, own_id): (Role, Option<i64>),
+        reason: &str,
+        preconditions: &Preconditions,
+        ctx: &WriteContext,
+    ) -> Result<BanStep, DbError> {
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let Some(raw) = case_with(&tx, id)? else {
+            return Ok(BanStep::NotFound);
+        };
+        let owner_id = raw.owner_id;
+        let case = whole(&tx, raw)?;
+        if !preconditions.allow(EntityTag::strong(&case.etag()).ok().as_ref()) {
+            return Ok(BanStep::PreconditionFailed);
+        }
+        let Some(owner_id) = owner_id else {
+            return Ok(BanStep::NoOwner);
+        };
+        let role = crate::auth::read_user(&tx, owner_id)?
+            .ok_or(DbError::UnknownUser(owner_id))?
+            .role;
+        // Whoever asks about their own account reads that instead, from the write itself.
+        if own_id != Some(owner_id) && !may_ban(actor, role) {
+            return Ok(BanStep::NotAllowed(role));
+        }
+        let (written, signal) = ban_person(&tx, owner_id, own_id, ctx)?;
+        if !matches!(written, PersonWrite::Written { .. }) {
+            return Ok(BanStep::Refused(Box::new(written)));
+        }
+        let _rows = tx.execute(
+            "UPDATE report_cases SET banned_at = ?2, ban_reason = ?3 WHERE id = ?1",
+            params![id, ctx.now, reason],
+        )?;
+        audit(&tx, ctx, REPORT_OWNER_BANNED, REPORT_KIND, &id.to_string())?;
+        let Some(raw) = case_with(&tx, id)? else {
+            return Ok(BanStep::NotFound);
+        };
+        let after = whole(&tx, raw)?;
+        finish(tx, ctx.dry_run)?;
+        signal.send(ctx);
+        Ok(BanStep::Done(Box::new(after), Box::new(written)))
+    }
+
     /// A page of the blocked sites, by id. A row that cannot be read is named and hides no other.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
     pub fn blocked_sites(&self, query: &BlockQuery) -> Result<SitePage, DbError> {
+        let appealed = query.appealed;
         let query = SiteQuery {
             after: query.after,
             limit: query.limit,
             hosting: None,
         };
-        self.sites_where("b.site_id IS NOT NULL", Whose::Everybody, &query)
+        let which = match appealed {
+            None => "b.site_id IS NOT NULL",
+            Some(true) => "b.appealed_at IS NOT NULL",
+            Some(false) => "b.site_id IS NOT NULL AND b.appealed_at IS NULL",
+        };
+        self.sites_where(which, Whose::Everybody, &query)
     }
 
-    /// Ends the block of a site. It is online again when nothing else keeps it offline. A site that is not blocked is an outcome of its own:
-    /// [`SiteStep::NotFound`].
+    /// The id of the site at an address, `<name>.<site base>` in lower case; `None`: there is none.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`] or [`DbError::Poisoned`].
+    pub fn site_by_address(&self, host: &str) -> Result<Option<i64>, DbError> {
+        Ok(site_at(&*self.lock()?, host)?.map(|(id, _owner)| id))
+    }
+
+    /// One site with the login name of its owner, whoever that is; `None`: there is none.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
-    pub fn release_site(
+    pub fn site_for_moderators(&self, id: i64) -> Result<Option<(Site, Option<String>)>, DbError> {
+        let conn = self.lock()?;
+        let Some(site) = select(&conn, "WHERE s.id = ?1", [id])?.pop() else {
+            return Ok(None);
+        };
+        let owner = owner_of(&conn, &site)?;
+        Ok(Some((site, owner)))
+    }
+
+    /// Blocks a site, or changes what is said about its block. The preconditions are about the block and not about the site.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn put_site_block(
         &self,
-        target: SiteTarget<'_>,
+        id: i64,
+        block: &SiteBlock,
+        preconditions: &Preconditions,
         ctx: &WriteContext,
-    ) -> Result<SiteStep, DbError> {
+    ) -> Result<BlockWrite, DbError> {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let site = match find(&tx, &target, Whose::Everybody)? {
+        let Some(site) = select(&tx, "WHERE s.id = ?1", [id])?.pop() else {
+            answers_for_routes(ctx);
+            return Ok(BlockWrite::NotFound);
+        };
+        if !preconditions.allow(block_tag(&site).as_ref()) {
+            return Ok(BlockWrite::PreconditionFailed);
+        }
+        let previous = site.blocked.as_ref().map(|blocked| blocked.block.clone());
+        let change = match &previous {
+            None => Change::Created,
+            Some(before) if before == block => Change::Unchanged,
+            Some(_) => Change::Updated,
+        };
+        if change != Change::Unchanged {
+            write_block(&tx, id, block, ctx)?;
+        }
+        let was_listed = previous.as_ref().is_some_and(|before| before.block_content);
+        if block.block_content && !was_listed {
+            judge(&tx, &site, None, &block.note)?;
+        } else if was_listed && !block.block_content {
+            let _gone = allow_content(&tx, id, ctx)?;
+        }
+        let after = select(&tx, "WHERE s.id = ?1", [id])?
+            .pop()
+            .ok_or(DbError::Corrupt("a site is gone after its block"))?;
+        finish(tx, ctx.dry_run)?;
+        answers_for_routes(ctx);
+        Ok(BlockWrite::Written {
+            change,
+            previous,
+            site: Box::new(after),
+        })
+    }
+
+    /// Notes what the owner of a blocked site says against the block, once for each block. `whose`: that of the caller.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`]. Every refusal is an outcome.
+    pub fn appeal_block<'t>(
+        &self,
+        target: impl Into<SiteTarget<'t>>,
+        whose: Whose,
+        text: &str,
+        ctx: &WriteContext,
+    ) -> Result<SiteStep, DbError> {
+        let target = target.into();
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let mut site = match find(&tx, &target, whose)? {
             Ok(site) => site,
             Err(refused) => return Ok(refused),
         };
-        let blocks = tx.execute("DELETE FROM site_blocks WHERE site_id = ?1", [site.id])?;
-        if blocks == 0 {
-            return Ok(SiteStep::NotFound);
+        let Some(blocked) = &mut site.blocked else {
+            return Ok(SiteStep::Refused(Refusal::NotBlocked));
+        };
+        if blocked.appeal.is_some() {
+            return Ok(SiteStep::Refused(Refusal::Appealed));
         }
-        audit(&tx, ctx, SITE_RELEASED, SITE_KIND, &site.id.to_string())?;
+        blocked.appeal = Some(Appeal {
+            at: ctx.now,
+            text: text.to_owned(),
+        });
+        let _rows = tx.execute(
+            "UPDATE site_blocks SET appealed_at = ?2, appeal = ?3 WHERE site_id = ?1",
+            params![site.id, ctx.now, text],
+        )?;
+        audit(
+            &tx,
+            ctx,
+            SITE_BLOCK_APPEALED,
+            SITE_KIND,
+            &site.id.to_string(),
+        )?;
+        finish(tx, ctx.dry_run)?;
+        Ok(SiteStep::Done(Change::Updated, Box::new(site)))
+    }
+
+    /// Ends the block of a site. It is online again when nothing else keeps it offline, and its content is off the blocklist.
+    ///
+    /// # Errors
+    ///
+    /// [`DbError::Sqlite`], [`DbError::Corrupt`] or [`DbError::Poisoned`].
+    pub fn remove_site_block(
+        &self,
+        id: i64,
+        preconditions: &Preconditions,
+        ctx: &WriteContext,
+    ) -> Result<BlockEnd, DbError> {
+        let mut conn = self.lock()?;
+        let tx = self.begin(&mut conn)?;
+        let site = select(&tx, "WHERE s.id = ?1", [id])?
+            .pop()
+            .filter(|site| site.blocked.is_some());
+        let Some(site) = site else {
+            return Ok(BlockEnd::NotFound);
+        };
+        if !preconditions.allow(block_tag(&site).as_ref()) {
+            return Ok(BlockEnd::PreconditionFailed);
+        }
+        let _rows = tx.execute("DELETE FROM site_blocks WHERE site_id = ?1", [id])?;
+        audit(&tx, ctx, SITE_RELEASED, SITE_KIND, &id.to_string())?;
+        let _gone = allow_content(&tx, id, ctx)?;
         finish(tx, ctx.dry_run)?;
         answers_for_routes(ctx);
-        let after = Site {
-            blocked_at: None,
+        Ok(BlockEnd::Ended(Box::new(Site {
+            blocked: None,
             ..site
-        };
-        Ok(SiteStep::Done(crate::Change::Updated, Box::new(after)))
+        })))
     }
 
     /// Deletes the cases that were handled before `cutoff`, at most [`CASE_PURGE_BATCH`] of them, and returns how many.
@@ -523,24 +791,98 @@ impl Database {
     }
 }
 
-/// Blocks a site, also one that this build cannot read. `false`: there is none.
-fn block(tx: &Transaction<'_>, site_id: i64, ctx: &WriteContext) -> Result<bool, DbError> {
+/// Writes the block of a site that is there, also of one that this build cannot read.
+fn write_block(
+    tx: &Transaction<'_>,
+    site_id: i64,
+    block: &SiteBlock,
+    ctx: &WriteContext,
+) -> Result<(), DbError> {
+    let is_new: bool = tx.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM site_blocks WHERE site_id = ?1)",
+        [site_id],
+        |row| row.get(0),
+    )?;
+    let _rows = tx.execute(
+        "INSERT INTO site_blocks (site_id, blocked_at, note, message, appeal_note, block_content)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (site_id) DO UPDATE
+         SET note = excluded.note, message = excluded.message, appeal_note = excluded.appeal_note,
+             block_content = excluded.block_content",
+        params![
+            site_id,
+            ctx.now,
+            block.note,
+            block.message,
+            block.appeal_note,
+            block.block_content
+        ],
+    )?;
+    let action = if is_new {
+        SITE_BLOCKED
+    } else {
+        SITE_BLOCK_CHANGED
+    };
+    audit(tx, ctx, action, SITE_KIND, &site_id.to_string())
+}
+
+/// Blocks a reported site and deletes it if that is wanted. One that is blocked already keeps what was said about it, and gets a new
+/// message only when there is one. Nothing happens to one that is gone.
+fn take_site_down(
+    tx: &Transaction<'_>,
+    site_id: i64,
+    note: &str,
+    request: &HandleReportRequest,
+    ctx: &WriteContext,
+) -> Result<(), DbError> {
     let is_there: bool = tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM sites WHERE id = ?1)",
         [site_id],
         |row| row.get(0),
     )?;
     if !is_there {
-        return Ok(false);
+        return Ok(());
     }
-    let blocks = tx.execute(
-        "INSERT INTO site_blocks (site_id, blocked_at) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
-        [site_id, ctx.now],
-    )?;
-    if blocks > 0 {
-        audit(tx, ctx, SITE_BLOCKED, SITE_KIND, &site_id.to_string())?;
+    let mut site = select_readable(tx, "WHERE s.id = ?1", [site_id])?.0.pop();
+    let before = site
+        .as_mut()
+        .and_then(|site| site.blocked.take())
+        .map(|blocked| blocked.block);
+    let was_listed = before.as_ref().is_some_and(|before| before.block_content);
+    let block = match &before {
+        None => SiteBlock {
+            note: note.to_owned(),
+            message: request.owner_message.clone(),
+            appeal_note: String::new(),
+            // The files of one that this build cannot read are not found.
+            block_content: request.block_content && site.is_some(),
+        },
+        Some(before) => SiteBlock {
+            message: if request.owner_message.is_empty() {
+                before.message.clone()
+            } else {
+                request.owner_message.clone()
+            },
+            block_content: before.block_content || request.block_content,
+            ..before.clone()
+        },
+    };
+    if before.as_ref() != Some(&block) {
+        write_block(tx, site_id, &block, ctx)?;
     }
-    Ok(true)
+    if let Some(site) = &site
+        && request.block_content
+        && !was_listed
+    {
+        judge(tx, site, None, note)?;
+    }
+    if request.delete_site {
+        let site = select(tx, "WHERE s.id = ?1", [site_id])?
+            .pop()
+            .ok_or(DbError::Corrupt("a site is gone after its block"))?;
+        delete_in(tx, &site, ctx)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

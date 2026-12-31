@@ -18,11 +18,13 @@ use stuffcloud_core::admin_account::AdminAccountSpec;
 use stuffcloud_core::anonymous_sites::AnonymousSites;
 use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
 use stuffcloud_core::archive_settings::ArchiveSettings;
+use stuffcloud_core::blocklist::BlocklistEntry;
+use stuffcloud_core::blocklist_limits::BlocklistLimits;
 use stuffcloud_core::body::{Action, MAX_VALUES, Writable, parse_action, parse_writable};
 use stuffcloud_core::legal::{Legal, MAX_ADDITIONS_CHARS, MAX_IMPRINT_CHARS};
 use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::mail::ResetMailRequest;
-use stuffcloud_core::moderation::HandleReportRequest;
+use stuffcloud_core::moderation::{AppealRequest, BanOwnerRequest, HandleReportRequest, SiteBlock};
 use stuffcloud_core::oidc::Oidc;
 use stuffcloud_core::oidc_login::{ProviderAccountRequest, ProviderAnswer};
 use stuffcloud_core::passkey::{
@@ -232,8 +234,22 @@ fn largest(method: &Method, path: &str) -> Largest {
         ("PUT", "/sites/{domain}/{name}/lifetime" | "/anonymous-site/lifetime") => {
             action::<LifetimeRequest>(json!({"lifetime": "2030-01-31T12:00:00Z"}))
         }
-        ("POST", "/admin/reports/{id}/handle") => action::<HandleReportRequest>(
-            json!({"take_down": true, "note": "\u{1f345}".repeat(1000)}),
+        ("POST", "/admin/reports/{id}/handle") => action::<HandleReportRequest>(json!({
+            "take_down": true, "note": "\u{1f345}".repeat(1000), "block_content": false,
+            "owner_message": "\u{1f345}".repeat(500), "delete_site": false,
+        })),
+        ("POST", "/sites/{domain}/{name}/appeal") => {
+            action::<AppealRequest>(json!({"text": "\u{1f345}".repeat(1000)}))
+        }
+        ("POST", "/admin/reports/{id}/ban-owner") => {
+            action::<BanOwnerRequest>(json!({"reason": "\u{1f345}".repeat(1000)}))
+        }
+        ("PUT", "/admin/site-blocks/{site}") => resource::<SiteBlock>(json!({
+            "note": "\u{1f345}".repeat(1000), "message": "\u{1f345}".repeat(500),
+            "appeal_note": "\u{1f345}".repeat(1000), "block_content": false,
+        })),
+        ("PUT", "/admin/blocklist/{entry}") => resource::<BlocklistEntry>(
+            json!({"reason": "\u{1f345}".repeat(1000), "site": i64::MAX}),
         ),
         ("PUT", "/sites/{domain}/{name}/password") => action::<SitePasswordRequest>(
             json!({"password": "\u{1f345}\u{1f346}".repeat(new_password.len() / 2)}),
@@ -289,6 +305,9 @@ fn largest(method: &Method, path: &str) -> Largest {
             Some("archives") => resource::<ArchiveSettings>(json!({
                 "ratio": 1000, "at_once": 16, "at_once_per_account": 4,
             })),
+            Some("blocklist") => {
+                resource::<BlocklistLimits>(json!({"hashes": 100_000, "paths": 1000, "texts": 200}))
+            }
             Some("anonymous-sites") => resource::<AnonymousSites>(json!({
                 "site_megabytes": 1000, "site_files": 10_000, "site_folders": 10_000, "max_days": 365, "sites": 10_000,
                 "storage_megabytes": 1_000_000,
@@ -457,7 +476,9 @@ async fn every_route_refuses_a_body_that_is_longer_than_its_limit() {
             .replace("{name}", "garden")
             .replace("{login}", "alice")
             .replace("{version}", &"0".repeat(32))
-            .replace("{id}", &"0".repeat(32));
+            .replace("{id}", &"0".repeat(32))
+            .replace("{site}", "1")
+            .replace("{entry}", "text:evil.example");
         let document = largest(&route.method, &route.path).document;
         for (length, fits) in [(limit, true), (limit + 1, false)] {
             let body = padded(&document, length);

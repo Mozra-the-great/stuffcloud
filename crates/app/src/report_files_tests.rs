@@ -11,7 +11,7 @@ const NOW: i64 = 1_800_000_000_000;
 const HOST: &str = "garden.example.org";
 
 struct Scene {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     db: Database,
     reports: PathBuf,
     files: ReportFiles,
@@ -44,7 +44,7 @@ impl Scene {
         let reports = dir.path().join("reports");
         fs::create_dir(&reports).unwrap();
         Self {
-            _dir: dir,
+            dir,
             db,
             files: ReportFiles::new(Some(reports.clone())),
             reports,
@@ -309,4 +309,33 @@ fn only_what_is_wrong_is_logged() {
         files.note(&wrong);
         assert_eq!(files.log.flush(true), Some(1), "{wrong:?}");
     }
+}
+
+/// The fourth open point of #55: 200 reports without a place, and one more that has one.
+#[test]
+fn what_has_no_place_does_not_take_the_turn_of_others() {
+    let scene = Scene::new();
+    scene.leave(0, &about("garden.example.org"));
+    assert_eq!(scene.pass(), passed(1, 0, 0));
+    let conn =
+        rusqlite::Connection::open(scene.dir.path().join("data/stuffcloud.sqlite3")).unwrap();
+    // The queue has all the reports that it keeps.
+    conn.execute_batch(
+        "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 19999)
+         INSERT INTO site_reports (case_id, file_id, reason, note, reported_at)
+         SELECT 1, CAST(printf('%016d', i) AS BLOB), 'malware', '', 1 FROM n",
+    )
+    .unwrap();
+    let other = Report {
+        reason: Reason::Phishing,
+        ..about("garden.example.org")
+    };
+    for number in 1..=200 {
+        scene.leave(number, &other);
+    }
+    assert_eq!(scene.pass(), passed(0, 0, FILES_PER_PASS));
+    // One that is only counted, because there are enough of its reason.
+    scene.leave(201, &about("garden.example.org"));
+    assert_eq!(scene.pass(), passed(1, 0, FILES_PER_PASS - 1));
+    assert_eq!(scene.names().len(), 200);
 }

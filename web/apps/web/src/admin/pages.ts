@@ -115,6 +115,12 @@ export const ADMIN_PAGES: readonly AdminPage[] = [
     load: () => import('./pages/Reports.svelte'),
   },
   {
+    id: 'blocklist',
+    title: 'admin.blocklist.title',
+    about: 'admin.blocklist.about',
+    load: () => import('./pages/BlocklistLimits.svelte'),
+  },
+  {
     id: 'lifetimes',
     title: 'admin.lifetimes.title',
     about: 'admin.lifetimes.about',

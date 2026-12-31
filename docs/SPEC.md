@@ -204,7 +204,7 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
 - The label of another zone's site base is reserved in the same way when that base lies inside
   this one. A chosen name of a deleted site stays reserved for its last owner for 90 days when the site was published at least 24 hours
   before; otherwise it is free at once (ADR 0055), as soon as the files of the site are gone (ADR 0056). It stays reserved also when the zone is deleted
-  and made again; without the account nobody can take it until then (ADR 0047). The name of a site that is blocked, or that reports are waiting about, is held for nobody in any case (ADR 0082). An admin can release it earlier.
+  and made again; without the account nobody can take it until then (ADR 0047). The name of a site that is blocked, or that reports are waiting about, is held for nobody in any case (ADR 0082), the second only until a moderator closes the reports without a measure (ADR 0084). An admin can release it earlier.
 - A former address of the app is reserved like the current one for 90 days after the app last ran there, also when the clock is wrong at
   the start after the move (ADR 0055). An admin can release it earlier
   with a confirmation of its own (`former_app=true`); the address the app has now never (ADR 0052).
@@ -736,9 +736,11 @@ run at once, 4 for one account; lists of files come in pages (ADR 0057). Without
 - Report page at the fixed path `/.stuffcloud/report` of every hosted site, linked from the
   interstitial and the other platform pages, never injected into the site's own files
   (rate-limited, no login needed); the report is received by `edge` and queued for the moderators in `app`.
-- Moderator queue; actions: unpublish, delete, ban user, block hash/domain. So far: close with a note, or take the site down, which **blocks** it: it stays offline, whatever its
-  owner does, until a moderator releases it, and nobody gets its name for 90 days when it is deleted ([ADR 0082](adr/0082-reports-about-sites.md)). Preview, delete, ban and blocklist are part 2 of #55.
-- Blocklist (content hashes, patterns) checked at publish time.
+- Moderator queue ([ADR 0084](adr/0084-moderation-and-blocklist.md)): close the reports with a note, delete the site, disable the account of its owner, or take the site down, which **blocks** it: it stays offline, whatever its
+  owner does, until a moderator releases it, and nobody gets its name for 90 days when it is deleted ([ADR 0082](adr/0082-reports-about-sites.md)).
+- The owner of a blocked site sees that and a message of the moderator, and can write one appeal for each block, which moderators read with the case. Who cannot log in, or has no account, writes to the abuse contact.
+- Blocklist of content hashes, patterns for paths and texts, compared with every version before it goes online, whatever way it came. The files of a site that is taken down go on it by themselves. Its limits are the settings group `blocklist`.
+- Open (#55): a preview of a site for moderators.
 - Abuse contact and legal pages are configuration for public instances.
 - Optional scanner integration is a later phase.
 
@@ -750,7 +752,7 @@ run at once, 4 for one account; lists of files come in pages (ADR 0057). Without
 `api_tokens` (owner, name, scopes, expiry), `sites` (id, owner?, zone, name, kind, state, expires_at, visibility,
 password_hash?, usage), `site_drafts` (the version on its way in), `site_removals` (files that have to go),
 `site_name_holds` (chosen names of deleted sites), `site_files`, `site_texts` (what is a text, whether it can be read once and when it was), `site_edit_links`
-(hash of the secret of an edit link), `site_keys` (hash of the key of a site without an account), `builder_projects`, `report_cases` (what was reported about one site until somebody dealt with it), `site_reports`, `site_blocks` (sites that a moderator took down), `blocklist`, `zones` (domain,
+(hash of the secret of an edit link), `site_keys` (hash of the key of a site without an account), `builder_projects`, `report_cases` (what was reported about one site until somebody dealt with it), `site_reports`, `site_blocks` (sites that a moderator took down, what is said about that and the appeal), `judged_sites` (sites whose files have to be read for the blocklist), `blocklist`, `zones` (domain,
 sub-level?, enabled, hosting roles, anonymous allowed, public allowed, interstitial,
 DNS provider reference), `zone_reserved_names`, `zone_hosters` (allow-list of accounts),
 `settings`, `secrets` (write-only secret values, AEAD ciphertext only; section 10.2),
@@ -789,7 +791,7 @@ configuration can be managed as code.
 - Every configurable object is a resource with a stable natural key: zone by domain, site by
   zone and name, user by login name, passkey by account and id, role by name (the four roles are read-only),
   token by owner and name, blocklist entry by hash or pattern, settings
-  groups by name (`signup`, `second-factor`, `oidc`, `provider-only`, `smtp`, `quotas`, `lifetimes`, `texts`, `archives`, `anonymous-sites`, `tools`, `reserved-names`, `legal`,
+  groups by name (`signup`, `second-factor`, `oidc`, `provider-only`, `smtp`, `quotas`, `lifetimes`, `texts`, `archives`, `anonymous-sites`, `blocklist`, `tools`, `reserved-names`, `legal`,
   `appearance`).
   Keys are immutable (a rename is an explicit action); internal IDs are returned but never
   needed.
@@ -927,7 +929,7 @@ configuration can be managed as code.
   `settings get|put|delete <group>` for every settings group (A-09, ADR 0038; `put --managed <true|false>` for the mark of section
   10.2), `zone list|get|put|delete` for the zones (H-02; a command that changes what is served warns when it does not know `STUFFCLOUD_ROUTES_DIR`), and `invitation list|create|revoke` for the invitations.
   `site list|get|take-down|delete` is for the sites of everybody (H-05; `list --hosting lost` shows those whose owners may not host them any more, ADR 0078), and so are `site set-password|remove-password` and `site set-edit-link|remove-edit-link` (ADR 0069); `site replace-keys` ends all access that was given for a password (ADR 0063), and `site settle-texts read|unread` says what the unread texts are that can be read once, after a restore or a lost file of `edge` (ADR 0074). It has no upload: the storage belongs to the running app, which also deletes
-  the files after a command, and the API takes them from the host as from anywhere. `report list|get|handle` and `site-block list|remove` are what moderators do (#55, ADR 0082).
+  the files after a command, and the API takes them from the host as from anywhere. `report list|get|handle|ban-owner`, `site-block list|get|put|remove` and `blocklist list|get|put|remove|remove-site` are what moderators do (#55, ADR 0082 and 0084), and `site appeal` notes the appeal of an owner.
 
 ### 10.6 Declarative configuration
 - A configuration file (`stuffcloud.yaml`, YAML or JSON, with a `version` field) lists the

@@ -40,6 +40,7 @@ mod hosting_loss;
 mod legal;
 mod limits;
 mod mail;
+mod moderation;
 mod oidc;
 mod operations;
 mod passkeys;

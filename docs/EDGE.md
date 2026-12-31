@@ -66,6 +66,19 @@ Moderators and admins find the reports in the admin area under "Reports", with `
 - A small file system of its own (16 MB are enough) keeps a taken-over `edge` from filling another disk.
 - A handled report is deleted after 183 days, or earlier when there are more than 5 000 handled ones. When 20 000 open ones wait, new ones stay in the directory until somebody handles some. No address of a visitor is stored anywhere.
 
+### Dealing with them
+
+Whoever offers sites to the public has to answer reports. What that means depends on your law; stuffcloud brings the tools ([ADR 0084](adr/0084-moderation-and-blocklist.md)):
+
+1. **Name a contact.** Set the address for reports of misuse on the page "Legal" of the admin area (settings group `legal`). It is on `/imprint`. The page of a site to report it needs no address. The contact is also the only way for people who cannot log in: somebody whose account is disabled, and whoever made a site without an account.
+2. **Say how fast you are, and keep to it.** A usual promise is to look at a report within 24 hours, and at once for phishing and malware: a phishing page does most of its harm in its first hours, and lists of dangerous sites can put your whole domain on them. Write the time on your imprint or in your rules. Two people who look are better than one on holiday.
+3. **Look.** Nothing sends a mail. Let your monitoring tell you when `stuffcloud_site_report_cases_open` is not 0.
+4. **Decide.** To take a site down takes two clicks and holds until a moderator releases it. Its files go on the list of blocked content, so nobody publishes them again. Write the owner a sentence: they see it next to the site and can answer once with an appeal ("Blocked sites", "Only sites with an appeal").
+5. **Note what came by mail** in the note on an appeal of the block, and what you decided. Only moderators see it.
+
+Give people who only do this the role moderator: they see reports, blocked sites and the blocklist, and login names, but no addresses for mail and no settings.
+On the host `stuffcloud-app report ...`, `site-block ...` and `blocklist ...` do the same.
+
 ## Texts that nobody knows about
 
 `app` recognises its file for `edge`. When that is missing, damaged or from another time, the database may be an older copy, which does not know which texts were read since. Then `app` shows no unread text to anybody and deletes nothing. The log says how many there are, and again at each start. Say what they are, on the host:

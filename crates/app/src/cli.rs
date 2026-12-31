@@ -83,6 +83,7 @@
 //! stuffcloud-app site list [--after <id>] [--limit <n>] [--hosting allowed|lost]
 //! stuffcloud-app site get <id>
 //! stuffcloud-app site take-down <id> [--dry-run]
+//! stuffcloud-app site appeal <id> [--dry-run] < <document>
 //! stuffcloud-app site delete <id> [--dry-run]
 //! stuffcloud-app site check-archive <file>
 //!                            everybody's sites (H-05, ADR 0057). The running app deletes the files of a deleted site
@@ -106,10 +107,21 @@
 //! stuffcloud-app report list [--state open|handled] [--after <id>] [--limit <n>]
 //! stuffcloud-app report get <id>
 //! stuffcloud-app report handle <id> [--dry-run] < <document>
-//! stuffcloud-app site-block list [--after <id>] [--limit <n>]
-//! stuffcloud-app site-block remove <id> [--dry-run]
-//!                            reports about sites and the sites that moderators took down (H-11, ADR 0082): `handle` reads
-//!                            the document of the API from stdin (`{"take_down": true, "note": "..."}`)
+//! stuffcloud-app report ban-owner <id> [--dry-run] < <document>
+//! stuffcloud-app site-block list [--appealed <true|false>] [--after <id>] [--limit <n>]
+//! stuffcloud-app site-block get <id|address>
+//! stuffcloud-app site-block put <id|address> [--dry-run] < <document>
+//! stuffcloud-app site-block remove <id|address> [--dry-run]
+//!                            reports about sites and the sites that moderators took down (H-11, ADR 0082 and 0084): `handle`,
+//!                            `ban-owner` (`{"reason": "..."}`) and `put` read the document of the API from stdin
+//!                            (`{"take_down": true, "note": "..."}`)
+//! stuffcloud-app blocklist list [--kind <sha256|path|text>] [--after <id>] [--limit <n>]
+//! stuffcloud-app blocklist get <entry>
+//! stuffcloud-app blocklist put <entry> [--managed <true|false>] [--dry-run] < <document>
+//! stuffcloud-app blocklist remove <entry> [--dry-run]
+//! stuffcloud-app blocklist remove-site <id> [--dry-run]
+//!                            what no site may have (ADR 0084): `sha256:<hash>`, `path:<pattern>` or `text:<text>`; `put` reads
+//!                            `{"reason": "...", "site": null}` from stdin, `remove-site` takes away what came from one site
 //! stuffcloud-app user list [--search <text>] [--role <role>] [--state <active|disabled>]
 //!                          [--limit <n>] [--after <login>]
 //! stuffcloud-app user get <login>
@@ -202,9 +214,9 @@ use crate::text_reads::lacks_marks;
 use crate::tokens::issued;
 use crate::tokens::{self, Grantor, Owner, TokenRequest, new_secret};
 use crate::{
-    bootstrap, cli_audit, cli_identities, cli_invitations, cli_limits, cli_reports, cli_sessions,
-    cli_settings, cli_sign_in_changes, cli_sites, cli_usage, cli_user, cli_zones, openapi, server,
-    telemetry,
+    bootstrap, cli_audit, cli_blocklist, cli_identities, cli_invitations, cli_limits, cli_reports,
+    cli_sessions, cli_settings, cli_sign_in_changes, cli_sites, cli_usage, cli_user, cli_zones,
+    openapi, server, telemetry,
 };
 
 /// Success.
@@ -217,7 +229,7 @@ pub const EXIT_USAGE: u8 = 2;
 /// How long the health check waits for a connection and an answer.
 pub const HEALTHCHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
-const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | caddyfile | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | session list <login> | session end <login> <id> | session end-all <login> [--revoke-tokens] [--end-edit-links] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | user release <login> [--dry-run] | user sign-in <login> [any|provider-only [--dry-run]] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | limits get <login> | limits put <login> [--dry-run] < <document> | usage list [--after <next>] [--limit <n>] | usage disk | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | zone held-names <domain> [--after <name>] [--limit <n>] | zone release-name <domain> <name> [--former-app] [--dry-run] | site list [--after <id>] [--limit <n>] [--hosting allowed|lost] | site get <id> | site take-down <id> [--dry-run] | site delete <id> [--dry-run] | site set-password <id> [--dry-run] < <document> | site remove-password <id> [--dry-run] | site set-edit-link <id> [--dry-run] | site remove-edit-link <id> [--dry-run] | site replace-keys [--dry-run] | site settle-texts read [--dry-run] | site settle-texts unread [--dry-run] | site check-archive <file> | report list [--state open|handled] [--after <id>] [--limit <n>] | report get <id> | report handle <id> [--dry-run] < <document> | site-block list [--after <id>] [--limit <n>] | site-block remove <id> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]\n\nsettings put texts: texts above 2000 text_kilobytes need more memory of the server, up to 40 MB for each 1000 more";
+const USAGE: &str = "usage: stuffcloud-app [serve | healthcheck | openapi | permissions | caddyfile | reset-link <login> | 2fa-status <login> | 2fa-reset <login> | sign-in-changes <login> | passkey list <login> | passkey get <login> <id> | passkey rename <login> <id> <name> [--dry-run] | passkey delete <login> <id> [--dry-run] | identity list <login> | identity unlink <login> <id> [--dry-run] | session list <login> | session end <login> <id> | session end-all <login> [--revoke-tokens] [--end-edit-links] | token list [<login>] | token get <login> <name> | token put <login> <name> [--scope <scope>]... [--expires <time>] [--dry-run] | token rotate <login> <name> [--dry-run] | token revoke <login> <name> [--dry-run] | token revoke-all <login> [--dry-run] | service-account list | service-account get <login> | service-account put <login> <role> [--dry-run] | service-account delete <login> [--dry-run] | user list [--search <text>] [--role <role>] [--state <state>] [--limit <n>] [--after <login>] | user get <login> | user put <login> <role> <state> [--dry-run] | user export <login> | user delete <login> [--dry-run] | user allow-reset-links <login> [--dry-run] | user release <login> [--dry-run] | user sign-in <login> [any|provider-only [--dry-run]] | invitation list | invitation create [--email <address>] [--hours <n>] | invitation revoke <id> | audit list [--actor <actor>] [--action <action>] [--kind <kind>] [--key <key>] [--category <category>] [--from <time>] [--until <time>] [--limit <n>] [--after <id>] | settings get <group> | settings put <group> [--managed <true|false>] [--dry-run] < <document> | settings delete <group> [--dry-run] | limits get <login> | limits put <login> [--dry-run] < <document> | usage list [--after <next>] [--limit <n>] | usage disk | zone list | zone get <domain> | zone put <domain> [--managed <true|false>] [--dry-run] < <document> | zone delete <domain> [--dry-run] | zone held-names <domain> [--after <name>] [--limit <n>] | zone release-name <domain> <name> [--former-app] [--dry-run] | site list [--after <id>] [--limit <n>] [--hosting allowed|lost] | site get <id> | site take-down <id> [--dry-run] | site delete <id> [--dry-run] | site appeal <id> [--dry-run] < <document> | site set-password <id> [--dry-run] < <document> | site remove-password <id> [--dry-run] | site set-edit-link <id> [--dry-run] | site remove-edit-link <id> [--dry-run] | site replace-keys [--dry-run] | site settle-texts read [--dry-run] | site settle-texts unread [--dry-run] | site check-archive <file> | report list [--state open|handled] [--after <id>] [--limit <n>] | report get <id> | report handle <id> [--dry-run] < <document> | report ban-owner <id> [--dry-run] < <document> | site-block list [--appealed <true|false>] [--after <id>] [--limit <n>] | site-block get <id|address> | site-block put <id|address> [--dry-run] < <document> | site-block remove <id|address> [--dry-run] | blocklist list [--kind <kind>] [--after <id>] [--limit <n>] | blocklist get <entry> | blocklist put <entry> [--managed <true|false>] [--dry-run] < <document> | blocklist remove <entry> [--dry-run] | blocklist remove-site <id> [--dry-run] | secrets generate-key <id> | secrets status | secrets rewrap [--dry-run] | version]\n\nsettings put texts: texts above 2000 text_kilobytes need more memory of the server, up to 40 MB for each 1000 more";
 
 /// Runs the command given by `args` (without the program name).
 pub fn run<E: Environment + ?Sized>(
@@ -305,7 +317,9 @@ pub fn run<E: Environment + ?Sized>(
             out,
             err,
         ),
-        [command, rest @ ..] if ["site", "report", "site-block"].contains(&command.as_str()) => {
+        [command, rest @ ..]
+            if ["site", "report", "site-block", "blocklist"].contains(&command.as_str()) =>
+        {
             site_command(env, command, rest, out, err)
         }
         [command, action, login] if command == "user" && action == "export" => {
@@ -322,7 +336,8 @@ pub fn run<E: Environment + ?Sized>(
     }
 }
 
-/// Runs a command about sites (`site`), what was reported about them (`report`) or those that are blocked (`site-block`).
+/// Runs a command about sites (`site`), what was reported about them (`report`), those that are blocked (`site-block`) or what
+/// none may have (`blocklist`).
 fn site_command<E: Environment + ?Sized>(
     env: &E,
     command: &str,
@@ -342,7 +357,8 @@ fn site_command<E: Environment + ?Sized>(
                 let intake = ReportFiles::new(config.edge_reports_dir).intake();
                 cli_reports::report(open, intake, rest, &mut std::io::stdin())
             }
-            _ => cli_reports::site_block(open, rest),
+            "blocklist" => cli_blocklist::work(open, rest, &mut std::io::stdin()),
+            _ => cli_reports::site_block(open, rest, &mut std::io::stdin()),
         },
         out,
         err,

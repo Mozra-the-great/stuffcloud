@@ -235,6 +235,27 @@ test('the settings of sites without an account, with the keyboard alone', async 
   await expectKeyboardOnly(page, 'sites without an account');
 });
 
+test('the limits of the blocklist, with the keyboard alone', async ({ page, api, a11y }) => {
+  await page.goto('/admin/blocklist');
+  const texts = page.getByRole('textbox', { name: 'Texts' });
+  await expect(texts).toHaveValue('50');
+  await a11y.check(page, 'limits of the blocklist');
+  await texts.focus();
+  await texts.fill('201');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Enter a whole number from 1 to 200.')).toBeVisible();
+  await expect(texts).toBeFocused();
+  await a11y.check(page, 'limits of the blocklist, wrong number');
+  await texts.fill('200');
+  await page.keyboard.press('Enter');
+  await expect(status(page)).toHaveText('Saved.');
+  expect(api.setting('blocklist')).toEqual({ hashes: 10_000, paths: 100, texts: 200 });
+  expect(api.unknown).toEqual([]);
+  await page.reload();
+  await expect(texts).toHaveValue('200');
+  await expectKeyboardOnly(page, 'limits of the blocklist');
+});
+
 test('the settings of archives, with the keyboard alone', async ({ page, api, a11y }) => {
   await page.goto('/admin/archives');
   const ratio = page.getByRole('textbox', { name: 'Largest content' });

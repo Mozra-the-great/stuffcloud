@@ -6,6 +6,7 @@ use proptest::prelude::*;
 use stuffcloud_core::body::canonical;
 use stuffcloud_core::hosting::HostingDenial;
 use stuffcloud_core::lifetime::{Lifetime, LifetimeError, Preset};
+use stuffcloud_core::moderation::HandleReportRequest;
 use stuffcloud_core::session::{Role, UserKind};
 use stuffcloud_core::site_report::{Reason, Report, ReportId};
 use stuffcloud_core::site_request::SiteQuery;
@@ -363,7 +364,14 @@ fn a_reported_site_keeps_its_place_after_its_deletion() {
     let none = Preconditions::default();
     at_most(10);
     let handle = |case, block| {
-        let handled = db.handle_case(case, &none, (block, ""), &ctx(NOW)).unwrap();
+        let request = HandleReportRequest {
+            take_down: block,
+            note: String::new(),
+            block_content: true,
+            owner_message: String::new(),
+            delete_site: false,
+        };
+        let handled = db.handle_case(case, &none, &request, &ctx(NOW)).unwrap();
         assert!(matches!(handled, CaseStep::Done(_)), "{handled:?}");
     };
     let delete = |id| {
@@ -397,39 +405,49 @@ fn a_reported_site_keeps_its_place_after_its_deletion() {
     // The name can be had again, and the case is still open.
     let held = 90 * DAY;
     taken(1, NOW + held);
-    // The case is dealt with, and the name is still held.
+    // The case is closed without a measure: the name was held for that only, and is free (ADR 0084).
     handle(3, false);
-    taken(1, NOW + held - 1);
-    taken(0, NOW + held);
+    taken(0, NOW);
 
     // One that was blocked.
     let two = scene.site(2, NOW);
     let second = scene.get(two).unwrap().name;
     report(&scene, 3, &second);
     handle(4, true);
-    taken(2, NOW);
+    taken(1, NOW);
     delete(two);
-    taken(2, NOW);
+    taken(1, NOW);
+    taken(1, NOW + held - 1);
+    taken(0, NOW + held);
     // One without a report is gone at once.
     let three = scene.site(3, NOW);
-    taken(3, NOW);
-    delete(three);
     taken(2, NOW);
-    // An admin gives the names back.
-    for name in [&first, &second] {
-        let release = NameRelease {
-            zone: &org(),
-            name,
-            app_host: APP,
-            former_app: false,
-        };
-        let released = db.release_name(&release, &ctx(NOW)).unwrap();
-        assert!(
-            matches!(released, NameReleased::Released(_)),
-            "{released:?}"
-        );
-    }
+    delete(three);
+    taken(1, NOW);
+    // An admin gives the name back.
+    let release = NameRelease {
+        zone: &org(),
+        name: &second,
+        app_host: APP,
+        former_app: false,
+    };
+    let released = db.release_name(&release, &ctx(NOW)).unwrap();
+    assert!(
+        matches!(released, NameReleased::Released(_)),
+        "{released:?}"
+    );
     taken(0, NOW);
+
+    // One that is deleted while a report waits, and taken down after that (ADR 0084): one place, as long as the name is held.
+    let four = scene.site(4, NOW);
+    let fourth = scene.get(four).unwrap().name;
+    report(&scene, 4, &fourth);
+    delete(four);
+    taken(1, NOW);
+    handle(5, true);
+    taken(1, NOW);
+    taken(1, NOW + held - 1);
+    taken(0, NOW + held);
 }
 
 /// The place is taken in the transaction that counts.

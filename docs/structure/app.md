@@ -88,6 +88,9 @@ Operator guide: `docs/OIDC.md`.
 
 - `anonymous_sites.rs`: sites without an account: making one, and what its key can do; ADR 0083
 - `archive_trial.rs`: what is in an archive for a site, and whether a site can have it; ADR 0065
+- `blocklist.rs`: the entries of the blocklist, shared with `cli_blocklist.rs`; ADR 0084
+- `content_check.rs`: compares a version with the blocklist before it goes online, reads the hashes of a blocked site;
+  ADR 0084
 - `edge_file.rs`: the file that tells `edge` which sites have a password, which texts can be read once, and its keys;
   ADR 0063, ADR 0074
 - `edit_links.rs`: the edit link of a text: making and withdrawing one, shared by the routes and `cli_sites.rs`; ADR 0069
@@ -97,8 +100,11 @@ Operator guide: `docs/OIDC.md`.
 - `incoming.rs`: the body of an upload: exactly as long as announced, never endless or crawling
 - `publisher.rs`: who puts files into a site, an account or whoever has its key, and whose limits count; ADR 0083
 - `report_files.rs`: takes the reports about sites over that `edge` left, and trusts nothing in that directory; ADR 0082
-- `reports.rs`: what moderators see and do about reported sites, the blocked sites; shared with `cli_reports.rs`; ADR 0082
+- `reports.rs`: what moderators see and do about reported sites, the ban of an owner; shared with `cli_reports.rs`;
+  ADR 0082, ADR 0084
 - `site_archive.rs`: a new version from one archive; ADR 0065
+- `site_blocks.rs`: the block of a site as a document, the appeal of its owner, shared with `cli_reports.rs` and
+  `cli_sites.rs`; ADR 0084
 - `site_conversions.rs`: a text becomes a site with files; ADR 0071
 - `site_files.rs`: the routes of versions and files, the publish that outlives its request
 - `site_passwords.rs`: the password of a site and new keys, shared by the routes and `cli_sites.rs`; ADR 0063
@@ -120,6 +126,7 @@ with the OpenAPI document.
 
 - `2fa-status`, `2fa-reset`: `cli.rs`
 - `audit list`: `cli_audit.rs`
+- `blocklist ...`: `cli_blocklist.rs`
 - `caddyfile`: `cli.rs`, prints `docker/caddy/serving.caddy`
 - `healthcheck`: `cli.rs`
 - `identity ...`: `cli_identities.rs`
@@ -178,6 +185,7 @@ One test binary, `tests/integration/`:
 - `legal.rs`: the settings group `legal`, the facts of the privacy page
 - `limits.rs`: the limits of one account
 - `mail.rs`: the reset mail end to end + the `smtp` group
+- `moderation.rs`: blocks, bans, appeals and the blocklist, on every way to publish; ADR 0084
 - `oidc.rs`: single sign-on against `fake_provider.rs`
 - `operations.rs`: probes, metrics, router errors, security headers, limits
 - `passkeys.rs`: passkeys end to end

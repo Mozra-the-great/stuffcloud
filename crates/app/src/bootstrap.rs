@@ -13,7 +13,7 @@
 //! ```
 //!
 //! Only the resources that exist so far are accepted (the settings groups `reserved-names`,
-//! `signup`, `second-factor`, `smtp`, `oidc`, `provider-only`, `appearance`, `legal`, `tokens`, `quotas`, `lifetimes`, `texts`, `archives`, `anonymous-sites` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
+//! `signup`, `second-factor`, `smtp`, `oidc`, `provider-only`, `appearance`, `legal`, `tokens`, `quotas`, `lifetimes`, `texts`, `archives`, `anonymous-sites`, `blocklist` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
 //! the app refuses to start. The file never holds secrets (ADR 0010 decision 4). YAML
 //! arrives with the CLI's `validate`/`plan`/`apply` (H-13, #57), which shares this format.
 //! The first admin (`STUFFCLOUD_BOOTSTRAP_ADMIN_*`, the local break-glass admin) is created in
@@ -32,6 +32,7 @@ use serde_json::Value;
 use stuffcloud_core::anonymous_sites::AnonymousSites;
 use stuffcloud_core::api_token::{DAY_MS, GrantLimits, Issuer, check_grant};
 use stuffcloud_core::archive_settings::ArchiveSettings;
+use stuffcloud_core::blocklist_limits::BlocklistLimits;
 use stuffcloud_core::body::{Writable, canonical, parse_writable_value};
 use stuffcloud_core::field::{FieldError, FieldErrorCode, JsonPointer};
 use stuffcloud_core::legal::Legal;
@@ -219,6 +220,11 @@ fn parse_group(
         Some((
             AnonymousSites::GROUP,
             parse_resource::<AnonymousSites>(document, at),
+        ))
+    } else if group == BlocklistLimits::GROUP {
+        Some((
+            BlocklistLimits::GROUP,
+            parse_resource::<BlocklistLimits>(document, at),
         ))
     } else if group == Quotas::GROUP {
         Some((Quotas::GROUP, parse_resource::<Quotas>(document, at)))
@@ -885,6 +891,7 @@ mod tests {
                 "texts":{"max_files":5,"file_kilobytes":10,"text_kilobytes":20,"pictures":false},
                 "archives":{"ratio":50,"at_once":4,"at_once_per_account":2},
                 "anonymous-sites":{"site_megabytes":5,"site_files":50,"site_folders":20,"max_days":7,"sites":10,"storage_megabytes":40},
+                "blocklist":{"hashes":5,"paths":6,"texts":7},
                 "quotas":{"sites_per_account":5,"site_megabytes":6,"site_files":7,"site_folders":8,"storage_megabytes":9}}}"#,
         )
         .unwrap();
@@ -894,6 +901,7 @@ mod tests {
             [
                 "anonymous-sites",
                 "archives",
+                "blocklist",
                 "lifetimes",
                 "quotas",
                 "texts"
@@ -901,8 +909,9 @@ mod tests {
         );
         assert!(writes[0].2.contains("\"max_days\":7"));
         assert!(writes[1].2.contains("\"ratio\":50"));
-        assert!(writes[2].2.contains("\"grace_days\":3"));
-        assert!(writes[3].2.contains("\"sites_per_account\":5"));
+        assert!(writes[2].2.contains("\"texts\":7"));
+        assert!(writes[3].2.contains("\"grace_days\":3"));
+        assert!(writes[4].2.contains("\"sites_per_account\":5"));
     }
 
     #[test]

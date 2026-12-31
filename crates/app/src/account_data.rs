@@ -391,6 +391,12 @@ pub struct ExportedSite {
     pub hosting_lost: Option<HostingLostDocument>,
     /// Since when it is offline because a moderator took it down (RFC 3339, UTC); null: nobody did.
     pub blocked_since: Option<String>,
+    /// What the moderator wrote to the owner about that.
+    pub blocked_message: Option<String>,
+    /// When the account sent an appeal against that.
+    pub appealed_at: Option<String>,
+    /// What it says.
+    pub appeal: Option<String>,
     /// What the published version uses.
     pub usage: ExportedUsage,
     /// Where its files are; null: there is no published version.
@@ -605,6 +611,9 @@ fn link(valid: Validity) -> Result<ExportedLink, Problem> {
 
 /// A site as its owner knows it.
 fn site((site, files): (Site, SiteFiles)) -> Result<ExportedSite, Problem> {
+    let blocked_message = site.blocked_message().map(str::to_owned);
+    let appealed_at = time(site.appeal().map(|appeal| appeal.at))?;
+    let appeal = site.appeal().map(|appeal| appeal.text.clone());
     Ok(ExportedSite {
         address: site.address,
         zone: site.zone,
@@ -625,7 +634,10 @@ fn site((site, files): (Site, SiteFiles)) -> Result<ExportedSite, Problem> {
             .hosting_lost
             .map(HostingLostDocument::new)
             .transpose()?,
-        blocked_since: time(site.blocked_at)?,
+        blocked_since: time(site.blocked.as_ref().map(|blocked| blocked.at))?,
+        blocked_message,
+        appealed_at,
+        appeal,
         usage: site.usage.into(),
         files: files.published,
         draft: site

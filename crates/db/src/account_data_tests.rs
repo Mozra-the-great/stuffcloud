@@ -244,8 +244,17 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
         &[&id, &(NOW + 39)],
     );
     run(
-        "INSERT INTO site_blocks (site_id, blocked_at) SELECT id, ?2 FROM sites WHERE owner_id = ?1",
-        &[&id, &(NOW + 40)],
+        "INSERT INTO site_blocks (site_id, blocked_at, note, message, appeal_note, block_content, appealed_at, appeal)
+         SELECT id, ?2, ?3, ?4, ?5, 1, ?6, ?7 FROM sites WHERE owner_id = ?1",
+        &[
+            &id,
+            &(NOW + 40),
+            &format!("{name}-block-note"),
+            &format!("{name}-block-message"),
+            &format!("{name}-appeal-note"),
+            &(NOW + 45),
+            &format!("{name}-appeal"),
+        ],
     );
     run(
         "INSERT INTO report_cases (site_id, owner_id, address, opened_at, last_at)
@@ -256,6 +265,11 @@ pub(crate) fn fill(db: &Database, name: &str, role: Role, first: u8) -> User {
         "INSERT INTO site_reports (case_id, file_id, reason, note, reported_at, not_kept)
          SELECT id, CAST(printf('%016d', id) AS BLOB), 'other', ?2, ?3, 4725 FROM report_cases WHERE owner_id = ?1",
         &[&id, &format!("{name}-report"), &(NOW + 43)],
+    );
+    run(
+        "INSERT INTO judged_sites (site_id, case_id, site_base, name, is_text, reason)
+         SELECT site_id, id, 'example.org', ?2, 0, ?3 FROM report_cases WHERE owner_id = ?1",
+        &[&id, &format!("judged{first}"), &format!("{name}-judged")],
     );
     run(
         "INSERT INTO site_removals (site_base, name, owner_id, requested_at)
@@ -439,6 +453,16 @@ fn has_usage(site: &Site) {
     );
 }
 
+fn has_reset_link(data: &AccountData) {
+    assert_eq!(
+        data.reset_link,
+        Some(Validity {
+            created_at: NOW + 15,
+            expires_at: NOW + 1_000_016,
+        })
+    );
+}
+
 #[test]
 fn an_account_is_read_with_all_that_is_stored_about_it() {
     let (_dir, db) = db();
@@ -491,13 +515,7 @@ fn an_account_is_read_with_all_that_is_stored_about_it() {
             expires_at: NOW + 1_000_018,
         }]
     );
-    assert_eq!(
-        data.reset_link,
-        Some(Validity {
-            created_at: NOW + 15,
-            expires_at: NOW + 1_000_016,
-        })
-    );
+    has_reset_link(&data);
     assert_eq!(data.limits, LIMITS);
     assert_eq!(data.limits_changed_at, Some(NOW + 30));
     let site = &data.sites[0];
@@ -521,7 +539,10 @@ fn an_account_is_read_with_all_that_is_stored_about_it() {
             over: false,
         })
     );
-    assert_eq!(site.blocked_at, Some(NOW + 40));
+    assert_eq!(
+        site.blocked.as_ref().map(|blocked| blocked.at),
+        Some(NOW + 40)
+    );
     has_text(site);
     has_usage(site);
     assert_eq!(

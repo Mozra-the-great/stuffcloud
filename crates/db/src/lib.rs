@@ -55,6 +55,7 @@ pub mod admin_accounts;
 pub mod app_addresses;
 pub mod audit_log;
 pub mod auth;
+pub mod blocklist;
 pub mod caller;
 pub mod edit_links;
 pub mod factor_times;
@@ -113,6 +114,10 @@ pub use audit_log::{AUDIT_PAGE_SPAN, AUDIT_PURGE_BATCH, AuditPage};
 pub use auth::{
     NewSession, PresentedSession, RoleChange, Rotation, Session, SessionLookup, TOUCH_INTERVAL_MS,
     TokenHash, User, token_hash,
+};
+pub use blocklist::{
+    BLOCKLIST_KIND, CONTENT_ALLOWED, CONTENT_BLOCKED, CONTENT_REFUSED, EntryPage, EntryWrite,
+    JudgedSite, Listed,
 };
 pub use caller::{ActingSession, Credential, CredentialKind, Lost};
 pub use edit_links::{ActingLink, EDIT_LINK_REMOVED, EDIT_LINK_SET, EditLink, edit_link_actor};
@@ -173,15 +178,16 @@ pub use site_reads::{
     SITE_TEXT_READ_UNKNOWN, WIPE_AFTER_MS,
 };
 pub use site_reports::{
-    CASE_PURGE_BATCH, CASES_KEPT_MS, CasePage, CaseStep, HANDLED_KEPT, Handling, KeptReport,
-    REPORT_HANDLED, REPORT_KIND, REPORTS_KEPT, REPORTS_MOST, REPORTS_PER_CASE, ReportCase,
-    SITE_BLOCKED, SITE_RELEASED, Taken,
+    BanStep, BlockEnd, BlockWrite, CASE_PURGE_BATCH, CASES_KEPT_MS, CasePage, CaseStep,
+    HANDLED_KEPT, Handling, KeptReport, REPORT_HANDLED, REPORT_KIND, REPORT_OWNER_BANNED,
+    REPORTS_KEPT, REPORTS_MOST, REPORTS_PER_CASE, ReportCase, SITE_BLOCK_APPEALED,
+    SITE_BLOCK_CHANGED, SITE_BLOCKED, SITE_RELEASED, Taken, block_etag,
 };
 pub use site_texts::{NewText, TextStart};
 pub use sites::{
-    AffectedSite, HeldName, ListedSite, MAX_LISTED_SITES, NewSite, SITE_KIND, Site, SiteCreation,
-    SiteHolder, SiteHost, SiteName, SiteOwner, SiteTarget, SiteUsage, SiteVersion, StrandedSites,
-    Stranding, Whose,
+    AffectedSite, Appeal, Blocked as SiteBlocked, HeldName, ListedSite, MAX_LISTED_SITES, NewSite,
+    SITE_KIND, Site, SiteCreation, SiteHolder, SiteHost, SiteName, SiteOwner, SiteTarget,
+    SiteUsage, SiteVersion, StrandedSites, Stranding, Whose,
 };
 pub use store::{
     AuditEntry, BootstrapOutcome, Change, DeleteOutcome, Document, Preconditions, PutOutcome,
@@ -668,14 +674,14 @@ pub(crate) mod tests {
             db.check_schema(),
             Err(DbError::SchemaOutdated {
                 found: 0,
-                expected: 40
+                expected: 41
             })
         ));
         assert_eq!(
             db.migrate().unwrap().applied,
             vec![
                 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
-                24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40
+                24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41
             ]
         );
         db.check_schema().unwrap();

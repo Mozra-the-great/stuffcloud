@@ -35,6 +35,9 @@ use crate::anonymous_sites::{
     self, AnonymousHostingDocument, AnonymousSiteWritten, AnonymousZoneDocument,
 };
 use crate::audit_api::{self, AuditList, AuditRow};
+use crate::blocklist::{
+    self, BlocklistEntryDocument, BlocklistPage, BlocklistWritten, EntryCount, SiteContentAllowed,
+};
 use crate::edit_links::{self, EditLinkWritten};
 use crate::health::{self, HealthStatus};
 use crate::held_names::{self, HeldNameDocument, HeldNameList, HeldNameReleased};
@@ -53,8 +56,8 @@ use crate::passkeys::{
 use crate::problem::ProblemBody;
 use crate::report_files::Intake;
 use crate::reports::{
-    self, HandlingDocument, ReasonCount, ReportCaseDocument, ReportCaseSummary, ReportDocument,
-    ReportHandled, ReportList, ReportedSite, SiteBlockEnded, SiteBlockList,
+    self, AppealDocument, BanDocument, HandlingDocument, OwnerBanned, ReasonCount,
+    ReportCaseDocument, ReportCaseSummary, ReportDocument, ReportHandled, ReportList, ReportedSite,
 };
 use crate::resource::{FieldChange, ResourceMeta, WriteChange};
 use crate::second_factor::{
@@ -71,6 +74,9 @@ use crate::sessions::{self, EndedSessions, SessionState, SessionTimes, SessionUs
 use crate::settings;
 use crate::sign_in_changes::{self, SignInChangeEntry, SignInChanges};
 use crate::site_archive;
+use crate::site_blocks::{
+    self, SiteBlockDocument, SiteBlockEnded, SiteBlockList, SiteBlockMeta, SiteBlockWritten,
+};
 use crate::site_conversions::{self, ConvertedFile, TextToFiles};
 use crate::site_files::{self, FileDocument, FileList, FileWritten};
 use crate::site_passwords::{self, PassKeysReplaced};
@@ -96,10 +102,12 @@ use stuffcloud_core::account::{
 use stuffcloud_core::account_limits::AccountLimits;
 use stuffcloud_core::admin_account::{AccountState, AdminAccountSpec};
 use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
+use stuffcloud_core::blocklist::{BlocklistEntry, EntryKind};
+use stuffcloud_core::blocklist_limits::BlocklistLimits;
 use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::hosting_period::LossCause;
 use stuffcloud_core::mail::ResetMailRequest;
-use stuffcloud_core::moderation::HandleReportRequest;
+use stuffcloud_core::moderation::{AppealRequest, BanOwnerRequest, HandleReportRequest, SiteBlock};
 use stuffcloud_core::oidc_login::{ProviderAccountRequest, ProviderAnswer};
 use stuffcloud_core::passkey::{
     AssertionAnswer, AttestationAnswer, NewCredential, PasskeyAssertionRequest,
@@ -229,8 +237,11 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         settings::put_text_settings,
         settings::delete_text_settings,
         settings::get_anonymous_site_settings,
+        settings::get_blocklist_settings,
         settings::put_anonymous_site_settings,
+        settings::put_blocklist_settings,
         settings::delete_anonymous_site_settings,
+        settings::delete_blocklist_settings,
         settings::get_archive_settings,
         settings::put_archive_settings,
         settings::delete_archive_settings,
@@ -268,6 +279,7 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         sites::delete_site,
         sites::set_site_lifetime,
         sites::take_site_down,
+        sites::appeal_site_block,
         sites::put_site_up,
         site_passwords::set_site_password,
         site_passwords::remove_site_password,
@@ -309,8 +321,16 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         reports::list_reports,
         reports::get_report,
         reports::handle_report,
-        reports::list_site_blocks,
-        reports::end_site_block,
+        reports::ban_reported_owner,
+        site_blocks::list_site_blocks,
+        site_blocks::get_site_block,
+        site_blocks::put_site_block,
+        site_blocks::end_site_block,
+        blocklist::list_blocklist,
+        blocklist::get_blocklist_entry,
+        blocklist::put_blocklist_entry,
+        blocklist::delete_blocklist_entry,
+        blocklist::allow_site_content,
     ),
     components(schemas(
         HealthStatus,
@@ -497,6 +517,23 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         LinkedTextWritten,
         Reason,
         HandleReportRequest,
+        BanOwnerRequest,
+        BanDocument,
+        OwnerBanned,
+        SiteBlock,
+        AppealRequest,
+        AppealDocument,
+        BlocklistLimits,
+        SiteBlockDocument,
+        SiteBlockMeta,
+        SiteBlockWritten,
+        BlocklistEntry,
+        BlocklistEntryDocument,
+        BlocklistPage,
+        BlocklistWritten,
+        EntryCount,
+        EntryKind,
+        SiteContentAllowed,
         Intake,
         ReportedSite,
         HandlingDocument,

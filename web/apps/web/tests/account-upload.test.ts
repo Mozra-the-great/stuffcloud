@@ -605,7 +605,12 @@ describe('publishing', () => {
 
   it('stays where it is when the server does not let the account', async () => {
     const { upload } = await waiting((server) => {
-      server.on(PUBLISH, problem(409, 'hosting-not-configured'), problem(403, 'forbidden'));
+      server.on(
+        PUBLISH,
+        problem(409, 'hosting-not-configured'),
+        problem(403, 'forbidden'),
+        problem(409, 'content-blocked'),
+      );
     });
     await upload.publish();
     expect([kind(upload), upload.notice?.()]).toEqual([
@@ -614,6 +619,9 @@ describe('publishing', () => {
     ]);
     await upload.publish();
     expect(upload.notice?.()).toContain('may not have sites');
+    await upload.publish();
+    expect(kind(upload)).toBe('waiting');
+    expect(upload.notice?.()).toContain('has blocked something in this version');
   });
 
   it('says nothing to somebody who has left', async () => {

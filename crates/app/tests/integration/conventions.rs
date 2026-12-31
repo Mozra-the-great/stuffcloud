@@ -571,6 +571,10 @@ fn two_documents(group: &str) -> (Value, Value) {
                 |ratio: u32| json!({"ratio": ratio, "at_once": 4, "at_once_per_account": 2});
             (archives(50), archives(60))
         }
+        "blocklist" => {
+            let entries = |texts: u32| json!({"hashes": 500, "paths": 20, "texts": texts});
+            (entries(10), entries(11))
+        }
         "anonymous-sites" => {
             let sites = |sites: u32| {
                 json!({

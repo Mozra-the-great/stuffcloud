@@ -1442,7 +1442,7 @@ fn a_site_is_kept_while_its_owner_may_not_host() {
         // Bob may have lost the right too, which changes nothing else (ADR 0078).
         let pond = Site {
             hosting_lost: None,
-            blocked_at: None,
+            blocked: None,
             ..scene.site(other.id)
         };
         assert_eq!(pond, *other);

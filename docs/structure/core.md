@@ -6,6 +6,8 @@ Domain types and validation, API building blocks. No I/O.
 
 - `anonymous_sites.rs`: what sites without an account may have and how long they last, the settings group `anonymous-sites`; ADR 0083
 - `archive_settings.rs`: what archives that become sites may take of the server, the settings group `archives`; ADR 0065
+- `blocklist.rs`: the entries of the blocklist and how paths and texts are compared, in time that is linear; ADR 0084
+- `blocklist_limits.rs`: how many entries the blocklist can have, the settings group `blocklist`; ADR 0084
 - `caddy.rs`: the text of `docker/caddy/serving.caddy`; ADR 0049
 - `content_type.rs`: which files a site may hold and as what they are served, a table of `docs/security/hosting.md`
 - `headers.rs`: the response headers of the app and of sites, a table of `docs/security/hosting.md`
@@ -13,7 +15,8 @@ Domain types and validation, API building blocks. No I/O.
 - `hosting.rs`: zone rules, `may_host`
 - `hosting_period.rs`: the seven days a site stays online after its owner lost the right to host it; ADR 0078
 - `lifetime.rs`: how long a site may last, the settings group `lifetimes`
-- `moderation.rs`: what a moderator sends about reported sites: the queries, the answer to a report; ADR 0082
+- `moderation.rs`: what a moderator sends about reported sites: the queries, the answer to a report, a block, an
+  appeal; ADR 0082, ADR 0084
 - `password_form.rs`: the form for the password of a site; ADR 0060
 - `path.rs`: `SafeRelPath`, the relative path of a file in a site
 - `platform_page.rs`: the pages of stuffcloud on a site address, sent by Caddy and `edge`
@@ -110,6 +113,7 @@ Property tests (proptest), one file per topic, and the attack corpus:
 - `anonymous_site_properties.rs`: the ends and limits of sites without an account, who counts as in the local network; ADR 0083
 - `audit_properties.rs`
 - `auth_properties.rs`
+- `blocklist_properties.rs`: the comparison against a slow and obvious one; ADR 0084
 - `crafted/`: archives whose records can lie, and a driver of the reader; shared with the tests of `app` and the fuzz
   target
 - `easy_password_properties.rs`

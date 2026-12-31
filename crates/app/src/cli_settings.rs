@@ -7,6 +7,7 @@ use std::io::Read;
 use serde::Serialize;
 use stuffcloud_core::anonymous_sites::AnonymousSites;
 use stuffcloud_core::archive_settings::ArchiveSettings;
+use stuffcloud_core::blocklist_limits::BlocklistLimits;
 use stuffcloud_core::body::Writable;
 use stuffcloud_core::legal::Legal;
 use stuffcloud_core::lifetime::Lifetimes;
@@ -60,10 +61,11 @@ impl Group {
 }
 
 /// Every settings group (a test compares them with the `OpenAPI` document).
-const GROUPS: [Group; 15] = [
+const GROUPS: [Group; 16] = [
     Group::new::<AnonymousSites>(AnonymousSites::GROUP),
     Group::new::<Appearance>(Appearance::GROUP),
     Group::new::<ArchiveSettings>(ArchiveSettings::GROUP),
+    Group::new::<BlocklistLimits>(BlocklistLimits::GROUP),
     Group::new::<Legal>(Legal::GROUP),
     Group::new::<Lifetimes>(Lifetimes::GROUP),
     Group::new::<Oidc>(Oidc::GROUP),

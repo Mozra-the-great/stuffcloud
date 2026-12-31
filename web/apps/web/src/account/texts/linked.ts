@@ -193,6 +193,8 @@ export function notSavedText(reason: Exclude<Refused, { readonly kind: 'fields' 
       return t('edit.notNow');
     case 'conflict':
       return t('edit.busy');
+    case 'content-blocked':
+      return t('edit.contentBlocked');
     case 'step-up-needed':
       return failureText({ kind: 'refused' });
     case 'wait':

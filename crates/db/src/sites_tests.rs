@@ -313,7 +313,7 @@ fn a_site_is_created_as_the_policy_says() {
             text: None,
             edit_link_at: None,
             hosting_lost: None,
-            blocked_at: None,
+            blocked: None,
         }
     );
     assert_eq!(

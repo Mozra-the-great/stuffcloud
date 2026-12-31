@@ -1,9 +1,10 @@
-import { screen, within } from '@testing-library/svelte';
+import { fireEvent, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionStore } from '../src/account/session.ts';
 import {
   readSites,
   readWhole,
+  sendAppeal,
   storageOf,
   storageOfSite,
   type OwnSite,
@@ -16,9 +17,10 @@ import {
   problem,
   signedIn,
   signedOut,
+  wrongFields,
   type FakeServer,
 } from './account-helpers.ts';
-import { open, press, type Opened } from './account-page.ts';
+import { alertText, open, press, type Opened } from './account-page.ts';
 
 // The page of what the own sites use (#50, ADR 0062).
 
@@ -26,6 +28,8 @@ const READ = 'GET /auth/session';
 const LIMITS = 'GET /account/limits';
 const HOSTING = 'GET /hosting';
 const SITES = 'GET /sites';
+const APPEAL = 'POST /sites/example.org/site-2/appeal';
+const SINCE = '2026-12-28T10:00:00Z';
 
 const limits = (used: object = {}, effect: object = {}): Response =>
   json({
@@ -48,6 +52,8 @@ const site = (id: number, meta: object = {}): object => ({
   meta: {
     id,
     address: `site-${String(id)}.example.org`,
+    zone: 'example.org',
+    name: `site-${String(id)}`,
     state: 'published',
     usage: usage(1000, 2, 1),
     ...meta,
@@ -59,8 +65,12 @@ const sites = (list: readonly unknown[], more: object = {}): Response =>
 const SITE: OwnSite = {
   id: 1,
   address: 'site-1.example.org',
+  zone: 'example.org',
+  name: 'site-1',
   state: 'published',
   blocked: false,
+  message: undefined,
+  appealedAt: undefined,
   files: { bytes: 1000, files: 2, folders: 1 },
   version: undefined,
 };
@@ -149,6 +159,7 @@ describe('reading the sites', () => {
           ...SITE,
           id: 2,
           address: 'site-2.example.org',
+          name: 'site-2',
           state: 'draft',
           blocked: false,
           version: { bytes: 7, files: 1, folders: 0 },
@@ -159,7 +170,7 @@ describe('reading the sites', () => {
     });
     await expect(readSites(session, 2)).resolves.toEqual({
       kind: 'read',
-      items: [{ ...SITE, id: 3, address: 'site-3.example.org' }],
+      items: [{ ...SITE, id: 3, address: 'site-3.example.org', name: 'site-3' }],
       next: undefined,
       unreadable: 0,
     });
@@ -186,6 +197,8 @@ describe('reading the sites', () => {
     ['a site without facts', sites([{ visibility: 'public' }])],
     ['no number', sites([site(1, { id: '1' })])],
     ['no address', sites([site(1, { address: 1 })])],
+    ['no zone', sites([site(1, { zone: null })])],
+    ['no name', sites([site(1, { name: 1 })])],
     ['an unknown state', sites([site(1, { state: 'lost' })])],
     ['no usage', sites([site(1, { usage: null })])],
     ['a new version without usage', sites([site(1, { version: {} })])],
@@ -194,6 +207,35 @@ describe('reading the sites', () => {
       server.on(SITES, answer);
     });
     await expect(readSites(session)).resolves.toEqual({ kind: 'unreachable' });
+  });
+});
+
+describe('an appeal', () => {
+  it('is known with the message of the moderator', async () => {
+    const [session] = store((server) => {
+      const meta = { blocked_since: SINCE, blocked_message: 'Why?', appealed_at: SINCE };
+      const none = { blocked_since: SINCE, blocked_message: null, appealed_at: null };
+      server.on(SITES, sites([site(1, meta)]), sites([site(1, none)]));
+    });
+    await expect(readSites(session)).resolves.toMatchObject({
+      items: [{ ...SITE, blocked: true, message: 'Why?', appealedAt: new Date(SINCE) }],
+    });
+    await expect(readSites(session)).resolves.toMatchObject({
+      items: [{ ...SITE, blocked: true, message: undefined, appealedAt: undefined }],
+    });
+  });
+
+  it.each([
+    ['done', json({})],
+    ['conflict', problem(409, 'conflict')],
+    ['gone', problem(404, 'not-found')],
+    ['unreachable', 'lost' as const],
+  ])('is sent: %s', async (kind, answer) => {
+    const [session, server] = store((fake) => {
+      fake.on('POST /sites/example.org/site-1/appeal', answer);
+    });
+    await expect(sendAppeal(session, SITE, 'mine')).resolves.toEqual({ kind });
+    expect(JSON.parse(server.seen.at(-1)?.body ?? '')).toEqual({ text: 'mine' });
   });
 });
 
@@ -251,6 +293,98 @@ describe('the page', () => {
     expect(
       screen.getByText(/^A moderator of this server took a site of yours down\./),
     ).toBeTruthy();
+  });
+
+  const arrived = async (name: string): Promise<void> => {
+    const found = await screen.findByRole('heading', { level: 2, name });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(found);
+    });
+  };
+  const text = (): HTMLTextAreaElement =>
+    screen.getByRole('textbox', { name: 'Why the block is wrong' });
+
+  /** The step about a blocked site. */
+  async function blocked(
+    prepare: (server: FakeServer) => void = () => undefined,
+    meta: object = {},
+  ): Promise<Opened> {
+    const page = start((server) => {
+      server.on(LIMITS, limits(), limits());
+      server.on(HOSTING, hosting(), hosting());
+      server.on(
+        SITES,
+        sites([site(1), site(2, { blocked_since: SINCE, ...meta })]),
+        sites([site(1)]),
+      );
+      prepare(server);
+    });
+    await screen.findByRole('heading', { level: 2, name: 'Your sites' });
+    expect(cells('site-1').at(-1)).toBe('');
+    await press(page.user, 'Details of the block of site-2.example.org');
+    await arrived('site-2.example.org is blocked');
+    return page;
+  }
+
+  it('shows what the moderator wrote, as text, and that there is an appeal', async () => {
+    const { user } = await blocked(undefined, {
+      blocked_message: 'Write to <b>us</b>',
+      appealed_at: SINCE,
+    });
+    const quote = document.querySelector('main blockquote');
+    expect(quote?.textContent).toBe('Write to <b>us</b>');
+    expect(quote?.children.length).toBe(0);
+    expect(screen.getByText(/^You sent an appeal on /)).toBeTruthy();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    await press(user, 'Back to your sites');
+    await arrived('Your sites');
+  });
+
+  it('sends an appeal', async () => {
+    const { user, server } = await blocked((fake) => {
+      fake.on(APPEAL, wrongFields({ text: 'invalid-value' }), json({}));
+    });
+    expect(screen.queryByText('What the moderator wrote')).toBeNull();
+    const wrong = /^This is longer than 1,000 characters, or has/;
+    await user.type(text(), ' ');
+    await press(user, 'Send the appeal');
+    expect(await screen.findByText('Enter why the block is wrong.')).toBeTruthy();
+    await fireEvent.input(text(), { target: { value: '\u{1f345}'.repeat(1001) } });
+    expect(screen.queryByText('Enter why the block is wrong.')).toBeNull();
+    await press(user, 'Send the appeal');
+    expect(await screen.findByText(wrong)).toBeTruthy();
+    expect(server.operations()).not.toContain(APPEAL);
+    await fireEvent.input(text(), { target: { value: ` ${'x'.repeat(1000)} ` } });
+    await press(user, 'Send the appeal');
+    expect(await screen.findByText(wrong)).toBeTruthy();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(text());
+    });
+    await user.clear(text());
+    await user.type(text(), ' It is mine. ');
+    await press(user, 'Send the appeal');
+    await arrived('Your sites');
+    expect(
+      screen.getByText('The moderators have your appeal about site-2.example.org.'),
+    ).toBeTruthy();
+    const sent = server.seen.filter(({ operation }) => operation === APPEAL).at(-1);
+    expect(JSON.parse(sent?.body ?? '')).toEqual({ text: 'It is mine.' });
+  });
+
+  it.each([
+    [problem(409, 'conflict'), 'Your sites', /^Nothing was sent/],
+    [problem(404, 'not-found'), 'Your sites', /^It is not there any more/],
+    ['lost' as const, 'site-2.example.org is blocked', /^The server did not answer, so/],
+  ])('says why an appeal was not sent: %#', async (answer, where, said) => {
+    const { user } = await blocked((server) => {
+      server.on(APPEAL, answer);
+    });
+    await user.type(text(), 'mine');
+    await press(user, 'Send the appeal');
+    await waitFor(() => {
+      expect(alertText()).toMatch(said);
+    });
+    await screen.findByRole('heading', { level: 2, name: where });
   });
 
   it.each([

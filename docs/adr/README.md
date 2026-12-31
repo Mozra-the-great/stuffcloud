@@ -89,6 +89,7 @@ stuffcloud is, an ADR says *why* a core choice was made and what it costs.
 | [0081](0081-accounts-that-log-in-through-the-provider-only.md) | An admin restricts an account to the login through the provider: every other way in is removed, the database refuses new ones, and sessions and API tokens last only for some days after the last login there; an admin with a password always stays | Accepted | 2026-12-30 |
 | [0082](0082-reports-about-sites.md) | Reports about sites: `edge` leaves each as a file, `app` makes cases of them for the moderators; a site that a moderator takes down is blocked, whatever its owner does | Accepted | 2026-12-30 |
 | [0083](0083-sites-without-an-account.md) | Sites without an account: internal, 30 days at most, made and changed from the local network only, with a key that is shown once; one limit for all of them together | Accepted | 2026-12-30 |
+| [0084](0084-moderation-and-blocklist.md) | What moderators do about a site: delete it, ban its owner, write to them; a blocklist of hashes, paths and texts that every way to publish is compared with; one appeal of the owner for each block | Accepted | 2026-12-31 |
 
 ADRs 0001 to 0007 were written together (2026-11-16, issue
 [#8](https://github.com/Mozra-the-great/stuffcloud/issues/8)) from decisions that had already

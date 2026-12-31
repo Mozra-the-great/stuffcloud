@@ -12,12 +12,15 @@ use std::fs::File;
 
 use std::io::Read;
 
+use stuffcloud_core::moderation::AppealRequest;
 use stuffcloud_core::site_request::{PARAMETERS, SiteQuery};
-use stuffcloud_db::{DbError, Preconditions, Whose};
+use stuffcloud_db::{DbError, Preconditions, SiteTarget, Whose};
 use zeroize::Zeroizing;
 
+use crate::accounts::action_of;
 use crate::archive_trial;
 use crate::cli::{CommandError, Opener, json, operator_context, problem_text};
+use crate::cli_settings::document;
 use crate::cli_user::arguments;
 use crate::config::DEFAULT_MAX_BODY_BYTES;
 use crate::edit_links::{host_remove, host_set};
@@ -74,6 +77,16 @@ pub(crate) fn work(
             let step = HostStep::Set(id, &document, &passwords);
             let ctx = operator_context(dry_run);
             return json(&host_step(&(open.write)()?, &step, &ctx).map_err(failed)?);
+        }
+        (["appeal", id], true, dry_run) => {
+            // For an owner who asked the operator by another way.
+            let id = site_id(id).map_err(failed)?;
+            let request: AppealRequest = action_of(&document(input)?).map_err(failed)?;
+            let (db, ctx) = ((open.write)()?, operator_context(dry_run));
+            let work = |target: SiteTarget<'_>| {
+                db.appeal_block(target, Whose::Everybody, &request.text, &ctx)
+            };
+            return json(&sites::change_anybodys(&db, id, &ctx, work).map_err(failed)?);
         }
         (["remove-password", id], true, dry_run) => {
             let step = HostStep::Remove(site_id(id).map_err(failed)?);

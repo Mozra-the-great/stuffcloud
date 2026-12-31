@@ -152,7 +152,8 @@ Asking for `api` also switches on the one exemption of the privacy check (ADR 00
   `/admin/users` may filter the list of accounts (`search`, `role`, `state`, `after`) and `/admin/audit` the audit log (`actor`, `action`,
   `kind`, `key`, `category`, `from`, `until`, `after`), each once, with a value of the right form, and nothing else;
   `/account/usage`, `/account/upload` and `/account/texts` may turn the list of the own sites and `/admin/usage` the one of the accounts (`after`);
-  `/admin/reports` may pick a list of reports (`state`, `after`) and turn the one of the blocked sites (`after`);
+  `/admin/reports` may pick a list of reports (`state`, `after`), filter the list of the blocked sites (`appealed=true`) and turn it (`after`), and
+  filter the blocklist (`kind`: `sha256`, `path` or `text`) and turn it (`after`);
   `/admin/zones` may add exactly `?former_app=true` to the `DELETE` of one kept name.
 
 Everything else stays a violation, on account pages too: another origin, another path, data in a query string, and a

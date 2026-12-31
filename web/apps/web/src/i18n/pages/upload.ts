@@ -50,6 +50,8 @@ export const en = {
   'upload.perhapsPublished':
     'The answer of the server did not arrive. The site is online and has no version that waits, so it was most likely published. Open it to make sure.',
   'upload.notPublished': 'The version is not published yet. Try again.',
+  'upload.contentBlocked':
+    'Not published: a moderator of this server has blocked something in this version. Ask the operator of the server about it.',
   'upload.open': 'Open the site',
   'upload.more': 'Upload another version',
 
@@ -152,6 +154,8 @@ export const de: Readonly<Record<UploadKey, Message>> = {
   'upload.perhapsPublished':
     'Die Antwort des Servers kam nicht an. Die Seite ist online und hat keine wartende Version, also wurde sie höchstwahrscheinlich veröffentlicht. Öffne sie, um sicherzugehen.',
   'upload.notPublished': 'Die Version ist noch nicht veröffentlicht. Versuche es noch einmal.',
+  'upload.contentBlocked':
+    'Nicht veröffentlicht: Ein Moderator dieses Servers hat etwas in dieser Version gesperrt. Frag den Betreiber des Servers danach.',
   'upload.open': 'Seite öffnen',
   'upload.more': 'Weitere Version hochladen',
 

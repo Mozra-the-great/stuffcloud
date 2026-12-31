@@ -550,7 +550,7 @@ async fn resolve_site_key(
     parts: &Parts,
     secret: Option<&Token>,
 ) -> Result<KeyCaller, Problem> {
-    let client = admit_stranger(state, parts)?;
+    let client = admit_stranger(state, parts).await?;
     let caller = match secret.map(token_hash) {
         None => None,
         Some(hash) => state

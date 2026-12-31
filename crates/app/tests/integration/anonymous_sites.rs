@@ -175,7 +175,7 @@ pub(crate) async fn open() -> (Hosted, Visitor) {
     (hosted, Visitor::at("192.168.1.20"))
 }
 
-fn settings(app: &TestApp, group: &str, document: &Value) {
+pub(crate) fn settings(app: &TestApp, group: &str, document: &Value) {
     let ctx = WriteContext {
         now: EPOCH,
         actor: None,
@@ -188,9 +188,9 @@ fn settings(app: &TestApp, group: &str, document: &Value) {
         .unwrap();
 }
 
-fn limits(changes: &Value) -> Value {
+pub(crate) fn limits(changes: &Value) -> Value {
     let mut document = json!({
-        "site_megabytes": 10, "site_files": 100, "site_folders": 100, "max_days": 30, "sites": 100, "storage_megabytes": 1000,
+        "site_megabytes": 10, "site_files": 100, "site_folders": 100, "max_days": 30, "sites": 100, "storage_megabytes": 1000, "networks": [],
     });
     for (name, value) in changes.as_object().unwrap() {
         document[name] = value.clone();
@@ -222,6 +222,7 @@ async fn a_site_without_an_account_from_its_start_to_its_end() {
             "default_lifetime": "30d",
             "max_days": 30,
             "site_limits": {"bytes": 10_000_000, "files": 100, "folders": 100},
+            "texts": {"files": 50, "file_bytes": 1_000_000, "bytes": 2_000_000},
             "entry_bytes": 4096,
         })
     );
@@ -322,8 +323,11 @@ async fn the_key_is_shown_once() {
 fn key_routes(version: &str) -> Vec<(Method, String, Option<Value>)> {
     let version = format!("{SITE}/versions/{version}");
     let lifetime = json!({"lifetime": "1d"});
+    let text = json!({"title": "", "files": [{"name": "a.md", "content": "a"}]});
     vec![
         (Method::GET, SITE.to_owned(), None),
+        (Method::GET, format!("{SITE}/text"), None),
+        (Method::PUT, format!("{SITE}/text"), Some(text)),
         (Method::GET, format!("{version}/files"), None),
         (Method::PUT, format!("{version}/files/a.txt"), None),
         (Method::DELETE, format!("{version}/files/index.html"), None),
@@ -439,7 +443,7 @@ async fn a_key_reaches_its_own_site_only() {
     assert_eq!(first.meta(app).await, other);
 }
 
-/// Every other route of the app treats a key like nobody: there is no way to a public address, a chosen name, a text, an archive, a password,
+/// Every other route of the app treats a key like nobody: there is no way to a public address, a chosen name, an archive, a password,
 /// an edit link or an account.
 #[tokio::test]
 async fn a_key_opens_nothing_else() {
@@ -882,6 +886,113 @@ async fn a_listed_proxy_says_who_is_local() {
         assert_eq!(options.status, 200);
         assert_eq!(options.json()["available"], available, "{headers:?}");
     }
+}
+
+/// An admin says which networks are local too (ADR 0085). That widens who is local and takes no doubt away: a proxy that nobody named and a header that
+/// names somebody else keep everybody out.
+#[tokio::test]
+async fn an_admin_names_more_networks() {
+    let (hosted, _visitor) = open().await;
+    let app = &hosted.app;
+    let available = async |app: &TestApp, visitor: Visitor| {
+        let options = visitor.ask(app, Method::GET, HOSTING, None).await;
+        assert_eq!(options.status, 200);
+        options.json()["available"].as_bool().unwrap()
+    };
+    let addresses = ["2001:db8:12:7::9", "100.64.0.9", "198.51.100.9"];
+    for address in addresses {
+        assert!(!available(app, Visitor::at(address)).await, "{address}");
+    }
+    let networks = json!({"networks": ["2001:db8:12::/48", "100.64.0.0/10", "198.51.100.0/24"]});
+    settings(app, "anonymous-sites", &limits(&networks));
+    for address in addresses {
+        let client = Visitor::at(address);
+        assert!(available(app, client.clone()).await, "{address}");
+        let (holder, _name) = client.made(app).await;
+        assert_eq!(holder.meta(app).await["state"], "draft");
+        for doubt in [
+            "cf-connecting-ip",
+            "x-stuffcloud-unknown-proxy",
+            "x-forwarded-for",
+            "forwarded",
+            "x-real-ip",
+            "via",
+        ] {
+            let doubtful = client.with(doubt, address);
+            assert!(!available(app, doubtful).await, "{address} {doubt}");
+            let reply = holder.with(doubt, address);
+            let reply = reply.ask(app, Method::GET, SITE, None).await;
+            let _problem = reply.problem(403, "forbidden");
+        }
+    }
+    for outside in ["2001:db8:13::9", "198.51.101.9", "203.0.113.9"] {
+        assert!(!available(app, Visitor::at(outside)).await, "{outside}");
+    }
+    assert!(available(app, Visitor::at("192.168.1.20")).await);
+    // Whoever is taken out of the list is out at once, also with a key.
+    let (holder, _name) = Visitor::at("198.51.100.9").made(app).await;
+    settings(app, "anonymous-sites", &limits(&json!({})));
+    let reply = holder.ask(app, Method::GET, SITE, None).await;
+    let _problem = reply.problem(403, "forbidden");
+
+    // Behind a listed proxy it is the client that counts, and every header that names one.
+    let app = TestApp::frozen_behind(Policy::Production, "192.0.2.10").hosting_on();
+    put_zone(&app, "example.org", &zone_for_all());
+    settings(&app, "anonymous-sites", &limits(&networks));
+    let behind = Visitor::at("192.0.2.10").with("x-forwarded-for", "198.51.100.9");
+    for (name, value, local) in [
+        ("x-real-ip", "198.51.100.9", true),
+        ("x-real-ip", "203.0.113.9", false),
+        ("forwarded", "for=\"[2001:db8:12::9]\"", true),
+        ("forwarded", "for=\"[2001:db8:13::9]\"", false),
+        ("cf-connecting-ip", "198.51.100.9", false),
+        ("x-stuffcloud-unknown-proxy", "1", false),
+    ] {
+        assert_eq!(available(&app, behind.with(name, value)).await, local);
+    }
+    let further = Visitor::at("192.0.2.10").with("x-forwarded-for", "192.168.1.9, 198.51.100.9");
+    assert!(!available(&app, further).await);
+}
+
+/// The group is refused with a network that is the internet, or that is written as another one, and says which.
+#[tokio::test]
+async fn a_network_has_to_be_one() {
+    let (hosted, _visitor) = open().await;
+    let path = "/api/v1/settings/anonymous-sites";
+    let put = async |networks: Value, query: &str| {
+        let body = limits(&json!({ "networks": networks }));
+        let path = format!("{path}{query}");
+        hosted
+            .ask(&hosted.root, Method::PUT, &path, Some(body))
+            .await
+    };
+    for (network, said) in [
+        ("0.0.0.0/0", "strangers would count as local"),
+        ("::/0", "strangers would count as local"),
+        ("198.51.100.9/24", "write 198.51.100.0/24"),
+        ("198.51.100.0", "not an address block"),
+    ] {
+        let refused = put(json!(["100.64.0.0/10", network]), "?dry_run=true").await;
+        let problem = refused.problem(422, "validation-failed").to_string();
+        assert!(problem.contains(said), "{problem}");
+        assert!(problem.contains("/networks/1"), "{problem}");
+    }
+    let networks = json!(["2001:db8:12::/48"]);
+    let dry = put(networks.clone(), "?dry_run=true").await;
+    assert_eq!(dry.status, 200, "{}", dry.text());
+    assert_eq!(hosted.get(path).await.status, 403);
+    let read = async || {
+        let read = hosted.ask(&hosted.root, Method::GET, path, None).await;
+        read.json()["networks"].clone()
+    };
+    assert_ne!(read().await, networks);
+    assert_eq!(put(networks.clone(), "").await.status, 201);
+    assert_eq!(read().await, networks);
+    // The whole document is sent, so a client that knows nothing of the list does not empty it.
+    let mut old = limits(&json!({}));
+    let _list = old.as_object_mut().unwrap().remove("networks");
+    let refused = hosted.ask(&hosted.root, Method::PUT, path, Some(old)).await;
+    let _problem = refused.problem(422, "validation-failed");
 }
 
 /// Another page in the browser of somebody in the network can neither make a site nor use a key, also when it knows one.

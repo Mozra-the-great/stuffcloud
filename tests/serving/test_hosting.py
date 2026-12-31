@@ -15,7 +15,7 @@ import unittest
 import zipfile
 import zlib
 
-from harness import APP_HOST, BASE, HALF_ENTERED_PROXY, OUTER_PROXY, Answer, ask
+from harness import APP_HOST, APP_ORIGIN, BASE, HALF_ENTERED_PROXY, OUTER_PROXY, Answer, ask
 from hosting import GONE, SLACK, TICK, ZONE, App, Person, until
 
 PAGE = b"<!doctype html><title>the page of a person</title>"
@@ -149,6 +149,72 @@ class HostingTest(unittest.TestCase):
             with self.subTest(source=source, headers=headers):
                 answer = ask(self.app.stack.lan, APP_HOST, "/api/v1/anonymous-hosting", headers=headers, source=source)
                 self.assertEqual((answer.status, json.loads(answer.body)["available"]), (200, available))
+
+    def test_a_network_of_the_operator_is_local_and_a_doubt_stays_one(self) -> None:
+        self.app.host("zone", "put", BASE, document={**ZONE, "anonymous_hosting": True})
+        self.addCleanup(lambda: self.app.host("zone", "put", BASE, document=ZONE))
+        path = "/api/v1/anonymous-hosting"
+        inside, outside = "198.51.100.9", "203.0.113.9"
+
+        def available(headers: dict[str, str], source: str = OUTER_PROXY) -> bool:
+            answer = ask(self.app.stack.lan, APP_HOST, path, headers=headers, source=source)
+            self.assertEqual(answer.status, 200)
+            return bool(json.loads(answer.body)["available"])
+
+        self.assertFalse(available({"X-Forwarded-For": inside}))
+        group = {
+            "site_megabytes": 10, "site_files": 100, "site_folders": 100, "max_days": 30, "sites": 100, "storage_megabytes": 1000,
+            "networks": ["198.51.100.0/24"],
+        }
+        self.app.host("settings", "put", "anonymous-sites", document=group)
+        self.addCleanup(lambda: self.app.host("settings", "delete", "anonymous-sites"))
+        for headers, source, expected in (
+            ({"X-Forwarded-For": inside}, OUTER_PROXY, True),
+            ({"X-Forwarded-For": inside, "X-Real-Ip": inside}, OUTER_PROXY, True),
+            ({"X-Forwarded-For": outside}, OUTER_PROXY, False),
+            ({"X-Forwarded-For": inside, "X-Real-Ip": outside}, OUTER_PROXY, False),
+            ({"X-Forwarded-For": inside, "Cf-Connecting-Ip": inside}, OUTER_PROXY, False),
+            # Proxies that Caddy or the app does not know say the same, and nobody believes them.
+            ({"X-Forwarded-For": inside}, "127.0.0.9", False),
+            ({"X-Forwarded-For": inside}, HALF_ENTERED_PROXY, False),
+        ):
+            with self.subTest(headers=headers, source=source):
+                self.assertEqual(available(headers, source), expected)
+
+    def test_a_text_without_an_account_is_a_page_without_scripts_in_the_local_network(self) -> None:
+        self.app.host("zone", "put", BASE, document={**ZONE, "anonymous_hosting": True})
+        self.addCleanup(lambda: self.app.host("zone", "put", BASE, document=ZONE))
+        session = ask(self.app.stack.lan, APP_HOST, "/api/v1/auth/session", source="127.0.0.9")
+        cookies = [value.split(";")[0] for name, value in session.headers if name.lower() == "set-cookie"]
+        headers = {
+            "Origin": APP_ORIGIN, "X-CSRF-Token": json.loads(session.body)["csrf_token"], "Cookie": "; ".join(cookies), "Content-Type": "application/json",
+        }
+
+        def call(status: int, method: str, path: str, document: object = None, **more: str) -> dict[str, object]:
+            body = b"" if document is None else json.dumps(document).encode()
+            answer = ask(self.app.stack.lan, APP_HOST, f"/api/v1{path}", method, {**headers, **more}, body, source="127.0.0.9")
+            self.assertEqual(answer.status, status, answer.body[:500])
+            return json.loads(answer.body)
+
+        made = call(201, "POST", "/anonymous-sites", {"zone": BASE})
+        key = {"Authorization": f"SiteKey {made['key']}"}
+        text = {"title": "Notes", "files": [{"name": "notes.md", "content": "# Tomatoes\n\n![a](https://pictures.example/a.png)"}]}
+        call(201, "PUT", "/anonymous-site/text", text, **key)
+        name = made["resource"]["meta"]["name"]  # type: ignore[index]
+        host = f"{name}.{BASE}"
+        page = ask(self.app.stack.lan, host)
+        self.assertEqual(page.status, 200)
+        self.assertIn(b"Tomatoes", page.body)
+        self.assertNotIn(b"<img", page.body)
+        policy = page.get("content-security-policy") or ""
+        self.assertIn("script-src 'none'", policy)
+        raw = ask(self.app.stack.lan, host, "/raw/notes.md.txt")
+        self.assertEqual((raw.status, raw.get("content-type")), (200, "text/plain; charset=utf-8"))
+        # From outside it is like an address that never had a site.
+        found, never = ask(self.app.stack.visitors, host), ask(self.app.stack.visitors, f"never-was-one.{BASE}")
+        self.assertEqual(found.comparable(), never.comparable())
+        call(200, "DELETE", "/anonymous-site", **key)
+        self.assertTrue(self.is_unknown(str(name)))
 
     def test_the_copy_of_an_account_is_an_archive_that_others_can_read(self) -> None:
         person = Person(self.app, "carol")

@@ -425,7 +425,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 184] = [
+const REQUIREMENTS: [(&str, &str, &str); 186] = [
     ("/api/v1/hosting", "GET", "sites:read"),
     ("/api/v1/sites", "GET", "sites:read"),
     // The matrix gives `sites:write` to everyone for the sites of #54; these belong to an account.
@@ -466,6 +466,8 @@ const REQUIREMENTS: [(&str, &str, &str); 184] = [
     ("/api/v1/anonymous-site/lifetime", "PUT", "site key"),
     ("/api/v1/anonymous-site/put-up", "POST", "site key"),
     ("/api/v1/anonymous-site/take-down", "POST", "site key"),
+    ("/api/v1/anonymous-site/text", "GET", "site key"),
+    ("/api/v1/anonymous-site/text", "PUT", "site key"),
     ("/api/v1/anonymous-site/versions", "POST", "site key"),
     (
         "/api/v1/anonymous-site/versions/{version}",

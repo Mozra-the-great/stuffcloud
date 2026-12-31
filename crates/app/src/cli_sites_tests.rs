@@ -635,6 +635,8 @@ fn every_operation_on_sites_has_a_command_or_a_reason() {
         "listAnonymousVersionFiles",
         "putAnonymousSiteFile",
         "deleteAnonymousSiteFile",
+        "getAnonymousSiteText",
+        "putAnonymousSiteText",
     ];
     let document = serde_json::to_value(crate::openapi::document()).unwrap();
     let documented: BTreeSet<String> = document["paths"]

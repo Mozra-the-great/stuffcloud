@@ -270,13 +270,24 @@ pub struct TextQuery {
 
 /// The parameters of a [`TextQuery`].
 const TEXT_PARAMETERS: [Parameter; 3] = [
-    Parameter::new("dry_run", "true or false"),
+    DRY_RUN,
     Parameter::new(
         "lifetime",
         "1h, 1d, 7d, 30d, permanent, or a time such as 2030-01-31T12:00:00Z",
     ),
     Parameter::new("replace_files", "true or false"),
 ];
+
+/// Those for a site without an account.
+const ANONYMOUS_TEXT_PARAMETERS: [Parameter; 2] = [
+    DRY_RUN,
+    Parameter::new(
+        "lifetime",
+        "1h, 1d, 7d, 30d, or a time such as 2030-01-31T12:00:00Z",
+    ),
+];
+
+const DRY_RUN: Parameter = Parameter::new("dry_run", "true or false");
 
 impl TextQuery {
     /// Parses the query string (`None`: the URL had no `?`), as strict as every other.
@@ -285,9 +296,25 @@ impl TextQuery {
     ///
     /// See [`ListQueryError`].
     pub fn parse(query: Option<&str>) -> Result<Self, ListQueryError> {
+        Self::parse_with(query, &TEXT_PARAMETERS)
+    }
+
+    /// As [`TextQuery::parse`], for a site without an account: it is a text from its first version on or never, so there is no `replace_files`.
+    ///
+    /// # Errors
+    ///
+    /// See [`ListQueryError`].
+    pub fn parse_anonymous(query: Option<&str>) -> Result<Self, ListQueryError> {
+        Self::parse_with(query, &ANONYMOUS_TEXT_PARAMETERS)
+    }
+
+    fn parse_with(
+        query: Option<&str>,
+        parameters: &'static [Parameter],
+    ) -> Result<Self, ListQueryError> {
         let mut parsed = Self::default();
-        read(query, &TEXT_PARAMETERS, |name, value| {
-            let known = find(&TEXT_PARAMETERS, name)?;
+        read(query, parameters, |name, value| {
+            let known = find(parameters, name)?;
             let invalid = || ListQueryError::Invalid(known);
             let flag = || match value {
                 "true" => Ok(true),
@@ -506,6 +533,23 @@ mod tests {
             assert_eq!(parse(Some(text)), Err(error.to_owned()), "{text}");
         }
         assert!(parse(Some("dry_run=true&dry_run=true")).is_err());
+        // Without an account nothing is replaced and nothing is permanent.
+        let parse =
+            |query| TextQuery::parse_anonymous(Some(query)).map_err(|error| error.to_string());
+        assert_eq!(parse("dry_run=true&lifetime=7d"), query(true, week));
+        for (text, error) in [
+            (
+                "replace_files=false",
+                "unknown query parameter \"replace_files\"",
+            ),
+            ("dry_run=1", "parameter \"dry_run\" must be true or false"),
+            (
+                "lifetime=2d",
+                "parameter \"lifetime\" must be 1h, 1d, 7d, 30d, or a time such as 2030-01-31T12:00:00Z",
+            ),
+        ] {
+            assert_eq!(parse(text), Err(error.to_owned()), "{text}");
+        }
     }
 
     fn pointers<T: fmt::Debug>(result: Result<T, BodyError>) -> Vec<(String, String)> {

@@ -291,7 +291,7 @@ fn largest(method: &Method, path: &str) -> Largest {
             })),
             Some("anonymous-sites") => resource::<AnonymousSites>(json!({
                 "site_megabytes": 1000, "site_files": 10_000, "site_folders": 10_000, "max_days": 365, "sites": 10_000,
-                "storage_megabytes": 1_000_000,
+                "storage_megabytes": 1_000_000, "networks": (0..16).map(|n| format!("2001:db8:1111:1111:1111:1111:1111:{:x}/128", 0x1111 + n)).collect::<Vec<_>>(),
             })),
             Some("tokens") => resource::<TokenLimits>(json!({"admin_max_days": 365})),
             Some("tools") => resource::<ToolSwitches>(json!({"disabled": TOOL_IDS[..]})),
@@ -515,6 +515,7 @@ fn only_these_routes_have_limits_of_their_own() {
             "POST /api/v1/sites/{domain}/{name}/archive",
             "PUT /api/v1/sites/{domain}/{name}/versions/{version}/files/{path}",
             "PUT /api/v1/anonymous-site/versions/{version}/files/{path}",
+            "PUT /api/v1/anonymous-site/text",
             "PUT /api/v1/edit-link/text",
         ]
     );

@@ -42,6 +42,7 @@ Domain types and validation, API building blocks. No I/O.
 - `hidden_char.rs`: the characters that do not show, from the Unicode data
 - `lean.rs`: a document from the bytes of a body, without a tree of all of it; ADR 0067, #532
 - `list_query.rs`: what the queries of lists share: strict, percent-decoded
+- `local_networks.rs`: the networks that an admin names as local for hosting without an account; ADR 0085
 - `query.rs`: the query of a write
 
 ## Settings (`src/`)
@@ -107,7 +108,7 @@ Property tests (proptest), one file per topic, and the attack corpus:
 - `admin_account_properties.rs`
 - `api_properties.rs`
 - `api_token_properties.rs`
-- `anonymous_site_properties.rs`: the ends and limits of sites without an account, who counts as in the local network; ADR 0083
+- `anonymous_site_properties.rs`: the ends and limits of sites without an account, who counts as in the local network; ADR 0083, ADR 0085
 - `audit_properties.rs`
 - `auth_properties.rs`
 - `crafted/`: archives whose records can lie, and a driver of the reader; shared with the tests of `app` and the fuzz

@@ -133,6 +133,8 @@ tokens pass public routes only: every other one answers 403 `provider-login-requ
 | PUT | `/api/v1/anonymous-site/lifetime` | site key | 16 KiB | no |
 | POST | `/api/v1/anonymous-site/put-up` | site key | none | no |
 | POST | `/api/v1/anonymous-site/take-down` | site key | none | no |
+| GET | `/api/v1/anonymous-site/text` | site key | none | no |
+| PUT | `/api/v1/anonymous-site/text` | site key | its own | no |
 | POST | `/api/v1/anonymous-site/versions` | site key | none | no |
 | DELETE | `/api/v1/anonymous-site/versions/{version}` | site key | none | no |
 | GET | `/api/v1/anonymous-site/versions/{version}/files` | site key | none | no |

@@ -121,6 +121,14 @@ pub(crate) fn quotas_of(conn: &Connection, user_id: i64) -> Result<Quotas, DbErr
     Ok(own.over(&quotas(conn)?))
 }
 
+/// What applies to the owner of a site now; to one of nobody what the settings group `anonymous-sites` says.
+pub(crate) fn quotas_of_owner(conn: &Connection, owner: Option<i64>) -> Result<Quotas, DbError> {
+    owner.map_or_else(
+        || anonymous_quotas(conn),
+        |user_id| quotas_of(conn, user_id),
+    )
+}
+
 /// The numbers that differ, as the audit log has them: the action, the number before and the one after.
 fn differences(
     before: &AccountLimits,
@@ -187,11 +195,7 @@ impl Database {
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] when the group cannot be read, or [`DbError::Poisoned`].
     pub fn quotas_for(&self, owner: Option<i64>) -> Result<Quotas, DbError> {
-        let conn = self.lock()?;
-        owner.map_or_else(
-            || anonymous_quotas(&conn),
-            |user_id| quotas_of(&conn, user_id),
-        )
+        quotas_of_owner(&*self.lock()?, owner)
     }
 
     /// What applies to an account without limits of its own: the settings group `quotas`.

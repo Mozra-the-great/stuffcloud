@@ -32,7 +32,8 @@ use crate::admin_accounts::{
     AdminAccountWritten,
 };
 use crate::anonymous_sites::{
-    self, AnonymousHostingDocument, AnonymousSiteWritten, AnonymousZoneDocument,
+    self, AnonymousHostingDocument, AnonymousSiteWritten, AnonymousTextLimits,
+    AnonymousZoneDocument,
 };
 use crate::audit_api::{self, AuditList, AuditRow};
 use crate::edit_links::{self, EditLinkWritten};
@@ -281,6 +282,8 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         edit_links::remove_edit_link,
         site_texts::get_linked_text,
         site_texts::put_linked_text,
+        site_texts::get_anonymous_site_text,
+        site_texts::put_anonymous_site_text,
         site_files::list_site_files,
         site_files::start_site_version,
         site_archive::start_site_version_from_archive,
@@ -485,6 +488,7 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         EditLinkWritten,
         AnonymousHostingDocument,
         AnonymousZoneDocument,
+        AnonymousTextLimits,
         NewAnonymousSiteRequest,
         AnonymousSiteWritten,
         ConvertedFile,

@@ -810,7 +810,7 @@ pub(crate) async fn start(
             let step = db
                 .start_version(target, &version, publisher.holder(), &ctx)
                 .map_err(failed)?;
-            let (change, site) = stepped(step, || publisher.unknown())?;
+            let (change, site) = publisher.stepped(step)?;
             let answer = written(change.into(), Some(&before), Some(&site), View::Own, &ctx)?;
             Ok((site.id, answer))
         })

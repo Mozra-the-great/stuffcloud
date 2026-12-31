@@ -15,6 +15,7 @@ mod account_data;
 mod account_files;
 mod accounts;
 mod anonymous_sites;
+mod anonymous_texts;
 mod appearance;
 #[path = "../../../text/tests/attacks/mod.rs"]
 #[expect(dead_code, reason = "the tests of the page use the rest of it")]

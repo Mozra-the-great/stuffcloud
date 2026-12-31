@@ -73,6 +73,10 @@ fn the_names() {
             "the site has files of its own: a text takes their place only with replace_files=true, and they are gone then",
         ),
         (Refusal::NoText, "the site is not a text"),
+        (
+            Refusal::HasKey,
+            "the site was made without an account: whoever has its key changes it, and it has no edit link",
+        ),
     ] {
         assert_eq!(refusal.to_string(), text);
     }

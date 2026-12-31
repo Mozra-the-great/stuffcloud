@@ -23,6 +23,17 @@ pub(crate) enum Holder {
     Strangers,
 }
 
+impl Holder {
+    /// Whose places count for a text. All clients without an account have those of one account together: how many network lines somebody has must not
+    /// decide how much is left for the accounts. How long each line held them is counted for itself.
+    pub(crate) const fn pooled(self) -> Self {
+        match self {
+            Self::Stranger(_) => Self::Strangers,
+            Self::Account(_) | Self::Links(_) | Self::Strangers => self,
+        }
+    }
+}
+
 impl From<i64> for Holder {
     fn from(user_id: i64) -> Self {
         Self::Account(user_id)

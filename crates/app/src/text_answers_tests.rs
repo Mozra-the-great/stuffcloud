@@ -186,6 +186,43 @@ async fn few_requests_with_a_link_wait_in_all() {
     waiting_ends(&answers.waiting_links, 0).await;
 }
 
+/// All clients without an account together have one answer, and as many requests that wait as one account.
+#[tokio::test]
+async fn strangers_together_are_like_one_account() {
+    let answers = Arc::new(TextAnswers::new(AnswerLimits {
+        wait: Duration::from_mins(1),
+        ..AnswerLimits::default()
+    }));
+    let begin = |line: i64| answers.begin(Holder::Stranger(line), usual(), Shares::ONE);
+    let first = in_time(begin(1)).await.unwrap();
+    let waiting: Vec<_> = (2..6)
+        .map(|line| {
+            let answers = Arc::clone(&answers);
+            tokio::spawn(async move {
+                answers
+                    .begin(Holder::Stranger(line), usual(), Shares::ONE)
+                    .await
+            })
+        })
+        .collect();
+    in_time(async {
+        while answers.waiting_links.in_use() < 4 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    let said = in_time(begin(6)).await.unwrap_err().body().detail.unwrap();
+    assert!(
+        said.starts_with("1 answers with a text of clients without an account"),
+        "{said}"
+    );
+    let _account = place(&answers, 1).await;
+    for request in waiting {
+        request.abort();
+    }
+    drop(first);
+}
+
 /// Waits until no more than `count` requests wait.
 async fn waiting_ends(line: &Arc<Places>, count: usize) {
     in_time(async {

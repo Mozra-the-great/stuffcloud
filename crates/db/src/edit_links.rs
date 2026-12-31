@@ -92,7 +92,8 @@ impl Database {
         open_link(&*self.lock()?, token_hash, now)
     }
 
-    /// Gives a text of `whose` an edit link with this hash, instead of the one it may have.
+    /// Gives a text of `whose` an edit link with this hash, instead of the one it may have. A site without an account has none: one secret is enough
+    /// (ADR 0085), and whoever is on the host cannot make a second one either.
     ///
     /// # Errors
     ///
@@ -107,6 +108,9 @@ impl Database {
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
         let site = match find(&tx, &target.into(), whose)? {
+            Ok(site) if site.owner_id.is_none() => {
+                return Ok(SiteStep::Refused(Refusal::HasKey));
+            }
             Ok(site) => match &site.text {
                 None => return Ok(SiteStep::Refused(Refusal::NoText)),
                 Some(text) if text.once.is_some() => {

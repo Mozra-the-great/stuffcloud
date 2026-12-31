@@ -4,6 +4,8 @@
 //! Whether there are any is not here: each zone says it (`anonymous_hosting`, off by default). What no setting changes is not here
 //! either: such a site is internal, ends, has no JavaScript and no program files ([`crate::hosting`]).
 //!
+//! `networks` says which clients are in the local network, on top of those with a private address ([`crate::local_networks`]).
+//!
 //! The limits are apart from those of accounts (the group `quotas`), and there is one for all of these sites together: nobody has to log in
 //! to make one, so a limit for each client alone would let many clients, or one with many addresses, fill the disk.
 
@@ -11,8 +13,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::api_token::DAY_MS;
 use crate::body::{Rule, Writable};
+use crate::client_ip::LocalAddresses;
 use crate::field::{FieldError, FieldErrorCode, JsonPointer};
 use crate::lifetime::{End, Lifetime, LifetimeError, Lifetimes};
+use crate::local_networks::{check, local_addresses};
 use crate::settings::Quotas;
 
 /// Default of [`AnonymousSites::site_megabytes`].
@@ -53,7 +57,7 @@ pub const DRAFT_MS: i64 = DAY_MS;
 /// never written means the defaults.
 ///
 /// A lower number takes no site away. It counts for the next site, the next upload and the next end that is chosen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AnonymousSites {
@@ -90,6 +94,16 @@ pub struct AnonymousSites {
         schema(example = 1000, minimum = 1, maximum = 1_000_000)
     )]
     pub storage_megabytes: u32,
+    /// The networks of the operator that count as local for hosting without an account, 16 at most (default none): blocks such as
+    /// `2001:db8:12::/48`, for clients whose address does not say that they are here, as a global IPv6 address or one of `100.64.0.0/10`.
+    /// Whoever has an address in one of them can host where a zone allows it. Private addresses count anyway. A block of public addresses is
+    /// refused when it is wider than /16 (IPv4) or /48 (IPv6). It changes nothing else, and no proxy becomes a listed one.
+    #[serde(default)]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(required, max_items = 16, example = json!(["2001:db8:12::/48"]))
+    )]
+    pub networks: Vec<String>,
 }
 
 impl Default for AnonymousSites {
@@ -101,6 +115,7 @@ impl Default for AnonymousSites {
             max_days: DEFAULT_MAX_DAYS,
             sites: DEFAULT_SITES,
             storage_megabytes: DEFAULT_STORAGE_MEGABYTES,
+            networks: Vec::new(),
         }
     }
 }
@@ -182,6 +197,16 @@ impl AnonymousSites {
         lifetimes.grace_ms().min(DAY_MS)
     }
 
+    /// Which addresses are in the local network, for whoever wants to host without an account.
+    #[must_use]
+    pub fn local_addresses(&self) -> LocalAddresses {
+        local_addresses(&self.networks)
+    }
+
+    fn check_networks(&self) -> Vec<FieldError> {
+        check(&JsonPointer::root().key("networks"), &self.networks)
+    }
+
     fn check_site(&self) -> Vec<FieldError> {
         [
             within(
@@ -239,8 +264,9 @@ impl Writable for AnonymousSites {
         "max_days",
         "sites",
         "storage_megabytes",
+        "networks",
     ];
-    const RULES: &'static [Rule<Self>] = &[Self::check_site, Self::check_all];
+    const RULES: &'static [Rule<Self>] = &[Self::check_site, Self::check_all, Self::check_networks];
 }
 
 #[cfg(test)]
@@ -257,7 +283,7 @@ mod tests {
         let [megabytes, files, folders, days, sites, storage] = numbers;
         parse_writable_value::<AnonymousSites>(json!({
             "site_megabytes": megabytes, "site_files": files, "site_folders": folders, "max_days": days, "sites": sites,
-            "storage_megabytes": storage,
+            "storage_megabytes": storage, "networks": [],
         }))
         .map_err(|errors| {
             errors
@@ -278,7 +304,7 @@ mod tests {
             canonical(&standard),
             concat!(
                 r#"{"site_megabytes":10,"site_files":100,"site_folders":100,"max_days":30,"#,
-                r#""sites":100,"storage_megabytes":1000}"#
+                r#""sites":100,"storage_megabytes":1000,"networks":[]}"#
             )
         );
         assert_eq!(parsed([10, 100, 100, 30, 100, 1000]), Ok(standard));
@@ -325,6 +351,38 @@ mod tests {
         for numbers in [[0; 6], [1001, 10_001, 10_001, 366, 10_001, 1_000_001]] {
             assert_eq!(parsed(numbers), errors(numbers));
         }
+    }
+
+    /// A row of the time before there were networks has none; whoever writes the group says them.
+    #[test]
+    fn the_networks_are_part_of_the_group() {
+        let with = |networks: serde_json::Value| {
+            let mut document = serde_json::to_value(AnonymousSites::default()).unwrap();
+            document["networks"] = networks;
+            parse_writable_value::<AnonymousSites>(document)
+        };
+        let settings = with(json!(["2001:db8:12::/48", "100.64.0.0/10"])).unwrap();
+        assert_eq!(settings.networks, ["2001:db8:12::/48", "100.64.0.0/10"]);
+        assert_eq!(
+            settings.local_addresses(),
+            local_addresses(&settings.networks)
+        );
+        assert_ne!(settings.local_addresses(), LocalAddresses::default());
+        let errors = with(json!(["100.64.0.0/10", "::/0"])).unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].pointer.to_string(), "/networks/1");
+        let old = canonical(&AnonymousSites::default()).replace(",\"networks\":[]", "");
+        assert_eq!(
+            crate::body::parse_stored::<AnonymousSites>(&old),
+            Some(AnonymousSites::default())
+        );
+        let errors = crate::body::parse_writable::<AnonymousSites>(old.as_bytes());
+        assert!(
+            errors
+                .unwrap_err()
+                .to_string()
+                .contains("missing field \"networks\"")
+        );
     }
 
     #[test]

@@ -919,6 +919,24 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/anonymous-site/text": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** `GET /api/v1/anonymous-site/text`. */
+        readonly get: operations["getAnonymousSiteText"];
+        /** `PUT /api/v1/anonymous-site/text`. */
+        readonly put: operations["putAnonymousSiteText"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/anonymous-site/versions": {
         readonly parameters: {
             readonly query?: never;
@@ -2560,6 +2578,8 @@ export interface components {
             readonly max_days: number;
             /** @description What one version of a site can have at most. */
             readonly site_limits: components["schemas"]["UsageDocument"];
+            /** @description What a text can be (`PUT /api/v1/anonymous-site/text`), within `site_limits`. */
+            readonly texts: components["schemas"]["AnonymousTextLimits"];
             /** @description The zones in which it is possible; none when it is not available. */
             readonly zones: readonly components["schemas"]["AnonymousZoneDocument"][];
         };
@@ -2577,6 +2597,16 @@ export interface components {
              * @example 30
              */
             readonly max_days: number;
+            /**
+             * @description The networks of the operator that count as local for hosting without an account, 16 at most (default none): blocks such as
+             *     `2001:db8:12::/48`, for clients whose address does not say that they are here, as a global IPv6 address or one of `100.64.0.0/10`.
+             *     Whoever has an address in one of them can host where a zone allows it. Private addresses count anyway. A block of public addresses is
+             *     refused when it is wider than /16 (IPv4) or /48 (IPv6). It changes nothing else, and no proxy becomes a listed one.
+             * @example [
+             *       "2001:db8:12::/48"
+             *     ]
+             */
+            readonly networks: readonly string[];
             /**
              * Format: int32
              * @description The most files of one version of such a site (1 to 10000, default 100).
@@ -2617,6 +2647,27 @@ export interface components {
              *     again, and there is no other way to the site. Absent in a dry run.
              */
             readonly key?: string | null;
+        };
+        /** @description What a text without an account can be. It never shows pictures from elsewhere, and everybody can read it as often as they like. */
+        readonly AnonymousTextLimits: {
+            /**
+             * Format: int64
+             * @description The bytes of all its files together.
+             * @example 2000000
+             */
+            readonly bytes: number;
+            /**
+             * Format: int64
+             * @description The bytes of one file.
+             * @example 1000000
+             */
+            readonly file_bytes: number;
+            /**
+             * Format: int32
+             * @description How many files it can have.
+             * @example 50
+             */
+            readonly files: number;
         };
         /** @description A zone in which sites without an account can be made. They are always internal. */
         readonly AnonymousZoneDocument: {
@@ -2988,6 +3039,16 @@ export interface components {
              * @example 30
              */
             readonly max_days: number;
+            /**
+             * @description The networks of the operator that count as local for hosting without an account, 16 at most (default none): blocks such as
+             *     `2001:db8:12::/48`, for clients whose address does not say that they are here, as a global IPv6 address or one of `100.64.0.0/10`.
+             *     Whoever has an address in one of them can host where a zone allows it. Private addresses count anyway. A block of public addresses is
+             *     refused when it is wider than /16 (IPv4) or /48 (IPv6). It changes nothing else, and no proxy becomes a listed one.
+             * @example [
+             *       "2001:db8:12::/48"
+             *     ]
+             */
+            readonly networks: readonly string[];
             /**
              * Format: int32
              * @description The most files of one version of such a site (1 to 10000, default 100).
@@ -4146,29 +4207,32 @@ export interface components {
              */
             readonly storage_bytes: number;
         };
-        /** @description A text as `GET /api/v1/edit-link/text` returns it: the writable shape plus `meta`. */
+        /** @description A text as `GET /api/v1/edit-link/text` and `GET /api/v1/anonymous-site/text` return it: the writable shape plus `meta`. */
         readonly LinkedTextDocument: components["schemas"]["LinkedTextSpec"] & {
             /** @description Read-only facts; ignored when the document is sent back with `PUT`. */
             readonly meta: components["schemas"]["LinkedTextMeta"];
         };
-        /** @description The read-only facts of a text for whoever has its edit link. */
+        /** @description The read-only facts of a text for whoever has its edit link or the key of its site. */
         readonly LinkedTextMeta: {
             /**
              * @description Where its page is.
              * @example garden.example.org
              */
             readonly address: string;
-            /** @description The entity tag of the text, as in the `ETag` header. A `PUT` has to send it as `If-Match`. */
+            /** @description The entity tag of the text, as in the `ETag` header. A `PUT` with an edit link has to send it as `If-Match`. */
             readonly etag: string;
             /**
              * @description Whether the page shows the pictures that Markdown names. Each is loaded from the server that it is on, which learns the network address of
-             *     every reader. Only the owner of the text switches that.
+             *     every reader. Only the owner of the text switches that; without an account it is never so.
              */
             readonly pictures_shown: boolean;
         };
-        /** @description `PUT /api/v1/edit-link/text`: what whoever has the edit link of a text can change of it. */
+        /**
+         * @description `PUT /api/v1/edit-link/text` and `PUT /api/v1/anonymous-site/text`: what whoever has the edit link of a text, or the key of a site without an
+         *     account, can change of it.
+         */
         readonly LinkedTextSpec: {
-            /** @description The files, in the order of the page, with the limits that the owner of the text has too. */
+            /** @description The files, in the order of the page, with the limits that every text on this server has. */
             readonly files: readonly components["schemas"]["TextFileSpec"][];
             /**
              * @description The title of the page, 200 characters at most. Empty: the name of the first file.
@@ -11279,6 +11343,230 @@ export interface operations {
             };
             /** @description If-Match / If-None-Match failed */
             readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly getAnonymousSiteText: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                /** @description `SiteKey`, a space, and the key of the site */
+                readonly Authorization: string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description The text with all its files, also while the site is offline. A client that takes it too slowly is cut off */
+            readonly 200: {
+                headers: {
+                    /** @description The entity tag of the text */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["LinkedTextDocument"];
+                };
+            };
+            /** @description The key opens no site */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request does not come from the local network */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The site is not a text */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description This instance hosts no sites (hosting-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many answers with a text at once, of this line, of clients without an account or in all, or too slow ones; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The storage of the sites cannot be used, or the files are not those of the text */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly putAnonymousSiteText: {
+        readonly parameters: {
+            readonly query?: {
+                /** @description Validate and report the diff, change nothing */
+                readonly dry_run?: boolean;
+                /**
+                 * @description The end of the site from now on: `1h`, `1d`, `7d`, `30d`, or a time (RFC 3339, UTC), never later than `max_days` after the site was first published. Without it the site keeps its end; one that was never published, or is over, gets the default of the instance
+                 * @example 7d
+                 */
+                readonly lifetime?: string;
+            };
+            readonly header: {
+                /** @description `SiteKey`, a space, and the key of the site */
+                readonly Authorization: string;
+                /** @description Write only if the current ETag of the text matches; that of the site is another one */
+                readonly "If-Match"?: string | null;
+                /** @description `*`: only if the site has no text yet */
+                readonly "If-None-Match"?: string | null;
+                /** @description The CSRF token from GET /api/v1/auth/session */
+                readonly "X-CSRF-Token": string;
+            };
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** @description The title and all files; a `meta` member is ignored. The page has a link where Markdown names a picture. The body may be larger than that of other requests */
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["LinkedTextSpec"];
+            };
+        };
+        readonly responses: {
+            /** @description The site shows this text, or did already (or a dry run). A site that was taken offline stays offline */
+            readonly 200: {
+                headers: {
+                    /** @description The entity tag of the text */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TextWritten"];
+                };
+            };
+            /** @description The site had no text and shows this one now */
+            readonly 201: {
+                headers: {
+                    /** @description The entity tag of the text */
+                    readonly ETag?: string;
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["TextWritten"];
+                };
+            };
+            /** @description Malformed body, header or query */
+            readonly 400: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The key opens no site */
+            readonly 401: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The zone takes no sites without an account any more, the request does not come from the local network, or the Origin or CSRF check failed */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The site has files of its own, has a new version or is being published (conflict), the site or all sites without an account would have too much (limit-reached), or this instance hosts no sites (hosting-not-configured) */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match / If-None-Match failed */
+            readonly 412: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body too large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Body is not JSON */
+            readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid fields, or a lifetime that a site without an account cannot have */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many changes from this line or network in a short time, too many requests with a text at once, or the texts came too slowly; see Retry-After */
+            readonly 429: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The storage of the sites failed or has no room to spare (storage-unavailable), or the text came too slowly (timeout) */
+            readonly 503: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

@@ -23,8 +23,7 @@ use stuffcloud_core::site_request::{HostingFilter, SiteQuery};
 use stuffcloud_core::site_state::{Refusal, Version};
 use stuffcloud_core::text_settings::TextSettings;
 
-use crate::account_limits::quotas_of;
-use crate::site_keys::anonymous_quotas;
+use crate::account_limits::{quotas_of, quotas_of_owner};
 use crate::site_life::{grant, hosting_usage, stored};
 use crate::sites::{
     Site, SiteHolder, SiteHost, SiteOwner, SiteUsage, Whose, archive_settings, decide, delete_in,
@@ -204,10 +203,7 @@ impl Database {
             _ => return Ok(UploadRoom::Refused(Refusal::NoVersion)),
         }
         let user_id = owner.user_id();
-        let quotas = match user_id {
-            Some(user_id) => quotas_of(&tx, user_id)?,
-            None => anonymous_quotas(&tx)?,
-        };
+        let quotas = quotas_of_owner(&tx, user_id)?;
         let most = quotas.storage_bytes();
         let used = hosting_usage(&tx, user_id)?.usage.storage();
         if used.saturating_add(request.needs.storage()) > most {

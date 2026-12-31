@@ -208,7 +208,7 @@ pub(crate) fn grant(
 ///
 /// The time counts from [`Site::first_published_at`], which such a site also gets when it is taken offline while it is published for the first
 /// time. Otherwise it would begin when the site is put up, up to a whole time later.
-fn keyed_end(
+pub(crate) fn keyed_end(
     conn: &Connection,
     site: &Site,
     lifetime: Option<Lifetime>,

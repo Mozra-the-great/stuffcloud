@@ -101,6 +101,31 @@ pub fn canonical(address: IpAddr) -> IpAddr {
 }
 
 impl Block {
+    /// The address before the slash.
+    pub(crate) const fn address(&self) -> IpAddr {
+        self.address
+    }
+
+    /// How many bits of it name the network.
+    pub(crate) const fn prefix(&self) -> u8 {
+        self.prefix
+    }
+
+    /// The first address of the block, which is how a network is written.
+    pub(crate) fn first(&self) -> IpAddr {
+        let (value, width) = bits(self.address);
+        let host_bits = u32::from(width.saturating_sub(self.prefix));
+        let first = value
+            .checked_shr(host_bits)
+            .and_then(|network| network.checked_shl(host_bits))
+            .unwrap_or(0);
+        match self.address {
+            // An IPv4 address has 32 bits, so it fits.
+            IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::from(u32::try_from(first).unwrap_or(0))),
+            IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::from(first)),
+        }
+    }
+
     /// Parses `address` or `address/prefix`.
     ///
     /// # Errors
@@ -289,9 +314,22 @@ pub fn is_internal(address: IpAddr) -> bool {
     }
 }
 
-/// Whether an address is in a local network for sure: [`is_internal`], and not shared among the customers of a provider.
-fn is_local(address: IpAddr) -> bool {
-    is_internal(address) && !is_shared(address)
+/// Which addresses are in a local network for sure: those that are [`is_internal`] and not shared among the customers of a provider, and those
+/// of the networks that an admin named ([`crate::local_networks`]). It is for hosting without an account and for nothing else.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocalAddresses(Vec<Block>);
+
+impl LocalAddresses {
+    /// With these networks of the operator.
+    #[must_use]
+    pub const fn new(networks: Vec<Block>) -> Self {
+        Self(networks)
+    }
+
+    fn has(&self, address: IpAddr) -> bool {
+        (is_internal(address) && !is_shared(address))
+            || self.0.iter().any(|network| network.contains(address))
+    }
 }
 
 /// An address as proxies write it: alone, in brackets, or with a port.
@@ -306,14 +344,14 @@ fn written_address(text: &str) -> Option<IpAddr> {
 }
 
 /// Whether the value of one of the [`CLIENT_HEADERS`] names addresses of the local network and nothing else. What cannot be read could be anybody,
-/// and so could nothing.
+/// and so could nothing. `local` says which addresses these are.
 ///
 /// A listed proxy can set such a header and pass on the `X-Forwarded-For` that the client wrote. Then this one says who it is (ADR 0083).
 #[must_use]
-pub fn names_local_only(value: &[u8]) -> bool {
+pub fn names_local_only(value: &[u8], local: &LocalAddresses) -> bool {
     std::str::from_utf8(value).is_ok_and(|text| {
         text.split(',')
-            .all(|entry| written_address(entry.trim()).is_some_and(is_local))
+            .all(|entry| written_address(entry.trim()).is_some_and(|address| local.has(address)))
     })
 }
 
@@ -321,12 +359,15 @@ pub fn names_local_only(value: &[u8]) -> bool {
 ///
 /// It is cut at every comma and semicolon, also at one in quotation marks: what a client leaves open there hides nothing that a proxy adds behind it.
 #[must_use]
-pub fn forwarded_names_local_only(value: &[u8]) -> bool {
+pub fn forwarded_names_local_only(value: &[u8], local: &LocalAddresses) -> bool {
     std::str::from_utf8(value).is_ok_and(|text| {
         text.split([',', ';'])
             .filter_map(|pair| pair.split_once('='))
             .filter(|(name, _)| name.trim().eq_ignore_ascii_case("for"))
-            .all(|(_, node)| written_address(node.trim().trim_matches('"')).is_some_and(is_local))
+            .all(|(_, node)| {
+                let address = written_address(node.trim().trim_matches('"'));
+                address.is_some_and(|address| local.has(address))
+            })
     })
 }
 
@@ -360,7 +401,8 @@ pub fn unlisted_proxy(
 ///
 /// It is for what is open to everybody in the local network and to nobody else (ADR 0083), so every doubt means no: a client with an
 /// address of the internet, a proxy that is not on the list, a header that names further hops, and no list although something was
-/// forwarded. So does an address that providers share among their customers (`100.64.0.0/10`), although [`is_internal`] counts it.
+/// forwarded. So does an address that providers share among their customers (`100.64.0.0/10`), although [`is_internal`] counts it, unless `local` has it.
+/// `local` widens only which addresses are local. It takes no doubt away.
 /// A peer in the local network that forwards nothing is a client there, also without a list.
 #[must_use]
 pub fn on_local_network(
@@ -368,13 +410,14 @@ pub fn on_local_network(
     forwarded_for: &[&[u8]],
     trusted: &ProxyList,
     forwarding: bool,
+    local: &LocalAddresses,
 ) -> bool {
     let doubtful = if trusted.is_empty() {
         forwarding
     } else {
         unlisted_proxy(peer, forwarded_for, trusted, forwarding)
     };
-    !doubtful && is_local(client_address(peer, forwarded_for, trusted))
+    !doubtful && local.has(client_address(peer, forwarded_for, trusted))
 }
 
 /// The throttle key of a client address: IPv4 as it is, IPv6 by its /64.
@@ -422,7 +465,13 @@ mod tests {
     fn a_local_client_is_one_without_a_doubt() {
         let nobody = ProxyList::default();
         let local = |peer: &str, fields: &[&[u8]], trusted: &ProxyList, forwarding| {
-            on_local_network(ip(peer), fields, trusted, forwarding)
+            on_local_network(
+                ip(peer),
+                fields,
+                trusted,
+                forwarding,
+                &LocalAddresses::default(),
+            )
         };
         for peer in [
             "192.168.1.9",
@@ -472,6 +521,10 @@ mod tests {
 
     #[test]
     fn another_header_names_local_clients_only() {
+        let nothing_more = LocalAddresses::default();
+        let names_local_only = |value: &[u8]| names_local_only(value, &nothing_more);
+        let forwarded_names_local_only =
+            |value: &[u8]| forwarded_names_local_only(value, &nothing_more);
         for local in [
             "192.168.1.9",
             " 10.0.0.1 , fd00::9",
@@ -530,6 +583,86 @@ mod tests {
             "for=192.168.1.9;by=\"a, FOR = 203.0.113.9",
         ] {
             assert!(!forwarded_names_local_only(hidden.as_bytes()), "{hidden}");
+        }
+    }
+
+    /// What an admin names is local, in every place where an address can be. It lifts no doubt.
+    #[test]
+    fn the_networks_of_the_operator_are_local_too() {
+        let blocks = ["100.64.0.0/10", "2001:db8:12::/48", "198.51.100.0/24"];
+        let networks = LocalAddresses::new(blocks.map(|text| Block::parse(text).unwrap()).to_vec());
+        let nothing_more = LocalAddresses::default();
+        let proxies = list("192.0.2.10");
+        for (address, own) in [
+            ("100.64.0.9", true),
+            ("100.127.255.255", true),
+            ("2001:db8:12:ffff::9", true),
+            ("::ffff:198.51.100.9", true),
+            ("100.128.0.0", false),
+            ("2001:db8:13::9", false),
+            ("198.51.101.9", false),
+        ] {
+            let client = ip(address);
+            let nobody = ProxyList::default();
+            for trusted in [&nobody, &proxies] {
+                assert_eq!(
+                    on_local_network(client, &[], trusted, false, &networks),
+                    own,
+                    "{address}"
+                );
+                assert!(!on_local_network(
+                    client,
+                    &[],
+                    trusted,
+                    false,
+                    &nothing_more
+                ));
+                // It forwards, and nobody said that it may.
+                assert!(!on_local_network(client, &[], trusted, true, &networks));
+            }
+            let header = address.as_bytes();
+            let behind = |fields: &[&[u8]]| {
+                on_local_network(ip("192.0.2.10"), fields, &proxies, true, &networks)
+            };
+            assert_eq!(behind(&[header]), own, "{address}");
+            // A further hop that nobody named.
+            assert!(!behind(&[b"192.168.1.9", header]));
+            assert_eq!(names_local_only(header, &networks), own);
+            assert!(!names_local_only(header, &nothing_more));
+            let forwarded = format!("for=\"[{address}]\"");
+            assert_eq!(
+                forwarded_names_local_only(forwarded.as_bytes(), &networks),
+                own
+            );
+        }
+        // Those that are local anyway stay so.
+        assert!(on_local_network(
+            ip("192.168.1.9"),
+            &[],
+            &proxies,
+            false,
+            &networks
+        ));
+    }
+
+    #[test]
+    fn a_block_knows_its_first_address() {
+        for (text, first, prefix) in [
+            ("198.51.100.77/24", "198.51.100.0", 24),
+            ("198.51.100.77", "198.51.100.77", 32),
+            ("198.51.100.77/0", "0.0.0.0", 0),
+            ("255.255.255.255/1", "128.0.0.0", 1),
+            ("2001:db8:12:3456::7/56", "2001:db8:12:3400::", 56),
+            ("2001:db8::7", "2001:db8::7", 128),
+            ("2001:db8::7/0", "::", 0),
+        ] {
+            let block = Block::parse(text).unwrap();
+            assert_eq!(
+                (block.first(), block.prefix()),
+                (ip(first), prefix),
+                "{text}"
+            );
+            assert_eq!(block.address(), ip(text.split('/').next().unwrap()));
         }
     }
 

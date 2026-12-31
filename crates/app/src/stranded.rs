@@ -171,7 +171,7 @@ pub fn report_site_settings(db: &Database) -> usize {
         tracing::error!(
             target: "stuffcloud::error",
             error = %error,
-            "until this settings group is replaced nobody can create a site, with lifetimes give one an end, with texts store a text, with archives send an archive, or with anonymous-sites make or fill a site without an account (PUT /api/v1/settings/<group>, or stuffcloud-app settings put <group>)"
+            "until this settings group is replaced nobody can create a site, with lifetimes give one an end, with texts store a text, with archives send an archive, or with anonymous-sites make or fill a site without an account; without blocklist its standard numbers hold (PUT /api/v1/settings/<group>, or stuffcloud-app settings put <group>)"
         );
     }
     broken.len()

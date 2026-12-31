@@ -20,6 +20,9 @@ pub const SMALL: usize = 16 * KIB;
 /// What an `OpenID` provider sent back: a code of 4096 bytes and an issuer.
 pub const PROVIDER_ANSWER: usize = 32 * KIB;
 
+/// What moderators note about a site, and a message to its owner: 2 500 characters.
+pub const MODERATION: usize = 32 * KIB;
+
 /// The answer of a passkey that signed.
 pub const PASSKEY_ANSWER: usize = 80 * KIB;
 

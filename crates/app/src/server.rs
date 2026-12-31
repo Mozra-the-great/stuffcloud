@@ -34,6 +34,10 @@ use crate::anonymous_sites::{
     take_anonymous_site_down,
 };
 use crate::audit_api::{AUDIT_PATH, list_audit_log};
+use crate::blocklist::{
+    BLOCKLIST_ENTRY_PATH, BLOCKLIST_PATH, BLOCKLIST_SITE_PATH, allow_site_content,
+    delete_blocklist_entry, get_blocklist_entry, list_blocklist, put_blocklist_entry,
+};
 use crate::edit_links::{EDIT_LINK_PATH, remove_edit_link, set_edit_link};
 use crate::held_names::{HELD_NAME_PATH, HELD_NAMES_PATH, list_held_names, release_held_name};
 use crate::invitations::{
@@ -58,11 +62,12 @@ use crate::passkey_api::{
 };
 use crate::problem::{Problem, ProblemKind};
 use crate::reports::{
-    HANDLE_REPORT_PATH, REPORT_PATH, REPORTS_PATH, SITE_BLOCK_PATH, SITE_BLOCKS_PATH,
-    end_site_block, get_report, handle_report, list_reports, list_site_blocks,
+    BAN_OWNER_PATH, HANDLE_REPORT_PATH, REPORT_PATH, REPORTS_PATH, ban_reported_owner, get_report,
+    handle_report, list_reports,
 };
 use crate::request_body::{
-    LEGAL, NAMES, NEW_PASSKEY, PASSKEY_ANSWER, PROVIDER, PROVIDER_ANSWER, SMALL, Takes, ZONE,
+    LEGAL, MODERATION, NAMES, NEW_PASSKEY, PASSKEY_ANSWER, PROVIDER, PROVIDER_ANSWER, SMALL, Takes,
+    ZONE,
 };
 use crate::second_factor::{
     LOGIN_SECOND_FACTOR_PATH, RECOVERY_CODES_PATH, SECOND_FACTOR_PATH, STEP_UP_PATH,
@@ -76,22 +81,27 @@ use crate::session_list::{
 };
 use crate::sessions::{SESSION_PATH, SESSIONS_PATH, delete_session, delete_sessions, get_session};
 use crate::settings::{
-    ANONYMOUS_SITE_SETTINGS_PATH, APPEARANCE_PATH, ARCHIVES_PATH, LEGAL_PATH, LIFETIMES_PATH,
-    OIDC_PATH, PROVIDER_ONLY_PATH, QUOTAS_PATH, REQUIRED_FACTOR_PATH, RESERVED_NAMES_PATH,
-    SIGNUP_PATH, SMTP_PATH, TEXTS_PATH, TOKENS_SETTINGS_PATH, TOOL_SWITCHES_PATH,
-    delete_anonymous_site_settings, delete_appearance, delete_archive_settings, delete_legal,
-    delete_lifetimes, delete_oidc, delete_provider_only, delete_quotas, delete_required_factor,
-    delete_reserved_names, delete_signup, delete_smtp, delete_text_settings, delete_token_settings,
-    delete_tool_switches, get_anonymous_site_settings, get_appearance, get_archive_settings,
-    get_legal, get_lifetimes, get_oidc, get_provider_only, get_quotas, get_required_factor,
-    get_reserved_names, get_signup, get_smtp, get_text_settings, get_token_settings,
-    get_tool_switches, put_anonymous_site_settings, put_appearance, put_archive_settings,
+    ANONYMOUS_SITE_SETTINGS_PATH, APPEARANCE_PATH, ARCHIVES_PATH, BLOCKLIST_SETTINGS_PATH,
+    LEGAL_PATH, LIFETIMES_PATH, OIDC_PATH, PROVIDER_ONLY_PATH, QUOTAS_PATH, REQUIRED_FACTOR_PATH,
+    RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH, TEXTS_PATH, TOKENS_SETTINGS_PATH,
+    TOOL_SWITCHES_PATH, delete_anonymous_site_settings, delete_appearance, delete_archive_settings,
+    delete_blocklist_settings, delete_legal, delete_lifetimes, delete_oidc, delete_provider_only,
+    delete_quotas, delete_required_factor, delete_reserved_names, delete_signup, delete_smtp,
+    delete_text_settings, delete_token_settings, delete_tool_switches, get_anonymous_site_settings,
+    get_appearance, get_archive_settings, get_blocklist_settings, get_legal, get_lifetimes,
+    get_oidc, get_provider_only, get_quotas, get_required_factor, get_reserved_names, get_signup,
+    get_smtp, get_text_settings, get_token_settings, get_tool_switches,
+    put_anonymous_site_settings, put_appearance, put_archive_settings, put_blocklist_settings,
     put_legal, put_lifetimes, put_oidc, put_provider_only, put_quotas, put_required_factor,
     put_reserved_names, put_signup, put_smtp, put_text_settings, put_token_settings,
     put_tool_switches,
 };
 use crate::sign_in_changes::{SIGN_IN_CHANGES_PATH, list_sign_in_changes};
 use crate::site_archive::{ARCHIVE_PATH, start_site_version_from_archive};
+use crate::site_blocks::{
+    SITE_BLOCK_PATH, SITE_BLOCKS_PATH, end_site_block, get_site_block, list_site_blocks,
+    put_site_block,
+};
 use crate::site_conversions::{TO_FILES_PATH, text_to_files};
 use crate::site_files::{
     PUBLISH_PATH, SITE_FILES_PATH, VERSION_FILE_PATH, VERSION_FILES_PATH, VERSION_PATH,
@@ -107,10 +117,11 @@ use crate::site_texts::{
     put_site_text,
 };
 use crate::sites::{
-    ADMIN_SITE_PATH, ADMIN_SITE_TAKE_DOWN_PATH, ADMIN_SITES_PATH, HOSTING_PATH, SITE_LIFETIME_PATH,
-    SITE_PATH, SITE_PUT_UP_PATH, SITE_TAKE_DOWN_PATH, SITES_PATH, create_site, delete_any_site,
-    delete_site, get_any_site, get_hosting, get_site, list_all_sites, list_sites, put_site,
-    put_site_up, set_site_lifetime, take_any_site_down, take_site_down,
+    ADMIN_SITE_PATH, ADMIN_SITE_TAKE_DOWN_PATH, ADMIN_SITES_PATH, HOSTING_PATH, SITE_APPEAL_PATH,
+    SITE_LIFETIME_PATH, SITE_PATH, SITE_PUT_UP_PATH, SITE_TAKE_DOWN_PATH, SITES_PATH,
+    appeal_site_block, create_site, delete_any_site, delete_site, get_any_site, get_hosting,
+    get_site, list_all_sites, list_sites, put_site, put_site_up, set_site_lifetime,
+    take_any_site_down, take_site_down,
 };
 use crate::state::AppState;
 use crate::text_reads::{
@@ -199,8 +210,8 @@ fn table(endpoints: Endpoints) -> Endpoints {
     let endpoints = bounds_table(settings_table(users_table(second_factor_table(own_table(
         endpoints,
     )))));
-    factor_table(limits_table(token_table(oidc_table(passkey_table(
-        endpoints,
+    factor_table(limits_table(moderation_table(token_table(oidc_table(
+        passkey_table(endpoints),
     )))))
 }
 
@@ -498,6 +509,22 @@ fn bounds_table(endpoints: Endpoints) -> Endpoints {
             write_settings,
             delete_anonymous_site_settings,
         )
+        .get(
+            &v1(BLOCKLIST_SETTINGS_PATH),
+            read_settings,
+            get_blocklist_settings,
+        )
+        .put(
+            &v1(BLOCKLIST_SETTINGS_PATH),
+            write_settings,
+            Takes::Json(SMALL),
+            put_blocklist_settings,
+        )
+        .delete(
+            &v1(BLOCKLIST_SETTINGS_PATH),
+            write_settings,
+            delete_blocklist_settings,
+        )
         .get(&v1(ARCHIVES_PATH), read_settings, get_archive_settings)
         .put(
             &v1(ARCHIVES_PATH),
@@ -661,6 +688,12 @@ fn site_table(endpoints: Endpoints) -> Endpoints {
             set_site_password,
         )
         .delete(&v1(SITE_PASSWORD_PATH), own, remove_site_password)
+        .post(
+            &v1(SITE_APPEAL_PATH),
+            own,
+            Takes::Json(SMALL),
+            appeal_site_block,
+        )
         .post(
             &v1(SITE_TAKE_DOWN_PATH),
             own,
@@ -872,8 +905,6 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
     let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
     let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
     let read_zones = Requirement::Permit(Permission::new(Area::AdminZones, Level::Read));
-    let read_reports = Requirement::Permit(Permission::new(Area::Moderation, Level::Read));
-    let handle_reports = Requirement::Permit(Permission::new(Area::Moderation, Level::Write));
     let write_zones = Requirement::Permit(Permission::new(Area::AdminZones, Level::Write));
     let read_tokens = Requirement::Permit(Permission::new(Area::Tokens, Level::Read));
     let write_tokens = Requirement::Permit(Permission::new(Area::Tokens, Level::Write));
@@ -943,16 +974,60 @@ fn token_table(endpoints: Endpoints) -> Endpoints {
         .delete(&v1(ZONE_PATH), write_zones, delete_zone)
         .get(&v1(HELD_NAMES_PATH), read_zones, list_held_names)
         .delete(&v1(HELD_NAME_PATH), write_zones, release_held_name)
+}
+
+/// The routes of moderators: reports about sites, blocked sites and the blocklist (#55, ADR 0082 and 0084).
+fn moderation_table(endpoints: Endpoints) -> Endpoints {
+    let read_reports = Requirement::Permit(Permission::new(Area::Moderation, Level::Read));
+    let handle_reports = Requirement::Permit(Permission::new(Area::Moderation, Level::Write));
+    let read_blocklist = Requirement::Permit(Permission::new(Area::AdminBlocklist, Level::Read));
+    let write_blocklist = Requirement::Permit(Permission::new(Area::AdminBlocklist, Level::Write));
+    endpoints
         .get(&v1(REPORTS_PATH), read_reports, list_reports)
         .get(&v1(REPORT_PATH), read_reports, get_report)
         .post(
             &v1(HANDLE_REPORT_PATH),
             handle_reports,
-            Takes::Json(SMALL),
+            Takes::Json(MODERATION),
             handle_report,
         )
+        .post(
+            &v1(BAN_OWNER_PATH),
+            Requirement::StepUp(Permission::new(Area::Moderation, Level::Write)),
+            Takes::Json(SMALL),
+            ban_reported_owner,
+        )
         .get(&v1(SITE_BLOCKS_PATH), read_reports, list_site_blocks)
+        .get(&v1(SITE_BLOCK_PATH), read_reports, get_site_block)
+        .put(
+            &v1(SITE_BLOCK_PATH),
+            handle_reports,
+            Takes::Json(MODERATION),
+            put_site_block,
+        )
         .delete(&v1(SITE_BLOCK_PATH), handle_reports, end_site_block)
+        .get(&v1(BLOCKLIST_PATH), read_blocklist, list_blocklist)
+        .get(
+            &v1(BLOCKLIST_ENTRY_PATH),
+            read_blocklist,
+            get_blocklist_entry,
+        )
+        .put(
+            &v1(BLOCKLIST_ENTRY_PATH),
+            write_blocklist,
+            Takes::Json(SMALL),
+            put_blocklist_entry,
+        )
+        .delete(
+            &v1(BLOCKLIST_ENTRY_PATH),
+            write_blocklist,
+            delete_blocklist_entry,
+        )
+        .delete(
+            &v1(BLOCKLIST_SITE_PATH),
+            write_blocklist,
+            allow_site_content,
+        )
 }
 
 /// The routes with a guard in front of each (what [`router`] serves).

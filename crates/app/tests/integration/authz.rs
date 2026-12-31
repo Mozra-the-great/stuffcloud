@@ -425,7 +425,7 @@ fn every_operation_of_the_document_has_a_declared_policy() {
 }
 
 /// Every declared route with the label of its requirement.
-const REQUIREMENTS: [(&str, &str, &str); 184] = [
+const REQUIREMENTS: [(&str, &str, &str); 196] = [
     ("/api/v1/hosting", "GET", "sites:read"),
     ("/api/v1/sites", "GET", "sites:read"),
     // The matrix gives `sites:write` to everyone for the sites of #54; these belong to an account.
@@ -494,6 +494,18 @@ const REQUIREMENTS: [(&str, &str, &str); 184] = [
     ),
     ("/api/v1/anonymous-hosting", "GET", "sites:write"),
     ("/api/v1/anonymous-sites", "POST", "sites:write"),
+    (
+        "/api/v1/sites/{domain}/{name}/appeal",
+        "POST",
+        "sites:write (account)",
+    ),
+    (
+        "/api/v1/settings/blocklist",
+        "DELETE",
+        "admin:settings:write",
+    ),
+    ("/api/v1/settings/blocklist", "GET", "admin:settings:read"),
+    ("/api/v1/settings/blocklist", "PUT", "admin:settings:write"),
     (
         "/api/v1/settings/anonymous-sites",
         "DELETE",
@@ -780,7 +792,39 @@ const REQUIREMENTS: [(&str, &str, &str); 184] = [
         "POST",
         "moderation:write",
     ),
+    (
+        "/api/v1/admin/reports/{id}/ban-owner",
+        "POST",
+        "moderation:write (step-up)",
+    ),
     ("/api/v1/admin/site-blocks", "GET", "moderation:read"),
+    ("/api/v1/admin/site-blocks/{site}", "GET", "moderation:read"),
+    (
+        "/api/v1/admin/site-blocks/{site}",
+        "PUT",
+        "moderation:write",
+    ),
+    ("/api/v1/admin/blocklist", "GET", "admin:blocklist:read"),
+    (
+        "/api/v1/admin/blocklist/{entry}",
+        "DELETE",
+        "admin:blocklist:write",
+    ),
+    (
+        "/api/v1/admin/blocklist/{entry}",
+        "GET",
+        "admin:blocklist:read",
+    ),
+    (
+        "/api/v1/admin/blocklist/{entry}",
+        "PUT",
+        "admin:blocklist:write",
+    ),
+    (
+        "/api/v1/admin/blocklist/sites/{site}",
+        "DELETE",
+        "admin:blocklist:write",
+    ),
     (
         "/api/v1/admin/site-blocks/{site}",
         "DELETE",

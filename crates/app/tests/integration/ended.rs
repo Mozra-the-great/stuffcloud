@@ -149,7 +149,14 @@ fn provider_request(path: &str, method: &str) -> (Option<&'static str>, Option<V
 }
 
 /// What the paths have that [`site_request`] knows.
-const SITES: [&str; 3] = ["/sites", "/admin/reports/", "/admin/site-blocks/"];
+const SITES: &str = "/sites";
+
+/// What the paths have that [`moderator_request`] knows.
+const MODERATORS: [&str; 3] = [
+    "/admin/reports/",
+    "/admin/site-blocks/",
+    "/admin/blocklist/",
+];
 
 /// [`write_request`] for the routes of sites: `alice` has `garden`, which is online and has a new version, and `lawn`, which is a text.
 fn site_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value>) {
@@ -236,15 +243,44 @@ fn site_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value
             None,
         ),
         ("/api/v1/admin/sites/{id}", "DELETE") => (Some("/api/v1/admin/sites/1"), None),
+        ("/api/v1/sites/{domain}/{name}/appeal", "POST") => (
+            Some("/api/v1/sites/example.net/lawn/appeal"),
+            Some(json!({"text": "It is mine."})),
+        ),
+        ("/api/v1/admin/sites/{id}/take-down", "POST") => {
+            (Some("/api/v1/admin/sites/1/take-down"), None)
+        }
+        (path, method) => panic!("{method} {path} writes: say here how to ask it"),
+    }
+}
+
+/// [`write_request`] for the routes of moderators. `alice` has two sites that somebody reported, and one of them is blocked.
+fn moderator_request(path: &str, method: &str) -> (Option<&'static str>, Option<Value>) {
+    match (path, method) {
         ("/api/v1/admin/reports/{id}/handle", "POST") => (
             Some("/api/v1/admin/reports/1/handle"),
             Some(json!({"take_down": true})),
         ),
+        ("/api/v1/admin/reports/{id}/ban-owner", "POST") => (
+            Some("/api/v1/admin/reports/2/ban-owner"),
+            Some(json!({"reason": "again and again"})),
+        ),
+        ("/api/v1/admin/site-blocks/{site}", "PUT") => (
+            Some("/api/v1/admin/site-blocks/1"),
+            Some(json!({"note": "a", "message": "", "appeal_note": "", "block_content": false})),
+        ),
+        ("/api/v1/admin/blocklist/{entry}", "PUT") => (
+            Some("/api/v1/admin/blocklist/text:evil.example"),
+            Some(json!({"reason": "a", "site": null})),
+        ),
+        ("/api/v1/admin/blocklist/{entry}", "DELETE") => {
+            (Some("/api/v1/admin/blocklist/path:*%2Fwp-login.html"), None)
+        }
+        ("/api/v1/admin/blocklist/sites/{site}", "DELETE") => {
+            (Some("/api/v1/admin/blocklist/sites/7"), None)
+        }
         ("/api/v1/admin/site-blocks/{site}", "DELETE") => {
             (Some("/api/v1/admin/site-blocks/2"), None)
-        }
-        ("/api/v1/admin/sites/{id}/take-down", "POST") => {
-            (Some("/api/v1/admin/sites/1/take-down"), None)
         }
         (path, method) => panic!("{method} {path} writes: say here how to ask it"),
     }
@@ -316,6 +352,7 @@ fn settings_document(path: &str) -> Value {
         "/api/v1/settings/archives" => {
             json!({"ratio": 200, "at_once": 4, "at_once_per_account": 2})
         }
+        "/api/v1/settings/blocklist" => json!({"hashes": 500, "paths": 20, "texts": 10}),
         "/api/v1/settings/anonymous-sites" => json!({
             "site_megabytes": 5, "site_files": 50, "site_folders": 20, "max_days": 7, "sites": 10, "storage_megabytes": 40
         }),
@@ -450,9 +487,10 @@ fn write_request(route: &Declared) -> (String, Option<Value>) {
         ("/api/v1/tokens/{name}", "PUT") => (Some("/api/v1/tokens/new"), Some(token)),
         ("/api/v1/tokens/{name}", "DELETE") => (Some("/api/v1/tokens/own"), None),
         ("/api/v1/tokens/{name}/rotate", "POST") => (Some("/api/v1/tokens/own/rotate"), None),
-        (path, method) if SITES.iter().any(|part| path.contains(part)) => {
-            site_request(path, method)
+        (path, method) if MODERATORS.iter().any(|part| path.contains(part)) => {
+            moderator_request(path, method)
         }
+        (path, method) if path.contains(SITES) => site_request(path, method),
         (
             "/api/v1/admin/pass-keys/replace"
             | "/api/v1/admin/texts/presume-read"
@@ -655,6 +693,7 @@ fn has_dry_run(route: &Declared) -> bool {
         || route.path.contains("/secrets/")
         || route.path.starts_with("/api/v1/admin/reports/")
         || route.path.starts_with("/api/v1/admin/site-blocks/")
+        || route.path.starts_with("/api/v1/admin/blocklist/")
         || (route.path.contains("/sites") && !route.path.contains("/files/"))
 }
 

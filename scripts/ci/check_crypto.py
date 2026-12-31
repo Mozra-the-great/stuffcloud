@@ -110,6 +110,11 @@ ALLOWLIST: dict[tuple[str, str], Allowed] = {
     ("crates/core/src/keyring.rs", "chosen-nonce"): Allowed(
         1, "the declaration of Keyring::seal_with_nonce: `core` has no source of randomness"
     ),
+    ("crates/core/src/blocklist.rs", "sha2"): Allowed(
+        1,
+        "Scan: the SHA-256 of a published file, compared with the list of blocked files; content hashes "
+        "and no secrets (ADR 0084)",
+    ),
     ("crates/core/src/totp.rs", "sha1"): Allowed(
         2,
         "HmacSha1: the HMAC-SHA1 of RFC 4226/6238 TOTP codes (type alias, one line); keyed with a "

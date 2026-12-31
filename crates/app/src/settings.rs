@@ -9,6 +9,7 @@ use axum::http::Request;
 use axum::response::{IntoResponse, Response};
 use stuffcloud_core::anonymous_sites::AnonymousSites;
 use stuffcloud_core::archive_settings::ArchiveSettings;
+use stuffcloud_core::blocklist_limits::BlocklistLimits;
 use stuffcloud_core::legal::Legal;
 use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::oidc::Oidc;
@@ -59,6 +60,9 @@ pub const TOKENS_SETTINGS_PATH: &str = "/settings/tokens";
 pub const LIFETIMES_PATH: &str = "/settings/lifetimes";
 /// Route of the `texts` group below `/api/v1`.
 pub const TEXTS_PATH: &str = "/settings/texts";
+/// Route of the `blocklist` group below `/api/v1`.
+pub const BLOCKLIST_SETTINGS_PATH: &str = "/settings/blocklist";
+
 /// Route of the `anonymous-sites` group below `/api/v1`.
 pub const ANONYMOUS_SITE_SETTINGS_PATH: &str = "/settings/anonymous-sites";
 
@@ -1242,6 +1246,89 @@ pub async fn delete_provider_only(
 ) -> Response {
     let (parts, _body) = request.into_parts();
     resource::delete::<ProviderOnly>(&state, &parts, KIND, ProviderOnly::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `GET /api/v1/settings/blocklist`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/settings/blocklist",
+    tag = "settings",
+    operation_id = "getBlocklistSettings",
+    responses(
+        (status = 200, description = "How many entries the blocklist can have", body = Envelope<BlocklistLimits>,
+            headers(("ETag" = String, description = "Strong entity tag, for If-Match"))),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "The account or token lacks the permission admin:settings:read", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "Never written; the defaults apply (10 MB, 100 files and 30 days for a site, 100 sites and 1000 MB in all)", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn get_blocklist_settings(State(state): State<AppState>) -> Response {
+    resource::get::<BlocklistLimits>(&state, KIND, BlocklistLimits::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `PUT /api/v1/settings/blocklist`.
+#[utoipa::path(
+    put,
+    path = "/api/v1/settings/blocklist",
+    tag = "settings",
+    operation_id = "putBlocklistSettings",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Validate and report the diff, change nothing"),
+        ("managed" = Option<bool>, Query, description = "Set (true) or clear (false) the mark \"managed as code\" (meta.managed); without it the mark stays as it is"),
+        ("If-Match" = Option<String>, Header, description = "Write only if the current ETag matches"),
+        ("If-None-Match" = Option<String>, Header, description = "`*`: create only"),
+    ),
+    request_body(content = BlocklistLimits, description = "The full writable shape; a `meta` member is ignored"),
+    responses(
+        (status = 200, description = "Updated or unchanged (or a dry run)", body = WriteResult<BlocklistLimits>),
+        (status = 201, description = "Created", body = WriteResult<BlocklistLimits>),
+        (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 422, description = "Invalid fields, all of them listed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn put_blocklist_settings(
+    State(state): State<AppState>,
+    request: Request<Body>,
+) -> Response {
+    resource::put::<BlocklistLimits>(&state, request, KIND, BlocklistLimits::GROUP)
+        .await
+        .unwrap_or_else(IntoResponse::into_response)
+}
+
+/// `DELETE /api/v1/settings/blocklist` (reset to the defaults).
+#[utoipa::path(
+    delete,
+    path = "/api/v1/settings/blocklist",
+    tag = "settings",
+    operation_id = "deleteBlocklistSettings",
+    params(
+        ("dry_run" = Option<bool>, Query, description = "Report what would be deleted, change nothing"),
+        ("If-Match" = Option<String>, Header, description = "Delete only if the current ETag matches"),
+    ),
+    responses(
+        (status = 200, description = "Deleted (or a dry run)", body = WriteResult<BlocklistLimits>),
+        (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 403, description = "Authenticated, but the account or token lacks the permission admin:settings:write (docs/api/permissions.md)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 404, description = "Never written", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 412, description = "If-Match failed", body = ProblemBody, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn delete_blocklist_settings(
+    State(state): State<AppState>,
+    request: Request<Body>,
+) -> Response {
+    let (parts, _body) = request.into_parts();
+    resource::delete::<BlocklistLimits>(&state, &parts, KIND, BlocklistLimits::GROUP)
         .await
         .unwrap_or_else(IntoResponse::into_response)
 }

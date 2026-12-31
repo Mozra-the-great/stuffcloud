@@ -606,6 +606,9 @@ pub const PERSON_TOKEN: &str = "person_token";
 /// The rule name of a change that would take the last usable admin (ADR 0033).
 pub const LAST_ADMIN: &str = "last_admin";
 
+/// The rule name of a moderator who bans a moderator or an admin (ADR 0084).
+pub const BAN_ABOVE: &str = "ban_above";
+
 /// The rule name of a change of the role or the state of the account that asks for it (ADR 0033).
 pub const OWN_ACCOUNT: &str = "own_account";
 

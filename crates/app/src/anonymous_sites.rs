@@ -33,6 +33,7 @@ use utoipa::ToSchema;
 
 use crate::accounts::parse_body;
 use crate::auth::{KeyCaller, new_token, site_key_refused};
+use crate::content_check::admit_stored;
 use crate::hosting::site_limits;
 use crate::problem::{Problem, ProblemBody, ProblemKind};
 use crate::publisher::{Publisher, SiteRef, key_caller};
@@ -391,6 +392,13 @@ pub async fn delete_anonymous_site(
     .unwrap_or_else(IntoResponse::into_response)
 }
 
+/// Asks the blocklist about the site of the key, which may come back online ([`admit_stored`]).
+async fn admit_own(state: &AppState, parts: &Parts) -> Result<(), Problem> {
+    let key = key_caller(parts)?;
+    let site = run(state, move |db| Publisher::Key(key).find(db)).await?;
+    admit_stored(state, &site).await
+}
+
 /// Counts a change that has a pace.
 fn admit_change(state: &AppState, parts: &Parts) -> Result<(), Problem> {
     Publisher::Key(key_caller(parts)?).admit_write(state)
@@ -404,6 +412,7 @@ async fn lifetime_inner(state: &AppState, request: Request<Body>) -> Result<Resp
     let lifetime = request
         .chosen()
         .ok_or_else(|| Problem::internal(&"a checked lifetime is none"))?;
+    admit_own(state, &parts).await?;
     act(state, &parts, ctx, move |db, target, key, ctx| {
         db.set_lifetime(target, lifetime, SiteHolder::Key(key.site), ctx)
     })
@@ -429,7 +438,7 @@ async fn lifetime_inner(state: &AppState, request: Request<Body>) -> Result<Resp
         (status = 400, description = "Malformed body, header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "The key opens no site", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The zone takes no sites without an account any more, the request does not come from the local network, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The site was never published, or a moderator took it down (conflict)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The site was never published, or a moderator took it down (conflict), or it is offline and has something that is blocked (content-blocked)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 413, description = "Body too large", body = ProblemBody, content_type = "application/problem+json"),
         (status = 415, description = "Body is not JSON", body = ProblemBody, content_type = "application/problem+json"),
@@ -502,7 +511,7 @@ pub async fn take_anonymous_site_down(
         (status = 400, description = "Malformed header or query", body = ProblemBody, content_type = "application/problem+json"),
         (status = 401, description = "The key opens no site", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The zone takes no sites without an account any more, the request does not come from the local network, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The site was never published, its time is over, or a moderator took it down (conflict)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The site was never published, its time is over, or a moderator took it down (conflict), or it has something that is blocked (content-blocked)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 429, description = "Too many changes from this line or network in a short time; see Retry-After", body = ProblemBody, content_type = "application/problem+json"),
     ),
@@ -517,6 +526,9 @@ pub async fn put_anonymous_site_up(
         Ok(ctx) => ctx,
         Err(problem) => return problem.into_response(),
     };
+    if let Err(problem) = admit_own(&state, &parts).await {
+        return problem.into_response();
+    }
     act(&state, &parts, ctx, |db, target, key, ctx| {
         db.put_site_up(target, SiteHolder::Key(key.site), ctx)
     })

@@ -210,6 +210,23 @@ pub const TABLES: &[StoredTable] = &[
         ],
         rows: Some("created_by = ?1 OR email = (SELECT email FROM users WHERE id = ?1)"),
     },
+    // Work for the blocklist, normally for seconds: a site that a moderator blocked, or one that was deleted while reports waited.
+    StoredTable {
+        name: "judged_sites",
+        columns: &[
+            ("site_id", Internal),
+            ("case_id", Internal),
+            ("site_base", Internal),
+            ("name", Internal),
+            ("is_text", Internal),
+            ("reason", Others),
+            ("digests", Others),
+        ],
+        rows: Some(
+            "case_id IN (SELECT id FROM report_cases WHERE owner_id = ?1)
+                    OR site_id IN (SELECT id FROM sites WHERE owner_id = ?1)",
+        ),
+    },
     StoredTable {
         name: "oidc_identities",
         columns: &[
@@ -291,6 +308,8 @@ pub const TABLES: &[StoredTable] = &[
             ("handled_at", Others),
             ("taken_down", Others),
             ("note", Others),
+            ("banned_at", Others),
+            ("ban_reason", Others),
         ],
         rows: Some("owner_id = ?1"),
     },
@@ -384,7 +403,18 @@ pub const TABLES: &[StoredTable] = &[
     // The copy says it at the site.
     StoredTable {
         name: "site_blocks",
-        columns: &[("site_id", Internal), ("blocked_at", Shown)],
+        columns: &[
+            ("site_id", Internal),
+            ("blocked_at", Shown),
+            // What moderators say to each other.
+            ("note", Others),
+            ("message", Shown),
+            ("appeal_note", Others),
+            ("block_content", Internal),
+            // What the owner says.
+            ("appealed_at", Shown),
+            ("appeal", Shown),
+        ],
         rows: Some("site_id IN (SELECT id FROM sites WHERE owner_id = ?1)"),
     },
     StoredTable {
@@ -438,6 +468,9 @@ pub const TABLES: &[StoredTable] = &[
             ("owner_id", Internal),
             ("held_until", Shown),
             ("anonymous", Internal),
+            // Only in a row that is held for nobody.
+            ("case_id", Internal),
+            ("else_until", Internal),
         ],
         rows: Some("owner_id = ?1"),
     },

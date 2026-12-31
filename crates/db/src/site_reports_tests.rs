@@ -10,6 +10,7 @@ use stuffcloud_core::zone::{Domain, Zone};
 
 use super::*;
 use crate::routes::served;
+use crate::site_life::SiteStep;
 use crate::tests::{delete_site, files_gone, publish};
 use crate::{
     NameRelease, NewSite, PersonDeletion, SiteCreation, SiteFiles, SiteHost, SiteName, SiteOwner,
@@ -163,7 +164,7 @@ impl Scene {
             .handle_case(
                 case,
                 &Preconditions::default(),
-                (take_down, "seen"),
+                &request(take_down, "seen"),
                 &ctx(now, false),
             )
             .unwrap()
@@ -192,6 +193,21 @@ impl Scene {
             .map(|row| (row.action, row.kind, row.key))
             .collect()
     }
+}
+
+/// The answer to a report; its site may be published again under another name.
+fn request(take_down: bool, note: &str) -> HandleReportRequest {
+    HandleReportRequest {
+        take_down,
+        note: note.to_owned(),
+        block_content: false,
+        owner_message: String::new(),
+        delete_site: false,
+    }
+}
+
+fn blocked_at(site: &Site) -> Option<i64> {
+    site.blocked.as_ref().map(|blocked| blocked.at)
 }
 
 fn done(step: CaseStep) -> ReportCase {
@@ -368,12 +384,12 @@ fn a_block_keeps_a_site_offline_whatever_its_owner_does() {
     let shed = scene.site("shed");
     assert_eq!(scene.take(1, GARDEN), Taken::Kept);
     let before = scene.cases().remove(0).site.unwrap().0;
-    assert_eq!(before.blocked_at, None);
+    assert_eq!(blocked_at(&before), None);
     let case = done(scene.handle(1, true, NOW));
     assert!(case.handling.unwrap().taken_down);
     let site = case.site.unwrap().0;
     assert_eq!(
-        (site.blocked_at, site.state),
+        (blocked_at(&site), site.state),
         (Some(NOW), SiteState::Published)
     );
     assert_ne!(site.etag(), before.etag());
@@ -387,7 +403,7 @@ fn a_block_keeps_a_site_offline_whatever_its_owner_does() {
         .take_site_down(site.id, Whose::Account(scene.alice), &at)
         .unwrap();
     let up = scene.db.put_site_up(site.id, &owner, &at).unwrap();
-    assert!(matches!(up, SiteStep::Done(crate::Change::Updated, _)));
+    assert!(matches!(up, SiteStep::Done(Change::Updated, _)));
     publish(
         &scene.db,
         &org(),
@@ -399,7 +415,11 @@ fn a_block_keeps_a_site_offline_whatever_its_owner_does() {
     let blocked = |after, limit| {
         let page = scene
             .db
-            .blocked_sites(&BlockQuery { after, limit })
+            .blocked_sites(&BlockQuery {
+                appealed: None,
+                after,
+                limit,
+            })
             .unwrap();
         let ids: Vec<i64> = page.sites.iter().map(|(site, _owner)| site.id).collect();
         (ids, page.next)
@@ -413,19 +433,19 @@ fn a_block_keeps_a_site_offline_whatever_its_owner_does() {
     let release = |id: i64, dry_run| {
         scene
             .db
-            .release_site(id.into(), &ctx(NOW + 4, dry_run))
+            .remove_site_block(id, &Preconditions::default(), &ctx(NOW + 4, dry_run))
             .unwrap()
     };
     let released = |step| match step {
-        SiteStep::Done(crate::Change::Updated, site) => site.blocked_at,
+        BlockEnd::Ended(site) => blocked_at(&site),
         other => panic!("{other:?}"),
     };
     assert_eq!(released(release(site.id, true)), None);
     assert!(!scene.is_served("garden"));
     assert_eq!(released(release(site.id, false)), None);
     assert!(scene.is_served("garden") && !scene.is_served("shed"));
-    assert_eq!(release(site.id, false), SiteStep::NotFound);
-    assert_eq!(release(999, false), SiteStep::NotFound);
+    assert_eq!(release(site.id, false), BlockEnd::NotFound);
+    assert_eq!(release(999, false), BlockEnd::NotFound);
     let actions: Vec<String> = scene.log().into_iter().map(|row| row.0).collect();
     let only = |wanted: &str| actions.iter().filter(|action| *action == wanted).count();
     assert_eq!((only("site.blocked"), only("site.released")), (2, 1));
@@ -452,7 +472,7 @@ fn a_block_lasts_when_the_site_is_reported_again() {
     // A report that was on its way.
     assert_eq!(scene.take(2, GARDEN), Taken::Kept);
     let case = done(scene.handle(2, true, NOW + 9));
-    assert_eq!(case.site.unwrap().0.blocked_at, Some(NOW));
+    assert_eq!(blocked_at(&case.site.unwrap().0), Some(NOW));
     let blocks = scene
         .log()
         .into_iter()
@@ -467,10 +487,10 @@ fn a_dry_run_and_a_failed_precondition_change_nothing() {
     let none = Preconditions::default();
     let dry = scene
         .db
-        .handle_case(1, &none, (true, ""), &ctx(NOW, true))
+        .handle_case(1, &none, &request(true, ""), &ctx(NOW, true))
         .unwrap();
     let dry = done(dry);
-    assert_eq!(dry.site.unwrap().0.blocked_at, Some(NOW));
+    assert_eq!(blocked_at(&dry.site.unwrap().0), Some(NOW));
     assert!(dry.handling.unwrap().taken_down);
     assert!(scene.is_served("garden"));
     assert_eq!(scene.log(), []);
@@ -484,7 +504,7 @@ fn a_dry_run_and_a_failed_precondition_change_nothing() {
     let handle = |preconditions: &Preconditions| {
         scene
             .db
-            .handle_case(1, preconditions, (false, ""), &ctx(NOW, false))
+            .handle_case(1, preconditions, &request(false, ""), &ctx(NOW, false))
             .unwrap()
     };
     assert_eq!(handle(&tag(&seen)), CaseStep::PreconditionFailed);
@@ -512,7 +532,7 @@ fn a_block_is_an_answer_about_a_site() {
             .handle_case(
                 case,
                 &Preconditions::default(),
-                (take_down, ""),
+                &request(take_down, ""),
                 &ctx(NOW, dry_run),
             )
             .unwrap();
@@ -534,7 +554,7 @@ fn a_block_is_an_answer_about_a_site() {
     let release = |dry_run| {
         let _step = scene
             .db
-            .release_site(site.into(), &ctx(NOW, dry_run))
+            .remove_site_block(site, &Preconditions::default(), &ctx(NOW, dry_run))
             .unwrap();
     };
     assert_eq!(told(&|| release(true)), (0, 0));
@@ -551,7 +571,6 @@ fn a_case_outlasts_its_site_and_goes_with_the_account() {
     assert!(gone.is_some());
     let case = scene.cases().remove(0);
     assert_eq!((case.address.as_str(), &case.site), (GARDEN, &None));
-    assert_eq!(scene.handle(1, true, NOW), CaseStep::SiteGone);
     assert_eq!(scene.db.open_cases().unwrap(), 1);
     assert_eq!(scene.take(3, GARDEN), Taken::NoSite);
     scene.sql(&format!("DELETE FROM users WHERE id = {}", scene.alice));
@@ -619,7 +638,7 @@ const ENDS: [End; 7] = [
             .db
             .delete_unreadable_site(site.into(), &ctx(NOW, false))
             .unwrap();
-        assert!(matches!(gone, SiteStep::Done(crate::Change::Deleted, _)));
+        assert!(matches!(gone, SiteStep::Done(Change::Deleted, _)));
     }),
     ("never published", None, |scene, _site| {
         let limit = std::num::NonZeroU32::MIN;
@@ -645,7 +664,7 @@ impl Scene {
     fn end(&self, site: i64) {
         let whose = Whose::Account(self.alice);
         let gone = self.db.delete_site(site, whose, &ctx(NOW, false)).unwrap();
-        assert!(matches!(gone, SiteStep::Done(crate::Change::Deleted, _)));
+        assert!(matches!(gone, SiteStep::Done(Change::Deleted, _)));
     }
 }
 
@@ -743,7 +762,7 @@ fn a_released_site_and_a_closed_case_hold_nothing() {
     let _blocked = done(scene.handle(2, true, NOW));
     let _free = scene
         .db
-        .release_site(site.id.into(), &ctx(NOW, false))
+        .remove_site_block(site.id, &Preconditions::default(), &ctx(NOW, false))
         .unwrap();
     // A case about another site does not count.
     assert_eq!(scene.take(3, GARDEN), Taken::Kept);
@@ -841,7 +860,7 @@ fn handled_reports_take_no_place_of_open_ones() {
         .handle_case(
             4,
             &Preconditions::default(),
-            (false, ""),
+            &request(false, ""),
             &ctx(NOW + 2, true),
         )
         .unwrap();
@@ -958,4 +977,488 @@ crate::tests::database_proptest! {
             prop_assert!(case.last_at >= case.reports.iter().map(|one| one.reported_at).max().unwrap());
         }
     }
+}
+
+type Hold = (Option<i64>, i64, Option<i64>, Option<i64>);
+
+impl Scene {
+    /// For whom a name is held and until when, the case that it waits for, and until when it would be held without that.
+    fn hold(&self, name: &str) -> Option<Hold> {
+        let conn = self.db.lock().unwrap();
+        conn.query_row(
+            "SELECT owner_id, held_until, case_id, else_until FROM site_name_holds WHERE name = ?1",
+            [name],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()
+        .unwrap()
+    }
+
+    fn decide(&self, case: i64, request: &HandleReportRequest, now: i64) -> CaseStep {
+        self.db
+            .handle_case(case, &Preconditions::default(), request, &ctx(now, false))
+            .unwrap()
+    }
+
+    fn put_block(&self, site: i64, block: &SiteBlock, now: i64) -> BlockWrite {
+        self.db
+            .put_site_block(site, block, &Preconditions::default(), &ctx(now, false))
+            .unwrap()
+    }
+
+    fn actions(&self) -> Vec<String> {
+        self.log().into_iter().map(|row| row.0).collect()
+    }
+}
+
+fn block(note: &str, message: &str, block_content: bool) -> SiteBlock {
+    SiteBlock {
+        note: note.to_owned(),
+        message: message.to_owned(),
+        appeal_note: String::new(),
+        block_content,
+    }
+}
+
+/// `garden` was online long enough for its owner to keep the name, `shed` was not.
+#[test]
+fn a_name_that_only_a_report_held_goes_back_when_nothing_was_wrong() {
+    let scene = Scene::new();
+    let SiteCreation::Created { site: shed, .. } = scene.ask("shed", scene.alice, NOW) else {
+        panic!("refused");
+    };
+    let garden = scene.number("SELECT id FROM sites WHERE name = 'garden'");
+    assert_eq!(scene.take(1, GARDEN), Taken::Kept);
+    assert_eq!(scene.take(2, "shed.example.org"), Taken::Kept);
+    scene.end(garden);
+    scene.end(shed.id);
+    files_gone(&scene.db);
+    let until = NOW + HOLD;
+    assert_eq!(
+        scene.hold("garden"),
+        Some((None, until, Some(1), Some(until)))
+    );
+    assert_eq!(scene.hold("shed"), Some((None, until, Some(2), None)));
+
+    let _closed = done(scene.handle(1, false, NOW + 1));
+    assert_eq!(
+        scene.hold("garden"),
+        Some((Some(scene.alice), until, None, None))
+    );
+    let bob = scene.user("bob");
+    assert_eq!(scene.ask("garden", bob, NOW + 2), SiteCreation::NameTaken);
+    assert!(matches!(
+        scene.ask("garden", scene.alice, NOW + 2),
+        SiteCreation::Created { .. }
+    ));
+    assert!(scene.hold("shed").is_some());
+    let _closed = done(scene.handle(2, false, NOW + 1));
+    assert_eq!(scene.hold("shed"), None);
+    assert!(matches!(
+        scene.ask("shed", bob, NOW + 2),
+        SiteCreation::Created { .. }
+    ));
+}
+
+/// A decision that comes when the hold of the owner would be over frees the name for everybody.
+#[test]
+fn a_late_decision_gives_nothing_back() {
+    for (late, expected) in [(HOLD - 1, true), (HOLD, false)] {
+        let scene = Scene::new();
+        let garden = scene.number("SELECT id FROM sites WHERE name = 'garden'");
+        assert_eq!(scene.take(1, GARDEN), Taken::Kept);
+        scene.end(garden);
+        let _closed = done(scene.handle(1, false, NOW + late));
+        assert_eq!(scene.hold("garden").is_some(), expected);
+    }
+}
+
+#[test]
+fn a_deleted_site_is_taken_down_and_its_name_stays_held() {
+    let scene = Scene::new();
+    let garden = scene.number("SELECT id FROM sites WHERE name = 'garden'");
+    assert_eq!(scene.take(1, GARDEN), Taken::Kept);
+    scene.end(garden);
+    let case = done(scene.handle(1, true, NOW + 5));
+    assert!(case.site.is_none() && case.handling.unwrap().taken_down);
+    let hold = scene.hold("garden");
+    assert_eq!(hold, Some((None, NOW + 5 + HOLD, None, None)));
+    files_gone(&scene.db);
+    assert_eq!(
+        scene.ask("garden", scene.alice, NOW + 4 + HOLD),
+        SiteCreation::NameTaken
+    );
+}
+
+/// The name of a site that is blocked is held whatever comes of later reports about it.
+#[test]
+fn a_blocked_name_does_not_wait_for_a_case() {
+    let scene = Scene::new();
+    let garden = scene.number("SELECT id FROM sites WHERE name = 'garden'");
+    let _blocked = scene.put_block(garden, &block("a", "", false), NOW);
+    assert_eq!(scene.take(1, GARDEN), Taken::Kept);
+    scene.end(garden);
+    let held = Some((None, NOW + HOLD, None, None));
+    assert_eq!(scene.hold("garden"), held);
+    let _closed = done(scene.handle(1, false, NOW + 1));
+    assert_eq!(scene.hold("garden"), held);
+}
+
+/// Nobody holds more names than they may have sites by reporting their own.
+#[test]
+fn names_that_wait_for_a_moderator_count() {
+    let scene = Scene::new();
+    let used = |user: i64| {
+        let conn = scene.db.lock().unwrap();
+        crate::sites::names_of(&conn, user, None, NOW + 1).unwrap()
+    };
+    let SiteCreation::Created { site, .. } = scene.ask("shed", scene.alice, NOW) else {
+        panic!("refused");
+    };
+    assert_eq!(scene.take(1, "shed.example.org"), Taken::Kept);
+    assert_eq!(used(scene.alice), 2);
+    scene.end(site.id);
+    assert_eq!(used(scene.alice), 2);
+    assert_eq!(used(scene.user("bob")), 0);
+    let _down = done(scene.handle(1, true, NOW));
+    assert_eq!(used(scene.alice), 1);
+}
+
+#[test]
+fn a_reported_site_is_deleted_in_one_step() {
+    let scene = Scene::new();
+    assert_eq!(scene.take(1, GARDEN), Taken::Kept);
+    let delete = HandleReportRequest {
+        delete_site: true,
+        ..request(true, "a phishing page")
+    };
+    let case = done(scene.decide(1, &delete, NOW));
+    assert!(case.site.is_none());
+    assert_eq!(case.handling.unwrap().note, "a phishing page");
+    assert_eq!(scene.number("SELECT count(*) FROM sites"), 0);
+    assert_eq!(scene.number("SELECT count(*) FROM site_removals"), 1);
+    assert_eq!(scene.hold("garden"), Some((None, NOW + HOLD, None, None)));
+    assert_eq!(
+        scene.actions(),
+        ["site.blocked", "report.handled"],
+        "the deletion itself is `deleted`"
+    );
+    assert!(!scene.is_served("garden"));
+}
+
+#[test]
+fn a_block_by_hand_says_why_and_can_be_changed() {
+    let scene = Scene::new();
+    let garden = scene.number("SELECT id FROM sites WHERE name = 'garden'");
+    let first = block("a bank", "", false);
+    assert_eq!(scene.put_block(999, &first, NOW), BlockWrite::NotFound);
+    let BlockWrite::Written {
+        change,
+        previous,
+        site,
+    } = scene.put_block(garden, &first, NOW)
+    else {
+        panic!("not written");
+    };
+    assert_eq!((change, previous), (Change::Created, None));
+    assert_eq!(
+        site.blocked,
+        Some(Box::new(crate::SiteBlocked {
+            at: NOW,
+            block: first.clone(),
+            appeal: None,
+        }))
+    );
+    assert!(!scene.is_served("garden"));
+    let same = scene.put_block(garden, &first, NOW + 1);
+    assert!(matches!(
+        same,
+        BlockWrite::Written {
+            change: Change::Unchanged,
+            ..
+        }
+    ));
+
+    let second = SiteBlock {
+        message: "It asks for passwords.".to_owned(),
+        appeal_note: "Asked again by mail; it stays.".to_owned(),
+        ..first.clone()
+    };
+    let tag = |site: &Site| Preconditions {
+        if_match: Some(Condition::parse(&format!("\"{}\"", block_etag(site).unwrap())).unwrap()),
+        if_none_match: None,
+    };
+    let write = |preconditions: &Preconditions, dry_run| {
+        scene
+            .db
+            .put_site_block(garden, &second, preconditions, &ctx(NOW + 2, dry_run))
+            .unwrap()
+    };
+    assert!(matches!(
+        write(&tag(&site), true),
+        BlockWrite::Written {
+            change: Change::Updated,
+            ..
+        }
+    ));
+    let BlockWrite::Written {
+        previous,
+        site: changed,
+        ..
+    } = write(&tag(&site), false)
+    else {
+        panic!("not written");
+    };
+    assert_eq!(previous, Some(first));
+    let blocked = changed.blocked.clone().unwrap();
+    assert_eq!((blocked.at, blocked.block), (NOW, second.clone()));
+    assert_ne!(block_etag(&changed), block_etag(&site));
+    // The owner sees the message, so the site is another one.
+    assert_ne!(changed.etag(), site.etag());
+    assert_eq!(write(&tag(&site), false), BlockWrite::PreconditionFailed);
+    assert_eq!(
+        scene
+            .db
+            .remove_site_block(garden, &tag(&site), &ctx(NOW, false))
+            .unwrap(),
+        BlockEnd::PreconditionFailed
+    );
+    assert_eq!(scene.actions(), ["site.blocked", "site.block_changed"]);
+    let (read, owner) = scene.db.site_for_moderators(garden).unwrap().unwrap();
+    assert_eq!(
+        (read.etag(), owner.as_deref()),
+        (changed.etag(), Some("alice"))
+    );
+    assert_eq!(scene.db.site_for_moderators(999).unwrap(), None);
+    assert!(matches!(
+        scene
+            .db
+            .remove_site_block(garden, &tag(&changed), &ctx(NOW, false))
+            .unwrap(),
+        BlockEnd::Ended(_)
+    ));
+    assert_eq!(
+        block_etag(&scene.db.site_for_moderators(garden).unwrap().unwrap().0),
+        None
+    );
+}
+
+/// What only moderators read changes nothing for the owner.
+#[test]
+fn an_owner_sees_no_change_of_a_note() {
+    let scene = Scene::new();
+    let garden = scene.number("SELECT id FROM sites WHERE name = 'garden'");
+    let tag = |block: &SiteBlock| {
+        let _written = scene.put_block(garden, block, NOW);
+        scene
+            .db
+            .site_for_moderators(garden)
+            .unwrap()
+            .unwrap()
+            .0
+            .etag()
+    };
+    assert_eq!(tag(&block("a", "m", false)), tag(&block("b", "m", false)));
+    assert_ne!(tag(&block("b", "m", false)), tag(&block("b", "n", false)));
+}
+
+/// Another case about a site that is blocked adds to what was said, and takes nothing away.
+#[test]
+fn a_second_case_keeps_the_first_reason() {
+    let scene = Scene::new();
+    assert_eq!(scene.take(1, GARDEN), Taken::Kept);
+    let two_clicks = HandleReportRequest {
+        block_content: true,
+        ..request(true, " ")
+    };
+    let case = done(scene.decide(1, &two_clicks, NOW));
+    let said = |case: ReportCase| case.site.unwrap().0.blocked.unwrap().block;
+    assert_eq!(said(case), block("report 1", "", true));
+    assert_eq!(scene.take(2, GARDEN), Taken::Kept);
+    assert_eq!(
+        said(done(scene.handle(2, true, NOW))),
+        block("report 1", "", true)
+    );
+    assert_eq!(
+        scene.actions(),
+        ["site.blocked", "report.handled", "report.handled"]
+    );
+    assert_eq!(scene.take(3, GARDEN), Taken::Kept);
+    let with_message = HandleReportRequest {
+        owner_message: "Please write to us.".to_owned(),
+        ..request(true, "again")
+    };
+    assert_eq!(
+        said(done(scene.decide(3, &with_message, NOW))),
+        block("report 1", "Please write to us.", true)
+    );
+    assert_eq!(scene.take(4, GARDEN), Taken::Kept);
+    assert_eq!(
+        said(done(scene.handle(4, true, NOW))),
+        block("report 1", "Please write to us.", true)
+    );
+}
+
+#[test]
+fn a_ban_disables_the_account_and_keeps_its_reason() {
+    let scene = Scene::new();
+    assert_eq!(scene.take(1, GARDEN), Taken::Kept);
+    let ban = |id: i64, actor, own: Option<i64>, preconditions: &Preconditions, dry_run| {
+        scene
+            .db
+            .ban_owner(
+                id,
+                (actor, own),
+                "the third one",
+                preconditions,
+                &ctx(NOW, dry_run),
+            )
+            .unwrap()
+    };
+    let none = Preconditions::default();
+    let before = scene.cases().remove(0);
+    assert_eq!(
+        ban(9, Role::Moderator, None, &none, false),
+        BanStep::NotFound
+    );
+    assert_eq!(
+        ban(1, Role::User, None, &none, false),
+        BanStep::NotAllowed(Role::User)
+    );
+    assert!(matches!(
+        ban(1, Role::Moderator, Some(scene.alice), &none, false),
+        BanStep::Refused(why) if *why == PersonWrite::OwnAccount
+    ));
+    assert!(matches!(
+        ban(1, Role::Moderator, None, &none, true),
+        BanStep::Done(..)
+    ));
+    assert!(scene.is_served("garden") && scene.actions().is_empty());
+
+    let at = served();
+    let BanStep::Done(case, written) = ban(1, Role::Moderator, None, &none, false) else {
+        panic!("refused");
+    };
+    assert_eq!(served().answers - at.answers, 1);
+    assert_eq!(case.ban, Some((NOW, "the third one".to_owned())));
+    assert_eq!(scene.db.report_case(1).unwrap(), Some(*case.clone()));
+    assert_ne!(case.etag(), before.etag());
+    assert!(case.handling.is_none());
+    assert!(
+        matches!(*written, PersonWrite::Written { change: Change::Updated, sites, .. } if sites.offline == 1)
+    );
+    assert!(!scene.is_served("garden"));
+    assert_eq!(scene.actions(), ["report.owner_banned"]);
+    let old = Preconditions {
+        if_match: Some(Condition::parse(&format!("\"{}\"", before.etag())).unwrap()),
+        if_none_match: None,
+    };
+    assert_eq!(
+        ban(1, Role::Admin, None, &old, false),
+        BanStep::PreconditionFailed
+    );
+}
+
+#[test]
+fn whom_a_moderator_cannot_ban() {
+    let scene = Scene::new();
+    assert_eq!(scene.take(1, GARDEN), Taken::Kept);
+    let ban = |actor| {
+        scene
+            .db
+            .ban_owner(
+                1,
+                (actor, None),
+                "a",
+                &Preconditions::default(),
+                &ctx(NOW, true),
+            )
+            .unwrap()
+    };
+    for role in ["moderator", "admin"] {
+        scene.sql(&format!(
+            "UPDATE users SET role = '{role}' WHERE id = {}",
+            scene.alice
+        ));
+        assert_eq!(
+            ban(Role::Moderator),
+            BanStep::NotAllowed(Role::parse(role).unwrap())
+        );
+        assert!(matches!(ban(Role::Admin), BanStep::Done(..)));
+    }
+    scene.sql("UPDATE users SET kind = 'service', role = 'user' WHERE login = 'alice'");
+    assert!(matches!(
+        ban(Role::Admin),
+        BanStep::Refused(why) if *why == PersonWrite::ServiceAccount
+    ));
+    scene.sql("UPDATE report_cases SET owner_id = NULL");
+    assert_eq!(ban(Role::Admin), BanStep::NoOwner);
+}
+
+/// SF102: the owner says something against the block, once.
+#[test]
+fn an_appeal_is_there_once_for_each_block() {
+    let scene = Scene::new();
+    let garden = scene.number("SELECT id FROM sites WHERE name = 'garden'");
+    let alice = scene.number("SELECT owner_id FROM sites WHERE name = 'garden'");
+    let appeal = |whose, now, dry_run| {
+        scene
+            .db
+            .appeal_block(garden, whose, "It is mine.", &ctx(now, dry_run))
+            .unwrap()
+    };
+    let owner = Whose::Account(alice);
+    assert_eq!(
+        appeal(owner, NOW, false),
+        SiteStep::Refused(Refusal::NotBlocked)
+    );
+    let _blocked = scene.put_block(garden, &block("a", "", false), NOW);
+    let site = || scene.db.site_for_moderators(garden).unwrap().unwrap().0;
+    let before = site();
+    assert_eq!(
+        appeal(Whose::Account(alice + 1), NOW, false),
+        SiteStep::NotFound
+    );
+    assert!(matches!(
+        appeal(owner, NOW + 1, true),
+        SiteStep::Done(Change::Updated, _)
+    ));
+    assert_eq!(site(), before);
+    let SiteStep::Done(Change::Updated, after) = appeal(owner, NOW + 1, false) else {
+        panic!("not written");
+    };
+    assert_eq!(*after, site());
+    let said = Appeal {
+        at: NOW + 1,
+        text: "It is mine.".to_owned(),
+    };
+    assert_eq!(after.appeal(), Some(&said));
+    assert_ne!(after.etag(), before.etag());
+    assert_ne!(block_etag(&after), block_etag(&before));
+    assert_eq!(
+        appeal(Whose::Everybody, NOW + 2, false),
+        SiteStep::Refused(Refusal::Appealed)
+    );
+    let _changed = scene.put_block(garden, &block("b", "It stays.", false), NOW);
+    assert_eq!(site().appeal(), Some(&said));
+    assert_eq!(
+        scene.actions(),
+        ["site.blocked", "site.block_appealed", "site.block_changed"]
+    );
+    let listed = |appealed| {
+        let query = BlockQuery {
+            appealed,
+            ..BlockQuery::default()
+        };
+        scene.db.blocked_sites(&query).unwrap().sites.len()
+    };
+    assert_eq!([None, Some(true), Some(false)].map(listed), [1, 1, 0]);
+    let none = Preconditions::default();
+    let _ended = scene
+        .db
+        .remove_site_block(garden, &none, &ctx(NOW, false))
+        .unwrap();
+    let _again = scene.put_block(garden, &block("a", "", false), NOW);
+    assert_eq!(site().appeal(), None);
+    assert_eq!([None, Some(true), Some(false)].map(listed), [1, 0, 1]);
 }

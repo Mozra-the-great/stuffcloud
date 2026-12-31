@@ -204,6 +204,8 @@ fn the_privacy_page_was_written_for_these_tables() {
         // About the instance, not about a person.
         "instance_state",
         "invitations",
+        // Blocked sites whose files nobody has read yet.
+        "judged_sites",
         "oidc_identities",
         "passkeys",
         "password_resets",

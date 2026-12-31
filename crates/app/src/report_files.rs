@@ -63,12 +63,20 @@ pub struct Pass {
     pub stuck: usize,
 }
 
+/// The files that are still there after a pass.
+#[derive(Debug, Default)]
+struct Known {
+    /// Those that are dealt with and could not be deleted, so that no report counts twice.
+    done: HashSet<ReportId>,
+    /// Those that the database had no place for.
+    waiting: HashSet<ReportId>,
+}
+
 /// The directory of the reports.
 #[derive(Debug)]
 pub struct ReportFiles {
     directory: Option<PathBuf>,
-    /// Files that are dealt with and could not be deleted, so that no report counts twice.
-    done: Mutex<HashSet<ReportId>>,
+    known: Mutex<Known>,
     log: LogSampler,
 }
 
@@ -149,7 +157,7 @@ impl ReportFiles {
     pub fn new(directory: Option<PathBuf>) -> Self {
         Self {
             directory,
-            done: Mutex::default(),
+            known: Mutex::default(),
             log: LogSampler::new(LOG_INTERVAL),
         }
     }
@@ -189,16 +197,19 @@ impl ReportFiles {
             // There may be reports among the others.
             pass.stuck = 1;
         }
-        let mut done = self.done.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        let Known { done, waiting } = &mut *known;
         let ids: Vec<ReportId> = names
             .iter()
             .filter_map(|name| ReportId::of_file(name))
             .collect();
         let there: HashSet<ReportId> = ids.iter().copied().collect();
         done.retain(|id| there.contains(id));
-        // Those that stay every time must not take the places of the others.
+        waiting.retain(|id| there.contains(id));
+        // Those that stay every time must not take the places of the others: of one that is only counted, too.
         let (old, new): (Vec<_>, Vec<_>) = ids.into_iter().partition(|id| done.contains(id));
-        for id in new.into_iter().chain(old).take(FILES_PER_PASS) {
+        let (full, new): (Vec<_>, Vec<_>) = new.into_iter().partition(|id| waiting.contains(id));
+        for id in new.into_iter().chain(full).chain(old).take(FILES_PER_PASS) {
             let path = directory.join(id.file_name());
             if !done.contains(&id) {
                 match read(&path) {
@@ -209,6 +220,7 @@ impl ReportFiles {
                         if taken == Taken::Full {
                             // The directory fills up then, and visitors read that their report was not saved.
                             pass.stuck = pass.stuck.saturating_add(1);
+                            let _new = waiting.insert(id);
                             continue;
                         }
                         pass.taken = pass.taken.saturating_add(1);

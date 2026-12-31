@@ -97,6 +97,8 @@ rustix = { version = "1.1.6", default-features = false, features = ["fs", "std"]
 # DEFLATE for the archives that people send (#52, ADR 0065): pure Rust that forbids `unsafe`, one small dependency (adler2). The
 # format around it is read by core itself. Used only by crates/core.
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["block-boundary", "with-alloc"] }
+# Finds the texts of the blocklist in files of any size in linear time (#55, ADR 0084). It is in the tree already; used only by crates/core.
+memchr = "2.8.3"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting"] }

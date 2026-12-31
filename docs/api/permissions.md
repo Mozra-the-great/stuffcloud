@@ -86,13 +86,19 @@ tokens pass public routes only: every other one answers 403 `provider-login-requ
 | POST | `/api/v1/account/totp` | `account:write` with step-up | none | until locked |
 | POST | `/api/v1/account/totp/confirm` | session | 16 KiB | until locked |
 | GET | `/api/v1/admin/audit` | `admin:audit:read` | none | no |
+| GET | `/api/v1/admin/blocklist` | `admin:blocklist:read` | none | no |
+| DELETE | `/api/v1/admin/blocklist/sites/{site}` | `admin:blocklist:write` | none | no |
+| DELETE | `/api/v1/admin/blocklist/{entry}` | `admin:blocklist:write` | none | no |
+| GET | `/api/v1/admin/blocklist/{entry}` | `admin:blocklist:read` | none | no |
+| PUT | `/api/v1/admin/blocklist/{entry}` | `admin:blocklist:write` | 16 KiB | no |
 | GET | `/api/v1/admin/invitations` | `admin:users:read` | none | no |
 | POST | `/api/v1/admin/invitations` | `admin:users:write` | 16 KiB | no |
 | DELETE | `/api/v1/admin/invitations/{id}` | `admin:users:write` | none | no |
 | POST | `/api/v1/admin/pass-keys/replace` | `admin:zones:write` | none | no |
 | GET | `/api/v1/admin/reports` | `moderation:read` | none | no |
 | GET | `/api/v1/admin/reports/{id}` | `moderation:read` | none | no |
-| POST | `/api/v1/admin/reports/{id}/handle` | `moderation:write` | 16 KiB | no |
+| POST | `/api/v1/admin/reports/{id}/ban-owner` | `moderation:write` with step-up | 16 KiB | no |
+| POST | `/api/v1/admin/reports/{id}/handle` | `moderation:write` | 32 KiB | no |
 | GET | `/api/v1/admin/secrets` | `admin:settings:read` | none | no |
 | POST | `/api/v1/admin/secrets/rewrap` | `admin:settings:write` | none | no |
 | GET | `/api/v1/admin/service-accounts` | `admin:users:read` | none | no |
@@ -101,6 +107,8 @@ tokens pass public routes only: every other one answers 403 `provider-login-requ
 | PUT | `/api/v1/admin/service-accounts/{login}` | `admin:users:write`, with step-up for a session | 16 KiB | no |
 | GET | `/api/v1/admin/site-blocks` | `moderation:read` | none | no |
 | DELETE | `/api/v1/admin/site-blocks/{site}` | `moderation:write` | none | no |
+| GET | `/api/v1/admin/site-blocks/{site}` | `moderation:read` | none | no |
+| PUT | `/api/v1/admin/site-blocks/{site}` | `moderation:write` | 32 KiB | no |
 | GET | `/api/v1/admin/sites` | `admin:zones:read` | none | no |
 | DELETE | `/api/v1/admin/sites/{id}` | `admin:zones:write` | none | no |
 | GET | `/api/v1/admin/sites/{id}` | `admin:zones:read` | none | no |
@@ -172,6 +180,9 @@ tokens pass public routes only: every other one answers 403 `provider-login-requ
 | DELETE | `/api/v1/settings/archives` | `admin:settings:write` | none | no |
 | GET | `/api/v1/settings/archives` | `admin:settings:read` | none | no |
 | PUT | `/api/v1/settings/archives` | `admin:settings:write` | 16 KiB | no |
+| DELETE | `/api/v1/settings/blocklist` | `admin:settings:write` | none | no |
+| GET | `/api/v1/settings/blocklist` | `admin:settings:read` | none | no |
+| PUT | `/api/v1/settings/blocklist` | `admin:settings:write` | 16 KiB | no |
 | DELETE | `/api/v1/settings/legal` | `admin:settings:write` | none | no |
 | GET | `/api/v1/settings/legal` | public | none | yes |
 | PUT | `/api/v1/settings/legal` | `admin:settings:write` | 320 KiB | no |
@@ -213,6 +224,7 @@ tokens pass public routes only: every other one answers 403 `provider-login-requ
 | DELETE | `/api/v1/sites/{domain}/{name}` | `sites:write` with an account | none | no |
 | GET | `/api/v1/sites/{domain}/{name}` | `sites:read` | none | no |
 | PUT | `/api/v1/sites/{domain}/{name}` | `sites:write` with an account | 16 KiB | no |
+| POST | `/api/v1/sites/{domain}/{name}/appeal` | `sites:write` with an account | 16 KiB | no |
 | POST | `/api/v1/sites/{domain}/{name}/archive` | `sites:write` with an account | its own | no |
 | GET | `/api/v1/sites/{domain}/{name}/files` | `sites:read` | none | no |
 | PUT | `/api/v1/sites/{domain}/{name}/lifetime` | `sites:write` with an account | 16 KiB | no |

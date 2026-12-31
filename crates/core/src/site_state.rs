@@ -178,6 +178,10 @@ pub enum Refusal {
     NoText,
     /// The text can be read once, and what was asked for would show it a second time.
     ReadOnce,
+    /// No moderator blocks the site, so there is nothing to object to.
+    NotBlocked,
+    /// The owner has sent an appeal against this block already.
+    Appealed,
 }
 
 impl fmt::Display for Refusal {
@@ -189,6 +193,10 @@ impl fmt::Display for Refusal {
             Self::Filling => {
                 f.write_str("an archive is being unpacked into the new version; dropping the version stops that")
             }
+            Self::NotBlocked => f.write_str("no moderator has blocked the site"),
+            Self::Appealed => f.write_str(
+                "there is an appeal against this block already, and a moderator can read it",
+            ),
             Self::NotPublishing => f.write_str("no publish of the site has begun"),
             Self::NeverPublished => f.write_str("the site was never published"),
             Self::NeedsEnd => f.write_str("the site needs a new end"),

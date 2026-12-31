@@ -44,8 +44,9 @@
 //!   (H-03, ADR 0050).
 //! - [`site_passwords`]: the password of a site (H-04); [`edge_file`]: the file that tells `edge` about it (ADR 0063);
 //!   [`text_reads`]: texts that can be read once, and the marks of `edge` that say that one was (#53, ADR 0074).
-//! - [`report_files`]: takes over what `edge` leaves about reported sites; [`reports`]: the queue of the moderators and the
-//!   blocked sites (H-11, #55, ADR 0082).
+//! - [`report_files`]: takes over what `edge` leaves about reported sites; [`reports`]: the queue of the moderators and the ban
+//!   of an owner; [`site_blocks`]: the blocked sites; [`blocklist`]: what no site may have, which `content_check` asks about everything that goes
+//!   online (H-11, #55, ADR 0082 and 0084).
 //! - [`sampler`]: the rate limit of log lines a client can trigger (refused cross-site requests).
 //! - [`problem`]: RFC 9457 problem details, the only error format.
 //! - [`health`], [`metrics`], [`telemetry`]: probes, Prometheus metrics, structured logs
@@ -70,10 +71,12 @@ pub mod anonymous_sites;
 mod archive_trial;
 pub mod audit_api;
 pub mod auth;
+pub mod blocklist;
 pub mod bootstrap;
 pub mod ceremonies;
 pub mod cli;
 mod cli_audit;
+mod cli_blocklist;
 mod cli_identities;
 mod cli_invitations;
 mod cli_limits;
@@ -87,6 +90,7 @@ mod cli_user;
 mod cli_zones;
 pub mod config;
 pub mod connections;
+mod content_check;
 pub mod edge_file;
 pub mod edit_links;
 pub mod health;
@@ -128,6 +132,7 @@ pub mod settings;
 pub mod sign_in_changes;
 pub mod single_sign_on;
 pub mod site_archive;
+pub mod site_blocks;
 pub mod site_conversions;
 pub mod site_files;
 pub mod site_passwords;

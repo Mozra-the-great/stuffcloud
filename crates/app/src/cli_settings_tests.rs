@@ -310,7 +310,7 @@ fn an_unknown_group_is_named() {
     for args in [&["get", "tool"][..], &["put", "tool"], &["delete", "tool"]] {
         assert_eq!(
             failure(args, &MapEnvironment::default(), ""),
-            "\"tool\" is not a settings group (anonymous-sites, appearance, archives, legal, lifetimes, oidc, provider-only, quotas, reserved-names, second-factor, signup, smtp, texts, tokens, tools)"
+            "\"tool\" is not a settings group (anonymous-sites, appearance, archives, blocklist, legal, lifetimes, oidc, provider-only, quotas, reserved-names, second-factor, signup, smtp, texts, tokens, tools)"
         );
     }
 }

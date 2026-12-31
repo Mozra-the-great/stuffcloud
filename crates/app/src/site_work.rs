@@ -24,6 +24,7 @@ use stuffcloud_db::{
 use stuffcloud_storage::{DraftId, KeyError, SiteKey, StorageBackend, StorageError, StoreId, Tree};
 use tokio::task::JoinHandle;
 
+use crate::content_check::{blocklist, content_blocked, has_blocked, settle_content};
 use crate::hosting::{Store, noted, site_limits, storage_problem};
 use crate::problem::{Problem, ProblemKind};
 use crate::site_texts::{drop_lost_texts, rewrite_texts};
@@ -254,8 +255,34 @@ impl Place {
     }
 }
 
+/// Ends a publish that cannot be done. `is_blocked`: because of its content.
+async fn give_up(
+    state: &AppState,
+    site: &Site,
+    draft: &str,
+    is_blocked: bool,
+) -> Result<(), Problem> {
+    let (id, version, whole) = (site.id, draft.to_owned(), site.has_whole_version());
+    let ctx = by_itself(state.now_millis());
+    state
+        .db(move |db| {
+            if is_blocked {
+                db.note_refused_content(id, &ctx)?;
+            }
+            let _failed = db.fail_publish(id, &version, &ctx)?;
+            // Nobody can publish the version of a text or of a conversion once more: the next request makes a new one.
+            if whole {
+                let _dropped = db.drop_version(id, &version, Whose::Everybody, &ctx)?;
+            }
+            Ok(())
+        })
+        .await
+}
+
 /// Carries out a publish that the database has begun: in the store, then in the database. Whoever calls this holds the place
 /// of the site ([`crate::hosting::Hosting::begin_publish`]) and is not the task of a request, which can be dropped.
+///
+/// Every new content of a site comes through here, so this is where the blocklist is asked ([`crate::content_check`]).
 ///
 /// The answer to the caller is that of [`Database::finish_publish`]. After an error of the disk the publish stays begun and the
 /// store keeper repeats it.
@@ -273,13 +300,30 @@ pub(crate) async fn carry_out(
     } else {
         site_limits(&state.db(move |db| db.quotas_for(owner)).await?)
     };
-    let published = match files.publish(&place.draft, &place.site, limits).await {
-        Ok(published) => Ok(published.usage),
-        // It is done already: the database notes a publish only while the store has the draft.
-        Err(StorageError::DraftNotFound) => files.usage(&Tree::Site(place.site)).await,
+    let (id, version) = (site.id, draft.to_owned());
+    // Nobody changes the version any more. What the app writes again itself was asked about when it was new.
+    let checked = if site.version.as_ref().is_some_and(SiteVersion::is_rewrite) {
+        Ok(false)
+    } else {
+        settle_content(state).await?;
+        let list = blocklist(state).await?;
+        has_blocked(files, &Tree::Draft(place.draft.clone()), &list).await
+    };
+    let published = match checked {
+        Ok(true) => {
+            give_up(state, site, draft, true).await?;
+            return Err(content_blocked());
+        }
+        Ok(false) | Err(StorageError::DraftNotFound) => {
+            match files.publish(&place.draft, &place.site, limits).await {
+                Ok(published) => Ok(published.usage),
+                // It is done already: the database notes a publish only while the store has the draft.
+                Err(StorageError::DraftNotFound) => files.usage(&Tree::Site(place.site)).await,
+                Err(error) => Err(error),
+            }
+        }
         Err(error) => Err(error),
     };
-    let (id, version) = (site.id, draft.to_owned());
     match published {
         Ok(usage) => {
             let now = state.now_millis();
@@ -294,19 +338,7 @@ pub(crate) async fn carry_out(
             | StorageError::Missing { .. }),
         ) => {
             state.hosting().note_failure("publishing a site", &error);
-            let now = state.now_millis();
-            let whole = site.has_whole_version();
-            let _failed = state
-                .db(move |db| {
-                    let failed = db.fail_publish(id, &version, &by_itself(now))?;
-                    // Nobody can publish the version of a text or of a conversion once more: the next request makes a new one.
-                    if whole {
-                        db.drop_version(id, &version, Whose::Everybody, &by_itself(now))
-                    } else {
-                        Ok(failed)
-                    }
-                })
-                .await?;
+            give_up(state, site, draft, false).await?;
             Err(storage_problem(&error, &limits))
         }
         // Neither the draft nor the site is there. Either the site was deleted meanwhile, or its files were lost.
@@ -385,6 +417,8 @@ async fn remove(files: &dyn StorageBackend, removal: &SiteRemoval) -> Result<(),
 /// must not hold up what the store keeper does besides.
 async fn remove_files(state: &AppState, files: &dyn StorageBackend) -> Result<(), Problem> {
     let newest = state.db(Database::last_site_removal).await?;
+    // Some of them have to be read before they go. Those of a later deletion stay for the next pass.
+    settle_content(state).await?;
     let mut after = 0;
     loop {
         let removals = state

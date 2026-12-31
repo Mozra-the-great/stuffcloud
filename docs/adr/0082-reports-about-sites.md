@@ -82,3 +82,14 @@
 ## Links
 
 - SPEC 4, 8.6, 16.6; [hosting.md](../security/hosting.md) HT-05, HT-12, HT-13, D3, D4; issue #55
+
+## Addendum (2026-12-31): part 2
+
+[ADR 0084](0084-moderation-and-blocklist.md) builds part 2 without the preview, and says more exactly or changes what stands above:
+
+- **Decision 7:** the reports of a pass of `app` that find no place go to its end, so a full table does not hold up the reports about other sites behind them.
+- **Decision 8:** "nobody closes a report unread" holds for the reports that are kept. One that is only counted (decision 7) does not change the entity tag. Its reason is on the page, with the number.
+- **Decision 9 and the consequences:** a name that is held only because reports wait is given back when a moderator closes them without a measure, and counts for the limit of sites of the account until then.
+- **Decision 10:** the owner reads a message when the moderator writes one, and can answer with an appeal. An owner who deletes the site and asks for the name again finds out that something was the matter with it. Every deletion says the same about the name.
+- **Decision 15:** to delete the site is a field of the answer. To ban its owner is a request of its own, because it needs a new proof of who asks.
+- **Decision 16:** the blocklist has texts too, and the hashes of a site that is taken down are added unless the moderator switches that off.

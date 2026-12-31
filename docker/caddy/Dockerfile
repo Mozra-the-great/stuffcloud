@@ -8,7 +8,7 @@
 # compose service adds the read-only root filesystem, `cap_drop: ALL` and `no-new-privileges`.
 
 # ── Stage 1: build the web app (Node and pnpm are not part of the final image) ─────────────
-FROM node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7 AS web-build
+FROM node:24.24.0-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6 AS web-build
 
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     CI=true

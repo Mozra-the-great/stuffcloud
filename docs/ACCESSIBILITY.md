@@ -157,8 +157,9 @@ key (WCAG 2.1.4); the one global shortcut uses a modifier.
   is a step with a heading that takes the focus, also when the answer was lost. An admin deletes a person with the same step.
 - **Storage of the own sites** (`/account/usage`): the limits are a description list, the sites a table that becomes cards on a phone. Turning a page moves
   the focus to the heading of the list, which names the page. `/admin/usage` does the same, and the buttons of its rows name the account.
-- **Reports about sites** (`/admin/reports`): the three lists are buttons that say which one is pressed; they keep the focus, and what is below them changes. A case and each question
-  is a step with a heading that takes the focus, and the buttons of a row name the site. The words of a visitor have `dir="auto"`, keep their lines and are never a link. When a report
+- **An own site that is blocked** (a step of `/account/usage`): the button of the row names the site, the heading takes the focus, and so does the field of the appeal when something is wrong with it.
+- **Reports about sites** (`/admin/reports`): the four lists are buttons that say which one is pressed; they keep the focus, and what is below them changes. A case and each question
+  is a step with a heading that takes the focus, and the buttons of a row name the site. The words of a visitor and of the owner of a site have `dir="auto"`, keep their lines and are never a link. A text that is wrong gets the focus, also when the question before a measure was open. When a report
   came meanwhile, the alert region says so, the case is shown anew and the note stays.
 - **Upload to a site** (`/account/upload`): a button each for files and for a folder does what dropping does. Each step (the choice, the upload under way, the version that waits, the
   end) has a heading that takes the focus. A status region says what is being done, once for each part and not for each percent, which the progress bar has; what went wrong is in the

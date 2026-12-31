@@ -47,6 +47,7 @@ SQLite (rusqlite, WAL).
 ## Hosting (`src/`)
 
 - `app_addresses.rs`: the hold of former addresses of the app
+- `blocklist.rs`: the blocklist, the sites whose files have to be read for it; ADR 0084
 - `edit_links.rs`: the edit links of texts, hashed, and which text one opens; ADR 0069
 - `held_names.rs`: the held names for an admin
 - `hosting_periods.rs`: compares who may host with the rows of the sites, ends the seven days, the mails about it; ADR
@@ -59,7 +60,7 @@ SQLite (rusqlite, WAL).
 - `site_passwords.rs`: the hash of the password of a site, what `edge` is told, the marks of its file; ADR 0063
 - `site_reads.rs`: which texts were read that could be read once, when their files go, which file of `edge` is ours; ADR
   0074
-- `site_reports.rs`: the reports about sites as cases, what came of them, the block of a site; ADR 0082
+- `site_reports.rs`: the reports about sites as cases, what came of them, the block of a site and the appeal; ADR 0082, ADR 0084
 - `site_texts.rs`: which sites are texts, the version of one, which pages are old; ADR 0067
 - `sites.rs`: names, visibility and holds of sites, names per account; ADR 0047
 - `zones.rs`: zones and what a write would strand

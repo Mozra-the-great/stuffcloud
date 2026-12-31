@@ -13,6 +13,7 @@ Before others use the server:
 
 - [ ] Read `/privacy` in both languages and check that it fits your set-up.
 - [ ] Fill in who runs the server, and an address for reports of misuse that somebody reads.
+- [ ] If the internet can open sites here: decide who deals with reports, and say on the imprint how long that takes at the most ([EDGE.md](EDGE.md#dealing-with-them)).
 - [ ] Write the additions to the privacy page, in German and English, about what stuffcloud cannot know:
   - [ ] the log of the reverse proxy: does it have IP addresses, and how long is it kept? Shorten or switch it off if you do not
         need it. The Caddyfile of stuffcloud is only an example here;

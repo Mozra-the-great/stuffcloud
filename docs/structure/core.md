@@ -15,8 +15,8 @@ Domain types and validation, API building blocks. No I/O.
 - `hosting.rs`: zone rules, `may_host`
 - `hosting_period.rs`: the seven days a site stays online after its owner lost the right to host it; ADR 0078
 - `lifetime.rs`: how long a site may last, the settings group `lifetimes`
-- `moderation.rs`: what a moderator sends about reported sites: the queries, the answer to a report, a block, an appeal; ADR 0082,
-  ADR 0084
+- `moderation.rs`: what a moderator sends about reported sites: the queries, the answer to a report, a block, an
+  appeal; ADR 0082, ADR 0084
 - `password_form.rs`: the form for the password of a site; ADR 0060
 - `path.rs`: `SafeRelPath`, the relative path of a file in a site
 - `platform_page.rs`: the pages of stuffcloud on a site address, sent by Caddy and `edge`

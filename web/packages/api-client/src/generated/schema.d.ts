@@ -10350,7 +10350,7 @@ export interface operations {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description The site was never published (conflict), or it is offline and has something that is blocked (content-blocked) */
+            /** @description The site was never published (conflict) */
             readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;

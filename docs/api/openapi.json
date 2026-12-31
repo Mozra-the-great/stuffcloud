@@ -4878,7 +4878,7 @@
             }
           },
           "409": {
-            "description": "The site was never published (conflict), or it is offline and has something that is blocked (content-blocked)",
+            "description": "The site was never published (conflict)",
             "content": {
               "application/problem+json": {
                 "schema": {

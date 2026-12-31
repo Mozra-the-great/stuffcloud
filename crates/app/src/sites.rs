@@ -1608,7 +1608,7 @@ pub async fn delete_any_site(
         (status = 401, description = "Not authenticated", body = ProblemBody, content_type = "application/problem+json"),
         (status = 403, description = "The account or token lacks the permission admin:zones:write, or the Origin or CSRF check failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 404, description = "No such site", body = ProblemBody, content_type = "application/problem+json"),
-        (status = 409, description = "The site was never published (conflict), or it is offline and has something that is blocked (content-blocked)", body = ProblemBody, content_type = "application/problem+json"),
+        (status = 409, description = "The site was never published (conflict)", body = ProblemBody, content_type = "application/problem+json"),
         (status = 412, description = "If-Match / If-None-Match failed", body = ProblemBody, content_type = "application/problem+json"),
         (status = 500, description = "What the database has of the site cannot be read (unreadable-document), so it is not served anyway; it can still be deleted", body = ProblemBody, content_type = "application/problem+json"),
     ),

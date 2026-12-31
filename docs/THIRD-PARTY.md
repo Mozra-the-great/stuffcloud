@@ -155,7 +155,7 @@ come from neither package manager are in
 | kbkdf | 0.1.0-rc.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/kbkdf/0.1.0-rc.1) |
 | lazy_static | 1.5.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/lazy_static/1.5.1) |
 | lettre | 0.11.26 | MIT | [crates.io](https://crates.io/crates/lettre/0.11.26) |
-| libc | 0.2.191 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/libc/0.2.191) |
+| libc | 0.2.192 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/libc/0.2.192) |
 | libsqlite3-sys | 0.41.0 | MIT | [crates.io](https://crates.io/crates/libsqlite3-sys/0.41.0) |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/linux-raw-sys/0.12.1) |
 | litemap | 0.8.3 | Unicode-3.0 | [crates.io](https://crates.io/crates/litemap/0.8.3) |
@@ -220,7 +220,7 @@ come from neither package manager are in
 | rusqlite | 0.44.0 | MIT | [crates.io](https://crates.io/crates/rusqlite/0.44.0) |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/rustc_version/0.4.1) |
 | rusticata-macros | 4.1.0 | MIT/Apache-2.0 | [crates.io](https://crates.io/crates/rusticata-macros/4.1.0) |
-| rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/rustix/1.1.6) |
+| rustix | 1.1.7 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/rustix/1.1.7) |
 | rustix-linux-procfs | 0.1.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/rustix-linux-procfs/0.1.1) |
 | rustls | 0.23.49 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls/0.23.49) |
 | rustls-native-certs | 0.8.5 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls-native-certs/0.8.5) |
@@ -266,9 +266,9 @@ come from neither package manager are in
 | synstructure | 0.13.2 | MIT | [crates.io](https://crates.io/crates/synstructure/0.13.2) |
 | synstructure | 0.14.0 | MIT | [crates.io](https://crates.io/crates/synstructure/0.14.0) |
 | thiserror | 1.0.69 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/thiserror/1.0.69) |
-| thiserror | 2.0.21 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/thiserror/2.0.21) |
+| thiserror | 2.0.27 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/thiserror/2.0.27) |
 | thiserror-impl | 1.0.69 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/thiserror-impl/1.0.69) |
-| thiserror-impl | 2.0.21 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/thiserror-impl/2.0.21) |
+| thiserror-impl | 2.0.27 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/thiserror-impl/2.0.27) |
 | thread_local | 1.1.10 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/thread_local/1.1.10) |
 | time | 0.3.55 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/time/0.3.55) |
 | time-core | 0.1.9 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/time-core/0.1.9) |

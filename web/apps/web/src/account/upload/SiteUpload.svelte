@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { Button, FileDrop, Progress, StatusMessage } from '@mozra-the-great/kern';
+  import { Button, Progress, StatusMessage } from '@mozra-the-great/kern';
   import { onMount, tick } from 'svelte';
   import { t, type UploadKey } from '../../i18n/pages/upload.ts';
   import { amountText } from '../amount.ts';
   import type { SessionStore } from '../session.ts';
   import type { Files } from '../usage/usage.ts';
-  import { entriesOf, readDrop, selectionOf } from './picked.ts';
+  import { readDrop, type Selection } from './picked.ts';
+  import PickFiles from './PickFiles.svelte';
   import { createBundleRunner } from './runner.ts';
   import { SiteUpload, type Phase } from './site-upload.svelte.ts';
   import type { Target } from './site.ts';
@@ -14,8 +15,6 @@
   /**
    * A folder, files or an archive as the new version of one site, and its publication (#52). It knows nothing of the page it is
    * on, so the way to a new site (#58) can take it in. For another site it has to be made anew (`{#key}`).
-   *
-   * `FileDrop` knows no folders, so their part of it is here, waiting for kern#273.
    */
   interface Props {
     session: SessionStore;
@@ -35,9 +34,6 @@
   // svelte-ignore state_referenced_locally
   const upload = new SiteUpload({ session, target, most, ratio, runner, onsignedout });
   let heading: HTMLElement | undefined = $state();
-  let folder: HTMLInputElement | undefined = $state();
-  /** A drop is being handled whose files come from its entries, which know the folders. Without entries `FileDrop` has the files. */
-  let dropping = false;
   let walking = $state(false);
 
   /** The steps of the page: each has its heading, which takes the focus when the step begins. */
@@ -102,62 +98,17 @@
   <h2 tabindex="-1" bind:this={heading}>{t(TITLES[step], { site: target.address })}</h2>
   {#if step === 'choosing'}
     <p>{t('upload.needs', { size: amountText(most.bytes), files: most.files })}</p>
-    <div
-      class="pick"
-      role="presentation"
-      ondropcapture={(event: DragEvent) => {
-        const entries = entriesOf(event.dataTransfer?.items ?? []);
-        dropping = entries.length > 0;
-        if (dropping && !busy) {
-          void go(() => drop(entries));
-        }
-      }}
-      ondrop={() => {
-        dropping = false;
-      }}
+    <PickFiles
+      disabled={busy}
+      onselect={(selection: Selection) => void go(() => upload.start(selection))}
+      ondropped={(entries: readonly FileSystemEntry[]) => void go(() => drop(entries))}
     >
-      <FileDrop
-        mode="dispatch"
-        multiple
-        rejectMessages={false}
-        statusLabel=""
-        dropLabel={t('upload.drop')}
-        buttonLabel={t('upload.pickFiles')}
-        disabled={busy}
-        onfiles={(files) => {
-          if (!dropping) {
-            void go(() => upload.start(selectionOf(files)));
-          }
-        }}
-      />
-    </div>
-    <div class="actions">
-      <Button variant="secondary" disabled={busy} onclick={() => folder?.click()}>
-        {t('upload.pickFolder')}
-      </Button>
       {#if upload.archive !== undefined}
         <Button disabled={busy} onclick={() => void go(() => upload.again())}>
           {t('upload.again')}
         </Button>
       {/if}
-      <input
-        bind:this={folder}
-        type="file"
-        webkitdirectory
-        multiple
-        hidden
-        data-folder
-        onchange={(event) => {
-          const input = event.currentTarget;
-          const files = [...(input.files ?? [])];
-          // The same folder can be picked again.
-          input.value = '';
-          if (files.length > 0) {
-            void go(() => upload.start(selectionOf(files)));
-          }
-        }}
-      />
-    </div>
+    </PickFiles>
   {:else if step === 'under-way'}
     <Progress
       value={upload.share}

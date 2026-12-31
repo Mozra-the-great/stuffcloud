@@ -1,6 +1,7 @@
 import {
   ACCOUNT_PATH,
   ADMIN_PATH,
+  ANONYMOUS_PATH,
   DATA_PATH,
   EDIT_PATH,
   LINKS_PATH,
@@ -105,6 +106,11 @@ export function buildRoutes(
         load: () => import('../account/texts/Texts.svelte'),
       },
       { id: 'edit', path: EDIT_PATH, load: () => import('../account/texts/Edit.svelte') },
+      {
+        id: 'anonymous',
+        path: ANONYMOUS_PATH,
+        load: () => import('../account/anonymous/Anonymous.svelte'),
+      },
       { id: 'admin', path: ADMIN_PATH, load: loadAdmin },
       { id: 'admin-page', path: `${ADMIN_PATH}/:page`, load: loadAdmin },
       {

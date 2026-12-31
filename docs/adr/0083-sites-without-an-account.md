@@ -63,7 +63,7 @@
 
 ## Open points
 
-The owner has decided that all three come. The first two are there ([ADR 0085](0085-local-networks-and-texts-without-an-account.md)):
+The owner has decided that all three come. They are there ([ADR 0085](0085-local-networks-and-texts-without-an-account.md) and its addendum):
 
 - A setting in which admins enter their own networks that count as local, for clients with a global IPv6 address or one of `100.64.0.0/10`.
 - Texts without an account (SPEC 8.1), written with the key of the site.

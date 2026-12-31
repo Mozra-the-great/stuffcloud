@@ -730,6 +730,7 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       '/account/upload',
       '/account/texts',
       '/edit',
+      '/upload',
       '/admin',
       '/admin/users',
       '/admin/sign-up',
@@ -900,6 +901,24 @@ describe('the exemption for the account pages (#141, ADR 0028)', () => {
       `${ORIGIN}/api/v1/account?files=true`,
     ]) {
       expect(check(call({ page, url: other })), other).toEqual(strict);
+    }
+  });
+
+  it('lets the page without an account say how long a text is there, and nothing else', () => {
+    const url = `${ORIGIN}/api/v1/anonymous-site/text`;
+    const page = `${ORIGIN}/upload`;
+    for (const lifetime of ['1h', '1d', '7d', '30d']) {
+      expect(check(call({ url: `${url}?lifetime=${lifetime}`, method: 'PUT', page }))).toEqual([]);
+    }
+    for (const wrong of [
+      { url: `${url}?lifetime=2d`, method: 'PUT', page },
+      { url: `${url}?lifetime=1d&x=1`, method: 'PUT', page },
+      { url: `${url}?x=?lifetime=1d`, method: 'PUT', page },
+      { url: `${url}?lifetime=1d`, method: 'POST', page },
+      { url: `${url}/x?lifetime=1d`, method: 'PUT', page },
+      { url: `${url}?lifetime=1d`, method: 'PUT', page: `${ORIGIN}/account/upload` },
+    ]) {
+      expect(check(call(wrong)), wrong.url).not.toEqual([]);
     }
   });
 

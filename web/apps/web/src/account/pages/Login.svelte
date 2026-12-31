@@ -10,7 +10,7 @@
   import type { PasskeyTrouble } from '../ceremony.ts';
   import { failureText } from '../failure.ts';
   import { keepingFocus } from '../focus.ts';
-  import { readFeatures, signupMode } from '../offers.ts';
+  import { hostsAnonymously, readFeatures, signupMode } from '../offers.ts';
   import { passkeyText } from '../passkey-text.ts';
   import { signInWithPasskey, type PasskeySignInResult } from '../passkey.ts';
   import PasskeyOffer from '../PasskeyOffer.svelte';
@@ -18,7 +18,7 @@
   import ProviderOffer from '../provider/ProviderOffer.svelte';
   import { keepTrip } from '../provider/trip.ts';
   import { pathAfterSignIn } from '../factor-needed/path.ts';
-  import { REGISTER_PATH, RESET_PATH, returnPath } from '../paths.ts';
+  import { ANONYMOUS_PATH, REGISTER_PATH, RESET_PATH, returnPath } from '../paths.ts';
   import {
     loginOf,
     sharedSession,
@@ -51,6 +51,8 @@
   /** The passkey prompt that is waited for: whatever else the visitor does closes it. */
   let prompt = $state.raw<AbortController | undefined>();
   let signup = $state(false);
+  /** Whether this visitor can host without an account (#54). */
+  let anonymous = $state(false);
   /** What the way through a provider is called; without an answer it is not offered. */
   let provider = $state<string | undefined>();
   /** The address at the provider is waited for; whatever else the visitor does keeps them here. */
@@ -114,6 +116,9 @@
     // Only an instance that is open to everybody has the link: an invitation is a link of its own.
     void signupMode(session).then((mode) => {
       signup = mode === 'open';
+    });
+    void hostsAnonymously(session).then((can) => {
+      anonymous = can;
     });
     void readFeatures(session).then((features) => {
       passkeys = features?.passkeys === true;
@@ -305,6 +310,9 @@
         <li><a href={RESET_PATH}>{t('login.forgot')}</a></li>
         {#if signup}
           <li><a href={REGISTER_PATH}>{t('login.register')}</a></li>
+        {/if}
+        {#if anonymous}
+          <li><a href={ANONYMOUS_PATH}>{t('login.anonymous')}</a></li>
         {/if}
       </ul>
     {/if}

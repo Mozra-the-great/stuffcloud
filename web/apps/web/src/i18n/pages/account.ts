@@ -86,6 +86,7 @@ export const en = {
   'account.signOutRefused': 'The server refused the request. You are still signed in.',
   'login.forgot': 'Forgot your password?',
   'login.register': 'Create an account',
+  'login.anonymous': 'Upload without an account',
   'register.title': 'Create an account',
   'register.checking': 'Checking whether you can register here',
   'register.inviteOnly':
@@ -357,6 +358,7 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'account.signOutRefused': 'Der Server hat die Anfrage abgelehnt. Du bist noch angemeldet.',
   'login.forgot': 'Passwort vergessen?',
   'login.register': 'Konto anlegen',
+  'login.anonymous': 'Hochladen ohne Konto',
   'register.title': 'Konto anlegen',
   'register.checking': 'Es wird geprüft, ob du dich hier registrieren kannst',
   'register.inviteOnly':

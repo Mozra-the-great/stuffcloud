@@ -36,6 +36,7 @@ export function open(
     | 'usage'
     | 'texts'
     | 'edit'
+    | 'anonymous'
     | 'admin',
   prepare: (server: FakeServer) => void,
   query = '',

@@ -85,6 +85,19 @@ export async function readTargets(session: SessionStore): Promise<ListResult<Tar
     : found;
 }
 
+/** The version of a site that is not published, as its document says it; `undefined`: it says none that this page knows. */
+export function versionOf(version: unknown): NewVersion | undefined {
+  if (!isRecord(version)) {
+    return undefined;
+  }
+  const { id } = version;
+  const files = filesOf(version['usage']);
+  const far = VERSION_STATES.find((one) => one === version['state']);
+  return isText(id) && files !== undefined && far !== undefined
+    ? { id, state: far, files }
+    : undefined;
+}
+
 function siteOf(resource: unknown): SiteNow | undefined {
   if (!isRecord(resource) || !isRecord(resource['meta'])) {
     return undefined;
@@ -98,12 +111,8 @@ function siteOf(resource: unknown): SiteNow | undefined {
   if (!isRecord(version)) {
     return { kind: 'site', etag, state, version: undefined };
   }
-  const { id } = version;
-  const files = filesOf(version['usage']);
-  const far = VERSION_STATES.find((one) => one === version['state']);
-  return isText(id) && files !== undefined && far !== undefined
-    ? { kind: 'site', etag, state, version: { id, state: far, files } }
-    : undefined;
+  const known = versionOf(version);
+  return known === undefined ? undefined : { kind: 'site', etag, state, version: known };
 }
 
 export async function readSite(
@@ -142,7 +151,7 @@ export interface HostingOff {
   readonly kind: 'hosting-off';
 }
 
-const hostingOff = (reply: Reply | undefined): HostingOff | undefined =>
+export const hostingOff = (reply: Reply | undefined): HostingOff | undefined =>
   isProblem(reply?.error, 'hosting-not-configured') ? { kind: 'hosting-off' } : undefined;
 
 function sentOf(reply: Reply | undefined): Sent {

@@ -140,6 +140,7 @@ export const ACCOUNT_PAGES: readonly string[] = [
   '/account/upload',
   '/account/texts',
   '/edit',
+  '/upload',
   '/admin',
   '/admin/users',
   '/admin/sign-up',
@@ -237,6 +238,10 @@ const UPLOAD_PAGE = '/account/upload';
 const ARCHIVE = /^\/api\/v1\/sites\/[a-z0-9.-]+\/[a-z0-9-]+\/archive$/;
 /** The own texts and their edit links (#51): the page goes through the list too. */
 const TEXTS_PAGE = '/account/texts';
+/** The page for sites without an account (#54): its first save of a text says how long that is there. */
+const ANONYMOUS_PAGE = '/upload';
+const ANONYMOUS_TEXT = `${API_PREFIX}anonymous-site/text`;
+const ANONYMOUS_LIFETIME = /^\?lifetime=(?:1h|1d|7d|30d)$/;
 const OWN_SITES_TURN: Readonly<Record<string, RegExp>> = { after: /^\d{1,19}$/ };
 const USAGE = `${API_PREFIX}admin/usage`;
 const USAGE_PAGE = '/admin/usage';
@@ -299,6 +304,16 @@ function isSignOutWithLinks(
     search === '?end_edit_links=true' &&
     page.pathname === '/account' &&
     pathname === `${API_PREFIX}auth/sessions`
+  );
+}
+
+/** Whether `url` is the first save of a text without an account, with how long it is there (#54). */
+function isAnonymousText(request: RecordedRequest, { pathname, search }: URL, page: URL): boolean {
+  return (
+    request.method === 'PUT' &&
+    page.pathname === ANONYMOUS_PAGE &&
+    pathname === ANONYMOUS_TEXT &&
+    ANONYMOUS_LIFETIME.test(search)
   );
 }
 
@@ -474,7 +489,7 @@ function isArchive(request: RecordedRequest, { pathname }: URL, page: URL): bool
  * tokens or of a zone, the page of the own tokens the same to a write of those, `isDryRun`, the pages of the accounts
  * and of the audit log may filter their list, `isListSearch`, the page of the zones confirms the release of a former
  * address of the server, `isFormerAppRelease`, the page of the own data asks for its copy with the files of the
- * sites, `isCopyWithFiles`, the account page signs out everywhere with the edit links, `isSignOutWithLinks`, and the page
+ * sites, `isCopyWithFiles`, the page for sites without an account says how long a text is there, `isAnonymousText`, the account page signs out everywhere with the edit links, `isSignOutWithLinks`, and the page
  * of the accounts signs a person out with what goes along, `isPersonSignOut`). The archive of a site is sent with an `XMLHttpRequest` (`isArchive`). It may
  * be a write with a body. A tool page, a frame inside one, the service worker, another origin, another path and a query
  * string stay violations, and a watched file must not be in such a request either.
@@ -496,6 +511,7 @@ function isAccountCall(request: RecordedRequest, url: URL, appOrigin: string): b
       isCopyWithFiles(request, url, page) ||
       isSignOutWithLinks(request, url, page) ||
       isPersonSignOut(request, url, page) ||
+      isAnonymousText(request, url, page) ||
       isFormerAppRelease(request, url, page))
   );
 }

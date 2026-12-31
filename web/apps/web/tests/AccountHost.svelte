@@ -12,6 +12,7 @@
   import Data from '../src/account/data/Data.svelte';
   import SecondFactor from '../src/account/second-factor/SecondFactor.svelte';
   import Upload from '../src/account/upload/Upload.svelte';
+  import Anonymous from '../src/account/anonymous/Anonymous.svelte';
   import Edit from '../src/account/texts/Edit.svelte';
   import Texts from '../src/account/texts/Texts.svelte';
   import Usage from '../src/account/usage/Usage.svelte';
@@ -43,6 +44,7 @@
       | 'usage'
       | 'texts'
       | 'edit'
+      | 'anonymous'
       | 'admin';
     session: SessionStore;
     router: Router;
@@ -96,6 +98,8 @@
     <Texts {session} />
   {:else if page === 'edit'}
     <Edit {session} />
+  {:else if page === 'anonymous'}
+    <Anonymous {session} />
   {:else if page === 'admin'}
     <Admin {session} params={admin === undefined ? {} : { page: admin }} />
   {:else}

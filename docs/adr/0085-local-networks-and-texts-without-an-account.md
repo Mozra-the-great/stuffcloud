@@ -53,3 +53,15 @@
 
 - [SPEC 5.3](../SPEC.md#53-sites-names-and-visibility), [8.4](../SPEC.md#84-quotas-admin-adjustable-defaults); [hosting.md](../security/hosting.md)
 - [ADR 0067](0067-texts-as-sites.md), [ADR 0069](0069-edit-links-of-texts.md), [ADR 0083](0083-sites-without-an-account.md)
+
+## Addendum: the page (2026-12-31, #54)
+
+The page `/upload` puts files or a text online without an account, and is where whoever has a key manages the site.
+
+1. **The key is in the memory of the page and in the field that somebody types it into.** Not in the address, not even in the fragment, because an address is copied, stored in the history and synchronised; not in a storage of the browser, a cookie or a message. After "I have kept it" it is no longer in the document.
+   Before that the browser asks whether the tab may be closed. A reload, or another page of the app, forgets the key, and there is no replacement (ADR 0083, decision 5): the page says so before anybody can miss it.
+2. **What was chosen is checked before there is a site**, so a folder without an `index.html` uses up none of the few. The site is made after that, then its files are sent one after the other, and publishing them is the last step. A pause that the server asks for or a lost answer stops it, and a button goes on where it was. When the visitor leaves before the key can be shown, the page deletes the site.
+3. **An archive is taken apart in the browser**, because there is no way for archives without an account: unpacking is the most expensive thing that somebody can ask of the server. The reader is strict: the list at the end counts, sizes and checksums have to fit, links and passwords are refused, and nothing is unpacked before the list says that all of it fits into a site.
+   This protects the browser of the person and nobody else. The server checks each file as if there had been no page.
+4. **It says when it is not possible, and does not say which reason it is**: switched off, no zone, or a device that is not local. The API gives one answer for all, so nobody outside learns which. A site can still be opened with its key.
+5. **The page of the login links to it, and only when it works** for this visitor. The home page asks the server nothing about hosting and stays like that.

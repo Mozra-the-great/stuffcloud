@@ -247,7 +247,7 @@ for requests with forwarding headers). The smoke test proves that a client insid
 container is still checked while the host is throttled.
 
 **Sites without an account.** A zone can allow them (`anonymous_hosting`, off by default; [ADR 0083](docs/adr/0083-sites-without-an-account.md)),
-and then only for clients with an address of the local network. Behind a proxy that needs `STUFFCLOUD_TRUSTED_PROXIES`: without it, or
+and then only for clients with an address of the local network, with the page `/upload` or the API. Behind a proxy that needs `STUFFCLOUD_TRUSTED_PROXIES`: without it, or
 with a proxy that is missing from it, nobody hosts without an account. A second proxy in front of Caddy that is not in Caddy's `trusted_proxies`
 has the same effect: the snippet `stuffcloud_app` marks every request that has forwarding headers and comes from a proxy Caddy does not know, or
 from a known one that sends others but no usable `X-Forwarded-For`. Enter the proxy as above, in Caddy and in `STUFFCLOUD_TRUSTED_PROXIES`, and local clients behind it host again. With another

@@ -1,5 +1,6 @@
 import type { BrowserContext, Request, Route } from '@playwright/test';
 import type { components } from '@stuffcloud/api-client';
+import { MockAnonymous } from './mock-anonymous.ts';
 import { MockReports } from './mock-reports.ts';
 import { MockTexts } from './mock-texts.ts';
 import { API_PREFIX, APPEARANCE_SETTING, TOOLS_SETTING } from './network.ts';
@@ -363,6 +364,8 @@ export class AccountApi {
   readonly texts: MockTexts;
   /** What was reported about sites, and the blocked ones. */
   readonly reports = new MockReports();
+  /** Hosting without an account. */
+  readonly anonymous = new MockAnonymous();
   disk: Partial<Body<'DiskUsage'>> = {};
   usagePerPage = 50;
   /** The accounts of people, and how many of them the server puts on a page. */
@@ -573,6 +576,10 @@ export class AccountApi {
     );
     if (ofReports !== undefined) {
       return ofReports;
+    }
+    const ofAnonymous = this.anonymous.answer(operation, request);
+    if (ofAnonymous !== undefined) {
+      return ofAnonymous;
     }
     const ofText = this.texts.answer(operation, request, this.signedIn);
     if (ofText !== undefined) {

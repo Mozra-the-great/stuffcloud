@@ -190,6 +190,7 @@ configuration, and every example uses the RFC 2606 names (`example.com`, `exampl
 - **Sites without an account** (#54, [ADR 0083](adr/0083-sites-without-an-account.md)): where the zone allows them, `POST /api/v1/anonymous-sites` with a zone makes one and shows its key once.
   Whoever sends the key (`Authorization: SiteKey <key>`) fills, publishes, takes down and deletes the site at `/api/v1/anonymous-site`, and nothing else: the name is drawn, and there is no way to a public
   address, an archive, a password, an edit link or an account. The site can be a text instead (`GET`/`PUT /api/v1/anonymous-site/text`), without pictures from elsewhere and never one that can be read once ([ADR 0085](adr/0085-local-networks-and-texts-without-an-account.md)).
+  The page `/upload` does the same in the browser and keeps the key in its memory only.
   All of it works from the local network only: from a private address, or from a network that an admin entered in the group `anonymous-sites` (`networks`). A lost key is lost. When the zone closes, its sites are offline at once.
 - Subdomain: randomly generated (10 symbols from a 32-symbol lowercase alphabet
   without `l`, `o`, `0`, `1`: 50 bits of entropy, above the 40-bit minimum) or, for

@@ -97,6 +97,7 @@ export interface FakeServer {
 const SHOWN: ReadonlySet<string> = new Set([
   'GET /settings/signup',
   'GET /features',
+  'GET /anonymous-hosting',
   'GET /account',
   'GET /account/second-factor',
   'GET /account/passkeys',

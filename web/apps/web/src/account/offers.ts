@@ -48,6 +48,12 @@ export async function readFeatures(session: SessionStore): Promise<Features | un
   };
 }
 
+/** Whether somebody can put something online from here without an account (#54); without an answer nobody is sent there. */
+export async function hostsAnonymously(session: SessionStore): Promise<boolean> {
+  const reply = await session.ask((client) => client.GET('/api/v1/anonymous-hosting'));
+  return isRecord(reply?.data) && reply.data['available'] === true;
+}
+
 /** The account of the session. */
 export async function readProfile(session: SessionStore): Promise<Profile | undefined> {
   const reply = await session.ask((client) => client.GET('/api/v1/account'));

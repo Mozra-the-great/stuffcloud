@@ -17,7 +17,7 @@ export const MOST_READ = 0xffff;
  * The files without the one folder that all of them lie in: who picks the folder `garden` means what is in it. The
  * server does the same with an archive, for one more folder (`dist` in it).
  */
-function withoutFolder(files: readonly SiteFile[]): readonly SiteFile[] {
+export function withoutFolder(files: readonly SiteFile[]): readonly SiteFile[] {
   const [first] = files;
   if (first === undefined) {
     return files;

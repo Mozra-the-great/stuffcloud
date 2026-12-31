@@ -48,7 +48,7 @@ function fileOf({
     : undefined;
 }
 
-function textOf(data: unknown): LinkedText | undefined {
+export function textOf(data: unknown): LinkedText | undefined {
   if (!isRecord(data) || !isRecord(data['meta'])) {
     return undefined;
   }
@@ -60,7 +60,7 @@ function textOf(data: unknown): LinkedText | undefined {
     : undefined;
 }
 
-function refusedOf(reply: Reply | undefined): Refused {
+export function refusedOf(reply: Reply | undefined): Refused {
   const stop = stopOf(reply);
   // Nobody is signed in with a link: the server refuses the link itself.
   return stop.kind === 'signed-out' ? { kind: 'dead' } : stop;
@@ -79,7 +79,7 @@ export async function readText(
   return text === undefined ? refusedOf(reply) : { kind: 'read', text };
 }
 
-function bodyOf({ title, files }: Draft): components['schemas']['LinkedTextSpec'] {
+export function bodyOf({ title, files }: Draft): components['schemas']['LinkedTextSpec'] {
   return {
     title,
     files: files.map(({ name, language, content }) => ({
@@ -89,6 +89,10 @@ function bodyOf({ title, files }: Draft): components['schemas']['LinkedTextSpec'
     })),
   };
 }
+
+const isRead = (answer: {
+  readonly kind: string;
+}): answer is { readonly kind: 'read'; readonly text: LinkedText } => answer.kind === 'read';
 
 /** Whether the server has just this text. It drops the spaces around a title. */
 function isSame(one: Draft, other: Draft): boolean {
@@ -124,12 +128,21 @@ export async function saveText(
   if (isRecord(data) && isText(data['etag'])) {
     return { kind: 'saved', etag: data['etag'] };
   }
-  const refused = refusedOf(reply);
+  return savedOf(refusedOf(reply), draft, etag, () => readText(session, secret));
+}
+
+/** Looks what became of a write without an answer; `read` asks for the text as it is now. Every other refusal stays one. */
+export async function savedOf<Reason extends { readonly kind: string }>(
+  refused: Reason,
+  draft: Draft,
+  etag: string | undefined,
+  read: () => Promise<{ readonly kind: 'read'; readonly text: LinkedText } | Reason>,
+): Promise<Saved | Reason | { readonly kind: 'changed' }> {
   if (refused.kind !== 'unreachable') {
     return refused;
   }
-  const now = await readText(session, secret);
-  if (now.kind !== 'read') {
+  const now = await read();
+  if (!isRead(now)) {
     return refused;
   }
   if (isSame(now.text, draft)) {

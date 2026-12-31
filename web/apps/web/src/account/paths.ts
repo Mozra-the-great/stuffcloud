@@ -32,6 +32,8 @@ export const UPLOAD_PATH = `${ACCOUNT_PATH}/upload`;
 export const TEXTS_PATH = `${ACCOUNT_PATH}/texts`;
 /** The address of the edit links (`#text=`): for whoever has one, without an account, so it is no page of the account. */
 export const EDIT_PATH = '/edit';
+/** Files or a text without an account (#54): no page of the account either. */
+export const ANONYMOUS_PATH = '/upload';
 /** The admin area (#39); its pages are one segment below (`src/admin/pages.ts`). */
 export const ADMIN_PATH = '/admin';
 

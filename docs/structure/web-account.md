@@ -30,6 +30,15 @@ checks it), and a tool never imports anything from here. The `.ts` files are mut
 
 ### Folders
 
+- `anonymous/`: the page `/upload` for sites and texts without an account, #54, ADR 0085
+- `anonymous/Anonymous.svelte`: the page: what is possible, a new site, opening one with its key
+- `anonymous/chosen.ts`: what was chosen, as the files of a site
+- `anonymous/key.ts`: what it asks the API; `KeyClient` is the only place that holds a key
+- `anonymous/keyed-site.svelte.ts`: the state of one site: an upload that can go on, and every change
+- `anonymous/Lifetime.svelte`: the choice of the end
+- `anonymous/Site.svelte`: the part for one site
+- `anonymous/texts.ts`: what it says about a site and a refusal
+- `anonymous/unzip.ts`: takes an archive apart in the browser
 - `data/`: the page `/account/data`, the copy and the deletion of the account, #41, and the question that the admin area
   shares
 - `desk/`: what every page with a list shares
@@ -52,6 +61,7 @@ checks it), and a tool never imports anything from here. The `.ts` files are mut
 - `sessions/Everywhere.svelte`: signing out everywhere, next to every step of the page
 - `sessions/sessions.ts`: what it asks the API
 - `texts/`: the edit links of texts, #51, ADR 0069
+- `texts/draft.svelte.ts`, `texts/TextFields.svelte`: the form of a text, for `/upload` too
 - `texts/Edit.svelte`: the page `/edit` of whoever has a link
 - `texts/linked.ts`: reading and saving a text with a link
 - `texts/Texts.svelte`: the page `/account/texts`, the own texts and their links
@@ -64,6 +74,7 @@ checks it), and a tool never imports anything from here. The `.ts` files are mut
 - `upload/bundle.ts`, `upload/bundle-worker.ts`, `upload/runner.ts`: the files as one ZIP archive, made in a worker
 - `upload/carry.ts`: the way of a large body to the server, with its progress
 - `upload/check.ts`: what is wrong before anything is sent
+- `upload/PickFiles.svelte`: the choice of files, a folder or an archive, for `/upload` too
 - `upload/picked.ts`: what was picked or dropped, as files with their paths
 - `upload/site-upload.svelte.ts`: the state of an upload: lost answers, cancelling, publishing
 - `upload/site.ts`: what it asks the API

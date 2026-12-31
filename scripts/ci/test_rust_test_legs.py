@@ -18,6 +18,7 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
 STORE = REPO / "crates" / "db" / "src" / "lib.rs"
 SPLIT = "stuffcloud-db"
+APP = REPO / "crates" / "app"
 
 
 def rust_test_job(workflow: str) -> str:
@@ -34,7 +35,7 @@ class RustTestLegs(unittest.TestCase):
         self.job = rust_test_job(self.workflow)
 
     def test_every_part_runs_in_both_profiles(self) -> None:
-        self.assertRegex(self.job, r"(?m)^        profile: \[debug, release\]\n        part: \[db-1, db-2, others\]$")
+        self.assertRegex(self.job, r"(?m)^        profile: \[debug, release\]\n        part: \[db-1, db-2, app-1, app-2, others\]$")
         for word in ("exclude:", "include:", "continue-on-error"):
             self.assertNotIn(word, self.job)
 
@@ -44,14 +45,23 @@ class RustTestLegs(unittest.TestCase):
         self.assertEqual(
             parts,
             [
-                ("db-1", f"--package {SPLIT}", '"${first[@]}"'),
-                ("db-2", f"--package {SPLIT}", '"${first[@]/#/--skip=}"'),
-                ("others", f"--workspace --exclude {SPLIT}", ""),
+                ("db-1", f"--package {SPLIT} --all-targets", '"${first[@]}"'),
+                ("db-2", f"--package {SPLIT} --all-targets", '"${first[@]/#/--skip=}"'),
+                ("app-1", "--package stuffcloud-app --lib --bins", ""),
+                ("app-2", "--package stuffcloud-app --test '*'", ""),
+                ("others", f"--workspace --exclude {SPLIT} --exclude stuffcloud-app --all-targets", ""),
             ],
         )
         self.assertEqual(self.job.count("first"), 3)
         self.assertIn('          read -ra first <<< "$DB_FIRST"\n', self.job)
-        self.assertEqual(self.job.count("--exclude"), 1)
+        self.assertEqual(self.job.count("--exclude"), 2)
+
+    def test_the_two_parts_of_the_app_are_all_its_targets(self) -> None:
+        # `--all-targets` is also the examples and the benches, which neither part names: `app` has none.
+        self.assertTrue((APP / "tests").is_dir())
+        for folder in ("examples", "benches"):
+            self.assertFalse((APP / folder).exists(), folder)
+        self.assertNotRegex((APP / "Cargo.toml").read_text(encoding="utf-8"), r"(?m)^\[\[(example|bench)\]\]")
 
     def test_the_first_half_of_the_store_names_modules(self) -> None:
         # A name that no test has would leave `db-1` empty and put everything into `db-2`: complete, but too long.
@@ -70,7 +80,7 @@ class RustTestLegs(unittest.TestCase):
         self.assertEqual(
             commands,
             [
-                'cargo test "${scope[@]}" --all-targets --all-features --locked -- "${names[@]}"',
+                'cargo test "${scope[@]}" --all-features --locked -- "${names[@]}"',
                 "cargo test --package stuffcloud-storage --all-targets --all-features --locked",
                 "cargo test --workspace --doc --locked",
             ],

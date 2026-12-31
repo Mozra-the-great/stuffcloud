@@ -1144,7 +1144,7 @@ On every PR and push (`ci.yml`):
 |---|---|
 | `fmt` | `rustfmt` on the workspace and the fuzz targets |
 | `clippy` | pedantic lint set from `Cargo.toml`, every warning an error: `unsafe` forbidden, no `unwrap`/`expect`/`panic`/indexing/unchecked arithmetic in non-test code |
-| `test` | unit, property (proptest, 4096 cases, 48 to 256 for the ones that open a database), regression and doc tests, in debug and release (six legs side by side: per profile the crate `db` in two halves and all others); `--locked` everywhere |
+| `test` | unit, property (proptest, 4096 cases, 48 to 256 for the ones that open a database), regression and doc tests, in debug and release (ten legs side by side: per profile the crates `db` and `app` in two parts each and all others); `--locked` everywhere |
 | `docs` | rustdoc without warnings or broken links |
 | `coverage` | `cargo-llvm-cov`, fails below 95 % of lines and of regions |
 | `mutants` | `cargo-mutants` on the lines the PR changes (a push to `main` tests none; all mutants run nightly in `deep-tests.yml`), built with the profile `mutants`; a surviving mutant fails |

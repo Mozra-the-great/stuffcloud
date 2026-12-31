@@ -143,8 +143,8 @@ const REPLACED: Reply = { response: { status: 401, headers: new Headers() } };
 /** Whose session it is, whether or not the account has to set up a second factor first. */
 export function loginOf(view: SessionView): string | undefined {
   // Only a session of somebody has a login name.
-  const { login }: { readonly kind: string; readonly login?: string } = view;
-  return login;
+  const known: { readonly kind: string; readonly login?: string } = view;
+  return known.login;
 }
 
 /** Whether somebody else is signed in than before; signing in or out is no such change. */

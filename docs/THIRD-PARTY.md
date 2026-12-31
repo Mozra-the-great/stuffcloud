@@ -155,7 +155,7 @@ come from neither package manager are in
 | kbkdf | 0.1.0-rc.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/kbkdf/0.1.0-rc.1) |
 | lazy_static | 1.5.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/lazy_static/1.5.1) |
 | lettre | 0.11.26 | MIT | [crates.io](https://crates.io/crates/lettre/0.11.26) |
-| libc | 0.2.191 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/libc/0.2.191) |
+| libc | 0.2.192 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/libc/0.2.192) |
 | libsqlite3-sys | 0.41.0 | MIT | [crates.io](https://crates.io/crates/libsqlite3-sys/0.41.0) |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/linux-raw-sys/0.12.1) |
 | litemap | 0.8.3 | Unicode-3.0 | [crates.io](https://crates.io/crates/litemap/0.8.3) |
@@ -220,7 +220,7 @@ come from neither package manager are in
 | rusqlite | 0.44.0 | MIT | [crates.io](https://crates.io/crates/rusqlite/0.44.0) |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/rustc_version/0.4.1) |
 | rusticata-macros | 4.1.0 | MIT/Apache-2.0 | [crates.io](https://crates.io/crates/rusticata-macros/4.1.0) |
-| rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/rustix/1.1.6) |
+| rustix | 1.1.7 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/rustix/1.1.7) |
 | rustix-linux-procfs | 0.1.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | [crates.io](https://crates.io/crates/rustix-linux-procfs/0.1.1) |
 | rustls | 0.23.49 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls/0.23.49) |
 | rustls-native-certs | 0.8.5 | Apache-2.0 OR ISC OR MIT | [crates.io](https://crates.io/crates/rustls-native-certs/0.8.5) |
@@ -266,9 +266,9 @@ come from neither package manager are in
 | synstructure | 0.13.2 | MIT | [crates.io](https://crates.io/crates/synstructure/0.13.2) |
 | synstructure | 0.14.0 | MIT | [crates.io](https://crates.io/crates/synstructure/0.14.0) |
 | thiserror | 1.0.69 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/thiserror/1.0.69) |
-| thiserror | 2.0.21 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/thiserror/2.0.21) |
+| thiserror | 2.0.27 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/thiserror/2.0.27) |
 | thiserror-impl | 1.0.69 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/thiserror-impl/1.0.69) |
-| thiserror-impl | 2.0.21 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/thiserror-impl/2.0.21) |
+| thiserror-impl | 2.0.27 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/thiserror-impl/2.0.27) |
 | thread_local | 1.1.10 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/thread_local/1.1.10) |
 | time | 0.3.55 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/time/0.3.55) |
 | time-core | 0.1.9 | MIT OR Apache-2.0 | [crates.io](https://crates.io/crates/time-core/0.1.9) |
@@ -375,14 +375,14 @@ come from neither package manager are in
 | @types/estree | 1.0.10 | MIT | [npm](https://www.npmjs.com/package/@types/estree/v/1.0.10) |
 | @types/node | 24.19.5 | MIT | [npm](https://www.npmjs.com/package/@types/node/v/24.19.5) |
 | @types/trusted-types | 2.0.7 | MIT | [npm](https://www.npmjs.com/package/@types/trusted-types/v/2.0.7) |
-| @typescript-eslint/types | 8.76.0 | MIT | [npm](https://www.npmjs.com/package/@typescript-eslint/types/v/8.76.0) |
+| @typescript-eslint/types | 8.77.0 | MIT | [npm](https://www.npmjs.com/package/@typescript-eslint/types/v/8.77.0) |
 | acorn | 8.19.0 | MIT | [npm](https://www.npmjs.com/package/acorn/v/8.19.0) |
 | aria-query | 5.3.1 | Apache-2.0 | [npm](https://www.npmjs.com/package/aria-query/v/5.3.1) |
 | axobject-query | 4.1.0 | Apache-2.0 | [npm](https://www.npmjs.com/package/axobject-query/v/4.1.0) |
 | clsx | 2.1.1 | MIT | [npm](https://www.npmjs.com/package/clsx/v/2.1.1) |
 | devalue | 6.0.4 | MIT | [npm](https://www.npmjs.com/package/devalue/v/6.0.4) |
 | diff | 9.0.0 | BSD-3-Clause | [npm](https://www.npmjs.com/package/diff/v/9.0.0) |
-| dompurify | 3.5.1 | (MPL-2.0 OR Apache-2.0) | [npm](https://www.npmjs.com/package/dompurify/v/3.5.1) |
+| dompurify | 3.5.2 | (MPL-2.0 OR Apache-2.0) | [npm](https://www.npmjs.com/package/dompurify/v/3.5.2) |
 | esm-env | 1.2.2 | MIT | [npm](https://www.npmjs.com/package/esm-env/v/1.2.2) |
 | esrap | 2.4.2 | MIT | [npm](https://www.npmjs.com/package/esrap/v/2.4.2) |
 | flatbuffers | 25.9.23 | Apache-2.0 | [npm](https://www.npmjs.com/package/flatbuffers/v/25.9.23) |
@@ -392,7 +392,7 @@ come from neither package manager are in
 | locate-character | 3.0.0 | MIT | [npm](https://www.npmjs.com/package/locate-character/v/3.0.0) |
 | long | 5.3.2 | Apache-2.0 | [npm](https://www.npmjs.com/package/long/v/5.3.2) |
 | magic-string | 0.30.21 | MIT | [npm](https://www.npmjs.com/package/magic-string/v/0.30.21) |
-| marked | 18.4.2 | MIT | [npm](https://www.npmjs.com/package/marked/v/18.4.2) |
+| marked | 18.4.4 | MIT | [npm](https://www.npmjs.com/package/marked/v/18.4.4) |
 | onnxruntime-common | 1.31.1 | MIT | [npm](https://www.npmjs.com/package/onnxruntime-common/v/1.31.1) |
 | onnxruntime-web | 1.31.1 | MIT | [npm](https://www.npmjs.com/package/onnxruntime-web/v/1.31.1) |
 | openapi-fetch | 0.17.0 | MIT | [npm](https://www.npmjs.com/package/openapi-fetch/v/0.17.0) |

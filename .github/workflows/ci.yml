@@ -151,10 +151,11 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
   # ── Rust: unit, property, regression and doc tests ─────────────────────────
-  # Six legs side by side, per profile the tests of `db` in two halves (they open a database for every case
-  # and take most of the time) and all others: together they do not fit into the time of the job. `db-1` runs
-  # the tests whose name contains an entry of DB_FIRST, `db-2` skips exactly those, so a new test is always in
-  # one of the two; the list only decides how long each takes. The aggregate `build` needs all six;
+  # Ten legs side by side, per profile the tests of `db` in two halves (they open a database for every case),
+  # those of `app` in two (building its test programs takes most of the time) and all others: together they do
+  # not fit into the time of the job. `db-1` runs the tests whose name contains an entry of DB_FIRST, `db-2`
+  # skips exactly those, so a new test is always in one of the two; the list only decides how long each takes.
+  # `app-1` runs the unit tests of `app`, `app-2` its programs in `tests/`. The aggregate `build` needs all ten;
   # scripts/ci/test_rust_test_legs.py checks that nothing is left out.
   test:
     name: test (${{ matrix.profile }}, ${{ matrix.part }})
@@ -164,7 +165,7 @@ jobs:
       fail-fast: false
       matrix:
         profile: [debug, release]
-        part: [db-1, db-2, others]
+        part: [db-1, db-2, app-1, app-2, others]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -190,9 +191,11 @@ jobs:
         run: |
           read -ra first <<< "$DB_FIRST"
           case "$PART" in
-            db-1) scope=(--package stuffcloud-db); names=("${first[@]}") ;;
-            db-2) scope=(--package stuffcloud-db); names=("${first[@]/#/--skip=}") ;;
-            others) scope=(--workspace --exclude stuffcloud-db); names=() ;;
+            db-1) scope=(--package stuffcloud-db --all-targets); names=("${first[@]}") ;;
+            db-2) scope=(--package stuffcloud-db --all-targets); names=("${first[@]/#/--skip=}") ;;
+            app-1) scope=(--package stuffcloud-app --lib --bins); names=() ;;
+            app-2) scope=(--package stuffcloud-app --test '*'); names=() ;;
+            others) scope=(--workspace --exclude stuffcloud-db --exclude stuffcloud-app --all-targets); names=() ;;
             *) exit 1 ;;
           esac
           case "$PROFILE" in
@@ -200,7 +203,7 @@ jobs:
             release) scope+=(--release) ;;
             *) exit 1 ;;
           esac
-          cargo test "${scope[@]}" --all-targets --all-features --locked -- "${names[@]}"
+          cargo test "${scope[@]}" --all-features --locked -- "${names[@]}"
       # The files of the sites on a real file system as well: what the store does depends on it.
       - name: Tests of the storage on the disk
         if: ${{ matrix.profile == 'debug' && matrix.part == 'others' }}
@@ -239,7 +242,7 @@ jobs:
         run: |
           rustup toolchain install
           rustup component add llvm-tools-preview
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-llvm-cov@0.9.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -296,7 +299,7 @@ jobs:
           fetch-depth: 0
       - name: Install toolchain (rust-toolchain.toml)
         run: rustup toolchain install && rustup show active-toolchain
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         if: ${{ github.event_name == 'pull_request' }}
         with:
           tool: cargo-mutants@27.1.0
@@ -340,7 +343,7 @@ jobs:
           persist-credentials: false
       - name: Install nightly
         run: rustup toolchain install "$NIGHTLY" --profile minimal
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-fuzz@0.13.2
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -873,7 +876,7 @@ jobs:
           persist-credentials: false
       - name: Install toolchain (rust-toolchain.toml)
         run: rustup toolchain install && rustup show active-toolchain
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
           tool: cargo-deny@0.20.2
       # deny.toml: RustSec advisories (incl. unmaintained, unsound, yanked),

@@ -316,6 +316,9 @@ fn settings_document(path: &str) -> Value {
         "/api/v1/settings/archives" => {
             json!({"ratio": 200, "at_once": 4, "at_once_per_account": 2})
         }
+        "/api/v1/settings/anonymous-sites" => json!({
+            "site_megabytes": 5, "site_files": 50, "site_folders": 20, "max_days": 7, "sites": 10, "storage_megabytes": 40
+        }),
         "/api/v1/settings/quotas" => json!({
             "sites_per_account": 5,
             "site_megabytes": 200,
@@ -694,7 +697,7 @@ fn refused_row(caller: &Authentication, rule: &str) -> (Option<String>, String, 
             format!("user:{}/token:{}", token.owner.id, token.token_id)
         }
         Authentication::Session(session) => format!("user:{}", session.user.id),
-        Authentication::Anonymous | Authentication::EditLink(_) => {
+        Authentication::Anonymous | Authentication::EditLink(_) | Authentication::SiteKey(_) => {
             panic!("nobody is refused by name")
         }
     };
@@ -1064,12 +1067,13 @@ fn writes() -> Vec<Declared> {
     declared_routes()
         .into_iter()
         .filter(|route| route.method != Method::GET)
-        // What a link may write is in `edit_links.rs`.
+        // What a link may write is in `edit_links.rs`, and a key in `anonymous_sites.rs`. Whoever makes a site without an account is
+        // nobody, whatever became of the session that came along.
         .filter(|route| {
             !matches!(
                 route.requirement,
-                Requirement::Public | Requirement::EditLink
-            )
+                Requirement::Public | Requirement::EditLink | Requirement::SiteKey
+            ) && route.path != "/api/v1/anonymous-sites"
         })
         .collect()
 }

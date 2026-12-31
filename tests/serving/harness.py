@@ -20,7 +20,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -33,6 +33,10 @@ APP_HOST = "stuff.example.org"
 APP_ORIGIN = f"https://{APP_HOST}"
 # The address of the tunnel connector in these tests: the one peer whose word about the client counts.
 CONNECTOR = "127.0.0.2"
+# Another proxy in front of the LAN listener, which the operator entered in `trusted_proxies`.
+OUTER_PROXY = "127.0.0.3"
+# The same, and the operator forgot `STUFFCLOUD_TRUSTED_PROXIES`.
+HALF_ENTERED_PROXY = "127.0.0.4"
 # The name in the certificate of the tunnel listener (ADR 0051).
 TUNNEL_NAME = "tunnel.stuffcloud.internal"
 
@@ -134,12 +138,13 @@ class Listener:
 
 
 def ask(
-    listener: Listener, host: str, target: str = "/", method: str = "GET", headers: Mapping[str, str] | None = None,
+    listener: Listener, host: str, target: str = "/", method: str = "GET", headers: Mapping[str, str] | Sequence[tuple[str, str]] | None = None,
     body: bytes = b"", source: str = "127.0.0.1",
 ) -> Answer:
-    """One request, sent exactly as given: no library cleans the target or the host."""
+    """One request, sent exactly as given: no library cleans the target or the host. Pairs of headers can have a name more than once."""
     lines = [f"{method} {target} HTTP/1.1", f"Host: {host}"]
-    lines += [f"{name}: {value}" for name, value in (headers or {}).items()]
+    pairs = headers.items() if isinstance(headers, Mapping) else headers or ()
+    lines += [f"{name}: {value}" for name, value in pairs]
     if body:
         lines.append(f"Content-Length: {len(body)}")
     with listener.connect(source) as connection:
@@ -348,6 +353,9 @@ class Stack:
 		timeouts {{
 			read_body 10s
 		}}
+	}}
+	servers 127.0.0.1:{self.lan.port} {{
+		trusted_proxies static {OUTER_PROXY}/32 {HALF_ENTERED_PROXY}/32
 	}}
 }}
 import {SERVING}

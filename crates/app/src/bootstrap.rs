@@ -13,7 +13,7 @@
 //! ```
 //!
 //! Only the resources that exist so far are accepted (the settings groups `reserved-names`,
-//! `signup`, `second-factor`, `smtp`, `oidc`, `provider-only`, `appearance`, `legal`, `tokens`, `quotas`, `lifetimes`, `texts`, `archives` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
+//! `signup`, `second-factor`, `smtp`, `oidc`, `provider-only`, `appearance`, `legal`, `tokens`, `quotas`, `lifetimes`, `texts`, `archives`, `anonymous-sites` and `tools`); every problem in the file is reported at once with a JSON Pointer, and
 //! the app refuses to start. The file never holds secrets (ADR 0010 decision 4). YAML
 //! arrives with the CLI's `validate`/`plan`/`apply` (H-13, #57), which shares this format.
 //! The first admin (`STUFFCLOUD_BOOTSTRAP_ADMIN_*`, the local break-glass admin) is created in
@@ -29,6 +29,7 @@ use std::fmt;
 use std::path::Path;
 
 use serde_json::Value;
+use stuffcloud_core::anonymous_sites::AnonymousSites;
 use stuffcloud_core::api_token::{DAY_MS, GrantLimits, Issuer, check_grant};
 use stuffcloud_core::archive_settings::ArchiveSettings;
 use stuffcloud_core::body::{Writable, canonical, parse_writable_value};
@@ -213,6 +214,11 @@ fn parse_group(
         Some((
             ArchiveSettings::GROUP,
             parse_resource::<ArchiveSettings>(document, at),
+        ))
+    } else if group == AnonymousSites::GROUP {
+        Some((
+            AnonymousSites::GROUP,
+            parse_resource::<AnonymousSites>(document, at),
         ))
     } else if group == Quotas::GROUP {
         Some((Quotas::GROUP, parse_resource::<Quotas>(document, at)))
@@ -878,14 +884,25 @@ mod tests {
                 "lifetimes":{"default_lifetime":"7d","max_days":90,"grace_days":3},
                 "texts":{"max_files":5,"file_kilobytes":10,"text_kilobytes":20,"pictures":false},
                 "archives":{"ratio":50,"at_once":4,"at_once_per_account":2},
+                "anonymous-sites":{"site_megabytes":5,"site_files":50,"site_folders":20,"max_days":7,"sites":10,"storage_megabytes":40},
                 "quotas":{"sites_per_account":5,"site_megabytes":6,"site_files":7,"site_folders":8,"storage_megabytes":9}}}"#,
         )
         .unwrap();
         let groups: Vec<_> = writes.iter().map(|write| write.1).collect();
-        assert_eq!(groups, ["archives", "lifetimes", "quotas", "texts"]);
-        assert!(writes[0].2.contains("\"ratio\":50"));
-        assert!(writes[1].2.contains("\"grace_days\":3"));
-        assert!(writes[2].2.contains("\"sites_per_account\":5"));
+        assert_eq!(
+            groups,
+            [
+                "anonymous-sites",
+                "archives",
+                "lifetimes",
+                "quotas",
+                "texts"
+            ]
+        );
+        assert!(writes[0].2.contains("\"max_days\":7"));
+        assert!(writes[1].2.contains("\"ratio\":50"));
+        assert!(writes[2].2.contains("\"grace_days\":3"));
+        assert!(writes[3].2.contains("\"sites_per_account\":5"));
     }
 
     #[test]

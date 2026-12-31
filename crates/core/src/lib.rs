@@ -73,6 +73,7 @@ pub mod account;
 pub mod account_limits;
 pub mod account_usage;
 pub mod admin_account;
+pub mod anonymous_sites;
 pub mod api_token;
 pub mod archive_settings;
 pub mod audit;

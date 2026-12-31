@@ -31,6 +31,9 @@ use crate::admin_accounts::{
     self, AdminAccountDocument, AdminAccountEnded, AdminAccountList, AdminAccountMeta,
     AdminAccountWritten,
 };
+use crate::anonymous_sites::{
+    self, AnonymousHostingDocument, AnonymousSiteWritten, AnonymousZoneDocument,
+};
 use crate::audit_api::{self, AuditList, AuditRow};
 use crate::edit_links::{self, EditLinkWritten};
 use crate::health::{self, HealthStatus};
@@ -109,7 +112,8 @@ use stuffcloud_core::session::SignedInWith;
 use stuffcloud_core::sign_in_change::SignInChange;
 use stuffcloud_core::site_report::Reason;
 use stuffcloud_core::site_request::{
-    LifetimeRequest, NewSiteRequest, PublishRequest, SitePasswordRequest, SiteSpec, ToFilesRequest,
+    LifetimeRequest, NewAnonymousSiteRequest, NewSiteRequest, PublishRequest, SitePasswordRequest,
+    SiteSpec, ToFilesRequest,
 };
 use stuffcloud_core::site_state::SiteState;
 use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
@@ -224,6 +228,9 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         settings::get_text_settings,
         settings::put_text_settings,
         settings::delete_text_settings,
+        settings::get_anonymous_site_settings,
+        settings::put_anonymous_site_settings,
+        settings::delete_anonymous_site_settings,
         settings::get_archive_settings,
         settings::put_archive_settings,
         settings::delete_archive_settings,
@@ -282,6 +289,19 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         site_files::list_version_files,
         site_files::put_site_file,
         site_files::delete_site_file,
+        anonymous_sites::get_anonymous_hosting,
+        anonymous_sites::create_anonymous_site,
+        anonymous_sites::get_anonymous_site,
+        anonymous_sites::delete_anonymous_site,
+        anonymous_sites::set_anonymous_site_lifetime,
+        anonymous_sites::take_anonymous_site_down,
+        anonymous_sites::put_anonymous_site_up,
+        anonymous_sites::start_anonymous_site_version,
+        anonymous_sites::drop_anonymous_site_version,
+        anonymous_sites::publish_anonymous_site_version,
+        anonymous_sites::list_anonymous_version_files,
+        anonymous_sites::put_anonymous_site_file,
+        anonymous_sites::delete_anonymous_site_file,
         sites::list_all_sites,
         sites::get_any_site,
         sites::delete_any_site,
@@ -463,6 +483,10 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         FileList,
         FileWritten,
         EditLinkWritten,
+        AnonymousHostingDocument,
+        AnonymousZoneDocument,
+        NewAnonymousSiteRequest,
+        AnonymousSiteWritten,
         ConvertedFile,
         TextToFiles,
         TextWritten,
@@ -493,6 +517,7 @@ use stuffcloud_core::zone::{DerivedFrom, DerivedName, Zone};
         (name = "admin", description = "Administration: the accounts of persons, the audit log, invitations, reset links, every account's API tokens, service accounts and the state of the stored secrets (SPEC 6, 10.2 and 10.4)"),
         (name = "zones", description = "The zones that sites are hosted on: who may host there, with which visibility, and reserved names (SPEC 5.2 and 10.3, ADR 0047)"),
         (name = "sites", description = "Hosted sites: create, send files, publish, extend, take offline and delete; and everybody's sites for admins (SPEC 8 and 9, ADR 0057)"),
+        (name = "anonymous sites", description = "Sites without an account, for clients in the local network: make one, and with its key fill, publish, take down and delete it (SPEC 5.3 and 6, ADR 0083)"),
         (name = "moderation", description = "Reported sites and the block of a site, for moderators and admins (SPEC 8.6, ADR 0082)"),
         (name = "edit-link", description = "The text that an edit link opens, for whoever has the link and without an account (SPEC 8.1, ADR 0069)"),
         (name = "settings", description = "Instance-wide settings groups (SPEC 10.3)"),

@@ -1,6 +1,7 @@
 //! Tests of [`crate::account_limits`].
 
 use stuffcloud_core::Subdomain;
+use stuffcloud_core::anonymous_sites::AnonymousSites;
 use stuffcloud_core::etag::Condition;
 use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::scope::Scopes;
@@ -231,9 +232,12 @@ fn each_limit_is_kept_and_audited() {
     assert_eq!(now.in_effect, expected);
     let owner = |name: &str| Some(scene.of(name).user_id);
     assert_eq!(scene.db.quotas_for(owner("alice")).unwrap(), expected);
-    for other in [owner("bob"), None] {
-        assert_eq!(scene.db.quotas_for(other).unwrap(), Quotas::default());
-    }
+    let others = scene.db.quotas_for(owner("bob")).unwrap();
+    assert_eq!(others, Quotas::default());
+    // Sites without an account have limits of their own (#54).
+    let nobodys = AnonymousSites::default().quotas();
+    assert_ne!(nobodys, others);
+    assert_eq!(scene.db.quotas_for(None).unwrap(), nobodys);
     // Only what changes has a row, and one that is left needs no other.
     let two = AccountLimits {
         storage_megabytes: Some(0),
@@ -323,6 +327,19 @@ fn a_limit_refuses_new_sites_and_takes_none() {
     assert!(scene.made("bob", "bob-1"));
 }
 
+/// The limits of accounts are not those of sites without one, which `quotas_for` gives for no account.
+#[test]
+fn the_limits_of_the_instance_are_those_of_accounts() {
+    let scene = Scene::new();
+    assert_eq!(scene.db.quotas().unwrap(), Quotas::default());
+    scene.quotas(7);
+    assert_eq!(scene.db.quotas().unwrap().sites_per_account, 7);
+    assert_eq!(
+        scene.db.quotas_for(None).unwrap(),
+        AnonymousSites::default().quotas()
+    );
+}
+
 #[test]
 fn settings_that_cannot_be_read_are_an_error() {
     let scene = Scene::new();
@@ -338,6 +355,10 @@ fn settings_that_cannot_be_read_are_an_error() {
         .unwrap();
     assert!(matches!(
         scene.db.account_limits(&login("alice"), NOW),
+        Err(DbError::Corrupt("the settings group quotas cannot be read"))
+    ));
+    assert!(matches!(
+        scene.db.quotas(),
         Err(DbError::Corrupt("the settings group quotas cannot be read"))
     ));
 }

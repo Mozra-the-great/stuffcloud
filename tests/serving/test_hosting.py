@@ -15,8 +15,8 @@ import unittest
 import zipfile
 import zlib
 
-from harness import APP_HOST, BASE, Answer, ask
-from hosting import GONE, SLACK, TICK, App, Person, until
+from harness import APP_HOST, BASE, HALF_ENTERED_PROXY, OUTER_PROXY, Answer, ask
+from hosting import GONE, SLACK, TICK, ZONE, App, Person, until
 
 PAGE = b"<!doctype html><title>the page of a person</title>"
 NEXT = b"<!doctype html><title>the next page of a person</title>"
@@ -115,6 +115,40 @@ class HostingTest(unittest.TestCase):
         self.assertTrue(self.is_unknown("walk"), "deleted")
         until("the files are deleted", lambda: not self.app.files_with(PAGE), GONE)
         person.delete_account()
+
+    def test_only_the_local_network_hosts_without_an_account(self) -> None:
+        self.app.host("zone", "put", BASE, document={**ZONE, "anonymous_hosting": True})
+        self.addCleanup(lambda: self.app.host("zone", "put", BASE, document=ZONE))
+        local, outside = "192.168.1.9", "203.0.113.9"
+        # 127.0.0.1 is Caddy itself here, so the clients have other addresses of this machine.
+        client = "127.0.0.9"
+        cases: list[tuple[str, dict[str, str], bool]] = [
+            (client, {}, True),
+            # A proxy that nobody told Caddy about. It says the truth, and Caddy drops it.
+            (client, {"X-Forwarded-For": outside}, False),
+            (client, {"X-Forwarded-For": local}, False),
+            (client, {"X-Real-Ip": outside}, False),
+            # One that is entered in Caddy and in the app.
+            (OUTER_PROXY, {"X-Forwarded-For": local}, True),
+            (OUTER_PROXY, {"X-Forwarded-For": local, "X-Forwarded-Proto": "https", "X-Real-Ip": local}, True),
+            (OUTER_PROXY, {"X-Forwarded-For": outside}, False),
+            (OUTER_PROXY, {"X-Real-Ip": local}, False),
+            (OUTER_PROXY, {}, False),
+            # One that is entered in Caddy only, and a stranger who hides what it says.
+            (HALF_ENTERED_PROXY, {"X-Forwarded-For": outside}, False),
+            (HALF_ENTERED_PROXY, {"X-Forwarded-For": outside, "Connection": "X-Forwarded-For"}, False),
+            (HALF_ENTERED_PROXY, {"X-Forwarded-For": "", "X-Real-Ip": outside}, False),
+            (HALF_ENTERED_PROXY, {"X-Forwarded-For": ""}, False),
+            # One that names the client in another header and passes on what the client wrote.
+            (OUTER_PROXY, {"X-Forwarded-For": local, "X-Real-Ip": outside}, False),
+            (OUTER_PROXY, {"X-Forwarded-For": local, "X-Real-Ip": outside, "Connection": "X-Real-Ip"}, False),
+            (OUTER_PROXY, {"X-Forwarded-For": local, "Forwarded": f"for={outside}"}, False),
+            (OUTER_PROXY, {"X-Forwarded-For": local, "Forwarded": f"for={local};proto=https"}, True),
+        ]
+        for source, headers, available in cases:
+            with self.subTest(source=source, headers=headers):
+                answer = ask(self.app.stack.lan, APP_HOST, "/api/v1/anonymous-hosting", headers=headers, source=source)
+                self.assertEqual((answer.status, json.loads(answer.body)["available"]), (200, available))
 
     def test_the_copy_of_an_account_is_an_archive_that_others_can_read(self) -> None:
         person = Person(self.app, "carol")

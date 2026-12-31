@@ -529,7 +529,8 @@ impl Grantor {
             },
             Authentication::Anonymous
             | Authentication::Session(_)
-            | Authentication::EditLink(_) => Self::Session(has),
+            | Authentication::EditLink(_)
+            | Authentication::SiteKey(_) => Self::Session(has),
         }
     }
 

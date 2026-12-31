@@ -12,6 +12,8 @@ import {
   lifetimeText,
   texts,
   ARCHIVE_BOUNDS,
+  ANONYMOUS_LIMITS,
+  anonymousSites,
   archives,
   quotas,
   reservedNames,
@@ -487,6 +489,116 @@ describe('the settings of archives', () => {
   });
 });
 
+describe('the settings of sites without an account', () => {
+  const START = {
+    max_days: 30,
+    site_megabytes: 10,
+    site_files: 100,
+    site_folders: 100,
+    sites: 100,
+    storage_megabytes: 1000,
+  };
+  const TYPED = {
+    max_days: '30',
+    site_megabytes: '10',
+    site_files: '100',
+    site_folders: '100',
+    sites: '100',
+    storage_megabytes: '1000',
+  };
+
+  it.each([
+    ['max_days', 365, '365'],
+    ['site_megabytes', 1000, '1,000'],
+    ['site_files', 10_000, '10,000'],
+    ['site_folders', 10_000, '10,000'],
+    ['sites', 10_000, '10,000'],
+    ['storage_megabytes', 1_000_000, '1,000,000'],
+  ] as const)('%s', (name, max, most) => {
+    const said = (text: string): (readonly [string, string | undefined])[] =>
+      Object.entries(anonymousSites.check({ ...TYPED, [name]: text })).map(([field, say]) => [
+        field,
+        say?.(),
+      ]);
+    for (const good of ['1', ` ${String(max)} `]) {
+      expect(said(good)).toEqual([]);
+    }
+    for (const bad of ['0', String(max + 1), '', '1.5']) {
+      expect(said(bad)).toEqual([[name, `Enter a whole number from 1 to ${most}.`]]);
+    }
+    expect(anonymousSites.invalid[name]?.([])).toBe(`Enter a whole number from 1 to ${most}.`);
+    expect(anonymousSites.api.parse({ ...START, [name]: '4' })).toBeUndefined();
+  });
+
+  it('have the bounds of the server', () => {
+    const root = resolve(import.meta.dirname, '../../../..');
+    const document = JSON.parse(readFileSync(resolve(root, 'docs/api/openapi.json'), 'utf8')) as {
+      components: {
+        schemas: {
+          AnonymousSites: { properties: Record<string, { minimum: number; maximum: number }> };
+        };
+      };
+    };
+    const { properties } = document.components.schemas.AnonymousSites;
+    expect(
+      Object.fromEntries(
+        Object.entries(properties).map(([name, { minimum: min, maximum: max }]) => [
+          name,
+          { min, max },
+        ]),
+      ),
+    ).toEqual(Object.fromEntries(ANONYMOUS_LIMITS.map(({ name, max }) => [name, { min: 1, max }])));
+  });
+
+  it('go into the form and back', () => {
+    const other = {
+      max_days: 1,
+      site_megabytes: 2,
+      site_files: 3,
+      site_folders: 4,
+      sites: 5,
+      storage_megabytes: 6,
+    };
+    expect(anonymousSites.defaults).toEqual(START);
+    expect(anonymousSites.toDraft(undefined)).toEqual(TYPED);
+    expect(anonymousSites.toDraft(other)).toEqual({
+      max_days: '1',
+      site_megabytes: '2',
+      site_files: '3',
+      site_folders: '4',
+      sites: '5',
+      storage_megabytes: '6',
+    });
+    expect(anonymousSites.toValue({ ...anonymousSites.toDraft(other), sites: ' 5 ' })).toEqual(
+      other,
+    );
+    expect(anonymousSites.api.parse({ ...other, meta: {} })).toEqual(other);
+  });
+
+  it('read as words', () => {
+    expect(anonymousSites.describe({ ...START, max_days: 1 })).toEqual([
+      { label: 'admin.anonymous.days', text: '1 day' },
+      { label: 'admin.quotas.siteSize', text: '10 MB' },
+      { label: 'admin.quotas.files', text: '100 files' },
+      { label: 'admin.quotas.folders', text: '100 folders' },
+      { label: 'admin.anonymous.sites', text: '100 sites' },
+      { label: 'admin.anonymous.storage', text: '1,000 MB' },
+    ]);
+    expect(anonymousSites.describe(undefined)).toEqual([]);
+  });
+
+  it('have a hint each that is about them', () => {
+    expect(ANONYMOUS_LIMITS.map(({ hint }) => hint)).toEqual([
+      'admin.anonymous.daysHint',
+      'admin.quotas.siteSizeHint',
+      'admin.quotas.filesHint',
+      'admin.quotas.foldersHint',
+      'admin.anonymous.sitesHint',
+      'admin.anonymous.storageHint',
+    ]);
+  });
+});
+
 describe('who needs a second factor', () => {
   const nobody = { required_for: 'nobody', deadline_days: 30 } as const;
   const admins = { required_for: 'administrators', deadline_days: 14 } as const;
@@ -602,6 +714,7 @@ describe('the pages of the admin area', () => {
       '/admin/lifetimes',
       '/admin/texts',
       '/admin/archives',
+      '/admin/anonymous-sites',
       '/admin/service-accounts',
       '/admin/tokens',
       '/admin/token-limits',
@@ -629,6 +742,7 @@ describe('the pages of the admin area', () => {
         'lifetimes',
         'texts',
         'archives',
+        'anonymous',
         'service',
         'token',
         'tokens',

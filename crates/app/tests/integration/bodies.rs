@@ -15,6 +15,7 @@ use stuffcloud_core::account::{
 };
 use stuffcloud_core::account_limits::AccountLimits;
 use stuffcloud_core::admin_account::AdminAccountSpec;
+use stuffcloud_core::anonymous_sites::AnonymousSites;
 use stuffcloud_core::api_token::{ServiceAccountSpec, TokenSpec};
 use stuffcloud_core::archive_settings::ArchiveSettings;
 use stuffcloud_core::body::{Action, MAX_VALUES, Writable, parse_action, parse_writable};
@@ -27,21 +28,24 @@ use stuffcloud_core::oidc_login::{ProviderAccountRequest, ProviderAnswer};
 use stuffcloud_core::passkey::{
     PasskeyAssertionRequest, PasskeyLoginOptionsRequest, PasskeyRegistrationRequest, PasskeySpec,
 };
+use stuffcloud_core::policy::Requirement;
 use stuffcloud_core::provider_only::{AccountSignIn, ProviderOnly};
 use stuffcloud_core::required_factor::RequiredFactor;
 use stuffcloud_core::scope::Permission;
 use stuffcloud_core::second_factor::{SecondFactorLoginRequest, StepUpRequest, TotpConfirmRequest};
 use stuffcloud_core::settings::{Appearance, Quotas, ReservedNames, Signup, TokenLimits};
 use stuffcloud_core::site_request::{
-    LifetimeRequest, NewSiteRequest, PublishRequest, SitePasswordRequest, SiteSpec, ToFilesRequest,
+    LifetimeRequest, NewAnonymousSiteRequest, NewSiteRequest, PublishRequest, SitePasswordRequest,
+    SiteSpec, ToFilesRequest,
 };
 use stuffcloud_core::smtp::Smtp;
 use stuffcloud_core::text_settings::TextSettings;
 use stuffcloud_core::tool_switches::{TOOL_IDS, ToolSwitches};
 use stuffcloud_core::zone::Zone;
 
+use crate::anonymous_sites::{Visitor, zone_for_all};
 use crate::common::{Policy, TestApp, csrf_headers};
-use crate::hosted::{GARDEN, Hosted, Piece, Script};
+use crate::hosted::{GARDEN, Hosted, Piece, Script, put_zone};
 
 /// The largest document of a route, and what is wrong with one.
 struct Largest {
@@ -222,7 +226,10 @@ fn largest(method: &Method, path: &str) -> Largest {
                 }),
             )
         }
-        ("PUT", "/sites/{domain}/{name}/lifetime") => {
+        ("POST", "/anonymous-sites") => {
+            action::<NewAnonymousSiteRequest>(json!({"zone": domain(189)}))
+        }
+        ("PUT", "/sites/{domain}/{name}/lifetime" | "/anonymous-site/lifetime") => {
             action::<LifetimeRequest>(json!({"lifetime": "2030-01-31T12:00:00Z"}))
         }
         ("POST", "/admin/reports/{id}/handle") => action::<HandleReportRequest>(
@@ -231,9 +238,11 @@ fn largest(method: &Method, path: &str) -> Largest {
         ("PUT", "/sites/{domain}/{name}/password") => action::<SitePasswordRequest>(
             json!({"password": "\u{1f345}\u{1f346}".repeat(new_password.len() / 2)}),
         ),
-        ("POST", "/sites/{domain}/{name}/versions/{version}/publish") => {
-            action::<PublishRequest>(json!({"lifetime": "2030-01-31T12:00:00Z"}))
-        }
+        (
+            "POST",
+            "/sites/{domain}/{name}/versions/{version}/publish"
+            | "/anonymous-site/versions/{version}/publish",
+        ) => action::<PublishRequest>(json!({"lifetime": "2030-01-31T12:00:00Z"})),
         ("POST", "/sites/{domain}/{name}/text/to-files") => {
             action::<ToFilesRequest>(json!({"accept_types": false}))
         }
@@ -279,6 +288,10 @@ fn largest(method: &Method, path: &str) -> Largest {
             })),
             Some("archives") => resource::<ArchiveSettings>(json!({
                 "ratio": 1000, "at_once": 16, "at_once_per_account": 4,
+            })),
+            Some("anonymous-sites") => resource::<AnonymousSites>(json!({
+                "site_megabytes": 1000, "site_files": 10_000, "site_folders": 10_000, "max_days": 365, "sites": 10_000,
+                "storage_megabytes": 1_000_000,
             })),
             Some("tokens") => resource::<TokenLimits>(json!({"admin_max_days": 365})),
             Some("tools") => resource::<ToolSwitches>(json!({"disabled": TOOL_IDS[..]})),
@@ -433,6 +446,9 @@ async fn every_route_refuses_a_body_that_is_longer_than_its_limit() {
         let name = format!("{} {}", route.method, route.path);
         let hosted = Hosted::new().await;
         hosted.create(GARDEN).await;
+        put_zone(&hosted.app, "example.org", &zone_for_all());
+        let visitor = Visitor::at("192.168.1.20");
+        let (holder, _name) = visitor.made(&hosted.app).await;
         let of_site = route.path.starts_with("/api/v1/sites");
         let who = if of_site { &hosted.alice } else { &hosted.root };
         let path = route
@@ -446,15 +462,13 @@ async fn every_route_refuses_a_body_that_is_longer_than_its_limit() {
         for (length, fits) in [(limit, true), (limit + 1, false)] {
             let body = padded(&document, length);
             assert_eq!(body.len(), length, "{name}");
-            let mut request = Request::builder().method(&route.method).uri(&path);
-            for (name, value) in who.write_headers() {
-                request = request.header(name, value);
+            let mut sender = holder.with("content-type", "application/json");
+            if route.requirement != Requirement::SiteKey {
+                sender = visitor.with("content-type", "application/json");
+                sender = sender.with_session(who);
             }
-            let request = request.header("content-type", "application/json");
-            let reply = hosted
-                .app
-                .send(request.body(Body::from(body)).unwrap())
-                .await;
+            let request = sender.request(&route.method, &path, Body::from(body));
+            let reply = hosted.app.send(request).await;
             if fits {
                 assert!(
                     ![400, 413, 415].contains(&reply.status.as_u16()),
@@ -500,6 +514,7 @@ fn only_these_routes_have_limits_of_their_own() {
             "PUT /api/v1/sites/{domain}/{name}/text",
             "POST /api/v1/sites/{domain}/{name}/archive",
             "PUT /api/v1/sites/{domain}/{name}/versions/{version}/files/{path}",
+            "PUT /api/v1/anonymous-site/versions/{version}/files/{path}",
             "PUT /api/v1/edit-link/text",
         ]
     );
@@ -525,9 +540,11 @@ fn the_openapi_document_says_what_a_route_takes() {
 /// Nobody without a login can send more than this in one document.
 #[test]
 fn a_document_without_a_login_is_short() {
-    use stuffcloud_core::policy::Requirement;
     for (route, limit) in with_document() {
-        if route.requirement == Requirement::Public {
+        if matches!(
+            route.requirement,
+            Requirement::Public | Requirement::SiteKey
+        ) {
             assert!(limit <= 80 * 1024, "{} {}", route.method, route.path);
         }
     }

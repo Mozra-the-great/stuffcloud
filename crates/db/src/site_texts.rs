@@ -180,7 +180,7 @@ fn end_of(
     (lifetime, begun): (Option<Lifetime>, bool),
     now: i64,
 ) -> Result<Result<Option<End>, SiteStep>, DbError> {
-    let permanent = match grant(conn, site, owner)? {
+    let permanent = match grant(conn, site, &owner.into())? {
         Ok(permanent) => permanent,
         Err(denial) => return Ok(Err(SiteStep::Denied(denial))),
     };
@@ -279,7 +279,7 @@ impl Database {
             Err(refused) => return stopped(refused),
         };
         let most = quotas_of(&tx, user_id)?.storage_bytes();
-        let used = hosting_usage(&tx, user_id)?.usage.storage();
+        let used = hosting_usage(&tx, Some(user_id))?.usage.storage();
         if used.saturating_add(new.usage.storage()) > most {
             return Ok(TextStart::StorageFull { most, used });
         }

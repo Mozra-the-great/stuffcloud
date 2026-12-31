@@ -221,7 +221,8 @@ fn room_is_reserved_up_to_the_last_byte() {
         scene.uploading("one", &scene.alice),
         scene.uploading("two", &scene.alice),
     );
-    let quotas = scene.db.quotas_for(None).unwrap();
+    let owner = Some(scene.alice.user_id());
+    let quotas = scene.db.quotas_for(owner).unwrap();
     assert_eq!(
         scene.reserve(one, &scene.alice, 2 * MB),
         UploadRoom::Reserved(quotas)

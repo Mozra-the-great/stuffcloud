@@ -44,7 +44,8 @@ exactly one well-formed `Bearer` token (a `Bearer` without a credential, a bad c
 credential over 512 bytes, or several `Authorization` headers): such a request is never
 treated as anonymous. `EditLink` carries the edit link of a text (ADR 0069): one that opens no text
 gets this answer too, always with the same `detail`, and one that does is good for the two operations of
-`/api/v1/edit-link/text` only. Other schemes (`Basic`, ...) are ignored. A well-formed `Bearer` value
+`/api/v1/edit-link/text` only. `SiteKey` carries the key of a site without an account (ADR 0083) in the same way, for the operations of
+`/api/v1/anonymous-site`. Other schemes (`Basic`, ...) are ignored. A well-formed `Bearer` value
 that is no live API token (A-08, ADR 0023: not a secret at all, never issued, revoked, rotated
 away or expired) gets the detail "the bearer token is not a valid API token (unknown, revoked or
 expired)"; the request never falls back to the session cookie, and every request looks the

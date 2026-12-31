@@ -217,6 +217,20 @@ export const en = {
     'Enter a whole number from {min} to {max}, and no more than for all accounts together.',
   'admin.archives.reset':
     'Then 100 times its size can come out of an archive, and the server unpacks 8 archives at once, 1 for each account.',
+  'admin.anonymous.title': 'Sites without an account',
+  'admin.anonymous.about':
+    'How many sites people in the local network can have without an account, how large they are and how long they stay.',
+  'admin.anonymous.days': 'Longest time in days',
+  'admin.anonymous.daysHint':
+    'From 1 to {max}, counted from the first time the site is published. No later than the latest end of other sites. A site that has an end keeps it.',
+  'admin.anonymous.sites': 'Sites of all together',
+  'admin.anonymous.sitesHint':
+    'From 1 to {max}. Nobody knows who made which, so the number is for all people without an account together. A deleted one counts while its name is held or a report about it is open. Each zone has a switch that allows such sites or not.',
+  'admin.anonymous.storage': 'Storage of all together in megabytes',
+  'admin.anonymous.storageHint':
+    'From 1 to {max}. Every file and every folder counts 4,096 bytes on top of its content. The sites of accounts do not count here.',
+  'admin.anonymous.reset':
+    'Then there can be 100 sites without an account with 1,000 MB together, each with 10 MB, 100 files and 100 folders, for 30 days at most.',
   'admin.limits.open': 'Limits',
   'admin.limits.of': 'Limits of {login}',
   'admin.limits.now': {
@@ -748,6 +762,8 @@ export const en = {
   'admin.actor.provider': '{who}, by a login through the provider',
   'admin.actor.token': '{who}, with API token {token}',
   'admin.actor.editLink': 'Somebody with the edit link of site {site}',
+  'admin.actor.siteKey': 'Somebody with the key of site {site}',
+  'admin.actor.anonymous': 'Somebody without an account',
   'admin.actor.bootstrap': 'The first set-up of the server',
   'admin.managed.hint':
     'This setting is managed as code. You can change it here, but the next time the configuration is applied, it may overwrite your change.',
@@ -985,6 +1001,20 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
     'Gib eine ganze Zahl von {min} bis {max} ein, und nicht mehr als für alle Konten zusammen.',
   'admin.archives.reset':
     'Dann kann aus einem Archiv das 100-Fache seiner Größe kommen, und der Server entpackt 8 Archive gleichzeitig, für jedes Konto 1.',
+  'admin.anonymous.title': 'Seiten ohne Konto',
+  'admin.anonymous.about':
+    'Wie viele Seiten Leute im lokalen Netz ohne Konto haben können, wie groß sie sind und wie lange sie bleiben.',
+  'admin.anonymous.days': 'Längste Zeit in Tagen',
+  'admin.anonymous.daysHint':
+    'Von 1 bis {max}, gezählt ab dem ersten Veröffentlichen der Seite. Nie später als das späteste Ende anderer Seiten. Eine Seite, die schon ein Ende hat, behält es.',
+  'admin.anonymous.sites': 'Seiten von allen zusammen',
+  'admin.anonymous.sitesHint':
+    'Von 1 bis {max}. Niemand weiß, wer welche gemacht hat, darum gilt die Zahl für alle Leute ohne Konto zusammen. Eine gelöschte zählt mit, solange ihr Name gehalten wird oder eine Meldung über sie offen ist. Jede Zone hat einen Schalter, der solche Seiten erlaubt oder nicht.',
+  'admin.anonymous.storage': 'Speicher von allen zusammen in Megabyte',
+  'admin.anonymous.storageHint':
+    'Von 1 bis {max}. Jede Datei und jeder Ordner zählt 4.096 Byte zusätzlich zum Inhalt. Die Seiten von Konten zählen hier nicht mit.',
+  'admin.anonymous.reset':
+    'Dann kann es 100 Seiten ohne Konto mit zusammen 1.000 MB geben, jede mit 10 MB, 100 Dateien und 100 Ordnern, für höchstens 30 Tage.',
   'admin.limits.open': 'Grenzen',
   'admin.limits.of': 'Grenzen von {login}',
   'admin.limits.now': {
@@ -1539,6 +1569,8 @@ export const de: Readonly<Record<keyof typeof en, Message>> = {
   'admin.actor.provider': '{who}, durch eine Anmeldung über den Anbieter',
   'admin.actor.token': '{who}, mit API-Token {token}',
   'admin.actor.editLink': 'Jemand mit dem Bearbeitungslink von Seite {site}',
+  'admin.actor.siteKey': 'Jemand mit dem Schlüssel von Seite {site}',
+  'admin.actor.anonymous': 'Jemand ohne Konto',
   'admin.actor.bootstrap': 'Die erste Einrichtung des Servers',
   'admin.managed.hint':
     'Diese Einstellung wird als Code verwaltet. Du kannst sie hier ändern, aber wenn die Konfiguration das nächste Mal angewendet wird, überschreibt sie deine Änderung vielleicht.',

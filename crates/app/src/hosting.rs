@@ -16,6 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -34,6 +35,7 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use crate::held_time::{HeldTime, Holder};
 use crate::problem::{Problem, ProblemKind};
 use crate::sampler::LogSampler;
+use crate::strangers::{Stranger, StrangerPlace, Strangers};
 use crate::text_answers::{AnswerLimits, TextAnswers};
 use crate::text_shares::{RENDERING_PERMITS, Room as TextRoom, Shares};
 use crate::tokens::TokenPaces;
@@ -322,6 +324,8 @@ pub struct Hosting {
     /// The changes through the edit links of the texts of an account.
     link_writes: TokenPaces,
     file_writes: TokenPaces,
+    /// The clients without an account.
+    strangers: Strangers,
     /// The free space that uploads leave alone; 0: nobody looks.
     reserve_bytes: u64,
     /// What the uploads that run may still need.
@@ -373,6 +377,7 @@ impl Hosting {
             writes: TokenPaces::new(WRITE_PACE),
             link_writes: TokenPaces::new(WRITE_PACE),
             file_writes: TokenPaces::new(FILE_PACE),
+            strangers: Strangers::default(),
             reserve_bytes: DEFAULT_RESERVE_BYTES,
             needed: Arc::default(),
             files_to_remove: Notify::new(),
@@ -599,6 +604,7 @@ impl Hosting {
         let _idle = self.writes.sweep(now);
         let _idle = self.link_writes.sweep(now);
         let _idle = self.file_writes.sweep(steady);
+        self.strangers.sweep(now, steady);
         self.text_answers.sweep(Instant::now());
         self.text_sending.sweep(Instant::now());
     }
@@ -650,6 +656,32 @@ impl Hosting {
         } = self.uploads;
         self.uploading
             .take(user_id, (total, per_account), "uploads")
+    }
+
+    /// Somebody without an account at this address, as the limits tell them apart.
+    #[must_use]
+    pub fn stranger(&self, address: IpAddr) -> Stranger {
+        self.strangers.of(address)
+    }
+
+    /// What the clients without an account do.
+    pub(crate) const fn strangers(&self) -> &Strangers {
+        &self.strangers
+    }
+
+    /// As [`Hosting::begin_upload`], for a client without an account.
+    pub(crate) fn begin_stranger_upload(
+        &self,
+        stranger: Stranger,
+    ) -> Result<StrangerPlace, Problem> {
+        let shared = (&self.uploading, self.uploads.total);
+        self.strangers.begin_upload(stranger, shared)
+    }
+
+    /// As [`Hosting::begin_call`], for a client without an account.
+    pub(crate) fn begin_stranger_call(&self, stranger: Stranger) -> Result<StrangerPlace, Problem> {
+        let shared = (&self.calling, MAX_CALLS);
+        self.strangers.begin_call(stranger, shared)
     }
 
     /// A place for an archive of the account that is unpacked, on top of the one for an upload. `settings` are those of this moment: after

@@ -24,7 +24,43 @@
 	# The API sets its own, stricter headers (crates/app/src/middleware.rs).
 	handle /api/* {
 		header Strict-Transport-Security "max-age=31536000"
-		reverse_proxy {args[1]}
+
+		# Whether `app` can believe the address that it gets (ADR 0083). Caddy names the peer in X-Forwarded-For, and keeps what the peer
+		# wrote there only when it is one of the `trusted_proxies`. So of another proxy in front of this one `app` would see nothing but
+		# its address, and take everybody behind it for a client in the local network. Whatever is neither of these two gets the mark:
+		# a trusted proxy that names its client, and a request that no proxy says anything about. A name counts only when it reaches `app`:
+		# an empty one says nothing, and Caddy drops every header that `Connection` lists before it sends the request on.
+		@named {
+			vars trusted_proxy true
+			header_regexp X-Forwarded-For [0-9A-Fa-f:]
+			not header_regexp Connection (?i)(x-forwarded-for|forwarded|x-real-ip|true-client-ip|x-client-ip|x-original-forwarded-for|x-forwarded-host|x-forwarded-port|x-forwarded-proto|x-forwarded-server|via|cf-connecting-ip)
+		}
+		@direct {
+			header !x-forwarded-for
+			header !forwarded
+			header !x-real-ip
+			header !true-client-ip
+			header !x-client-ip
+			header !x-original-forwarded-for
+			header !x-forwarded-host
+			header !x-forwarded-port
+			header !x-forwarded-proto
+			header !x-forwarded-server
+			header !via
+			header !cf-connecting-ip
+		}
+		route {
+			reverse_proxy @named {args[1]} {
+				header_up -x-stuffcloud-unknown-proxy
+			}
+			reverse_proxy @direct {args[1]} {
+				header_up -x-stuffcloud-unknown-proxy
+			}
+			# With `header_up` and not before, so that no `Connection` header of the request takes it away.
+			reverse_proxy {args[1]} {
+				header_up x-stuffcloud-unknown-proxy 1
+			}
+		}
 	}
 
 	handle {

@@ -4,6 +4,7 @@ Domain types and validation, API building blocks. No I/O.
 
 ## Hosting (`src/`)
 
+- `anonymous_sites.rs`: what sites without an account may have and how long they last, the settings group `anonymous-sites`; ADR 0083
 - `archive_settings.rs`: what archives that become sites may take of the server, the settings group `archives`; ADR 0065
 - `caddy.rs`: the text of `docker/caddy/serving.caddy`; ADR 0049
 - `content_type.rs`: which files a site may hold and as what they are served, a table of `docs/security/hosting.md`
@@ -56,7 +57,7 @@ Domain types and validation, API building blocks. No I/O.
 ## Requests, sessions and authorisation (`src/`)
 
 - `authorization.rs`: the `Authorization` header (only a well-formed Bearer skips CSRF; EditLink is the edit link of a text, ADR 0069)
-- `client_ip.rs`: trusted proxies + X-Forwarded-For + unlisted-proxy detection
+- `client_ip.rs`: trusted proxies + X-Forwarded-For + unlisted-proxy detection + who is in the local network
 - `cookie.rs`: `__Host-` cookies + `SetCookie` + Cookie lookup
 - `csrf.rs`: Origin + CSRF check
 - `policy.rs`: the permission matrix + `decide`
@@ -106,6 +107,7 @@ Property tests (proptest), one file per topic, and the attack corpus:
 - `admin_account_properties.rs`
 - `api_properties.rs`
 - `api_token_properties.rs`
+- `anonymous_site_properties.rs`: the ends and limits of sites without an account, who counts as in the local network; ADR 0083
 - `audit_properties.rs`
 - `auth_properties.rs`
 - `crafted/`: archives whose records can lie, and a driver of the reader; shared with the tests of `app` and the fuzz

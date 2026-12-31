@@ -6,6 +6,7 @@
 
 use std::fmt::Write as _;
 
+use crate::client_ip::{FORWARDING_HEADERS, UNKNOWN_PROXY_MARK};
 use crate::content_type::{CONTENT_RULES, Delivery, OTHER, PLAIN_TEXT};
 use crate::headers::{FRAME_ANCESTORS, HeaderSet, NO_STORE, REVALIDATE, STRICT_TRANSPORT_SECURITY};
 use crate::hosting::{SiteClass, Visibility};
@@ -104,6 +105,12 @@ fn header_block(set: HeaderSet, indent: &str) -> String {
 fn app() -> String {
     let set = header_block(HeaderSet::App, "\t\t");
     let (hsts, max_age) = STRICT_TRANSPORT_SECURITY;
+    let mut unforwarded = String::new();
+    for name in FORWARDING_HEADERS {
+        // Writing to a `String` cannot fail.
+        let _ = writeln!(unforwarded, "\t\t\theader !{name}");
+    }
+    let names = FORWARDING_HEADERS.join("|");
     format!(
         "
 # The app address: `import stuffcloud_app <directory of the web build> <address of app>`. LAN listener only.
@@ -117,7 +124,31 @@ fn app() -> String {
 	# The API sets its own, stricter headers (crates/app/src/middleware.rs).
 	handle /api/* {{
 		header {hsts} \"{max_age}\"
-		reverse_proxy {{args[1]}}
+
+		# Whether `app` can believe the address that it gets (ADR 0083). Caddy names the peer in X-Forwarded-For, and keeps what the peer
+		# wrote there only when it is one of the `trusted_proxies`. So of another proxy in front of this one `app` would see nothing but
+		# its address, and take everybody behind it for a client in the local network. Whatever is neither of these two gets the mark:
+		# a trusted proxy that names its client, and a request that no proxy says anything about. A name counts only when it reaches `app`:
+		# an empty one says nothing, and Caddy drops every header that `Connection` lists before it sends the request on.
+		@named {{
+			vars trusted_proxy true
+			header_regexp X-Forwarded-For [0-9A-Fa-f:]
+			not header_regexp Connection (?i)({names})
+		}}
+		@direct {{
+{unforwarded}		}}
+		route {{
+			reverse_proxy @named {{args[1]}} {{
+				header_up -{UNKNOWN_PROXY_MARK}
+			}}
+			reverse_proxy @direct {{args[1]}} {{
+				header_up -{UNKNOWN_PROXY_MARK}
+			}}
+			# With `header_up` and not before, so that no `Connection` header of the request takes it away.
+			reverse_proxy {{args[1]}} {{
+				header_up {UNKNOWN_PROXY_MARK} 1
+			}}
+		}}
 	}}
 
 	handle {{

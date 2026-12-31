@@ -199,6 +199,42 @@ test('the settings of texts, with the keyboard alone', async ({ page, api, a11y 
   await expectKeyboardOnly(page, 'texts');
 });
 
+test('the settings of sites without an account, with the keyboard alone', async ({
+  page,
+  api,
+  a11y,
+}) => {
+  await page.goto('/admin/anonymous-sites');
+  const days = page.getByRole('textbox', { name: 'Longest time in days' });
+  const all = page.getByRole('textbox', { name: 'Sites of all together' });
+  await expect(days).toHaveValue('30');
+  await expect(all).toHaveValue('100');
+  await a11y.check(page, 'sites without an account');
+  await days.focus();
+  await days.fill('366');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Enter a whole number from 1 to 365.')).toBeVisible();
+  await expect(days).toBeFocused();
+  await a11y.check(page, 'sites without an account, wrong number');
+  await days.fill('7');
+  await all.fill('20');
+  await page.keyboard.press('Enter');
+  await expect(status(page)).toHaveText('Saved.');
+  await a11y.check(page, 'sites without an account, saved');
+  expect(api.setting('anonymous-sites')).toEqual({
+    max_days: 7,
+    site_megabytes: 10,
+    site_files: 100,
+    site_folders: 100,
+    sites: 20,
+    storage_megabytes: 1000,
+  });
+  expect(api.unknown).toEqual([]);
+  await page.reload();
+  await expect(days).toHaveValue('7');
+  await expectKeyboardOnly(page, 'sites without an account');
+});
+
 test('the settings of archives, with the keyboard alone', async ({ page, api, a11y }) => {
   await page.goto('/admin/archives');
   const ratio = page.getByRole('textbox', { name: 'Largest content' });

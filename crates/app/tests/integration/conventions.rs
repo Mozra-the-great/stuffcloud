@@ -571,6 +571,14 @@ fn two_documents(group: &str) -> (Value, Value) {
                 |ratio: u32| json!({"ratio": ratio, "at_once": 4, "at_once_per_account": 2});
             (archives(50), archives(60))
         }
+        "anonymous-sites" => {
+            let sites = |sites: u32| {
+                json!({
+                    "site_megabytes": 5, "site_files": 50, "site_folders": 20, "max_days": 7, "sites": sites, "storage_megabytes": 40,
+                })
+            };
+            (sites(10), sites(11))
+        }
         "texts" => {
             let texts = |files: u32| json!({"max_files": files, "file_kilobytes": 100, "text_kilobytes": 200, "pictures": false});
             (texts(10), texts(11))

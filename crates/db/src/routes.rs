@@ -3,6 +3,9 @@
 //!
 //! The hooks of the connection notice the writes, so no write that is added later can forget to say so.
 //!
+//! A site without an account is served only while its zone allows such sites (ADR 0083): the switch is what an admin has against all of them at
+//! once. Nothing is written for that, so they are back when it is switched on again.
+//!
 //! The same read says which of them have a password, or are a text that can be read once ([`Serving`], ADR 0063): what `edge` is told and what the web server is
 //! told can never come from two states of the database.
 
@@ -203,6 +206,7 @@ const SERVED: &str = "SELECT zones.site_base, zones.interstitial, zones.public_s
           AND NOT EXISTS (
               SELECT 1 FROM hosting_periods h WHERE h.site_id = sites.id AND (h.over_after IS NOT NULL OR h.ends_at <= ?3))
           AND NOT EXISTS (SELECT 1 FROM site_blocks b WHERE b.site_id = sites.id)
+          AND (sites.owner_id IS NOT NULL OR zones.anonymous_hosting = 1)
           LEFT JOIN site_texts ON site_texts.site_id = sites.id
      WHERE zones.enabled = 1 AND (?1 IS NULL OR sites.owner_id = ?1)";
 

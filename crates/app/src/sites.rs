@@ -6,7 +6,8 @@
 //!   or on what the site is right now (its end, online or not, a new version) is an action.
 //! - A site of somebody else is answered like one that does not exist. Only whoever takes a name learns that it is taken.
 //! - Every write finds the site by its name, checks whose it is, and then goes by its id: the next site of the name is another one.
-//! - Every write needs an account, whatever the zone says (`Requirement::Account`): anonymous sites are #54.
+//! - Every write needs an account, whatever the zone says (`Requirement::Account`): sites without one have their own routes
+//!   ([`crate::anonymous_sites`]).
 //! - Taking a site away never needs the right to host, nor the storage.
 
 use axum::body::Body;
@@ -431,8 +432,10 @@ impl Host {
     /// The guard lets only requests with an account in.
     pub(crate) fn of(parts: &Parts) -> Result<Self, Problem> {
         match Authentication::of(parts) {
-            // The guard keeps an edit link from every route that asks for this.
-            Authentication::Anonymous | Authentication::EditLink(_) => Err(Problem::with_detail(
+            // The guard keeps an edit link and the key of a site from every route that asks for this.
+            Authentication::Anonymous
+            | Authentication::EditLink(_)
+            | Authentication::SiteKey(_) => Err(Problem::with_detail(
                 ProblemKind::Unauthenticated,
                 "this needs a login or an API token",
             )),
@@ -465,12 +468,12 @@ impl Host {
 }
 
 /// 403 for a site that the caller may not have in its zone.
-fn denied(denial: HostingDenial) -> Problem {
+pub(crate) fn denied(denial: HostingDenial) -> Problem {
     let detail = match denial {
         HostingDenial::Unauthorized(_) => "the account or token may not host sites",
         HostingDenial::ZoneDisabled => "the zone is switched off",
         HostingDenial::AnonymousNotAllowed | HostingDenial::AnonymousPublic => {
-            "a site needs an account"
+            "the zone takes no such site without an account"
         }
         HostingDenial::NotAllowedHere => "this account may not host in this zone",
         HostingDenial::PublicNotAllowed => "the zone allows no public sites",
@@ -752,8 +755,29 @@ fn create(
                 "this account can have {most} sites, with the names that are still held for it"
             ),
         )),
+        // About sites without an account, which this does not make.
+        SiteCreation::TooManyAnonymous(most) => Err(too_many_anonymous(most)),
         SiteCreation::NoFreeDraw => Err(Problem::internal(&"none of the drawn names was free")),
     }
+}
+
+/// 409: as many sites without an account are there as there may be.
+pub(crate) fn too_many_anonymous(most: u32) -> Problem {
+    Problem::with_detail(
+        ProblemKind::LimitReached,
+        format!(
+            "{most} sites on this server were made without an account, and there can be no more of them at the moment. Try again when some are over, or log in"
+        ),
+    )
+}
+
+/// The random bytes for the names that the database tries for a new site.
+pub(crate) fn draws() -> Result<Vec<[u8; RANDOM_LEN]>, Problem> {
+    let mut draws = vec![[0; RANDOM_LEN]; DRAWS];
+    for draw in &mut draws {
+        getrandom::fill(draw).map_err(|error| Problem::internal(&error))?;
+    }
+    Ok(draws)
 }
 
 /// What stops a new site before anybody looks at its name: hosting is off, or the account makes too many.
@@ -762,7 +786,7 @@ fn admit_creation(state: &AppState, host: &Host, now: i64) -> Result<(), Problem
     state.hosting().admit_creation(host.user_id(), now)
 }
 
-fn app_host(state: &AppState) -> String {
+pub(crate) fn app_host(state: &AppState) -> String {
     state.auth().app_origin.host().to_owned()
 }
 
@@ -966,14 +990,10 @@ async fn create_inner(state: &AppState, request: Request<Body>) -> Result<Respon
     let request: NewSiteRequest = parse_body(&parts, body).await?;
     let zone = Domain::parse(&request.zone).map_err(|error| Problem::internal(&error))?;
     admit_creation(state, &host, ctx.now)?;
-    let mut draws = vec![[0; RANDOM_LEN]; DRAWS];
-    for draw in &mut draws {
-        getrandom::fill(draw).map_err(|error| Problem::internal(&error))?;
-    }
     let wanted = Wanted {
         zone,
         name: None,
-        draws,
+        draws: draws()?,
         visibility: request.visibility,
         app_host: app_host(state),
     };

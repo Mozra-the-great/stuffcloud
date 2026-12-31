@@ -139,7 +139,10 @@ impl TextAnswers {
                         let own = self.limits.waiting;
                         let (line, all) = match holder {
                             Holder::Account(_) => (&self.waiting, usize::MAX),
-                            Holder::Links(_) => (&self.waiting_links, self.limits.waiting_links),
+                            // No answer with a text goes to the last two.
+                            Holder::Links(_) | Holder::Stranger(_) | Holder::Strangers => {
+                                (&self.waiting_links, self.limits.waiting_links)
+                            }
                         };
                         let place = line.take(holder, (all, own), "waiting requests");
                         waits = Some(place.map_err(|_enough| problem)?);

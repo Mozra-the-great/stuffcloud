@@ -27,7 +27,37 @@
 //! by its /64, which one subscriber usually holds entirely); it is never stored or logged.
 
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+
+/// What a proxy writes on a request that it passes on. No browser and no program sends one of them by itself, so whoever does is a proxy, or
+/// says so. The names are in lower case.
+pub const FORWARDING_HEADERS: [&str; 12] = [
+    "x-forwarded-for",
+    "forwarded",
+    "x-real-ip",
+    "true-client-ip",
+    "x-client-ip",
+    "x-original-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-port",
+    "x-forwarded-proto",
+    "x-forwarded-server",
+    "via",
+    "cf-connecting-ip",
+];
+
+/// The headers besides `X-Forwarded-For` and `Forwarded` in which a proxy names the client ([`names_local_only`]). In lower case.
+pub const CLIENT_HEADERS: [&str; 4] = [
+    "x-real-ip",
+    "true-client-ip",
+    "x-client-ip",
+    "x-original-forwarded-for",
+];
+
+/// What our Caddy writes on a request for the app when another proxy that it does not know, or that does not say whom it speaks for, stands in
+/// front of it (`crate::caddy`). Caddy drops the `X-Forwarded-For` of such a proxy and names the proxy itself, so nothing else tells the app.
+/// One that a client sends is removed there. It only ever takes a right away. In lower case.
+pub const UNKNOWN_PROXY_MARK: &str = "x-stuffcloud-unknown-proxy";
 
 /// An address block: an address and a prefix length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -237,6 +267,14 @@ pub fn network_of(address: IpAddr) -> IpAddr {
     }
 }
 
+/// Whether an address is in the shared space of RFC 6598 (`100.64.0.0/10`), which providers put their customers in. Overlay networks use it too.
+fn is_shared(address: IpAddr) -> bool {
+    matches!(canonical(address), IpAddr::V4(v4) if {
+        let [first, second, ..] = v4.octets();
+        first == 100 && (second & 0b1100_0000) == 0b0100_0000
+    })
+}
+
 /// Whether an address belongs to a local network rather than to the internet: loopback,
 /// private (RFC 1918), shared (RFC 6598, `100.64.0.0/10`), link-local, and for IPv6 unique local
 /// (`fc00::/7`) and link-local (`fe80::/10`) addresses. An IPv4-mapped address counts as its
@@ -245,14 +283,51 @@ pub fn network_of(address: IpAddr) -> IpAddr {
 pub fn is_internal(address: IpAddr) -> bool {
     match canonical(address) {
         IpAddr::V4(v4) => {
-            let [first, second, ..] = v4.octets();
-            v4.is_loopback()
-                || v4.is_private()
-                || v4.is_link_local()
-                || (first == 100 && (second & 0b1100_0000) == 0b0100_0000)
+            v4.is_loopback() || v4.is_private() || v4.is_link_local() || is_shared(address)
         }
         IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
     }
+}
+
+/// Whether an address is in a local network for sure: [`is_internal`], and not shared among the customers of a provider.
+fn is_local(address: IpAddr) -> bool {
+    is_internal(address) && !is_shared(address)
+}
+
+/// An address as proxies write it: alone, in brackets, or with a port.
+fn written_address(text: &str) -> Option<IpAddr> {
+    let bare = text
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(text);
+    bare.parse()
+        .or_else(|_with_a_port| text.parse::<SocketAddr>().map(|socket| socket.ip()))
+        .ok()
+}
+
+/// Whether the value of one of the [`CLIENT_HEADERS`] names addresses of the local network and nothing else. What cannot be read could be anybody,
+/// and so could nothing.
+///
+/// A listed proxy can set such a header and pass on the `X-Forwarded-For` that the client wrote. Then this one says who it is (ADR 0083).
+#[must_use]
+pub fn names_local_only(value: &[u8]) -> bool {
+    std::str::from_utf8(value).is_ok_and(|text| {
+        text.split(',')
+            .all(|entry| written_address(entry.trim()).is_some_and(is_local))
+    })
+}
+
+/// The same for a value of `Forwarded` (RFC 7239): every `for` in it has to be an address of the local network. Without one it names nobody.
+///
+/// It is cut at every comma and semicolon, also at one in quotation marks: what a client leaves open there hides nothing that a proxy adds behind it.
+#[must_use]
+pub fn forwarded_names_local_only(value: &[u8]) -> bool {
+    std::str::from_utf8(value).is_ok_and(|text| {
+        text.split([',', ';'])
+            .filter_map(|pair| pair.split_once('='))
+            .filter(|(name, _)| name.trim().eq_ignore_ascii_case("for"))
+            .all(|(_, node)| written_address(node.trim().trim_matches('"')).is_some_and(is_local))
+    })
 }
 
 /// Whether the client address of a request ([`client_address`]) probably stands for every client
@@ -278,6 +353,28 @@ pub fn unlisted_proxy(
     }
     let hops = walk(peer, forwarded_for, trusted);
     hops.beyond || trusted.contains(hops.client)
+}
+
+/// Whether a request surely comes from a local network, without a proxy in between that the operator did not name. The arguments are
+/// those of [`unlisted_proxy`]; `forwarding` may count more headers than those two ([`FORWARDING_HEADERS`]).
+///
+/// It is for what is open to everybody in the local network and to nobody else (ADR 0083), so every doubt means no: a client with an
+/// address of the internet, a proxy that is not on the list, a header that names further hops, and no list although something was
+/// forwarded. So does an address that providers share among their customers (`100.64.0.0/10`), although [`is_internal`] counts it.
+/// A peer in the local network that forwards nothing is a client there, also without a list.
+#[must_use]
+pub fn on_local_network(
+    peer: IpAddr,
+    forwarded_for: &[&[u8]],
+    trusted: &ProxyList,
+    forwarding: bool,
+) -> bool {
+    let doubtful = if trusted.is_empty() {
+        forwarding
+    } else {
+        unlisted_proxy(peer, forwarded_for, trusted, forwarding)
+    };
+    !doubtful && is_local(client_address(peer, forwarded_for, trusted))
 }
 
 /// The throttle key of a client address: IPv4 as it is, IPv6 by its /64.
@@ -319,6 +416,121 @@ mod tests {
 
     fn list(text: &str) -> ProxyList {
         ProxyList::parse(text).unwrap()
+    }
+
+    #[test]
+    fn a_local_client_is_one_without_a_doubt() {
+        let nobody = ProxyList::default();
+        let local = |peer: &str, fields: &[&[u8]], trusted: &ProxyList, forwarding| {
+            on_local_network(ip(peer), fields, trusted, forwarding)
+        };
+        for peer in [
+            "192.168.1.9",
+            "10.0.0.1",
+            "127.0.0.1",
+            "::1",
+            "fd00::9",
+            "fe80::1",
+        ] {
+            assert!(local(peer, &[], &nobody, false), "{peer}");
+            // Something forwarded, and nobody said who may.
+            assert!(!local(peer, &[b"192.168.1.9"], &nobody, true), "{peer}");
+            assert!(!local(peer, &[], &nobody, true), "{peer}");
+        }
+        for peer in [
+            "203.0.113.5",
+            "2001:db8::1",
+            "0.0.0.0",
+            "::",
+            // Providers share these among their customers.
+            "100.64.0.0",
+            "100.127.255.255",
+            "::ffff:100.64.0.1",
+        ] {
+            assert!(!local(peer, &[], &nobody, false), "{peer}");
+        }
+
+        let listed = list("172.18.0.2");
+        let through = |fields: &[&[u8]]| local("172.18.0.2", fields, &listed, true);
+        assert!(through(&[b"192.168.1.9"]));
+        assert!(through(&[b"fd00::9"]));
+        assert!(!through(&[b"203.0.113.5"]));
+        assert!(!through(&[b"2001:db8::1"]));
+        assert!(!through(&[b"100.64.0.1"]));
+        // The proxy names nobody, garbage, itself, or somebody who forwarded too.
+        assert!(!through(&[]));
+        assert!(!through(&[b"unknown"]));
+        assert!(!through(&[b"172.18.0.2"]));
+        assert!(!through(&[b"203.0.113.5, 192.168.1.9"]));
+        assert!(!through(&[b"192.168.1.8", b"192.168.1.9"]));
+        // Past the proxy: only without a header.
+        assert!(local("192.168.1.9", &[], &listed, false));
+        assert!(!local("192.168.1.9", &[b"192.168.1.9"], &listed, true));
+        assert!(!local("203.0.113.5", &[b"192.168.1.9"], &listed, true));
+        assert!(!local("203.0.113.5", &[], &listed, false));
+    }
+
+    #[test]
+    fn another_header_names_local_clients_only() {
+        for local in [
+            "192.168.1.9",
+            " 10.0.0.1 , fd00::9",
+            "192.168.1.9:4711",
+            "[fd00::9]",
+            "[fd00::9]:4711",
+            "::ffff:192.168.1.9",
+        ] {
+            assert!(names_local_only(local.as_bytes()), "{local}");
+            let forwarded = local
+                .split(',')
+                .map(|entry| format!("proto=https; For=\"{}\"", entry.trim()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            assert!(
+                forwarded_names_local_only(forwarded.as_bytes()),
+                "{forwarded}"
+            );
+        }
+        for other in [
+            "203.0.113.9",
+            "2001:db8::9",
+            "100.64.0.9",
+            "192.168.1.9, 203.0.113.9",
+            "203.0.113.9, 192.168.1.9",
+            "[2001:db8::9]:4711",
+            "203.0.113.9:4711",
+            "",
+            "192.168.1.9,",
+            "unknown",
+            "_hidden",
+            "[192.168.1.9",
+            "192.168.1.9]",
+        ] {
+            assert!(!names_local_only(other.as_bytes()), "{other}");
+            let forwarded = format!("for={}", other.replace(',', ",for="));
+            assert!(
+                !forwarded_names_local_only(forwarded.as_bytes()),
+                "{forwarded}"
+            );
+        }
+        assert!(!names_local_only(b"\xff"));
+        assert!(!forwarded_names_local_only(b"\xff"));
+        // Nobody is named, or it is about something else.
+        for nobody in [
+            "",
+            "proto=https;by=203.0.113.9",
+            "for",
+            "before=203.0.113.9",
+        ] {
+            assert!(forwarded_names_local_only(nobody.as_bytes()), "{nobody}");
+        }
+        // The client has left a quotation mark open.
+        for hidden in [
+            "for=\"192.168.1.9, for=203.0.113.9",
+            "for=192.168.1.9;by=\"a, FOR = 203.0.113.9",
+        ] {
+            assert!(!forwarded_names_local_only(hidden.as_bytes()), "{hidden}");
+        }
     }
 
     #[test]

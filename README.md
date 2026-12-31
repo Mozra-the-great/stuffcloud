@@ -246,6 +246,28 @@ that "STUFFCLOUD_TRUSTED_PROXIES does not list" every proxy (once an hour; witho
 for requests with forwarding headers). The smoke test proves that a client inside the Caddy
 container is still checked while the host is throttled.
 
+**Sites without an account.** A zone can allow them (`anonymous_hosting`, off by default; [ADR 0083](docs/adr/0083-sites-without-an-account.md)),
+and then only for clients with an address of the local network. Behind a proxy that needs `STUFFCLOUD_TRUSTED_PROXIES`: without it, or
+with a proxy that is missing from it, nobody hosts without an account. A second proxy in front of Caddy that is not in Caddy's `trusted_proxies`
+has the same effect: the snippet `stuffcloud_app` marks every request that has forwarding headers and comes from a proxy Caddy does not know, or
+from a known one that sends others but no usable `X-Forwarded-For`. Enter the proxy as above, in Caddy and in `STUFFCLOUD_TRUSTED_PROXIES`, and local clients behind it host again. With another
+web server than Caddy, let it append to the `X-Forwarded-For` it receives instead of replacing it, or the app cannot see the proxy in front.
+The mark comes from the snippet only: whoever writes a `reverse_proxy` to the app of their own instead of importing `stuffcloud_app` has none, and a second proxy
+stays unseen. **Every listed proxy has to set `X-Forwarded-For` itself or append to it.** One that passes on what the client wrote lets everybody choose
+their address. The app refuses when `X-Real-IP`, `True-Client-IP`, `X-Client-IP`, `X-Original-Forwarded-For` or `Forwarded` name somebody who is not local, but a proxy
+that writes no header of its own cannot be detected.
+Clients with an address of `100.64.0.0/10`, which providers share among their customers, do not count as local, and neither do
+those with a global IPv6 address, so they log in to host. A setting for the networks of the operator follows.
+
+The app cannot see everything. Never lead a tunnel to its address, and mind two cases in which strangers look like clients in the local network:
+
+- A tunnel or proxy that sends no forwarding header at all, for example one that passes TCP connections on. Cloudflare's says who asks, and is refused.
+- Docker's userland proxy, which replaces the address of the client by the gateway of the container network. That happens when a port is published on an
+  IPv6 address and the network of the container has IPv4 only: then everybody who reaches the machine over IPv6 looks local. Give the network IPv6
+  (`enable_ipv6: true`), or publish the port on the IPv4 address of the local network only (`192.0.2.5:443:443` instead of `443:443`), and close it for
+  the internet in the firewall. Rootless Docker and Podman can do the same with every client. To check, open `/api/v1/anonymous-hosting` from outside
+  the local network: it must not answer, or say `"available": false`.
+
 **The first admin.** `STUFFCLOUD_BOOTSTRAP_ADMIN_LOGIN` and `STUFFCLOUD_BOOTSTRAP_ADMIN_PASSWORD_FILE`
 (a file, for example a Docker secret, rather than `_PASSWORD` in the environment) create it on the
 first start; remove both from the deployment afterwards (later starts ignore them and say so). A password that is

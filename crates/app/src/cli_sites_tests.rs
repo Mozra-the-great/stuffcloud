@@ -619,19 +619,39 @@ fn every_operation_on_sites_has_a_command_or_a_reason() {
         "putSiteFile",
         "deleteSiteFile",
     ];
+    // Each is sent by anybody in the local network, with the key where there is a site. The host has no key, and does with such a site what it
+    // does with any other.
+    let of_nobody = [
+        "getAnonymousHosting",
+        "createAnonymousSite",
+        "getAnonymousSite",
+        "deleteAnonymousSite",
+        "setAnonymousSiteLifetime",
+        "takeAnonymousSiteDown",
+        "putAnonymousSiteUp",
+        "startAnonymousSiteVersion",
+        "dropAnonymousSiteVersion",
+        "publishAnonymousSiteVersion",
+        "listAnonymousVersionFiles",
+        "putAnonymousSiteFile",
+        "deleteAnonymousSiteFile",
+    ];
     let document = serde_json::to_value(crate::openapi::document()).unwrap();
     let documented: BTreeSet<String> = document["paths"]
         .as_object()
         .unwrap()
         .values()
         .flat_map(|item| item.as_object().unwrap().values())
-        .filter(|operation| operation["tags"] == json!(["sites"]))
+        .filter(|operation| {
+            [json!(["sites"]), json!(["anonymous sites"])].contains(&operation["tags"])
+        })
         .map(|operation| operation["operationId"].as_str().unwrap().to_owned())
         .collect();
     let known: BTreeSet<String> = commands
         .iter()
         .map(|(id, _command)| *id)
         .chain(of_an_owner)
+        .chain(of_nobody)
         .map(str::to_owned)
         .collect();
     assert_eq!(documented, known);

@@ -204,7 +204,9 @@ proptest! {
                 prop_assert_eq!(&value[value.len() - credential.len()..], credential);
                 prop_assert_eq!(value.len() - credential.len(), "Bearer ".len());
             }
-            Authorization::Other | Authorization::EditLink(_) => prop_assert!(!scheme_is_bearer),
+            Authorization::Other | Authorization::EditLink(_) | Authorization::SiteKey(_) => {
+                prop_assert!(!scheme_is_bearer);
+            }
             Authorization::Malformed => prop_assert!(scheme_is_bearer),
             Authorization::Absent => prop_assert!(false, "one header is never absent"),
             _ => prop_assert!(false, "unexpected variant"),
@@ -213,12 +215,14 @@ proptest! {
 
     #[test]
     fn any_scheme_but_bearer_never_switches_the_csrf_checks_off(
-        scheme in prop_oneof!["[A-Za-z][A-Za-z0-9-]{0,12}", "[Ee][Dd][Ii][Tt][Ll][Ii][Nn][Kk]"], rest in "[ -~]{0,30}",
+        scheme in prop_oneof!["[A-Za-z][A-Za-z0-9-]{0,12}", "[Ee][Dd][Ii][Tt][Ll][Ii][Nn][Kk]", "[Ss][Ii][Tt][Ee][Kk][Ee][Yy]"], rest in "[ -~]{0,30}",
     ) {
         prop_assume!(!scheme.eq_ignore_ascii_case("bearer"));
         let value = format!("{scheme} {rest}");
         let expected = if scheme.eq_ignore_ascii_case("editlink") {
             Authorization::EditLink(rest.as_bytes())
+        } else if scheme.eq_ignore_ascii_case("sitekey") {
+            Authorization::SiteKey(rest.as_bytes())
         } else {
             Authorization::Other
         };

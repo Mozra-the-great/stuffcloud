@@ -22,6 +22,7 @@ use axum::http::{HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
+use crate::anonymous_sites::ANONYMOUS_FILE_PATH;
 use crate::metrics::UNMATCHED;
 use crate::problem::{Problem, ProblemKind};
 use crate::server::API_V1;
@@ -92,9 +93,14 @@ pub async fn timeout(State(state): State<AppState>, request: Request, next: Next
         .and_then(|path| path.as_str().strip_prefix(API_V1));
     let upload = match *request.method() {
         // A text has more time than others when it is larger ([`crate::site_texts`]).
-        Method::PUT => [VERSION_FILE_PATH, SITE_TEXT_PATH, LINKED_TEXT_PATH]
-            .map(Some)
-            .contains(&path),
+        Method::PUT => [
+            VERSION_FILE_PATH,
+            ANONYMOUS_FILE_PATH,
+            SITE_TEXT_PATH,
+            LINKED_TEXT_PATH,
+        ]
+        .map(Some)
+        .contains(&path),
         Method::POST => path == Some(ARCHIVE_PATH),
         _ => false,
     };

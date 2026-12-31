@@ -225,6 +225,8 @@ fn the_privacy_page_was_written_for_these_tables() {
         "site_blocks",
         "site_drafts",
         "site_edit_links",
+        // The keys of sites that nobody has an account for.
+        "site_keys",
         "site_name_holds",
         "site_removals",
         "site_reports",

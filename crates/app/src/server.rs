@@ -23,6 +23,16 @@ use crate::admin_accounts::{
     USER_FACTOR_RELEASE_PATH, USER_PATH, USERS_PATH, get_user, list_users, put_user,
     release_user_factor,
 };
+use crate::anonymous_sites::{
+    ANONYMOUS_FILE_PATH, ANONYMOUS_FILES_PATH, ANONYMOUS_HOSTING_PATH, ANONYMOUS_LIFETIME_PATH,
+    ANONYMOUS_PUBLISH_PATH, ANONYMOUS_PUT_UP_PATH, ANONYMOUS_SITE_PATH, ANONYMOUS_SITES_PATH,
+    ANONYMOUS_TAKE_DOWN_PATH, ANONYMOUS_VERSION_PATH, ANONYMOUS_VERSIONS_PATH,
+    create_anonymous_site, delete_anonymous_site, delete_anonymous_site_file,
+    drop_anonymous_site_version, get_anonymous_hosting, get_anonymous_site,
+    list_anonymous_version_files, publish_anonymous_site_version, put_anonymous_site_file,
+    put_anonymous_site_up, set_anonymous_site_lifetime, start_anonymous_site_version,
+    take_anonymous_site_down,
+};
 use crate::audit_api::{AUDIT_PATH, list_audit_log};
 use crate::edit_links::{EDIT_LINK_PATH, remove_edit_link, set_edit_link};
 use crate::held_names::{HELD_NAME_PATH, HELD_NAMES_PATH, list_held_names, release_held_name};
@@ -66,16 +76,17 @@ use crate::session_list::{
 };
 use crate::sessions::{SESSION_PATH, SESSIONS_PATH, delete_session, delete_sessions, get_session};
 use crate::settings::{
-    APPEARANCE_PATH, ARCHIVES_PATH, LEGAL_PATH, LIFETIMES_PATH, OIDC_PATH, PROVIDER_ONLY_PATH,
-    QUOTAS_PATH, REQUIRED_FACTOR_PATH, RESERVED_NAMES_PATH, SIGNUP_PATH, SMTP_PATH, TEXTS_PATH,
-    TOKENS_SETTINGS_PATH, TOOL_SWITCHES_PATH, delete_appearance, delete_archive_settings,
-    delete_legal, delete_lifetimes, delete_oidc, delete_provider_only, delete_quotas,
-    delete_required_factor, delete_reserved_names, delete_signup, delete_smtp,
-    delete_text_settings, delete_token_settings, delete_tool_switches, get_appearance,
-    get_archive_settings, get_legal, get_lifetimes, get_oidc, get_provider_only, get_quotas,
-    get_required_factor, get_reserved_names, get_signup, get_smtp, get_text_settings,
-    get_token_settings, get_tool_switches, put_appearance, put_archive_settings, put_legal,
-    put_lifetimes, put_oidc, put_provider_only, put_quotas, put_required_factor,
+    ANONYMOUS_SITE_SETTINGS_PATH, APPEARANCE_PATH, ARCHIVES_PATH, LEGAL_PATH, LIFETIMES_PATH,
+    OIDC_PATH, PROVIDER_ONLY_PATH, QUOTAS_PATH, REQUIRED_FACTOR_PATH, RESERVED_NAMES_PATH,
+    SIGNUP_PATH, SMTP_PATH, TEXTS_PATH, TOKENS_SETTINGS_PATH, TOOL_SWITCHES_PATH,
+    delete_anonymous_site_settings, delete_appearance, delete_archive_settings, delete_legal,
+    delete_lifetimes, delete_oidc, delete_provider_only, delete_quotas, delete_required_factor,
+    delete_reserved_names, delete_signup, delete_smtp, delete_text_settings, delete_token_settings,
+    delete_tool_switches, get_anonymous_site_settings, get_appearance, get_archive_settings,
+    get_legal, get_lifetimes, get_oidc, get_provider_only, get_quotas, get_required_factor,
+    get_reserved_names, get_signup, get_smtp, get_text_settings, get_token_settings,
+    get_tool_switches, put_anonymous_site_settings, put_appearance, put_archive_settings,
+    put_legal, put_lifetimes, put_oidc, put_provider_only, put_quotas, put_required_factor,
     put_reserved_names, put_signup, put_smtp, put_text_settings, put_token_settings,
     put_tool_switches,
 };
@@ -471,6 +482,22 @@ fn bounds_table(endpoints: Endpoints) -> Endpoints {
             put_text_settings,
         )
         .delete(&v1(TEXTS_PATH), write_settings, delete_text_settings)
+        .get(
+            &v1(ANONYMOUS_SITE_SETTINGS_PATH),
+            read_settings,
+            get_anonymous_site_settings,
+        )
+        .put(
+            &v1(ANONYMOUS_SITE_SETTINGS_PATH),
+            write_settings,
+            Takes::Json(SMALL),
+            put_anonymous_site_settings,
+        )
+        .delete(
+            &v1(ANONYMOUS_SITE_SETTINGS_PATH),
+            write_settings,
+            delete_anonymous_site_settings,
+        )
         .get(&v1(ARCHIVES_PATH), read_settings, get_archive_settings)
         .put(
             &v1(ARCHIVES_PATH),
@@ -542,8 +569,72 @@ fn edit_link_table(endpoints: Endpoints) -> Endpoints {
         )
 }
 
-/// The routes of hosted sites (H-05, ADR 0057). The matrix lets everyone have `sites:write`, for the anonymous sites of
-/// #54; these routes work on what an account owns, so they need one. A zone decides further who may host in it. What an admin
+/// Sites without an account (#54, ADR 0083). The matrix lets everyone have `sites:write` for the first two; whatever the rest does needs the key
+/// of the one site it is done to. What such a site cannot have (a chosen name, a public address, a text, a password) has no route here.
+fn anonymous_site_table(endpoints: Endpoints) -> Endpoints {
+    let everybody = Requirement::Permit(Permission::new(Area::Sites, Level::Write));
+    let key = Requirement::SiteKey;
+    endpoints
+        .get(
+            &v1(ANONYMOUS_HOSTING_PATH),
+            everybody,
+            get_anonymous_hosting,
+        )
+        .post(
+            &v1(ANONYMOUS_SITES_PATH),
+            everybody,
+            Takes::Json(SMALL),
+            create_anonymous_site,
+        )
+        .get(&v1(ANONYMOUS_SITE_PATH), key, get_anonymous_site)
+        .delete(&v1(ANONYMOUS_SITE_PATH), key, delete_anonymous_site)
+        .put(
+            &v1(ANONYMOUS_LIFETIME_PATH),
+            key,
+            Takes::Json(SMALL),
+            set_anonymous_site_lifetime,
+        )
+        .post(
+            &v1(ANONYMOUS_TAKE_DOWN_PATH),
+            key,
+            Takes::Nothing,
+            take_anonymous_site_down,
+        )
+        .post(
+            &v1(ANONYMOUS_PUT_UP_PATH),
+            key,
+            Takes::Nothing,
+            put_anonymous_site_up,
+        )
+        .post(
+            &v1(ANONYMOUS_VERSIONS_PATH),
+            key,
+            Takes::Nothing,
+            start_anonymous_site_version,
+        )
+        .delete(
+            &v1(ANONYMOUS_VERSION_PATH),
+            key,
+            drop_anonymous_site_version,
+        )
+        .post(
+            &v1(ANONYMOUS_PUBLISH_PATH),
+            key,
+            Takes::Json(SMALL),
+            publish_anonymous_site_version,
+        )
+        .get(&v1(ANONYMOUS_FILES_PATH), key, list_anonymous_version_files)
+        .put(
+            &v1(ANONYMOUS_FILE_PATH),
+            key,
+            Takes::Pieces,
+            put_anonymous_site_file,
+        )
+        .delete(&v1(ANONYMOUS_FILE_PATH), key, delete_anonymous_site_file)
+}
+
+/// The routes of hosted sites (H-05, ADR 0057). The matrix lets everyone have `sites:write`, for the sites without an account
+/// ([`anonymous_site_table`]); these routes work on what an account owns, so they need one. A zone decides further who may host in it. What an admin
 /// does with everybody's sites goes with the zones; the moderators get theirs with #55.
 fn site_table(endpoints: Endpoints) -> Endpoints {
     let read = Requirement::Permit(Permission::new(Area::Sites, Level::Read));
@@ -635,7 +726,7 @@ fn limits_table(endpoints: Endpoints) -> Endpoints {
     let read_account = Requirement::Permit(Permission::new(Area::Account, Level::Read));
     let read_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Read));
     let write_users = Requirement::Permit(Permission::new(Area::AdminUsers, Level::Write));
-    edit_link_table(site_table(endpoints))
+    edit_link_table(anonymous_site_table(site_table(endpoints)))
         .get(&v1(OWN_LIMITS_PATH), read_account, get_own_limits)
         .get(&v1(USER_LIMITS_PATH), read_users, get_user_limits)
         .put(

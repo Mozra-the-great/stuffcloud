@@ -808,6 +808,14 @@ impl Hosted {
             .collect()
     }
 
+    /// Who did this to a site as a whole, as [`Hosted::actors`].
+    pub(crate) fn actors_of_sites(&self, action: &str) -> Vec<String> {
+        let rows = self.app.db.audit_log().unwrap().into_iter();
+        rows.filter(|row| row.kind == "site" && row.action == action)
+            .map(|row| row.actor.unwrap_or_default())
+            .collect()
+    }
+
     /// Whether the database has any site.
     pub(crate) fn db_has_site(&self) -> bool {
         self.number("SELECT count(*) FROM sites") > 0

@@ -597,8 +597,7 @@ fn the_owner_changes_the_visibility_within_the_policy() {
     );
 }
 
-/// #54: nobody can prove yet that an anonymous site is theirs, so an anonymous caller cannot even be passed. An account
-/// does not own it either.
+/// The owner path of an anonymous site has no holder: only the key changes it (ADR 0083, `site_keys.rs`), and an account does not own it either.
 #[test]
 fn nobody_changes_an_anonymous_site() {
     let (_dir, db) = db();
@@ -1307,6 +1306,10 @@ fn settings_that_cannot_be_read_stop_new_sites() {
     let message = "the settings group archives cannot be read";
     assert_eq!(wrong(), [message]);
     assert!(matches!(db.archive_settings(), Err(DbError::Corrupt(text)) if text == message));
+    store_raw(&db, "archives", other);
+    store_raw(&db, "anonymous-sites", r#"{"sites":5}"#);
+    let message = "the settings group anonymous-sites cannot be read";
+    assert_eq!(wrong(), [message]);
     let conn = db.lock().unwrap();
     conn.execute_batch("ALTER TABLE resources RENAME TO elsewhere")
         .unwrap();

@@ -12,8 +12,9 @@ use stuffcloud_app::server::router;
 use stuffcloud_core::session::Role;
 use stuffcloud_core::site_report::{Reason, Report, ReportId};
 
+use crate::anonymous_sites::{Visitor, zone_for_all};
 use crate::common::{Browser, EPOCH, Reply, TestApp};
-use crate::hosted::{DAY, GARDEN, Hosted, MEADOW, eventually};
+use crate::hosted::{DAY, GARDEN, Hosted, MEADOW, eventually, put_zone};
 
 const REPORTS: &str = "/api/v1/admin/reports";
 const BLOCKS: &str = "/api/v1/admin/site-blocks";
@@ -44,8 +45,12 @@ async fn scene() -> Scene {
 impl Scene {
     /// `edge` leaves a report about the garden.
     fn leave(&self, number: u128, reason: Reason, note: &str) {
+        self.leave_about("garden.example.org", number, reason, note);
+    }
+
+    fn leave_about(&self, host: &str, number: u128, reason: Reason, note: &str) {
         let report = Report {
-            host: "garden.example.org".to_owned(),
+            host: host.to_owned(),
             reason,
             note: note.to_owned(),
             at: EPOCH,
@@ -436,4 +441,53 @@ async fn a_handled_report_goes_after_half_a_year() {
     scene.mia = scene.hosted.app.session_for(scene.mia.session.user.id);
     let open = scene.read(REPORTS).await;
     assert_eq!(open["cases"][0]["id"], 2);
+}
+
+/// A site without an account is reported, taken down and given back like any other. Nobody is named as its owner, and its key opens nothing that
+/// a moderator closed (#54).
+#[tokio::test]
+async fn a_site_of_nobody_is_reported_and_blocked() {
+    let scene = scene().await;
+    let app = &scene.hosted.app;
+    put_zone(app, "example.org", &zone_for_all());
+    let (holder, name) = Visitor::at("192.168.1.20").made(app).await;
+    assert_eq!(holder.publish(app, "hello").await.status, 200);
+    let online = || {
+        let routes = scene.hosted.routes();
+        routes.iter().any(|route| route.contains(&name))
+    };
+    assert!(online());
+    let host = format!("{name}.example.org");
+    scene.leave_about(&host, 1, Reason::Phishing, "");
+    let _pass = take_over_once(&app.state).await.unwrap().unwrap();
+    let case = scene.read(REPORTS).await["cases"][0].clone();
+    assert_eq!(case["address"], host);
+    assert_eq!(case["site"]["state"], "published");
+    assert!(case["site"].get("owner").is_none());
+    let id = case["id"].as_i64().unwrap();
+    let handled = scene
+        .handle(id, json!({"take_down": true, "note": ""}))
+        .await;
+    assert_eq!(handled.status, 200, "{}", handled.text());
+    assert!(!online());
+
+    let site = "/api/v1/anonymous-site";
+    let read = holder.ask(app, Method::GET, site, None).await.json();
+    assert!(read["meta"]["blocked_since"].is_string());
+    // As for a site of an account: its state can go on, and nothing brings it online.
+    for step in ["take-down", "put-up"] {
+        let reply = holder.act(app, step).await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        assert!(!online(), "{step}");
+    }
+    let longer = Some(json!({"lifetime": "7d"}));
+    let path = format!("{site}/lifetime");
+    let longer = holder.ask(app, Method::PUT, &path, longer).await;
+    assert_eq!(longer.status, 200, "{}", longer.text());
+    assert_eq!(holder.publish(app, "another").await.status, 200);
+    assert!(!online());
+    // Its holder can still delete it. Then nobody has the name for a while.
+    let gone = holder.ask(app, Method::DELETE, site, None).await;
+    assert_eq!(gone.status, 200, "{}", gone.text());
+    assert!(gone.json()["name_held_until"].is_string());
 }

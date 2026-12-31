@@ -133,6 +133,12 @@ export const ADMIN_PAGES: readonly AdminPage[] = [
     load: () => import('./pages/Archives.svelte'),
   },
   {
+    id: 'anonymous-sites',
+    title: 'admin.anonymous.title',
+    about: 'admin.anonymous.about',
+    load: () => import('./pages/AnonymousSites.svelte'),
+  },
+  {
     id: 'service-accounts',
     title: 'admin.service.title',
     about: 'admin.service.about',

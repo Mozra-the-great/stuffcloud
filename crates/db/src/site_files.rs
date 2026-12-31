@@ -15,6 +15,7 @@ use std::num::NonZeroU32;
 
 use rusqlite::{OptionalExtension, params};
 use stuffcloud_core::archive_settings::ArchiveSettings;
+use stuffcloud_core::hosting::HostingDenial;
 use stuffcloud_core::hosting::Visibility;
 use stuffcloud_core::lifetime::Lifetimes;
 use stuffcloud_core::settings::Quotas;
@@ -23,10 +24,11 @@ use stuffcloud_core::site_state::{Refusal, Version};
 use stuffcloud_core::text_settings::TextSettings;
 
 use crate::account_limits::quotas_of;
-use crate::site_life::{hosting_usage, stored};
+use crate::site_keys::anonymous_quotas;
+use crate::site_life::{grant, hosting_usage, stored};
 use crate::sites::{
-    Site, SiteHost, SiteOwner, SiteUsage, Whose, archive_settings, decide, delete_in, lifetimes,
-    select, select_readable, text_settings,
+    Site, SiteHolder, SiteHost, SiteOwner, SiteUsage, Whose, archive_settings, decide, delete_in,
+    lifetimes, select, select_readable, text_settings,
 };
 use crate::store::WriteContext;
 use crate::zones::{StoredZone, read_readable_zones};
@@ -56,6 +58,9 @@ pub enum UploadRoom {
     NotFound,
     /// It has no such version, or that is being published or filled by an archive.
     Refused(Refusal),
+    /// The zone of a site without an account takes no such sites any more. For the site of an account this is asked when a version begins and when
+    /// it is published.
+    Denied(HostingDenial),
     /// The account has no room for it.
     StorageFull {
         /// What it can use ([`Quotas::storage_bytes`]).
@@ -154,26 +159,32 @@ const STORE_ID: &str = "site_store_id";
 const NEXT_STORE_ID: &str = "site_store_id_next";
 
 impl Database {
-    /// Reserves room for a file in the new version of a site of `owner`: it counts for the account at once.
+    /// Reserves room for a file in the new version of a site of `owner`: it counts for the account at once, and for all sites without an
+    /// account together when it is one of them.
     ///
     /// # Errors
     ///
     /// [`DbError::Sqlite`], [`DbError::Corrupt`] (also when the settings group `quotas` cannot be read) or
     /// [`DbError::Poisoned`]. Every refusal is an outcome.
-    pub fn reserve_upload(
+    pub fn reserve_upload<'o>(
         &self,
         request: &UploadRequest<'_>,
-        owner: &SiteOwner<'_>,
+        owner: impl Into<SiteHolder<'o>>,
     ) -> Result<UploadRoom, DbError> {
+        let owner = owner.into();
         let mut conn = self.lock()?;
         let tx = self.begin(&mut conn)?;
-        let user_id = owner.user_id();
         let site = select(&tx, "WHERE s.id = ?1", [request.site])?
             .pop()
-            .filter(|site| Whose::Account(user_id).has(site));
+            .filter(|site| owner.whose().has(site));
         let Some(site) = site else {
             return Ok(UploadRoom::NotFound);
         };
+        if let SiteHolder::Key(_) = owner
+            && let Err(denial) = grant(&tx, &site, &owner)?
+        {
+            return Ok(UploadRoom::Denied(denial));
+        }
         match site.version {
             Some(version) if version.draft == request.draft => {
                 if version.text.is_some() || site.text.is_some() {
@@ -192,7 +203,11 @@ impl Database {
             }
             _ => return Ok(UploadRoom::Refused(Refusal::NoVersion)),
         }
-        let quotas = quotas_of(&tx, user_id)?;
+        let user_id = owner.user_id();
+        let quotas = match user_id {
+            Some(user_id) => quotas_of(&tx, user_id)?,
+            None => anonymous_quotas(&tx)?,
+        };
         let most = quotas.storage_bytes();
         let used = hosting_usage(&tx, user_id)?.usage.storage();
         if used.saturating_add(request.needs.storage()) > most {
@@ -262,9 +277,10 @@ impl Database {
         whose: Whose,
         query: &SiteQuery,
     ) -> Result<SitePage, DbError> {
-        let owner = match whose {
-            Whose::Account(user_id) => Some(user_id),
-            Whose::Everybody => None,
+        let (owner, keyed) = match whose {
+            Whose::Account(user_id) => (Some(user_id), None),
+            Whose::Keyed(site) => (None, Some(site)),
+            Whose::Everybody => (None, None),
         };
         let conn = self.lock()?;
         let limit = usize::from(query.limit);
@@ -273,13 +289,15 @@ impl Database {
             &conn,
             &format!(
                 "WHERE {condition} AND s.id > ?1 AND (?2 IS NULL OR s.owner_id = ?2)
-                 AND (?4 IS NULL OR (h.lost_at IS NOT NULL) = ?4) ORDER BY s.id LIMIT ?3"
+                 AND (?4 IS NULL OR (h.lost_at IS NOT NULL) = ?4)
+                 AND (?5 IS NULL OR (s.id = ?5 AND s.owner_id IS NULL)) ORDER BY s.id LIMIT ?3"
             ),
             params![
                 query.after,
                 owner,
                 u32::from(query.limit).saturating_add(1),
-                query.hosting.map(|hosting| hosting == HostingFilter::Lost)
+                query.hosting.map(|hosting| hosting == HostingFilter::Lost),
+                keyed
             ],
         )?;
         let mut ids: Vec<i64> = sites.iter().map(|site| site.id).collect();

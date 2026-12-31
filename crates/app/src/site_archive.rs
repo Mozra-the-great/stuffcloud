@@ -234,7 +234,10 @@ impl Sink {
                     return Ok(());
                 }
                 UploadRoom::StorageFull { most, used } => full = Some(no_room(most, used)),
-                UploadRoom::NotFound | UploadRoom::Refused(_) => return Err(dropped()),
+                // An archive goes into the site of an account, which is never denied here.
+                UploadRoom::NotFound | UploadRoom::Refused(_) | UploadRoom::Denied(_) => {
+                    return Err(dropped());
+                }
             }
         }
         Err(full.unwrap_or_else(dropped))

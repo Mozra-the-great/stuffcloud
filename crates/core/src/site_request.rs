@@ -50,17 +50,41 @@ impl Action for NewSiteRequest {
     const OPTIONAL: &'static [&'static str] = &[];
 
     fn validate(&self) -> Vec<FieldError> {
-        Domain::parse(&self.zone)
-            .err()
-            .map(|error| {
-                FieldError::new(
-                    JsonPointer::root().key("zone"),
-                    FieldErrorCode::InvalidValue,
-                    format!("this is not the domain of a zone: {error}"),
-                )
-            })
-            .into_iter()
-            .collect()
+        zone_errors(&self.zone)
+    }
+}
+
+fn zone_errors(zone: &str) -> Vec<FieldError> {
+    Domain::parse(zone)
+        .err()
+        .map(|error| {
+            FieldError::new(
+                JsonPointer::root().key("zone"),
+                FieldErrorCode::InvalidValue,
+                format!("this is not the domain of a zone: {error}"),
+            )
+        })
+        .into_iter()
+        .collect()
+}
+
+/// `POST /api/v1/anonymous-sites`: a site without an account (ADR 0083). It has no `visibility`: such a site is internal, and there is
+/// nothing to choose.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct NewAnonymousSiteRequest {
+    /// The domain of the zone. It has to allow sites without an account.
+    #[cfg_attr(feature = "openapi", schema(example = "example.org"))]
+    pub zone: String,
+}
+
+impl Action for NewAnonymousSiteRequest {
+    const REQUIRED: &'static [&'static str] = &["zone"];
+    const OPTIONAL: &'static [&'static str] = &[];
+
+    fn validate(&self) -> Vec<FieldError> {
+        zone_errors(&self.zone)
     }
 }
 
@@ -521,6 +545,34 @@ mod tests {
             br#"{"zone":"example.org","visibility":"internal","name":"garden"}"#,
         ));
         assert_eq!(errors[0].0, "/name");
+    }
+
+    /// ADR 0083: nothing about such a site can be chosen, so nobody can ask for a public one.
+    #[test]
+    fn a_site_without_an_account_has_a_zone_and_nothing_else() {
+        let new: NewAnonymousSiteRequest = parse_action(br#"{"zone":"example.org"}"#).unwrap();
+        assert_eq!(new.zone, "example.org");
+        for (document, pointer) in [
+            (&b"{}"[..], "/zone"),
+            (br#"{"zone":"Example"}"#, "/zone"),
+            (
+                br#"{"zone":"example.org","visibility":"public"}"#,
+                "/visibility",
+            ),
+            (
+                br#"{"zone":"example.org","visibility":"internal"}"#,
+                "/visibility",
+            ),
+            (br#"{"zone":"example.org","name":"garden"}"#, "/name"),
+            (
+                br#"{"zone":"example.org","lifetime":"permanent"}"#,
+                "/lifetime",
+            ),
+        ] {
+            let errors = pointers(parse_action::<NewAnonymousSiteRequest>(document));
+            assert_eq!(errors.len(), 1, "{pointer}");
+            assert_eq!(errors[0].0, pointer);
+        }
     }
 
     #[test]

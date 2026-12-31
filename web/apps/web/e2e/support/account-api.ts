@@ -134,6 +134,7 @@ export type Group =
   | 'lifetimes'
   | 'texts'
   | 'archives'
+  | 'anonymous-sites'
   | 'appearance'
   | 'tools'
   | 'legal';
@@ -145,7 +146,7 @@ const STEP_UP_GROUPS: ReadonlySet<string> = new Set<Group>([
   'provider-only',
 ]);
 const SETTINGS =
-  /^(GET|PUT|DELETE) \/settings\/(signup|second-factor|smtp|oidc|provider-only|reserved-names|tokens|quotas|lifetimes|texts|archives|appearance|tools|legal)$/;
+  /^(GET|PUT|DELETE) \/settings\/(signup|second-factor|smtp|oidc|provider-only|reserved-names|tokens|quotas|lifetimes|texts|archives|anonymous-sites|appearance|tools|legal)$/;
 
 /** What works for an account that has to set up a second factor first (docs/api/permissions.md), and what is public. */
 const OPEN_WHILE_LOCKED =
